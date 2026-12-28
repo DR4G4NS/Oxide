@@ -17,55 +17,16 @@ pub(crate) fn memory_capacity(block: i16) -> Option<usize> {
 }
 
 pub(crate) fn liquid_capacity(block: i16) -> Option<f32> {
-    if super::crafting::handles(block)
-        || super::generators::handles(block)
-        || super::drilling::handles(block)
-        || matches!(block, 193 | 194 | 281)
-        || is_pump(block)
-        || crate::game::turrets::turret(block).is_some()
-    {
-        let spec = crate::game::content::block_stats(block);
-        return spec.has_liquids.then_some(spec.liquid_capacity);
-    }
-    if let Some(s) = crate::game::building::repair_station(block) {
-        return (s.capacity > 0.).then_some(s.capacity);
-    }
-    match block {
-        252 => Some(10.0),
-        249 => Some(60.0),
-        REGEN_PROJECTOR_BLOCK => Some(crate::game::building::REGEN.capacity),
-        SHOCKWAVE_TOWER_BLOCK => Some(crate::game::building::SHOCKWAVE.capacity),
-        286 => Some(20.0),
-        287 => Some(40.0),
-        288 => Some(50.0),
-        289 => Some(120.0),
-        290 => Some(700.0),
-        291 => Some(1_800.0),
-        // JAR dump: LiquidJunction carries a nominal 10f capacity (never
-        // used for storage - junctions route and reject accepts).
-        292 | 297 => Some(10.0),
-        293 | 294 => Some(crate::game::content::block_stats(block).liquid_capacity),
-        300 => Some(1_000.0),
-        301 => Some(2_700.0),
-        414 | 415 => Some(10_000.0),
-        // Drill.hasLiquids: liquidCapacity = round(10 * consumeAmount/s).
-        // mechanical 0.05/tick → 30; pneumatic 3.5/s → 35.
-        // Block.init sizes these tanks for ten seconds of consumption.
-        382 | 383 | 389..=392 => {
-            reconstructor_recipe(block).map(|recipe| (recipe.liquid_rate * 600.0).round())
-        }
-        408 | 409 => Some(100.0),
-        // 298 reinforced-bridge-conduit is a DirectionLiquidBridge with an
-        // explicit liquidCapacity override; verified against the v159.7 JAR:
-        // Blocks$243 sets liquidCapacity = 120.0f and range = 4 (javap).
-        298 => Some(120.0),
-        198 | 209 | 393..=396 => Some(10.0),
-        296 => Some(50.0),
-        299 => Some(150.0),
-        427 | 428 => Some(crate::game::content::block_stats(block).liquid_capacity),
-        434 => Some(10.0),
-        _ => None,
-    }
+    let stats = crate::game::content::block_stats(block);
+    // The specialised consumer tables also carry these capacities.
+    // A disagreement would give power, flow and sync different limits.
+    let capacity = match block {
+        REGEN_PROJECTOR_BLOCK => crate::game::building::REGEN.capacity,
+        SHOCKWAVE_TOWER_BLOCK => crate::game::building::SHOCKWAVE.capacity,
+        _ => stats.liquid_capacity,
+    };
+    debug_assert_eq!(capacity, stats.liquid_capacity);
+    stats.has_liquids.then_some(capacity)
 }
 
 // Multi-output crafters own their liquid dumping; their input must never leak
@@ -108,15 +69,15 @@ pub(crate) fn set_crafter_liquid(tile: &mut DynamicTile, liquid: i16, amount: f3
         .map_or(0.0, |(_, n)| *n);
 }
 
-pub(crate) fn liquid_can_output(block: i16, liquid: i16) -> bool {
-    if super::drilling::handles(block) || crate::game::turrets::turret(block).is_some() {
-        return false;
-    }
-    !matches!(
-        block,
-        182 | 186 | 200 | 201 | 315 | 316 | 321 | 322 | 324 | 330 | 335 | 336 | 382 | 383 | 389
-            ..=392 | 408 | 415 | 427 | 428
-    ) && (block != 189 || liquid == 3)
+/// This pass only owns liquid transport blocks. Crafters and generators
+/// dump their products in their own update. A tank on a consuming block
+/// cannot by itself send its coolant or input back into a pipe.
+pub(crate) fn liquid_can_output(block: i16, _liquid: i16) -> bool {
+    is_conduit(block)
+        || is_liquid_router(block)
+        || is_liquid_bridge(block)
+        || is_pump(block)
+        || matches!(block, 409 | 414)
 }
 
 pub(crate) fn base_block_at(world: &DynamicWorld, position: i32) -> Option<i16> {
@@ -185,45 +146,50 @@ pub(crate) fn aligned_direction(from: i32, to: i32) -> Option<u8> {
     }
 }
 
-/// `Building.getLiquidDestination`: a liquid junction forwards along the
-/// incoming axis instead of storing (LiquidJunction.java:44-53).
+/// Tile.absoluteRelativeTo uses the building centre, including the
+/// half-cell displacement of even-sized blocks. Ties select the Y axis.
+fn edge_direction(from: &DynamicTile, pos: i32) -> Option<u8> {
+    let shift = i32::from(crate::game::content::block_size(from.block) % 2 == 0);
+    let dx = 2 * ((pos >> 16) - (from.position >> 16)) - shift;
+    let dy = 2 * (i32::from(pos as i16) - i32::from(from.position as i16)) - shift;
+    if dx.abs() > dy.abs() {
+        (dx.abs() >= 2).then_some(if dx > 0 { 0 } else { 2 })
+    } else {
+        (dy.abs() >= 2).then_some(if dy > 0 { 1 } else { 3 })
+    }
+}
+
+/// Junctions forward along the incoming side. After the first hop
+/// each junction lies on the same row or column, so the map extent is
+/// a bound even for lines longer than the old sixteen-hop limit.
 pub(crate) fn resolve_liquid_destination(
     world: &DynamicWorld,
     source: i32,
     mut target: i32,
 ) -> i32 {
-    let mut from = source;
-    for _ in 0..16 {
+    let mut direction = None;
+    for _ in 0..world.width.max(world.height) {
         let Some(tile) = dynamic_at(world, target) else {
             return target;
         };
-        if !is_liquid_junction(tile.block) {
+        if !is_liquid_junction(tile.block) || !tile.enabled {
             return tile.position;
         }
-        let Some(dir) = aligned_direction(from, tile.position) else {
+        if direction.is_none() {
+            direction = dynamic_at(world, source)
+                .and_then(|from| edge_direction(&from, tile.position))
+                .or_else(|| aligned_direction(source, tile.position));
+        }
+        let Some(dir) = direction else {
             return tile.position;
         };
-        from = tile.position;
         target = offset_position(tile.position, dir);
     }
     target
 }
 
 pub(crate) fn same_liquid_amount(tile: &DynamicTile, liquid: i16) -> f32 {
-    if super::crafting::handles(tile.block)
-        || super::generators::handles(tile.block)
-        || super::drilling::handles(tile.block)
-        || matches!(tile.block, 193 | 194)
-        || crate::game::turrets::turret(tile.block).is_some()
-        || is_pump(tile.block)
-    {
-        return stored_liquid_amount(tile, liquid);
-    }
-    if tile.stored_liquid == liquid || tile.liquid_amount <= 0.0001 {
-        tile.liquid_amount.max(0.0)
-    } else {
-        0.0
-    }
+    stored_liquid_amount(tile, liquid)
 }
 
 /// `BuildingComp.dumpLiquid` offer: `(fract - ofract) * capacity / scaling`.
@@ -252,10 +218,9 @@ pub(crate) fn accept_liquid(world: &DynamicWorld, position: i32, liquid: i16, am
     accept_liquid_from(world, None, position, liquid, amount)
 }
 
-/// Mirrors official `Building.acceptLiquid` plus the ConduitBuild override
-/// (Conduit.java:129-133): a conduit only accepts liquid from its back — the
-/// direction it faces — and rejects liquid pushed into its front. `source` is
-/// the pushing building's position; None skips the direction rule.
+/// Normal conduits accept side and rear feeds and reject their outlet.
+/// Armored conduits also restrict side feeds from non-transport blocks.
+/// Without a known sender the direction test is skipped.
 pub(crate) fn accept_liquid_from(
     world: &DynamicWorld,
     source: Option<i32>,
@@ -345,12 +310,12 @@ pub(crate) fn accept_liquid_from(
             let rotation = dynamic_at(world, target_key)
                 .map(|tile| tile.rotation)
                 .unwrap_or(0);
-            let behind = source_pos == offset_position(target_key, (rotation + 2) % 4);
-            let sx = (source_pos >> 16) as i16 as i32;
-            let sy = source_pos as i16 as i32;
-            let tx = (target_key >> 16) as i16 as i32;
-            let ty = target_key as i16 as i32;
-            let adjacent = (sx - tx).abs() + (sy - ty).abs() == 1;
+            let sender = dynamic_at(world, source_pos);
+            let behind =
+                sender.as_ref().and_then(|s| edge_direction(s, target_key)) == Some(rotation);
+            let adjacent = sender
+                .as_ref()
+                .is_some_and(|s| conveyor_facing_edge(s, target_key).is_some());
             if adjacent && !from_transport && !behind {
                 return 0.0;
             }
@@ -371,10 +336,15 @@ pub(crate) fn accept_liquid_from(
             return 0.;
         }
     }
+    let approach = source.filter(|&p| p != target_key).and_then(|p| {
+        dynamic_at(world, p)
+            .and_then(|s| edge_direction(&s, target_key))
+            .or_else(|| aligned_direction(p, target_key))
+    });
     let Some(mut target) = world.tiles.get_mut(&target_key) else {
         return 0.0;
     };
-    if is_liquid_junction(target.block) {
+    if is_liquid_junction(target.block) || matches!(target.block, 198 | 414) {
         return 0.0;
     }
     if crate::game::building::repair_station(target.block).is_some()
@@ -383,7 +353,8 @@ pub(crate) fn accept_liquid_from(
         || super::drilling::handles(target.block)
         || matches!(
             target.block,
-            193 | 194 | 249 | 252 | 281 | REGEN_PROJECTOR_BLOCK | SHOCKWAVE_TOWER_BLOCK
+            193 | 194 | 209 | 249 | 252 | 281 | 393
+                ..=395 | 434 | REGEN_PROJECTOR_BLOCK | SHOCKWAVE_TOWER_BLOCK
         )
     {
         return super::crafting::feed(&mut target, liquid, amount);
@@ -425,19 +396,19 @@ pub(crate) fn accept_liquid_from(
         }
         return accepted;
     }
-    if is_conduit(target.block) || target.block == 298 {
-        // ConduitBuild.acceptLiquid (Conduit.java:129-133): a conduit only
-        // accepts from its back — the direction it faces; liquid pushed into
-        // its front is rejected ((source.relativeTo + 2) % 4 == rotation).
-        // DirectionLiquidBridge.acceptLiquid has the same `rel != rotation`
-        // front rejection (DirectionLiquidBridge.java:73-90).
-        if source.is_some_and(|source| source == offset_position(target_key, target.rotation)) {
-            return 0.0;
-        }
+    // A conduit rejects a sender on its outlet side, even when the
+    // sender is a wide container or a distant bridge.
+    if (is_conduit(target.block) || target.block == 298)
+        && approach == Some((target.rotation + 2) % 4)
+    {
+        return 0.0;
     }
     // LiquidModule.add switches the current liquid but leaves residual
     // quantities in their original slots. Capacity applies per liquid.
-    if is_conduit(target.block) || is_liquid_router(target.block) || is_liquid_bridge(target.block)
+    if is_conduit(target.block)
+        || is_liquid_router(target.block)
+        || is_liquid_bridge(target.block)
+        || target.block == 408
     {
         if target.liquid_amount >= 0.2 && target.stored_liquid != liquid {
             return 0.0;
@@ -453,20 +424,7 @@ pub(crate) fn accept_liquid_from(
         }
         return accepted;
     }
-    if target.liquid_amount >= 0.0001 && target.stored_liquid != liquid {
-        return 0.0;
-    }
-    if matches!(target.block, 315 | 316) && liquid != 3 {
-        return 0.0;
-    }
-    let accepted = amount
-        .max(0.0)
-        .min((capacity - target.liquid_amount).max(0.0));
-    if accepted > 0.0 {
-        target.stored_liquid = liquid;
-        target.liquid_amount += accepted;
-    }
-    accepted
+    super::crafting::feed(&mut target, liquid, amount)
 }
 
 pub(crate) fn simulate_liquids(
@@ -500,15 +458,7 @@ pub(crate) fn simulate_liquids(
         let Some(mut snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
             continue;
         };
-        // Generic crafters dump just their products during updateTile.
-        if super::crafting::handles(snapshot.block)
-            || super::generators::handles(snapshot.block)
-            || super::drilling::handles(snapshot.block)
-            || matches!(snapshot.block, 193 | 194)
-        {
-            continue;
-        }
-        if !snapshot.enabled && matches!(snapshot.block, 298 | 414) {
+        if !liquid_can_output(snapshot.block, snapshot.stored_liquid) {
             continue;
         }
         if snapshot.block == 298 {
@@ -531,14 +481,12 @@ pub(crate) fn simulate_liquids(
             }
         }
         let pump = is_pump(snapshot.block);
-        if pump
-            && !snapshot.enabled
-            && crate::game::content::block_stats(snapshot.block).no_update_disabled
-        {
+        let stats = crate::game::content::block_stats(snapshot.block);
+        if !snapshot.enabled && stats.no_update_disabled {
             continue;
         }
         let is_liquid_source = snapshot.block == 414;
-        let (source_liquid, source_amount, separate_output) = if is_liquid_source {
+        let (source_liquid, source_amount) = if is_liquid_source {
             let Some(liquid) =
                 crate::network::buildings::config::selected_liquid(&snapshot.config).flatten()
             else {
@@ -554,14 +502,11 @@ pub(crate) fn simulate_liquids(
                 }
                 continue;
             };
-            (liquid, liquid_capacity(snapshot.block).unwrap(), false)
+            (liquid, stats.liquid_capacity)
         } else if pump {
-            let (id, amount) = super::pumps::current(world, &snapshot);
-            (id, amount, false)
-        } else if snapshot.block == 189 {
-            (3, snapshot.output_liquid_amount, true)
+            super::pumps::current(world, &snapshot)
         } else {
-            (snapshot.stored_liquid, snapshot.liquid_amount, false)
+            (snapshot.stored_liquid, snapshot.liquid_amount)
         };
         let conduit = is_conduit(snapshot.block);
         // Official cadence (A4, supersedes the A3 1 Hz reading):
@@ -577,9 +522,6 @@ pub(crate) fn simulate_liquids(
         if source_amount <= if bridge { 0. } else { 0.0001 } {
             continue;
         }
-        if !liquid_can_output(snapshot.block, source_liquid) {
-            continue;
-        }
         let bridge_range = if snapshot.block == 293 || snapshot.block == 298 {
             // reinforced-bridge-conduit range = 4 (Blocks.java:2434).
             Some(4)
@@ -590,39 +532,21 @@ pub(crate) fn simulate_liquids(
         };
         let bridge_link = bridge_range.and_then(|range| valid_bridge_link(world, &snapshot, range));
         let directional_liquid_bridge = snapshot.block == 298;
-        let targets: Vec<i32> = if pump || is_liquid_source {
+        let pressure_flow = conduit || directional_liquid_bridge || bridge_link.is_some();
+        let targets: Vec<i32> = if let Some(link) = bridge_link {
+            vec![link]
+        } else if pressure_flow {
+            vec![offset_position(snapshot.position, snapshot.rotation)]
+        } else {
+            // Proximity covers the complete perimeter, merging linked
+            // cells that address the same neighbouring building.
             crate::network::buildings::router::neighbors(world, &snapshot)
                 .into_iter()
                 .map(|(p, _)| p)
                 .collect()
-        } else if let Some(link) = bridge_link {
-            vec![link]
-        } else if conduit || directional_liquid_bridge {
-            // Conduits move liquid FORWARD only (Conduit.java:144-151).
-            // DirectionLiquidBridge without a link does the same with
-            // leaks=false (DirectionLiquidBridge.java:66-70): forward tile,
-            // never a four-way dump.
-            vec![offset_position(snapshot.position, snapshot.rotation)]
-        } else {
-            (0..4)
-                .map(|rotation| offset_position(snapshot.position, rotation))
-                .collect()
         };
-        let efficiency = power.get(&key).copied().unwrap_or(1.0);
-        let capacity = liquid_capacity(snapshot.block).unwrap_or(0.0);
-        let dump_scaling = if is_liquid_bridge(snapshot.block) && bridge_link.is_none() {
-            Some(1.0)
-        } else if is_liquid_router(snapshot.block) || is_pump(snapshot.block) {
-            Some(2.0)
-        } else {
-            None
-        };
-        if source_amount > 0.0001
-            && (is_liquid_router(snapshot.block)
-                || pump
-                || bridge && bridge_link.is_none()
-                || is_liquid_source)
-        {
+        let capacity = stats.liquid_capacity;
+        if source_amount > 0.0001 && !pressure_flow {
             crate::network::simulation::campaign::produced(
                 world,
                 snapshot.team,
@@ -631,15 +555,7 @@ pub(crate) fn simulate_liquids(
                 1,
             );
         }
-        // Conduits use official 1 Hz pressure flow. Routers/pumps/bridges use
-        // dumpLiquid / moveLiquid (no 1.2 throttle). Other blocks keep the
-        // generic 1.2*delta approximation.
-        let mut remaining_transfer =
-            if conduit || is_liquid_source || dump_scaling.is_some() || bridge_link.is_some() {
-                source_amount
-            } else {
-                (delta_ticks * snapshot.modifiers.time_scale * 1.2 * efficiency).min(source_amount)
-            };
+        let mut remaining_transfer = source_amount;
         for target in targets {
             if bridge && !crate::network::buildings::bridge::can_flow(&snapshot, Some(target)) {
                 continue;
@@ -651,76 +567,29 @@ pub(crate) fn simulate_liquids(
             if snapshot.occupied.contains(&dest) {
                 continue;
             }
-            let live_amount = if pump || is_liquid_source {
-                remaining_transfer
-            } else if separate_output {
-                world
-                    .tiles
-                    .get(&key)
-                    .map(|tile| tile.output_liquid_amount)
-                    .unwrap_or(0.0)
-            } else {
-                world
-                    .tiles
-                    .get(&key)
-                    .map(|tile| tile.liquid_amount)
-                    .unwrap_or(0.0)
+            let Some(next) = dynamic_at(world, dest).filter(|t| t.team == snapshot.team) else {
+                continue;
             };
-            if live_amount <= 0. {
-                break;
+            let Some(dest_cap) = liquid_capacity(next.block).filter(|&cap| cap > 0.) else {
+                continue;
+            };
+            let dest_amount = same_liquid_amount(&next, source_liquid);
+            let offered = if pressure_flow {
+                let fraction = remaining_transfer / capacity * stats.liquid_pressure;
+                let other = dest_amount / dest_cap;
+                ((fraction - other).clamp(0., 1.) * capacity).min(remaining_transfer)
+            } else {
+                dump_liquid_offer(
+                    remaining_transfer,
+                    capacity,
+                    dest_amount,
+                    dest_cap,
+                    if bridge { 1. } else { 2. },
+                )
             }
-            let mut offered = remaining_transfer.min(live_amount);
-            if conduit || bridge_link.is_some() {
-                let pressure = crate::game::content::block_stats(snapshot.block).liquid_pressure;
-                let fract = (live_amount / capacity) * pressure;
-                let ofract = dynamic_at(world, dest).map_or(1.0, |next| {
-                    liquid_capacity(next.block)
-                        .filter(|next_capacity| *next_capacity > 0.0)
-                        .map_or(1.0, |next_capacity| {
-                            (same_liquid_amount(&next, source_liquid) / next_capacity)
-                                .clamp(0.0, 1.0)
-                        })
-                });
-                // Mathf.clamp(fract - ofract) also caps the fraction at 1,
-                // so pressure > 1 can never offer more than one full source
-                // capacity per step (BuildingComp.java:951-953).
-                offered = ((fract - ofract).clamp(0.0, 1.0) * capacity).min(live_amount);
-                if offered <= 0. {
-                    continue;
-                }
-            } else if is_liquid_source {
-                // LiquidSource fills itself to 10,000 then uses
-                // dumpLiquid(source), whose default scaling is 2. Equalize
-                // pressure exactly instead of throttling the sandbox source
-                // through the generic 1.2-units-per-tick approximation.
-                let dest_state = dynamic_at(world, dest);
-                let dest_cap = dest_state
-                    .as_ref()
-                    .and_then(|next| liquid_capacity(next.block))
-                    .unwrap_or(0.0);
-                let dest_amount = dest_state
-                    .as_ref()
-                    .map(|next| same_liquid_amount(next, source_liquid))
-                    .unwrap_or(0.0);
-                offered = dump_liquid_offer(live_amount, capacity, dest_amount, dest_cap, 2.0)
-                    .min(remaining_transfer);
-                if offered <= 0. {
-                    continue;
-                }
-            } else if let Some(scaling) = dump_scaling {
-                let dest_state = dynamic_at(world, dest);
-                let dest_cap = dest_state
-                    .as_ref()
-                    .and_then(|next| liquid_capacity(next.block))
-                    .unwrap_or(0.0);
-                let dest_amount = dest_state
-                    .as_ref()
-                    .map(|next| same_liquid_amount(next, source_liquid))
-                    .unwrap_or(0.0);
-                offered = dump_liquid_offer(live_amount, capacity, dest_amount, dest_cap, scaling);
-                if offered <= 0. {
-                    continue;
-                }
+            .min(dest_cap - dest_amount);
+            if offered <= 0. {
+                continue;
             }
             let accepted = accept_liquid_from(world, Some(key), dest, source_liquid, offered);
             if accepted > 0.0 {
@@ -733,29 +602,11 @@ pub(crate) fn simulate_liquids(
                     if bridge {
                         crate::network::buildings::bridge::mark_flow(&mut source, accepted);
                     }
-                    if pump {
-                        crate::network::buildings::base::set_liquid(
-                            &mut source,
-                            source_liquid,
-                            remaining_transfer.max(0.),
-                        );
-                    } else if matches!(source.block,286..=294|296..=301) {
-                        let remaining = (source.liquid_amount - accepted).max(0.);
-                        crate::network::buildings::base::set_liquid(
-                            &mut source,
-                            source_liquid,
-                            remaining,
-                        );
-                    } else if separate_output {
-                        source.output_liquid_amount =
-                            (source.output_liquid_amount - accepted).max(0.0);
-                    } else {
-                        source.liquid_amount = (source.liquid_amount - accepted).max(0.0);
-                        if source.liquid_amount <= 0. {
-                            source.liquid_amount = 0.0;
-                            source.stored_liquid = -1;
-                        }
-                    }
+                    crate::network::buildings::base::set_liquid(
+                        &mut source,
+                        source_liquid,
+                        remaining_transfer.max(0.),
+                    );
                 }
                 changed = true;
             }

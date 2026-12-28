@@ -55,6 +55,11 @@ pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
 }
 
 pub(crate) fn stored_liquid_amount(tile: &DynamicTile, liquid: i16) -> f32 {
+    // Transport uses the active slot for pressure and sync. Older saves
+    // can also have an outdated copy of the slot in the residual list.
+    if matches!(tile.block, 286..=294 | 296..=301 | 408 | 409) && tile.stored_liquid == liquid {
+        return tile.liquid_amount.max(0.);
+    }
     tile.liquid_inventory
         .iter()
         .find_map(|(stored, amount)| (*stored == liquid).then_some(*amount))

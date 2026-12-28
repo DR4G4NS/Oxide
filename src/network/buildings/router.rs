@@ -23,11 +23,19 @@ pub struct Router {
 }
 
 impl Router {
+    pub(crate) fn tracks(block: i16) -> bool {
+        matches!(block, 266 | 267) || crate::network::economy::is_liquid_router(block)
+    }
+
     pub(crate) fn valid(&self, block: i16) -> bool {
-        matches!(block, 266 | 267)
-            && self.cycles.iter().all(|&n| n < 8)
+        Self::tracks(block)
+            && if matches!(block, 266 | 267) {
+                self.cycles.iter().all(|&n| n < 8)
+            } else {
+                self.cycles == [0; 22] && self.input.is_none()
+            }
             && self.proximity.as_ref().is_none_or(|order| {
-                order.len() <= if block == 266 { 4 } else { 8 }
+                order.len() <= 4 * usize::from(block_stats(block).size)
                     && order
                         .iter()
                         .enumerate()
@@ -35,7 +43,7 @@ impl Router {
             })
     }
     pub(crate) fn uninitialized(tile: &DynamicTile) -> bool {
-        matches!(tile.block, 266 | 267)
+        Self::tracks(tile.block)
             && !matches!(
                 tile.building_data.as_deref(),
                 Some(BuildingData::Router(r)) if r.proximity.is_some()

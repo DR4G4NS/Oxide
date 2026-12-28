@@ -15,8 +15,8 @@ pub(crate) fn local_identity(peer: BuildingIdentity) -> i32 {
 }
 
 pub(crate) fn initialize(world: &DynamicWorld, tile: &DynamicTile, removing: Option<i32>) {
-    // The temporary Arc ObjectSet starts with 64 buckets. At most eight
-    // distinct buildings can surround a distributor. Probe collisions in
+    // The temporary Arc ObjectSet starts with 64 buckets. At most twelve
+    // distinct buildings can surround a liquid tank. Probe collisions in
     // Edges order, then iterate occupied buckets from low to high.
     let mut occupied = 0u64;
     let mut peers = edge_buildings(world, tile)
@@ -47,7 +47,7 @@ pub(crate) fn initialize(world: &DynamicWorld, tile: &DynamicTile, removing: Opt
 }
 
 pub(crate) fn changed(world: &DynamicWorld, pos: i32, block: i16, team: Option<u8>) {
-    if team.is_some() && matches!(block, 266 | 267) {
+    if team.is_some() && Router::tracks(block) {
         if let Some(tile) = world
             .tiles
             .get(&pos)
@@ -73,7 +73,7 @@ pub(crate) fn changed(world: &DynamicWorld, pos: i32, block: i16, team: Option<u
         let Some(mut peer) = world
             .tiles
             .get_mut(&center)
-            .filter(|b| matches!(b.block, 266 | 267))
+            .filter(|b| Router::tracks(b.block))
         else {
             continue;
         };

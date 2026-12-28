@@ -56,7 +56,7 @@ pub(crate) fn rotate_authorized(
     drop(live);
     // Rotation rebuilds this building's own proximity list. It must not
     // detach and re-append an existing neighbour on adjacent routers.
-    if matches!(tile.block, 266 | 267) {
+    if crate::network::buildings::router::Router::tracks(tile.block) {
         crate::network::buildings::router::proximity::initialize(world, tile, None);
     }
     Some(tile.position)

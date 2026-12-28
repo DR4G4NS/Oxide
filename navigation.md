@@ -328,6 +328,19 @@ observations of raw extraction and net core receipts.
 [CheckProperties](tools/inspect/CheckProperties.java) checks another 22,176
 changes to the sector balance through processor writes.
 
+### Liquid routing and capacity
+
+[CheckLiquidRouting](tools/inspect/CheckLiquidRouting.java) checks the 107
+liquid modules with all 11 liquids, including a disabled receiver and the
+two sides of the residual-stock threshold. Six routers, containers and tanks
+feed every edge in 30 layouts over 14,400 ticks. The JAR reads 120 complete
+bodies from BlockSnapshot packets. The tests cover reversed construction,
+hostile neighbours, disabled junctions and chains of 19 junctions. JSON
+restores the outlet order. Native loads share the
+[router identity limitation](gaps.md#router-identity-across-processes).
+
+Run `cargo test --locked --lib economy::tests::tanks -- --test-threads=1`.
+
 ### Sandbox sources and production
 
 [CheckSources](tools/inspect/CheckSources.java) compares 4,320 item and
@@ -758,7 +771,9 @@ the launch must leave the original balance intact.
 
 To extend the same comparison to every generated map, run the following
 after fetching the four pinned archives. The exhaustive replay takes
-longer than the four-sector CI sample.
+longer than the four-sector CI sample. For each pinned JAR it checks
+194 sectors, 34,492,220 cells, 9,648 buildings, 16,944 spawn groups
+and 376 weather entries.
 
 ```sh
 OXIDE_EXHAUSTIVE_SECTORS=1 bash tools/compat_jar_gate.sh --shard numbered --server-jar .cache/mindustry/server-160.9.jar

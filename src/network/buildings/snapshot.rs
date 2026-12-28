@@ -1446,7 +1446,7 @@ pub fn write_liquid_module(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io:
     }
     // A transport block can switch to another liquid with up to 0.2
     // units of the previous one still present. Save every occupied slot.
-    if matches!(tile.block,286..=294|296..=301) {
+    if matches!(tile.block,286..=294|296..=301|408|409) {
         liquids.extend(
             tile.liquid_inventory
                 .iter()

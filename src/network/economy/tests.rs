@@ -4,6 +4,7 @@ mod fire_tests;
 mod rebuilt;
 #[path = "spill_tests.rs"]
 mod spill_tests;
+mod tanks;
 mod technology;
 mod unit_entry;
 use super::*;
