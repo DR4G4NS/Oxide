@@ -13,7 +13,7 @@ import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 
 /** Tick actual mining commands without fixing velocity, rotation or position. */
 public final class CheckMinerFlight {
-    static int deliveries;
+    static int deliveries, produced, deposits, counters;
 
     static void trace(DataInputStream in) throws Exception{
         int kind=in.readShort(),ore=in.readInt();
@@ -30,6 +30,8 @@ public final class CheckMinerFlight {
         core.items.clear();
         core.storageCapacity=core.block.itemCapacity;
         var item=Vars.content.item(1);
+        var sector = mindustry.content.Planets.serpulo.sectors.get(170);
+        var deltas = new CheckCampaign.Deltas(sector);
         Time.time=1000f;
         var u=Vars.content.unit(kind).create(Team.sharded);
         u.set(170f,192f);
@@ -56,8 +58,12 @@ public final class CheckMinerFlight {
             CheckTerrain.equal(key+" lift",in.readFloat(),u.elevation);
             CheckTerrain.equal(key+" carried",in.readInt(),u.stack.item==item?u.stack.amount:0);
             CheckTerrain.equal(key+" stock",in.readInt(),core.items.get(item));
+            deltas.compare(in,item,key);
+            counters+=2;
         }
         deliveries+=core.items.get(item);
+        produced+=deltas.produced(item);
+        deposits+=deltas.core(item);
     }
 
     public static void main(String[] args)throws Exception{
@@ -67,6 +73,7 @@ public final class CheckMinerFlight {
             for(int i=0;i<16;i++)trace(in);
             if(in.read()!=-1)throw new AssertionError("trailing mining state");
         }
-        System.out.println("OK miner flight build="+Version.buildString()+" ticks=46080 delivered="+deliveries);
+        System.out.println("OK miner flight build="+Version.buildString()+" ticks=46080 delivered="+deliveries
+            +" counters="+counters+" extracted="+produced+" deposited="+deposits);
     }
 }

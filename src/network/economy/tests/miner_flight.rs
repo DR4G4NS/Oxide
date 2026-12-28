@@ -2,7 +2,7 @@ use super::*;
 use crate::network::{
     codec::Writes,
     outbound::NOOP,
-    simulation::{simulate_support_units, simulate_unit_elevation},
+    simulation::{campaign, simulate_support_units, simulate_unit_elevation},
     units::{fresh_command_order, mining::advance_mining_transfers},
 };
 
@@ -17,6 +17,7 @@ fn travel(data: &mut Vec<u8>, kind: i16, near: bool) -> i32 {
     let (ox, oy) = if near { (36, 26) } else { (76, 65) };
     world.overlays[oy * 96 + ox] = 168;
     *world.game_state.core_items.write() = vec![0; 22];
+    campaign::test_base(&world, "serpulo-170");
     let id = 5000 + i32::from(kind);
     let mut body = ground_unit_on_tile(id, kind, (20 << 16) | 20, 100., 1.);
     if matches!(kind, 6 | 7) {
@@ -64,6 +65,7 @@ fn travel(data: &mut Vec<u8>, kind: i16, near: bool) -> i32 {
         let stock = world.game_state.core_items.read()[1];
         data.write_i(carried).unwrap();
         data.write_i(stock).unwrap();
+        campaign::record_deltas(&world, data, 1);
         if mine.is_some() {
             dug += 1;
         }
@@ -86,7 +88,7 @@ fn miner_flight_to_distant_and_nearby_ore_matches_entire_pickup_and_return_cycle
             total += travel(&mut data, kind, near);
         }
     }
-    eprintln!("total={total}");
+    assert_eq!(total, 2390);
     if let Some(dir) = std::env::var_os("OXIDE_BUILDING_FIXTURES") {
         std::fs::write(std::path::Path::new(&dir).join("miner-flight.bin"), data).unwrap();
     }

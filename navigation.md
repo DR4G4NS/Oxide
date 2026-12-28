@@ -463,6 +463,10 @@ forwards singles but writes stacks directly into its shared module.
 17 miner handoffs in multiplayer and in campaign play. A locked wall plan
 on tick 540 leaves the beam active. The 32,640 ticks include 65,280
 observations of raw extraction and net core receipts.
+[CheckMinerFlight](tools/inspect/CheckMinerFlight.java) follows eight
+autonomous miners to a near and a distant deposit for 46,080 ticks. The
+92,160 counter readings distinguish the 2,775 extracted items from the
+2,390 that reach the core before the traces end.
 [CheckProperties](tools/inspect/CheckProperties.java) checks another 22,176
 changes to the sector balance through processor writes.
 [CheckLogicControl](tools/inspect/CheckLogicControl.java) repeats 648
