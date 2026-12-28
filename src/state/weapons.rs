@@ -122,22 +122,24 @@ pub(crate) struct ScheduledRound {
 
 /// Delayed unit and building callbacks share submission order, including
 /// multiple salvos that become due on the same tick.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
 pub(crate) enum ScheduledShot {
     Unit(ScheduledRound),
     Turret(ScheduledBarrel),
     Arc(LaserArc),
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub(crate) struct ScheduledBarrel {
     pub position: i32,
     pub generation: u64,
     pub barrel: crate::game::turrets::BarrelStats,
+    #[serde(with = "crate::game::turrets::ammo_id")]
     pub ammo: &'static crate::game::turrets::OrdnanceStats,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub(crate) struct LaserArc {
     pub parent: i32,
     pub kind: i16,

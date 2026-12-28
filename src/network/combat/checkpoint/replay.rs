@@ -37,7 +37,7 @@ pub(crate) fn interrupt(w: &DynamicWorld) {
     let raw = snapshot(w);
     let (record, cargo): (Saved, Vec<bolts::Saved>) = serde_json::from_slice(&raw).unwrap();
     record
-        .validate_world(&w.synced_units(), cargo.len())
+        .validate_world(&w.synced_units(), cargo.len(), &w.tiles)
         .unwrap();
     let extras = &w.game_state.extras;
     w.projectiles.clear();
@@ -170,4 +170,132 @@ fn reject_unknown_projectiles_duplicate_slots_and_nonphysical_bursts() {
         assert!(read().is_err(), "accepted case {case}");
     }
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn a_turret_an_aircraft_and_a_laser_keep_callback_order_in_one_world() {
+    use crate::{
+        game::turrets::{ammunition, turret},
+        network::{
+            buildings::{block_footprint, turret as store},
+            combat::{
+                mounts::advance_scheduled,
+                secondary::{Owner, Shot},
+                tests::insert_wall_at_team,
+            },
+        },
+        state::weapons::{Armament, ScheduledBarrel, ScheduledRound, ScheduledShot},
+    };
+    let (w, native, _) = scenario();
+    let id = w.enemies.iter().find(|u| u.unit_type == 15).unwrap().id;
+    let position = (8 << 16) | 17;
+    let stats = turret(350).unwrap();
+    let ammo = &ammunition(350)[0];
+    insert_wall_at_team(
+        &w,
+        position,
+        350,
+        1,
+        crate::game::content::block_health(350),
+    );
+    let footprint = block_footprint(&w, position, 350).unwrap();
+    {
+        let mut t = w.tiles.get_mut(&position).unwrap();
+        t.generation = 71;
+        t.occupied = footprint;
+        let s = store::ensure(&mut t, stats);
+        s.control.pending = 1;
+        s.control.aim = (224., 136.);
+    }
+    let extras = &w.game_state.extras;
+    extras
+        .rounds
+        .lock()
+        .push(ScheduledShot::Turret(ScheduledBarrel {
+            position,
+            generation: 71,
+            ammo,
+            barrel: stats.volley(0)[1],
+        }));
+    Shot {
+        owner: Owner::team(1),
+        kind: 20,
+        at: (64., 168.),
+        angle: 0.,
+        speed: 1.,
+        life: 1.,
+        damage: None,
+    }
+    .create(&w, &NOOP)
+    .unwrap();
+    assert!(extras
+        .rounds
+        .lock()
+        .iter()
+        .any(|s| matches!(s, ScheduledShot::Arc(_))));
+    let mut guns = Armament::new(15);
+    guns.mounts[0].command.aim = (124., 80.);
+    extras.weapons.insert(id, guns);
+    extras
+        .rounds
+        .lock()
+        .push(ScheduledShot::Unit(ScheduledRound {
+            unit: id,
+            kind: 15,
+            delay: 5.,
+            ..Default::default()
+        }));
+    // A saved callback must never fire through a different barrel,
+    // replacement building, foreign parent or unregistered ammunition.
+    let path = checkpoint(&w);
+    let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let read = || load_tiles(&path, Some((w.width, w.height)));
+    read().unwrap();
+    for case in 0..8 {
+        let mut changed = raw.clone();
+        let queue = &mut changed["combat"]["rounds"];
+        match case {
+            0 => queue[0]["generation"] = serde_json::json!(72),
+            1 => queue[0]["barrel"]["phase"] = serde_json::json!(37),
+            2 => queue[0]["barrel"]["delay"] = serde_json::json!(6.),
+            3 => queue[0]["barrel"]["angle"] = serde_json::json!(3.),
+            4 => queue[0]["ammo"][3] = serde_json::json!(200),
+            5 => queue[1]["parent"] = serde_json::json!(-1),
+            6 => queue[1]["kind"] = serde_json::json!(18),
+            _ => queue[1]["delay"] = serde_json::json!(-1.),
+        }
+        std::fs::write(&path, serde_json::to_vec(&changed).unwrap()).unwrap();
+        assert!(read().is_err(), "accepted callback case {case}");
+    }
+    std::fs::remove_file(path).unwrap();
+    let other = restarted(&w, "interleaved callbacks", &native);
+    assert_eq!(snapshot(&w), snapshot(&other));
+    let count = |world: &DynamicWorld| {
+        world
+            .tiles
+            .get(&position)
+            .unwrap()
+            .turret
+            .as_ref()
+            .unwrap()
+            .control
+            .pending
+    };
+    assert_eq!(count(&other), 1);
+    for tick in 1..=22 {
+        let step = |world: &DynamicWorld| {
+            let frames = Messages::default();
+            *world.game_state.simulation_time.write() = tick as f32 + 1.;
+            advance_scheduled(world, &frames, 1.);
+            simulate_projectiles(world, &frames, 1.);
+            (frames.0.take(), snapshot(world))
+        };
+        assert_eq!(
+            step(&w),
+            step(&other),
+            "interleaved callbacks at tick {tick}"
+        );
+        assert_eq!(count(&other), usize::from(tick < 5));
+    }
+    assert!(other.game_state.extras.rounds.lock().is_empty());
 }

@@ -12,7 +12,7 @@ pub struct TurretState {
     pub rotation: f32,
     pub last_length: f32,
     pub magazine: Vec<(i16, i16)>,
-    #[serde(skip)]
+    #[serde(default)]
     pub(crate) control: FireControl,
 }
 
@@ -27,11 +27,12 @@ impl Default for TurretState {
     }
 }
 
-/// Only the loading angle, counter, ammunition and beam length persist.
+/// Native saves keep the loading angle, counter, ammunition and beam length.
 /// Locks, delayed shots and emitter ownership belong to this instance.
-#[derive(Clone, Debug, Default)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default)]
 pub(crate) struct FireControl {
     pub aim: (f32, f32),
+    #[serde(default, skip_serializing_if = "skip_target")]
     pub target: Option<TurretTarget>,
     pub threat: Option<i32>,
     pub last_search: f32,
@@ -48,23 +49,66 @@ pub(crate) struct FireControl {
     pub efficiency: f32,
     pub optional_efficiency: f32,
     pub logic_time: f32,
+    // Recount the delayed shots that still belong to this building.
+    #[serde(skip)]
     pub pending: usize,
     pub beam: Option<Beam>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TurretTarget {
     Body(crate::network::world::ProjectileHit),
     Fire(i32),
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug)]
 pub(crate) struct Beam {
     pub id: i32,
     pub time: f32,
     pub offset: (f32, f32),
     pub angle: f32,
+    #[serde(with = "crate::game::turrets::ammo_id")]
     pub ammo: &'static OrdnanceStats,
+}
+
+fn skip_target(t: &Option<TurretTarget>) -> bool {
+    matches!(
+        t,
+        None | Some(TurretTarget::Body(
+            crate::network::world::ProjectileHit::Player(_)
+        ))
+    )
+}
+
+impl FireControl {
+    fn valid(&self, block: i16) -> bool {
+        let stats = turret(block);
+        self.phase < stats.map_or(1, |s| s.phases)
+            && (0.0..=1.0).contains(&self.warmup)
+            && (0.0..=1.0).contains(&self.charge)
+            && [
+                self.aim.0,
+                self.aim.1,
+                self.last_search,
+                self.hold,
+                self.heat,
+                self.potential,
+                self.efficiency,
+                self.optional_efficiency,
+                self.logic_time,
+            ]
+            .into_iter()
+            .all(f32::is_finite)
+            && self.target.is_none_or(|t| !skip_target(&Some(t)))
+            && self.beam.is_none_or(|b| {
+                stats.is_some_and(|s| s.continuous || s.duration > 0.)
+                    && b.id > 0
+                    && b.ammo.block == block
+                    && [b.time, b.offset.0, b.offset.1, b.angle]
+                        .into_iter()
+                        .all(f32::is_finite)
+            })
+    }
 }
 
 pub(crate) fn revision(stats: &TurretStats) -> u8 {
@@ -356,6 +400,9 @@ pub(crate) fn restore(tile: &mut DynamicTile) -> bool {
     let Some(state) = tile.turret.as_ref() else {
         return true;
     };
+    if !state.control.valid(tile.block) {
+        return false;
+    }
     let Some(stats) = turret(tile.block) else {
         return crate::game::turrets::support(tile.block).is_some()
             && state.rotation.is_finite()

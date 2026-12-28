@@ -5,16 +5,17 @@ use crate::{
     game::mounts::weapon_mounts,
     network::{
         combat::bolts,
-        world::{DynamicWorld, EnemyUnit},
+        world::{DynamicTile, DynamicWorld, EnemyUnit},
     },
     state::{
         game_state::GameState,
-        weapons::{Armament, Lock, Mount, ProjectileHit, ScheduledRound, ScheduledShot},
+        weapons::{Armament, Lock, Mount, ProjectileHit, ScheduledShot},
     },
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, io};
 
+mod callbacks;
 mod flights;
 #[cfg(test)]
 pub(crate) mod replay;
@@ -27,7 +28,7 @@ pub(crate) struct Saved {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     units: Vec<(i32, Armament)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    rounds: Vec<ScheduledRound>,
+    rounds: Vec<ScheduledShot>,
 }
 
 fn durable(lock: &Lock) -> bool {
@@ -109,9 +110,10 @@ impl Saved {
             .rounds
             .lock()
             .iter()
-            .filter_map(|shot| match shot {
-                ScheduledShot::Unit(r) if kinds.get(&r.unit) == Some(&r.kind) => Some(*r),
-                _ => None,
+            .copied()
+            .filter(|shot| match shot {
+                ScheduledShot::Unit(r) => kinds.get(&r.unit) == Some(&r.kind),
+                ScheduledShot::Turret(_) | ScheduledShot::Arc(_) => true,
             })
             .collect();
         let random = state.extras.destruction.lock().rand.state();
@@ -125,12 +127,20 @@ impl Saved {
 
     pub(crate) fn capture_projectiles(&mut self, world: &DynamicWorld) -> Vec<bolts::Saved> {
         let (flights, deliveries) = flights::Flights::capture(world);
+        callbacks::retain_live(&mut self.rounds, world, &flights);
         self.flights = Some(flights);
         deliveries
     }
 
-    pub(crate) fn validate_world(&self, bodies: &[EnemyUnit], deliveries: usize) -> io::Result<()> {
-        if self.flights.as_ref().is_some_and(|f| !f.valid(deliveries)) {
+    pub(crate) fn validate_world(
+        &self,
+        bodies: &[EnemyUnit],
+        deliveries: usize,
+        tiles: &dashmap::DashMap<i32, DynamicTile>,
+    ) -> io::Result<()> {
+        if self.flights.as_ref().is_some_and(|f| !f.valid(deliveries))
+            || !callbacks::valid(&self.rounds, tiles, self.flights.as_ref())
+        {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "invalid projectile checkpoint",
@@ -145,6 +155,7 @@ impl Saved {
         } else {
             bolts::restore_driver_bolts(world, deliveries);
         }
+        callbacks::install(&self.rounds, world);
         self.restore(&world.game_state);
     }
 
@@ -156,11 +167,7 @@ impl Saved {
                 armed.insert(*id, a.kind);
                 available.remove(id) != Some(a.kind) || !valid_armament(a)
             })
-            || self.rounds.len() > self.units.len().saturating_mul(1024)
-            || self
-                .rounds
-                .iter()
-                .any(|r| armed.get(&r.unit) != Some(&r.kind) || !super::mounts::valid_round(r))
+            || !callbacks::valid_units(&self.rounds, &armed)
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -176,16 +183,14 @@ impl Saved {
         for (id, armament) in self.units {
             extras.weapons.insert(id, armament);
         }
-        extras
-            .rounds
-            .lock()
-            .extend(self.rounds.into_iter().map(ScheduledShot::Unit));
+        extras.rounds.lock().extend(self.rounds);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::weapons::ScheduledRound;
 
     #[test]
     fn checkpoint_binds_delayed_bursts_to_the_original_aircraft_and_weapon() {
@@ -221,6 +226,9 @@ mod tests {
         saved.validate(&bodies).unwrap();
         for case in 0..14 {
             let mut bad = saved.clone();
+            let ScheduledShot::Unit(shot) = &mut bad.rounds[0] else {
+                unreachable!()
+            };
             match case {
                 0 => bad.random = (0, 0),
                 1 => bad.units.push(saved.units[0].clone()),
@@ -229,13 +237,13 @@ mod tests {
                 4 => bad.units[0].1.mounts.clear(),
                 5 => bad.units[0].1.mounts[0].reload = -1.,
                 6 => bad.units[0].1.mounts[0].warmup = 1.1,
-                7 => bad.rounds[0].unit = 421,
-                8 => bad.rounds[0].kind = 16,
-                9 => bad.rounds[0].mount = 1,
-                10 => bad.rounds[0].delay = 6.25,
-                11 => bad.rounds[0].delay = 0.,
-                12 => bad.rounds[0].spread = 1.,
-                _ => bad.rounds[0].helix = -1,
+                7 => shot.unit = 421,
+                8 => shot.kind = 16,
+                9 => shot.mount = 1,
+                10 => shot.delay = 6.25,
+                11 => shot.delay = 0.,
+                12 => shot.spread = 1.,
+                _ => shot.helix = -1,
             }
             assert!(bad.validate(&bodies).is_err(), "case {case}");
         }

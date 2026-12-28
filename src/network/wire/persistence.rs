@@ -885,7 +885,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         }
     }
     if let Some(saved) = &combat {
-        saved.validate_world(&enemies, driver_bolts.len())?;
+        saved.validate_world(&enemies, driver_bolts.len(), &tiles)?;
     }
     info!("Loaded {} persisted enemies", enemies.len());
     if saved_players.len() > 1024 {

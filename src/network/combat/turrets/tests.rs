@@ -31,7 +31,11 @@ fn trace(version: SimulationVersion) {
     let mut data = Vec::new();
     let mut shots = 0;
     let mut launches = 0;
+    let mut pending_patterns = 0;
+    let mut sustained = 0;
     for a in ORDNANCE {
+        let mut burst_checked = false;
+        let mut beam_checked = false;
         let s = turret(a.block).unwrap();
         world.tiles.clear();
         world.game_state.extras.rounds.lock().clear();
@@ -108,7 +112,24 @@ fn trace(version: SimulationVersion) {
             data.write_f(power).unwrap();
             data.write_s(if cool { coolant } else { -1 }).unwrap();
             driver::step(&world, &NOOP, tile, 1.0, driver::Phase::Building(power));
-            let tile = world.tiles.get(&position).unwrap().clone();
+            let mut tile = world.tiles.get(&position).unwrap().clone();
+            let c = &tile.turret.as_ref().unwrap().control;
+            let burst = !burst_checked && c.pending > 0;
+            let beam = !beam_checked && c.beam.is_some();
+            if tick % 97 == 0 || burst || beam {
+                burst_checked |= burst;
+                beam_checked |= beam;
+                pending_patterns += usize::from(burst);
+                sustained += usize::from(beam);
+                let outstanding = c.pending;
+                let raw = serde_json::to_vec(&tile).unwrap();
+                let mut read: DynamicTile = serde_json::from_slice(&raw).unwrap();
+                assert!(store::restore(&mut read), "block={} tick={tick}", s.block);
+                world.tiles.insert(position, read);
+                crate::network::combat::checkpoint::replay::interrupt(&world);
+                tile = world.tiles.get(&position).unwrap().clone();
+                assert_eq!(tile.turret.as_ref().unwrap().control.pending, outstanding);
+            }
             let state = tile.turret.as_ref().unwrap();
             let c = &state.control;
             for f in [
@@ -175,7 +196,10 @@ fn trace(version: SimulationVersion) {
             data.write_l(rng.next_long()).unwrap();
         }
     }
-    eprintln!("turret rounds={shots} missiles={launches}");
+    assert!(pending_patterns > 0 && sustained > 0);
+    eprintln!(
+        "turret rounds={shots} missiles={launches} bursts={pending_patterns} beams={sustained}"
+    );
     save(&format!("firing-{}.bin", version.name()), data);
 }
 

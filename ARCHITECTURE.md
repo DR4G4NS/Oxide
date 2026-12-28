@@ -64,7 +64,10 @@ The optional [combat record](src/network/combat/checkpoint.rs) in revision
 It restores them after the live and falling groups split. It also records
 the combat random stream and the order of outstanding bursts. Reading a
 checkpoint validates the number of mounts and each pending shot against
-the initialized pattern. Player locks expire with the owning session.
+the initialized pattern. Turret bursts, unit shots and laser arcs share
+a queue. A delayed barrel refers to the original building generation and
+an initialized ammo entry. Restoring the queue rebuilds each pending count.
+Player locks expire with the owning session.
 The [projectile group](src/network/combat/checkpoint/flights.rs)
 keeps ordered slots, including references to the existing `driver_bolts`
 array, and a separate queue of rounds that have yet to fire. A release

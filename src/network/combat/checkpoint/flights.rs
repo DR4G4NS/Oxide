@@ -145,6 +145,12 @@ impl Flights {
         )
     }
 
+    pub(super) fn live_ids(&self) -> impl Iterator<Item = (i32, i16)> + '_ {
+        self.slots
+            .iter()
+            .filter_map(|(id, p)| p.as_ref().map(|p| (*id, p.bullet_id)))
+    }
+
     pub(super) fn valid(&self, cargo: usize) -> bool {
         let mut keys = HashSet::new();
         let mut ids = HashSet::new();
