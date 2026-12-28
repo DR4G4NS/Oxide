@@ -2075,7 +2075,11 @@ pub(crate) fn read_saved_unit<R: crate::network::codec::Reads + std::io::Seek>(
             if !crate::game::content::valid_content_id(1, block) {
                 return Err(Error::new(ErrorKind::InvalidData, "invalid plan block"));
             }
-            let rotation = crate::game::content::plan_rotation(block, input.read_b()?);
+            let rotation = crate::game::content::plan_rotation_for_version(
+                block,
+                input.read_b()?,
+                ids.profile,
+            );
             let has_config = input.read_b()? == 1;
             let config = super::typeio::read_saved_object(input, ids)?;
             (block, rotation, if has_config { config } else { vec![0] })

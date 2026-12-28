@@ -79,6 +79,8 @@ cargo run --release --locked -- --simulation-version 160.5 --save-file world-leg
 
 A gameplay difference appears when one of a team's several cores moves to a team without a core. The 160.5 profile preserves the shared item storage until reload. The 160.9 profile apportions the stock between teams.
 
+The profile also controls build plans and teammate previews. For rotating blocks, 160.5 keeps the incoming direction byte and 160.9 reduces it to one of four directions. This also applies to builder and build tower queues loaded from MSAV.
+
 ### Worlds and recovery
 
 Start a custom map from a local Mindustry file. Keep a separate checkpoint for each base map.
@@ -227,6 +229,8 @@ cargo run --release --locked -- --simulation-version 160.5 --save-file world-leg
 ```
 
 Ambos clientes pueden entrar con cualquiera de los dos perfiles. Mantén `--build` en 160 para el anuncio de red. Una diferencia entre perfiles se observa al transferir uno de varios núcleos a un equipo sin núcleo. En 160.5 se comparte el almacén hasta recargar la partida. En 160.9 los recursos se reparten proporcionalmente.
+
+El perfil también afecta a los planos de construcción y a las previsualizaciones del equipo. En los bloques giratorios, 160.5 conserva el byte de rotación recibido y 160.9 lo reduce a una de cuatro orientaciones. La misma regla se aplica a las colas de constructores y torres al cargar un MSAV.
 
 ### Mapas y partidas
 

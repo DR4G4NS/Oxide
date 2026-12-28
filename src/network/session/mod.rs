@@ -903,7 +903,10 @@ pub async fn handle_tcp(
                 id: CLIENT_SNAPSHOT_PACKET_ID,
                 payload,
             }) => {
-                let snapshot = decode_client_snapshot(&payload)?;
+                let snapshot = crate::network::decoders::decode_client_snapshot_for_version(
+                    &payload,
+                    world.game_state.simulation_version,
+                )?;
                 let player = session_player.as_mut().ok_or_else(|| {
                     Error::new(ErrorKind::InvalidData, "snapshot before ConnectPacket")
                 })?;

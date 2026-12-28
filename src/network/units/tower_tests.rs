@@ -15,6 +15,8 @@ use crate::network::{
 };
 use std::{cell::RefCell, collections::HashMap};
 
+mod directions;
+
 const POS: i32 = (64 << 16) | 64;
 const TARGETS: [(i16, i16); 4] = [(44, 56), (82, 73), (62, 45), (70, 94)];
 const NITROGEN: i16 = 9;

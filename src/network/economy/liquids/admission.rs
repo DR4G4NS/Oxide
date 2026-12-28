@@ -24,7 +24,7 @@ fn conduit(w: &DynamicWorld, to: &DynamicTile, source: Option<i32>) -> bool {
         return false;
     };
     let travel = edge_direction(&from, to.position).or_else(|| aligned_direction(pos, to.position));
-    if travel == Some((to.rotation + 2) % 4) {
+    if travel == Some(to.rotation.wrapping_add(2) % 4) {
         return false;
     }
     // Armored inlets restrict local side feeds. A producer separated

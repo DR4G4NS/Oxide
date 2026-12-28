@@ -140,7 +140,7 @@ pub(crate) fn admission(
     if src.as_ref().is_some_and(|q| q.team != t.team) {
         return None;
     }
-    let rear = rel == (t.rotation + 2) % 4;
+    let rear = rel == t.rotation.wrapping_add(2) % 4;
     let cap = transport(t.block)?.capacity;
     let ok = match t.block {
         272 => t.stored_amount == 0 && rel != t.rotation,
@@ -418,7 +418,10 @@ pub(crate) fn remove(world: &DynamicWorld, from: &DynamicTile, item: i16) -> boo
 
 fn unload(world: &DynamicWorld, t: &DynamicTile) -> Option<i16> {
     let front = offset_position(t.position, t.rotation);
-    let back = dynamic_at(world, offset_position(t.position, (t.rotation + 2) % 4))?;
+    let back = dynamic_at(
+        world,
+        offset_position(t.position, t.rotation.wrapping_add(2) % 4),
+    )?;
     if back.team != t.team
         || matches!(back.block, 339..=344)
         || storage_linked_to_core(world, &back)

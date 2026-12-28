@@ -400,7 +400,7 @@ pub(crate) fn apply_power_diode_transfers(world: &DynamicWorld) {
         .filter(|t| !t.modifiers.editor_placed)
         .filter(|tile| tile.block == 305 && tile.enabled)
         .map(|tile| {
-            let back = offset_position(tile.position, (tile.rotation + 2) % 4);
+            let back = offset_position(tile.position, tile.rotation.wrapping_add(2) % 4);
             let front = offset_position(tile.position, tile.rotation);
             (tile.generation, tile.position, back, front, tile.team)
         })

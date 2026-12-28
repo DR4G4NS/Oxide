@@ -49,9 +49,9 @@ pub(crate) fn rotate_authorized(
             && current.block == tile.block
     })?;
     live.rotation = if direction {
-        (live.rotation + 1) % 4
+        live.rotation.wrapping_add(1) % 4
     } else {
-        (live.rotation + 3) % 4
+        live.rotation.wrapping_add(3) % 4
     };
     drop(live);
     // Rotation rebuilds this building's own proximity list. It must not

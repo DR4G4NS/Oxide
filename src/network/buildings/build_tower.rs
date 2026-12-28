@@ -12,7 +12,7 @@ use super::{
 use crate::{
     game::{
         arc_angle,
-        content::{block_requirements, plan_rotation, BLOCK_COUNT},
+        content::{block_requirements, plan_rotation, plan_rotation_for_version, BLOCK_COUNT},
         turn,
         unit_types::unit_stats,
         within,
@@ -94,7 +94,9 @@ fn plan_valid(p: &UnitBuildPlan) -> bool {
     if p.breaking {
         return true;
     }
-    if p.block <= 0 || p.block as usize >= BLOCK_COUNT || p.rotation > 3 {
+    // In 160.5 a saved rotating plan can carry any byte. Placement
+    // reduces the direction to a quadrant when work begins.
+    if p.block <= 0 || p.block as usize >= BLOCK_COUNT {
         return false;
     }
     if p.config.is_empty() {
@@ -265,7 +267,7 @@ pub(crate) fn read_embedded(
         };
         if !breaking {
             p.block = ids.block(input.read_s()?)?;
-            p.rotation = plan_rotation(p.block, input.read_b()?);
+            p.rotation = plan_rotation_for_version(p.block, input.read_b()?, ids.profile);
             let has_config = input.read_b()? == 1;
             let config = crate::engine::typeio::read_saved_object(input, ids)?;
             if has_config {

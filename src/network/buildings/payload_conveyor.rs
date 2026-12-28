@@ -207,7 +207,7 @@ fn next(world: &DynamicWorld, t: &DynamicTile) -> Option<DynamicTile> {
 
 fn blocked(world: &DynamicWorld, t: &DynamicTile, b: Option<&DynamicTile>) -> bool {
     if b.is_some_and(|q| {
-        payload(q.block).is_some_and(|p| p.rotate) && (q.rotation + 2) % 4 == t.rotation
+        payload(q.block).is_some_and(|p| p.rotate) && q.rotation.wrapping_add(2) % 4 == t.rotation
     }) {
         return true;
     }
@@ -440,7 +440,7 @@ impl Sweep<'_> {
         if sorted {
             tile.rotation = input;
         } else {
-            tile.rotation = (tile.rotation + 1) % 4;
+            tile.rotation = tile.rotation.wrapping_add(1) % 4;
             if matches!(tile.config.as_slice(), [5, _, _, _]) && tile.rotation == input {
                 tile.rotation += 1;
             }

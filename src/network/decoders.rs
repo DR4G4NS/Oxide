@@ -47,7 +47,13 @@ pub struct ClientSnapshot {
 pub use crate::state::strategy::UnitBuildPlan as BuildPlan;
 
 pub fn decode_client_snapshot(payload: &[u8]) -> std::io::Result<ClientSnapshot> {
-    use crate::network::codec::Reads;
+    decode_client_snapshot_for_version(payload, SimulationVersion::Current)
+}
+
+pub(crate) fn decode_client_snapshot_for_version(
+    payload: &[u8],
+    profile: SimulationVersion,
+) -> std::io::Result<ClientSnapshot> {
     let mut input = std::io::Cursor::new(payload);
     let snapshot_id = input.read_i()?;
     let unit_id = input.read_i()?;
@@ -99,7 +105,8 @@ pub fn decode_client_snapshot(payload: &[u8]) -> std::io::Result<ClientSnapshot>
                     "unknown build plan block",
                 ));
             }
-            let rotation = crate::game::content::plan_rotation(block, input.read_b()?);
+            let rotation =
+                crate::game::content::plan_rotation_for_version(block, input.read_b()?, profile);
             let has_config = input.read_b()? == 1;
             let raw = read_typeio_object_raw(&mut input)?;
             let config = if has_config { raw } else { vec![0] };

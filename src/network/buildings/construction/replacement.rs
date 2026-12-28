@@ -190,7 +190,7 @@ pub(super) fn reuse(
     if !(reclaim || owner == team && block_placement(block).quick_rotate) {
         return Ok(false);
     }
-    if !materialize(world, pos, block, owner, rotation) {
+    if !materialize(world, pos, block, owner, rotation % 4) {
         return Ok(false);
     }
     let Some(mut t) = world
@@ -200,7 +200,15 @@ pub(super) fn reuse(
     else {
         return Ok(false);
     };
-    t.rotation = rotation;
+    // Build.beginPlace in 160.5 assigns the requested signed byte
+    // verbatim during derelict repair. A quick rotate always wraps.
+    t.rotation = if reclaim
+        && world.game_state.simulation_version == crate::compat_target::SimulationVersion::Previous
+    {
+        rotation
+    } else {
+        rotation % 4
+    };
     if reclaim {
         t.enabled = true;
     }

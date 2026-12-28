@@ -149,7 +149,7 @@ fn begin(world: &DynamicWorld, out: &dyn FrameEmit, u: Worker, p: &UnitBuildPlan
     let site = Site {
         position: p.position,
         block: p.block,
-        rotation: p.rotation,
+        rotation: p.rotation % 4,
         team: u.team,
         config: p.config.clone(),
         occupied: cells,
@@ -387,7 +387,7 @@ pub(crate) fn contribute(
         position: p.position,
         block: p.block,
         team: u.team,
-        rotation: p.rotation,
+        rotation: p.rotation % 4,
         config: p.config.clone(),
         occupied,
     })

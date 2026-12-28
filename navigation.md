@@ -260,6 +260,16 @@ with `cargo test --locked --lib preview_batches -- --test-threads=1`.
 The mixed clients each submit two 40-plan fragments and check receipt of
 the other player's plans in batches of 75 and five.
 
+[CheckPlanDirections](tools/inspect/CheckPlanDirections.java) reads 3,634
+plans from 182 client snapshots and checks their encoding in a Mega
+and a build tower on both sides of an MSAV round trip. Each non-air
+block has seven samples. A conveyor and a router also exercise all 256
+direction bytes. The conveyor trace compares the BeginPlace packets
+and resulting tiles in 768 placements, quick rotations and repairs.
+160.5 compares the signed request before rotation and retains it when
+reclaiming a derelict belt. 160.9 reduces it modulo four. Run
+`cargo test --locked --lib build_plan_directions -- --test-threads=1`.
+
 [CheckBuildingActions](tools/inspect/CheckBuildingActions.java) invokes
 the generated rotate and configure handlers 1,168 times. It checks the
 ownership gate before the rate limit, the 969 calls to the action filter,

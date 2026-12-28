@@ -1127,6 +1127,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_TOWER_SAVE_FIXTURES", [
             "build_tower_native_save_reopens_active_construction_and_queued_configuration",
         ], "CheckTowerSave", f"OK tower save build={target.build} towers=2 plans=3 active=1")
+        fixture_probe(jar_path, tmp_path, "OXIDE_PLAN_DIRECTION_FIXTURES", [
+            "build_plan_directions_match_the_selected_profile_in_snapshots_units_and_towers",
+        ], "CheckPlanDirections", f"OK plan directions build={target.build} snapshots=182 plans=3634 units=2 towers=2 placements=768")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDER_FIXTURES", [
             "prebuild_sorts_priorities_collects_wall_and_floor_ore_and_resumes_work",
         ], "CheckPrebuild", f"OK prebuild build={target.build} ticks=63420 finishes=48 stored=14976")

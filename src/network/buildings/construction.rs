@@ -710,7 +710,9 @@ fn apply_authorized(
                 );
                 continue;
             }
-            let rotation = plan.rotation % 4;
+            // The 160.5 queue can contain noncanonical directions. Compare
+            // and broadcast the signed request, store a quadrant on the tile.
+            let rotation = plan.rotation;
             if !replacement::fits(
                 world,
                 placing_team,
@@ -750,7 +752,7 @@ fn apply_authorized(
                 position: plan.position,
                 block: plan.block,
                 previous_block: previous,
-                rotation,
+                rotation: rotation % 4,
                 config: plan.config.clone(),
                 occupied,
                 team: placing_team,
@@ -766,7 +768,14 @@ fn apply_authorized(
             // when infinite resources finish it the same tick. The client
             // BuilderComp waits for that tile; ConstructFinish alone leaves
             // the build beam stuck on a plan that never initializes.
-            let payload = encode_begin_place(player, &pending)?;
+            let payload = encode_begin_place_for_unit(
+                session_builder_ref(player),
+                plan.position,
+                plan.block,
+                rotation,
+                placing_team,
+                &[0],
+            )?;
             out.broadcast_critical(frame_generated_packet(
                 BEGIN_PLACE_PACKET_ID,
                 &payload,
@@ -790,7 +799,7 @@ fn apply_authorized(
                 crate::engine::typeio::TeamBlockPlan {
                     x: (plan.position >> 16) as i16,
                     y: plan.position as i16,
-                    rotation: rotation as i16,
+                    rotation: i16::from(rotation % 4),
                     block: plan.block,
                     config: plan.config.clone(),
                 },
@@ -2100,7 +2109,7 @@ pub(crate) fn encode_begin_place_for_unit(
     payload.write_b(team)?;
     payload.write_i(x)?;
     payload.write_i(y)?;
-    payload.write_i(i32::from(rotation))?;
+    payload.write_i(i32::from(rotation as i8))?;
     payload.extend_from_slice(&outbound_typeio_object(config));
     Ok(payload)
 }
