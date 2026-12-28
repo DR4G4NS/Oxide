@@ -16,7 +16,7 @@ import mindustry.world.Tile;
 /** Collect real group entries before decoding any Rust payloads. Only
  * translate IDs. EntityGroup chooses every insertion and removal slot. */
 final class CheckSyncOrder {
-    final IdentityHashMap<Syncc, Integer> labels = new IdentityHashMap<>();
+    final IdentityHashMap<Entityc, Integer> labels = new IdentityHashMap<>();
     final Map<Integer, Player> players = new HashMap<>();
 
     CheckSyncOrder() {
@@ -60,10 +60,10 @@ final class CheckSyncOrder {
         return sequence;
     }
 
-    private final Map<Integer, Syncc> others = new HashMap<>();
+    private final Map<Integer, Entityc> others = new HashMap<>();
     private int steps, packets, records;
 
-    private void register(int id, Syncc actor) {
+    private void register(int id, Entityc actor) {
         actor.add();
         labels.put(actor, id);
         others.put(id, actor);
@@ -86,7 +86,7 @@ final class CheckSyncOrder {
                 labels.put(player.unit(), key);
             }
             case 3 -> register(key, UnitTypes.dagger.create(Team.crux));
-            case 4, 6, 8, 10 -> others.remove(key).remove();
+            case 4, 6, 8, 10, 12 -> others.remove(key).remove();
             case 5 -> {
                 var puddle = Puddle.create();
                 puddle.tile = Vars.world.tile(62 + slot, 66);
@@ -103,6 +103,15 @@ final class CheckSyncOrder {
                 var state = WeatherState.create();
                 state.weather = Weathers.rain;
                 register(key, state);
+            }
+            case 11 -> {
+                var pod = LaunchPayload.create();
+                pod.team(Team.sharded);
+                pod.set(320, 408);
+                pod.lifetime(120);
+                pod.time(119);
+                pod.stacks.add(new mindustry.type.ItemStack(Items.copper, 4));
+                register(key, pod);
             }
             default -> throw new AssertionError("unknown edit " + op);
         }
@@ -132,6 +141,49 @@ final class CheckSyncOrder {
         if (next != expected.size()) throw new AssertionError(label + " actors=" + next);
         records += next;
         packets += count;
+        savedOrder(in, label);
+    }
+
+    record Saved(int id, int type) {}
+    private int saves, chunks, differences;
+
+    private List<Saved> readChunks(byte[] bytes, Map<Integer,Integer> ids) throws IOException {
+        try (var in = new DataInputStream(new ByteArrayInputStream(bytes))) {
+            var sequence = new ArrayList<Saved>();
+            for (int count = in.readInt(); count > 0; count--) {
+                int length = in.readInt(), type = in.readUnsignedByte(), id = in.readInt();
+                if (length < 7) throw new IOException("short body");
+                sequence.add(new Saved(ids == null ? id : ids.get(id), type));
+                in.skipNBytes(length - 5);
+            }
+            if (in.available() != 0) throw new IOException("trailing world entities");
+            return sequence;
+        }
+    }
+
+    private void savedOrder(DataInputStream in, String label) throws IOException {
+        // Compare class and identity of every slot written by SaveVersion,
+        // including LaunchPayload (in Groups.all but absent from Groups.sync).
+        var entities = new ByteArrayOutputStream();
+        mindustry.io.SaveIO.getSaveWriter().writeWorldEntities(new DataOutputStream(entities));
+        var ids = new HashMap<Integer,Integer>();
+        for (var e : Groups.all) if (e.serialize()) ids.put(e.id(), labels.get(e));
+        for (var u : Groups.unit) ids.put(u.id(), labels.get(u));
+        var expected = readChunks(entities.toByteArray(), ids);
+        for (String format : List.of("join", "MSAV")) {
+            int length = in.readInt();
+            if (length == 0 && format.equals("MSAV")) continue;
+            var rust = readChunks(in.readNBytes(length), null);
+            if (rust.size() != expected.size()) throw new AssertionError(label + " " + format +
+                " Rust=" + rust.size() + " JAR=" + expected.size());
+            for (int i = 0; i < rust.size(); i++) {
+                if (!expected.get(i).equals(rust.get(i)) && ++differences <= 3)
+                    System.err.println(label + " " + format + " index=" + i +
+                        " Rust=" + rust.get(i) + " JAR=" + expected.get(i));
+            }
+            if (format.equals("MSAV")) saves++;
+            chunks += expected.size();
+        }
     }
 
     record Expected(int id, int type, String label) {}
@@ -226,10 +278,10 @@ final class CheckSyncOrder {
                  Files.newInputStream(directory.resolve("sync-order.bin"))))) {
             while (in.available() > 0) trace.compare(in);
         }
-        if (trace.steps != 41 || !trace.members().isEmpty()) throw new AssertionError("incomplete removals");
+        if (trace.steps != 45 || trace.saves != 4 || trace.differences != 0 || !trace.members().isEmpty()) throw new AssertionError("edits=" + trace.steps + " differences=" + trace.differences + "/" + trace.chunks);
         trace.decode();
         System.out.println("OK group changes=" + trace.steps + " packets=" + trace.packets +
-            " records=" + trace.records);
+            " records=" + trace.records + " saves=" + trace.saves + " chunks=" + trace.chunks);
     }
 
     static List<Integer> population(int count) {

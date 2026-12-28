@@ -453,6 +453,8 @@ pub struct PersistedWorld {
     pub(crate) driver_bolts: Vec<crate::network::combat::bolts::Saved>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) launches: Vec<crate::state::launch::Flight>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) entity_groups: Option<crate::state::strategy::sync::SavedGroups>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) pending_cap_deaths: Vec<i32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -827,6 +829,7 @@ pub struct LoadedWorld {
     pub(crate) pending_cap_deaths: Vec<i32>,
     pub(crate) falls: Vec<crate::state::destruction::Fall>,
     pub(crate) launches: Vec<crate::state::launch::Flight>,
+    pub(crate) entity_groups: Option<crate::state::strategy::sync::SavedGroups>,
     pub(crate) combat: Option<crate::network::combat::checkpoint::Saved>,
     pub(crate) logic_random: Option<(i64, i64)>,
     pub(crate) terrain_seed: Option<i64>,

@@ -365,12 +365,9 @@ pub(crate) fn advance(
                 cargo.sort_unstable_by_key(|(item, _)| *item);
                 // Launch sound pitch shares the random stream.
                 world.game_state.extras.destruction.lock().rand.next_float();
-                world
-                    .game_state
-                    .extras
-                    .launches
-                    .lock()
-                    .push(crate::state::launch::Flight {
+                crate::network::simulation::campaign::add_launch(
+                    world,
+                    crate::state::launch::Flight {
                         id: world
                             .next_enemy_id
                             .fetch_add(1, std::sync::atomic::Ordering::Relaxed),
@@ -380,7 +377,8 @@ pub(crate) fn advance(
                         lifetime: 120.,
                         elapsed: 0.,
                         smoke_at: 0.,
-                    });
+                    },
+                );
             }
             continue;
         }

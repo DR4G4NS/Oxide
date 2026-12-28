@@ -155,25 +155,25 @@ pub(crate) fn snapshot_units(world: &DynamicWorld, team: Option<u8>) -> Vec<Enem
     let included = |body: &EnemyUnit| {
         !body.block_unit() && view.team.is_none_or(|team| fog::visible(world, team, body))
     };
-    let mut units: Vec<_> = world.synced_units().into_iter().filter(included).collect();
-    let mut players: Vec<_> = world
+    let players: Vec<_> = world
         .player_sessions
         .iter()
         .map(|p| p.value().clone())
         .collect();
-    players.sort_unstable_by_key(|p| p.id);
+    let mut avatars = Vec::with_capacity(players.len());
     for player in players {
         let Some(mut body) = crate::network::combat::avatar::body(world, player.unit_id) else {
             continue;
         };
-        if !included(&body) {
-            continue;
-        }
         body.build_plans = encode::player_builder_plans(&player, Some(world));
         body.update_building = player.building;
-        units.push(body);
+        avatars.push(body);
     }
-    units
+    world
+        .synced_with_avatars(avatars)
+        .into_iter()
+        .filter(included)
+        .collect()
 }
 
 pub(crate) fn frames(

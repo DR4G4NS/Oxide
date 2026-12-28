@@ -1037,20 +1037,21 @@ fn write_world_entities(
         ));
     }
     out.extend_from_slice(&(count as i32).to_be_bytes());
-    // Puddles (round 73 A2): `SaveVersion.writeWorldEntities` includes every
-    // entity with `serialize()==true`, and `Puddle.serialize()` returns true.
-    // Chunk = [b classId 13][i entity id][Puddle.write] with
-    // `Puddle.write(Writes)` = s 1 (rev), f amount, s liquid.id, i tile.pos
-    // (TypeIO.writeTile), f x, f y — all verified in the desktop.jar 158.1
-    // bytecode. x/y are the tile center world coordinates.
+    // Groups.all has its own swap-removal order, including launches.
+    // Collect byte ranges so sorting never moves the variable-length bodies.
+    use crate::state::strategy::sync::Member;
+    let mut slots =
+        Vec::with_capacity(puddles.len() + fires.len() + weather.len() + launches.len());
+    let mut chunks = Vec::new();
     for (position, amount, liquid, entity_id) in puddles {
-        let mut chunk = Vec::with_capacity(24);
-        chunk.push(13); // mindustry.gen.Puddle.classId()
-        chunk.extend_from_slice(&entity_id.to_be_bytes());
-        chunk.extend_from_slice(&1i16.to_be_bytes()); // Puddle.write revision
-        chunk.extend_from_slice(&amount.to_be_bytes());
-        chunk.extend_from_slice(&liquid.to_be_bytes());
-        chunk.extend_from_slice(&position.to_be_bytes());
+        let start = chunks.len();
+        chunks.extend_from_slice(&25i32.to_be_bytes());
+        chunks.push(13); // Puddle
+        chunks.extend_from_slice(&entity_id.to_be_bytes());
+        chunks.extend_from_slice(&1i16.to_be_bytes());
+        chunks.extend_from_slice(&amount.to_be_bytes());
+        chunks.extend_from_slice(&liquid.to_be_bytes());
+        chunks.extend_from_slice(&position.to_be_bytes());
         let (x, y) = runtime
             .and_then(|world| {
                 world
@@ -1061,26 +1062,38 @@ fn write_world_entities(
                     .map(|p| p.center)
             })
             .unwrap_or_else(|| crate::network::buildings::puddles::puddle_world_center(*position));
-        chunk.extend_from_slice(&x.to_be_bytes());
-        chunk.extend_from_slice(&y.to_be_bytes());
-        out.extend_from_slice(&(chunk.len() as i32).to_be_bytes());
-        out.extend_from_slice(&chunk);
+        chunks.extend_from_slice(&x.to_be_bytes());
+        chunks.extend_from_slice(&y.to_be_bytes());
+        slots.push((Member::Puddle(*entity_id), start..chunks.len()));
     }
     for (position, fire) in fires {
         use crate::network::wire::encode::{write_fire_sync, FIRE_ENTITY_CLASS_ID};
-        let mut chunk = Vec::with_capacity(27);
-        chunk.push(FIRE_ENTITY_CLASS_ID);
-        chunk.extend_from_slice(&fire.entity_id.to_be_bytes());
-        chunk.extend_from_slice(&1i16.to_be_bytes());
-        write_fire_sync(&mut chunk, position, &fire)?;
-        out.extend_from_slice(&(chunk.len() as i32).to_be_bytes());
-        out.extend_from_slice(&chunk);
+        let start = chunks.len();
+        chunks.extend_from_slice(&[0; 4]);
+        chunks.push(FIRE_ENTITY_CLASS_ID);
+        chunks.extend_from_slice(&fire.entity_id.to_be_bytes());
+        chunks.extend_from_slice(&1i16.to_be_bytes());
+        write_fire_sync(&mut chunks, position, &fire)?;
+        let length = (chunks.len() - start - 4) as i32;
+        chunks[start..start + 4].copy_from_slice(&length.to_be_bytes());
+        slots.push((Member::Fire(fire.entity_id), start..chunks.len()));
     }
     for entry in &weather {
-        crate::network::wire::weather::write_chunk(&mut out, entry)?;
+        let start = chunks.len();
+        crate::network::wire::weather::write_chunk(&mut chunks, entry)?;
+        slots.push((Member::Weather(entry.entity_id), start..chunks.len()));
     }
     for flight in &launches {
-        super::msav_roundtrip::launch::write_chunk(&mut out, flight)?;
+        let start = chunks.len();
+        super::msav_roundtrip::launch::write_chunk(&mut chunks, flight)?;
+        slots.push((Member::Launch(flight.id), start..chunks.len()));
+    }
+    if let Some(world) = runtime {
+        world.strategy.synced.order_world(&mut slots, |row| row.0);
+    }
+    out.reserve(chunks.len());
+    for (_, range) in slots {
+        out.extend_from_slice(&chunks[range]);
     }
     // Groups.unit is serialized after the non-unit entities.
     for unit in units {

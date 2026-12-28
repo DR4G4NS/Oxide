@@ -372,3 +372,70 @@ fn checkpoint_and_slot_resolve_vacancies_and_legacy_ports_before_first_tick() {
     fs::remove_file(file).unwrap();
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn serialized_weather_and_group_slots_survive_native_and_json_startup() {
+    use crate::{
+        engine::save_io::network_world_entities,
+        network::{
+            simulation::{campaign, weather},
+            wire::{
+                persistence::tile_tests,
+                visibility::{frames, Scope},
+            },
+        },
+        state::launch::Flight,
+    };
+    let save = std::path::PathBuf::from(format!("target/groups-{}.json", std::process::id()));
+    let raw = source("[]");
+    let world = boot(&save, &raw);
+    let fire = 12 << 16 | 9;
+    let puddle = 22 << 16 | 10;
+    let second = 8 << 16 | 12;
+    world.puddles.create_fire(fire);
+    campaign::add_launch(
+        &world,
+        Flight {
+            id: 78_123,
+            team: 1,
+            at: (120., 80.),
+            elapsed: 19.,
+            lifetime: 120.,
+            cargo: vec![(0, 35)],
+            smoke_at: 0.,
+        },
+    );
+    weather::set(&world, 0, true);
+    weather::advance(&world, 12.);
+    world.puddles.deposit(puddle, 0, 7.);
+    world.puddles.deposit(second, 0, 6.);
+    world.puddles.remove_fire(fire);
+    world.puddles.create_fire(fire);
+    let entities = |w: &DynamicWorld| network_world_entities(w, 1).unwrap();
+    let packets = |w: &DynamicWorld| frames(w, None, Scope::All).unwrap();
+    let expected = entities(&world);
+    let native = msav_roundtrip::save_msav_world(&world).unwrap();
+    assert_eq!(
+        world_stream::msav_world_entity_bytes(&native).unwrap(),
+        expected
+    );
+    let cold = boot(&save, &native);
+    assert_eq!(
+        cold.game_state.extras.weather.read().entries.len(),
+        1,
+        "weather lost loading native source"
+    );
+    assert_eq!(entities(&cold), expected);
+    let resumed = tile_tests::restarted(&world, "springs", &raw);
+    assert_eq!(packets(&resumed), packets(&world));
+    assert_eq!(entities(&resumed), expected);
+    // Restart once more after another cross-kind swap and a flight expiry.
+    for w in [&world, &resumed] {
+        w.puddles.remove_puddle(second);
+        campaign::advance(w, 102.);
+    }
+    assert_eq!(entities(&resumed), entities(&world));
+    let again = tile_tests::restarted(&resumed, "springs", &raw);
+    assert_eq!(packets(&again), packets(&world));
+    assert_eq!(entities(&again), entities(&world));
+}

@@ -41,8 +41,9 @@ pub(crate) fn saved_bodies(
     live: &DashMap<i32, EnemyUnit>,
     order: Vec<i32>,
     mut flights: Option<&mut Vec<Fall>>,
+    avatars: Vec<EnemyUnit>,
 ) -> Vec<EnemyUnit> {
-    let mut falling: HashMap<_, _> = state
+    let mut detached: HashMap<_, _> = state
         .extras
         .destruction
         .lock()
@@ -55,16 +56,19 @@ pub(crate) fn saved_bodies(
             (w.unit.id, w.snapshot())
         })
         .collect();
-    let expected = live.len() + falling.len();
+    // A native save writes connected pilots' physical bodies alongside
+    // the other units. JSON stores only their profiles and pending wrecks.
+    detached.extend(avatars.into_iter().map(|unit| (unit.id, unit)));
+    let expected = live.len() + detached.len();
     let mut bodies = Vec::with_capacity(expected);
     for id in order {
-        if let Some(unit) = falling.remove(&id) {
+        if let Some(unit) = detached.remove(&id) {
             bodies.push(unit);
         } else if let Some(unit) = live.get(&id) {
             bodies.push(unit.value().clone());
         }
     }
-    if bodies.len() != expected || !falling.is_empty() {
+    if bodies.len() != expected || !detached.is_empty() {
         let start = bodies.len();
         let known: HashSet<_> = bodies.iter().map(|u| u.id).collect();
         bodies.extend(
@@ -72,7 +76,7 @@ pub(crate) fn saved_bodies(
                 .filter(|u| !known.contains(&u.id))
                 .map(|u| u.value().clone()),
         );
-        bodies.extend(falling.into_values());
+        bodies.extend(detached.into_values());
         bodies[start..].sort_unstable_by_key(|u| u.id);
     }
     bodies
@@ -90,8 +94,12 @@ impl DynamicWorld {
     }
 
     pub(crate) fn synced_units(&self) -> Vec<EnemyUnit> {
+        self.synced_with_avatars(Vec::new())
+    }
+
+    pub(crate) fn synced_with_avatars(&self, avatars: Vec<EnemyUnit>) -> Vec<EnemyUnit> {
         let order = self.unit_group_order.lock().clone();
-        saved_bodies(&self.game_state, &self.enemies, order, None)
+        saved_bodies(&self.game_state, &self.enemies, order, None, avatars)
     }
 }
 

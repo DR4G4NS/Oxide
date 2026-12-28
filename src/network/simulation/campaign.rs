@@ -176,6 +176,15 @@ pub(crate) fn core_delta(w: &DynamicWorld, team: u8, item: i16, amount: i32) {
     }
 }
 
+/// LaunchPayload is serializable but absent from periodic sync packets.
+pub(crate) fn add_launch(w: &DynamicWorld, flight: crate::state::launch::Flight) {
+    let id = flight.id;
+    w.game_state.extras.launches.lock().push(flight);
+    w.strategy
+        .synced
+        .add(crate::state::strategy::sync::Member::Launch(id));
+}
+
 pub(crate) fn advance(w: &DynamicWorld, dt: f32) -> bool {
     let extras = &w.game_state.extras;
     let now = *w.game_state.simulation_time.read();
@@ -183,6 +192,11 @@ pub(crate) fn advance(w: &DynamicWorld, dt: f32) -> bool {
     let flying = !launches.is_empty();
     let (landed, draws) = crate::state::launch::Flight::advance(&mut launches, now, dt);
     drop(launches);
+    for flight in &landed {
+        w.strategy
+            .synced
+            .remove(crate::state::strategy::sync::Member::Launch(flight.id));
+    }
     if draws > 0 {
         let mut state = extras.destruction.lock();
         for _ in 0..draws {

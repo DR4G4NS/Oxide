@@ -1,16 +1,33 @@
-//! Independent order of Groups.sync. Removing a unit moves the last
-//! synchronized actor into its slot, which can be a player or a fire.
-//! Neither the unit list nor entity IDs encode that order.
+//! Removing an actor moves the last member of each group into its slot.
+//! A fire participates in both Groups.all and Groups.sync, a launch only
+//! in the former and a player only in the latter. Neither order can be
+//! inferred from the other or from entity IDs.
 use parking_lot::Mutex;
-use std::{collections::HashMap, sync::Arc};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Member {
     Unit(i32),
     Player(i32),
     Puddle(i32),
     Fire(i32),
     Weather(i32),
+    Launch(i32),
+}
+
+impl Member {
+    fn world(self) -> bool {
+        !matches!(self, Self::Player(_) | Self::Unit(_))
+    }
+
+    fn sync(self) -> bool {
+        !matches!(self, Self::Launch(_))
+    }
 }
 
 #[derive(Debug, Default)]
@@ -19,47 +36,167 @@ struct Slots {
     positions: HashMap<Member, usize>,
 }
 
-#[derive(Debug, Clone, Default)]
-pub(crate) struct SyncGroup(Arc<Mutex<Slots>>);
-
-impl SyncGroup {
-    pub fn add(&self, actor: Member) {
-        let mut group = self.0.lock();
-        let slot = group.actors.len();
-        if let std::collections::hash_map::Entry::Vacant(entry) = group.positions.entry(actor) {
-            entry.insert(slot);
-            group.actors.push(actor);
+impl Slots {
+    fn add(&mut self, actor: Member) {
+        if let std::collections::hash_map::Entry::Vacant(entry) = self.positions.entry(actor) {
+            entry.insert(self.actors.len());
+            self.actors.push(actor);
         }
     }
 
-    pub fn remove(&self, actor: Member) {
-        let mut group = self.0.lock();
-        if let Some(slot) = group.positions.remove(&actor) {
-            group.actors.swap_remove(slot);
-            if let Some(&moved) = group.actors.get(slot) {
-                group.positions.insert(moved, slot);
+    fn remove(&mut self, actor: Member) {
+        if let Some(slot) = self.positions.remove(&actor) {
+            self.actors.swap_remove(slot);
+            if let Some(&moved) = self.actors.get(slot) {
+                self.positions.insert(moved, slot);
             }
         }
     }
 
-    /// Detached records and imported worlds without order metadata retain
+    // Keep any older unregistered members in restoration order. The
+    // checkpoint only ranks members actually materialized in this world.
+    fn restore(&mut self, saved: Vec<Member>) {
+        let positions: HashMap<_, _> = saved.into_iter().enumerate().map(|(i, m)| (m, i)).collect();
+        self.actors
+            .sort_by_cached_key(|m| positions.get(m).copied().unwrap_or(usize::MAX));
+        for (i, &actor) in self.actors.iter().enumerate() {
+            self.positions.insert(actor, i);
+        }
+    }
+
+    /// Detached records and imports without registration data retain
     /// the encoder's deterministic order after registered actors.
+    fn order<T>(&self, values: &mut [T], key: impl Fn(&T) -> Member) {
+        if values.len() > 1 && !self.actors.is_empty() {
+            values
+                .sort_by_cached_key(|v| self.positions.get(&key(v)).copied().unwrap_or(usize::MAX));
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct Groups {
+    sync: Slots,
+    all: Slots,
+}
+
+/// Rev. 15 stores the two independent orders, never live socket identity.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct SavedGroups {
+    all: Vec<Member>,
+    sync: Vec<Member>,
+}
+
+impl SavedGroups {
+    pub fn valid(&self) -> bool {
+        // A legacy save may omit one of the environmental sections. Only
+        // rank entities found at startup, ignoring any such stale slots.
+        const HAZARDS: usize = 2 * 65_536 + crate::game::weather::LIMIT;
+        let valid = |slots: &[Member], belongs: fn(Member) -> bool| {
+            let mut seen = HashSet::new();
+            slots
+                .iter()
+                .all(|&m| belongs(m) && !matches!(m, Member::Player(_)) && seen.insert(m))
+        };
+        self.all.len() <= HAZARDS + 50_000
+            && self.sync.len() <= HAZARDS + 4096
+            && valid(&self.all, Member::world)
+            && valid(&self.sync, Member::sync)
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SyncGroup(Arc<Mutex<Groups>>);
+
+impl SyncGroup {
+    pub fn add(&self, actor: Member) {
+        let mut groups = self.0.lock();
+        if actor.sync() {
+            groups.sync.add(actor);
+        }
+        if actor.world() {
+            groups.all.add(actor);
+        }
+    }
+
+    pub fn remove(&self, actor: Member) {
+        let mut groups = self.0.lock();
+        if actor.sync() {
+            groups.sync.remove(actor);
+        }
+        if actor.world() {
+            groups.all.remove(actor);
+        }
+    }
+
     pub fn order<T>(&self, values: &mut [T], key: impl Fn(&T) -> Member) {
-        if values.len() < 2 {
-            return;
+        self.0.lock().sync.order(values, key);
+    }
+
+    pub fn checkpoint(&self, members: &HashSet<Member>) -> Option<SavedGroups> {
+        if members.is_empty() {
+            return None;
         }
         let group = self.0.lock();
-        if !group.actors.is_empty() {
-            values.sort_by_cached_key(|v| {
-                group.positions.get(&key(v)).copied().unwrap_or(usize::MAX)
-            });
-        }
+        let saved = |slots: &Slots| {
+            slots
+                .actors
+                .iter()
+                .copied()
+                .filter(|m| members.contains(m))
+                .collect::<Vec<_>>()
+        };
+        let all = saved(&group.all);
+        let sync = saved(&group.sync);
+        (!sync.is_empty() || !all.is_empty()).then_some(SavedGroups { all, sync })
+    }
+
+    pub fn restore(&self, saved: SavedGroups) {
+        let mut group = self.0.lock();
+        group.all.restore(saved.all);
+        group.sync.restore(saved.sync);
+    }
+
+    pub fn order_world<T>(&self, values: &mut [T], key: impl Fn(&T) -> Member) {
+        self.0.lock().all.order(values, key);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{Member::*, SyncGroup};
+
+    #[test]
+    fn checkpoint_only_orders_saved_units_and_cannot_add_a_controller_or_launch_to_sync() {
+        let group = SyncGroup::default();
+        for actor in [
+            Player(1001),
+            Unit(77),
+            Weather(9),
+            Launch(15),
+            Fire(10),
+            Unit(41),
+        ] {
+            group.add(actor);
+        }
+        group.remove(Weather(9));
+        let saved = [Unit(41), Launch(15), Fire(10)].into_iter().collect();
+        let mut order = group.checkpoint(&saved).unwrap();
+        assert!(order.valid());
+        assert_eq!(order.sync, [Unit(41), Fire(10)]);
+        assert_eq!(order.all, [Fire(10), Launch(15)]);
+        for actor in [Player(1001), Launch(15), Fire(10)] {
+            order.sync.push(actor);
+            assert!(!order.valid(), "{actor:?}");
+            order.sync.pop();
+        }
+        let restarted = SyncGroup::default();
+        restarted.add(Fire(10));
+        restarted.restore(order.clone());
+        assert_eq!(restarted.0.lock().sync.actors, [Fire(10)]);
+        order.all[1] = Unit(41);
+        assert!(!order.valid());
+    }
 
     #[test]
     fn removal_swaps_across_kinds_and_reentry_appends_without_duplicates() {
@@ -95,7 +232,9 @@ mod tests {
         for actor in members {
             group.remove(actor);
         }
-        let slots = group.0.lock();
+        let groups = group.0.lock();
+        let slots = &groups.sync;
+        assert!(groups.all.actors.is_empty());
         assert!(slots.positions.is_empty() && slots.actors.is_empty());
     }
 }

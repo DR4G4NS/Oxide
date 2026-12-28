@@ -73,7 +73,7 @@ pub(super) fn restore_entity(
     ids: &EntityContent,
 ) -> Result<()> {
     let flight = decode(id, bytes, ids)?;
-    w.game_state.extras.launches.lock().push(flight);
+    crate::network::simulation::campaign::add_launch(w, flight);
     Ok(())
 }
 

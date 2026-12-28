@@ -113,8 +113,8 @@ fn restore(
     }
     crate::network::wire::persistence::apply_loaded_puddles(world, &loaded.puddles);
     crate::network::wire::persistence::apply_loaded_fires(world, &loaded.fires);
-    crate::network::wire::weather::restore_checkpoint(world, loaded.weather);
     if has_checkpoint {
+        crate::network::wire::weather::restore_checkpoint(world, loaded.weather);
         *world.game_state.game_stats.write() = loaded.game_stats;
     }
     if let Some(items) = loaded.core_items {
@@ -181,12 +181,12 @@ fn restore(
         world.persistence_dirty.store(true, Ordering::Relaxed);
     }
     if has_checkpoint {
-        for entry in &loaded.launches {
+        for entry in loaded.launches {
             world
                 .next_enemy_id
                 .fetch_max(entry.id + 1, Ordering::Relaxed);
+            crate::network::simulation::campaign::add_launch(world, entry);
         }
-        *world.game_state.extras.launches.lock() = loaded.launches;
         *world.game_state.extras.pending_cap_deaths.lock() = loaded.pending_cap_deaths;
         world.restore_payload_ids();
         crate::network::combat::restore_falls(world, Some(loaded.falls));
@@ -197,6 +197,9 @@ fn restore(
         }
         world.restore_assembler_drones(loaded.assembler_drones);
         *world.team_build_plans.write() = loaded.team_build_plans;
+        if let Some(groups) = loaded.entity_groups {
+            world.strategy.synced.restore(groups);
+        }
     }
     // Only materialized ConstructBlocks carry resumable work. Never
     // restore a builder session or continue construction on its own.

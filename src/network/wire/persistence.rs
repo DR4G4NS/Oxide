@@ -308,6 +308,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 pending_cap_deaths: Vec::new(),
                 driver_bolts: Vec::new(),
                 launches: Vec::new(),
+                entity_groups: None,
                 combat: None,
                 logic_random: None,
                 terrain_seed: None,
@@ -349,6 +350,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         pending_cap_deaths,
         driver_bolts,
         launches,
+        entity_groups,
         combat,
         saved_random,
         terrain_seed,
@@ -441,6 +443,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                         || puddle.entity_id < 0
                 })
                 || saved.rules_json.len() > 1_048_576
+                || saved.entity_groups.as_ref().is_some_and(|g| !g.valid())
             {
                 return Err(Error::new(
                     ErrorKind::InvalidData,
@@ -514,6 +517,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 saved.pending_cap_deaths,
                 saved.driver_bolts,
                 saved.launches,
+                saved.entity_groups,
                 saved.combat,
                 saved.logic_random,
                 saved.terrain_seed,
@@ -559,6 +563,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             Vec::new(),
             Vec::new(),
             Vec::new(),
+            None,
             None,
             None,
             None,
@@ -1113,6 +1118,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         pending_cap_deaths,
         driver_bolts,
         launches,
+        entity_groups,
         combat,
         logic_random: saved_random,
         terrain_seed,
@@ -1237,6 +1243,27 @@ pub(crate) fn sanitize_unit_payloads(
     used <= payload_capacity(unit.unit_type) + 0.001
 }
 
+/// Snapshot ordering can refer only to bodies which are actually
+/// persisted. A player's profile does not keep a live player or hull.
+fn group_members(saved: &PersistedWorld) -> HashSet<crate::state::strategy::sync::Member> {
+    use crate::state::strategy::sync::Member;
+    saved
+        .enemies
+        .iter()
+        .map(|u| Member::Unit(u.id))
+        .chain(saved.puddles.iter().map(|p| Member::Puddle(p.entity_id)))
+        .chain(saved.fires.iter().map(|(_, f)| Member::Fire(f.entity_id)))
+        .chain(
+            saved
+                .weather
+                .iter()
+                .flat_map(|s| s.entries.iter())
+                .map(|e| Member::Weather(e.entity_id)),
+        )
+        .chain(saved.launches.iter().map(|f| Member::Launch(f.id)))
+        .collect()
+}
+
 pub trait CorePersistenceSource {
     fn live_world(&self) -> Option<&DynamicWorld> {
         None
@@ -1350,7 +1377,7 @@ pub fn snapshot_persisted_world(
     let order = cores.unit_order().unwrap_or_default();
     let mut falls = Vec::new();
     let enemy_snapshot =
-        crate::network::combat::saved_bodies(state, enemies, order, Some(&mut falls));
+        crate::network::combat::saved_bodies(state, enemies, order, Some(&mut falls), Vec::new());
     let mut base_building_health: Vec<_> = base_buildings
         .iter()
         .filter_map(|building| {
@@ -1436,7 +1463,7 @@ pub fn snapshot_persisted_world(
             }
         }
     }
-    let saved = PersistedWorld {
+    let mut saved = PersistedWorld {
         version: 15,
         map_name: state.map_name.read().clone(),
         tiles: snapshot,
@@ -1468,6 +1495,7 @@ pub fn snapshot_persisted_world(
         pending_cap_deaths: state.extras.pending_cap_deaths.lock().clone(),
         driver_bolts,
         launches: state.extras.launches.lock().clone(),
+        entity_groups: None,
         logic_random: Some(state.extras.rand_seeds()),
         terrain_seed: *state.extras.terrain_seed.lock(),
         campaign,
@@ -1476,6 +1504,9 @@ pub fn snapshot_persisted_world(
         terrain,
         rules_json,
     };
+    if let Some(w) = cores.live_world() {
+        saved.entity_groups = w.strategy.synced.checkpoint(&group_members(&saved));
+    }
     saved
 }
 

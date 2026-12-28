@@ -893,9 +893,13 @@ The test compares the order of 482 actors and the counts and lengths of
 cross the 800-byte threshold. The initial TCP replay keeps the core body
 before its player's reference.
 
-[CheckSyncOrder](tools/inspect/CheckSyncOrder.java) also checks 41 changes
-of membership across five entity families, including disconnections,
-respawns and the final empty group. It compares 531 records in 67 packets.
+[CheckSyncOrder](tools/inspect/CheckSyncOrder.java) checks 45 changes
+across six entity families, including disconnections, replacements, launches
+and the final empty group. It compares 584 records in 74 periodic packets
+and the class and identity of 421 entries in 45 join sections and four
+MSAVs against `SaveVersion.writeWorldEntities`. Launches affect the order
+of saved hazards but do not have periodic packets. Player ships share the
+unit list with AI ships on both native paths.
 With fog enabled, `writeEntitySnapshotsTeam` produces 13 hidden lists
 containing 11,571 IDs across 14 group states. A local case with 7,000
 hidden units also checks splitting for the client's 25,000-byte limit.

@@ -117,7 +117,7 @@ fn encode_world(
         );
     }
     let enemy_units = crate::network::wire::visibility::snapshot_units(world, None);
-    let puddles: Vec<_> = world
+    let mut puddles: Vec<_> = world
         .puddles
         .puddles
         .iter()
@@ -130,6 +130,7 @@ fn encode_world(
             )
         })
         .collect();
+    puddles.sort_unstable_by_key(|p| p.3);
     write_msav_complete(
         &meta,
         version,

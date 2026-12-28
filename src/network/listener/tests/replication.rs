@@ -27,11 +27,12 @@ fn periodic_sync_interleaves_arrivals_and_hazards_after_swapped_removals() {
     let mut data = Vec::new();
     let mut records = 0;
     let mut packets = 0;
-    // Joins, leaves, core requests, Daggers, puddles, fires, weather.
+    // Joins, leaves, core requests, Daggers, puddles, fires, weather, freighters.
     let events = [
         (0, 9),
         (3, 1),
         (0, 7),
+        (11, 12),
         (5, 2),
         (0, 5),
         (7, 3),
@@ -43,6 +44,7 @@ fn periodic_sync_interleaves_arrivals_and_hazards_after_swapped_removals() {
         (0, 6),
         (1, 7),
         (2, 9),
+        (12, 12),
         (6, 2),
         (0, 11),
         (4, 1),
@@ -54,6 +56,7 @@ fn periodic_sync_interleaves_arrivals_and_hazards_after_swapped_removals() {
         (3, 7),
         (10, 0),
         (0, 12),
+        (11, 4),
         (5, 8),
         (8, 6),
         (2, 4),
@@ -62,6 +65,7 @@ fn periodic_sync_interleaves_arrivals_and_hazards_after_swapped_removals() {
         (4, 4),
         (4, 7),
         (1, 6),
+        (12, 4),
         (6, 8),
         (10, 0),
         (6, 2),
@@ -71,7 +75,7 @@ fn periodic_sync_interleaves_arrivals_and_hazards_after_swapped_removals() {
         (1, 11),
         (1, 12),
     ];
-    for (op, slot) in events {
+    for (step, (op, slot)) in events.into_iter().enumerate() {
         let pos = ((62 + slot) << 16) | 66;
         let id = 80_000 + slot;
         let key = match op {
@@ -147,6 +151,27 @@ fn periodic_sync_interleaves_arrivals_and_hazards_after_swapped_removals() {
                 weather::advance(&w, crate::game::weather::FADE + 1.);
                 id
             }
+            11 => {
+                let id = 90_000 + slot;
+                crate::network::simulation::campaign::add_launch(
+                    &w,
+                    crate::state::launch::Flight {
+                        id,
+                        team: 1,
+                        at: (320., 408.),
+                        elapsed: 119.,
+                        lifetime: 120.,
+                        cargo: vec![(0, 4)],
+                        smoke_at: 0.,
+                    },
+                );
+                id
+            }
+            12 => {
+                assert!(crate::network::simulation::campaign::advance(&w, 1.));
+                assert!(w.game_state.extras.launches.lock().is_empty());
+                90_000 + slot
+            }
             _ => unreachable!(),
         };
         data.write_b(op).unwrap();
@@ -159,6 +184,18 @@ fn periodic_sync_interleaves_arrivals_and_hazards_after_swapped_removals() {
             assert_eq!(kind, ENTITY_SNAPSHOT_PACKET_ID);
             records += u16::from_be_bytes([bytes[0], bytes[1]]) as usize;
             data.extend(bytes);
+        }
+        let live = crate::engine::save_io::network_world_entities(&w, 1).unwrap();
+        data.write_i(live.len() as i32).unwrap();
+        data.extend(&live);
+        // Log in and read back a native save at different populations.
+        if [10, 18, 28, 38].contains(&step) {
+            let saved = crate::engine::msav_roundtrip::save_msav_world(&w).unwrap();
+            let bytes = crate::engine::world_stream::msav_world_entity_bytes(&saved).unwrap();
+            data.write_i(bytes.len() as i32).unwrap();
+            data.extend(bytes);
+        } else {
+            data.write_i(0).unwrap();
         }
     }
     assert!(frames(&w, None, Scope::All).unwrap().is_empty());
