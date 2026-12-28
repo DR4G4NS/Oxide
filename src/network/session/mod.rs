@@ -392,7 +392,26 @@ pub async fn handle_tcp(
                 Ordering::Relaxed,
             );
         }
-        let Some(packet_data) = ingress::unpack(&frame, datagram)? else {
+        let Some(packet_data) = ingress::unpack(&frame, datagram, |id| {
+            // Only consult administration for an ID outside the registry.
+            if !admin.strict_connections() {
+                return true;
+            }
+            warn!(
+                "Unregistered packet id {} from {} (phase: {}, {} wire bytes) — {}",
+                id,
+                peer,
+                if joined { "joined" } else { "pre-join" },
+                frame.len(),
+                if datagram {
+                    "dropped UDP"
+                } else {
+                    "closing TCP"
+                }
+            );
+            false
+        })?
+        else {
             continue;
         };
         if packet_data.is_empty() || packet_data[0] as i8 == FRAMEWORK_MESSAGE_ID {
@@ -1919,13 +1938,8 @@ pub async fn handle_tcp(
                 }
             }
             Ok(packet) => {
-                // PROTOCOL-RULES rule 9: unknown/unhandled packets are
-                // diagnosed (wire id, peer, phase, payload length) instead
-                // of being silently dropped. Deliberate deviation: the
-                // official server closes the connection on unknown ids
-                // (arc.net.Server -> Connection.close); we warn and keep
-                // the session alive so corrupt/modded/future clients do not
-                // kill the transport (documented in PROTOCOL-RULES rule 9).
+                // Relaxed endpoints retain the historical diagnostic and
+                // keep the connection open for an unregistered ID.
                 let (label, len) = packet_id_label(&packet);
                 warn!(
                     "Unhandled packet id {} from {} (phase: {}, {} bytes) — dropped",

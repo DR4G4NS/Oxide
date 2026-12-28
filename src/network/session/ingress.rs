@@ -1,5 +1,5 @@
 //! Server-side endpoint and join-phase checks, before generated RPC dispatch.
-use crate::network::codec::read_packet;
+use crate::network::codec::{read_packet, FRAMEWORK_MESSAGE_ID};
 use crate::network::protocol::*;
 use std::io::{self, Error, ErrorKind};
 
@@ -59,17 +59,25 @@ fn packet_ingress(id: u8) -> Ingress {
 
 /// ArcNet validates the receiving endpoint before inflating the body. A
 /// malformed datagram does not terminate an otherwise valid TCP connection.
-pub(super) fn unpack(frame: &[u8], datagram: bool) -> io::Result<Option<Vec<u8>>> {
-    let decoded = if frame
-        .first()
-        .is_some_and(|&id| packet_ingress(id) == Ingress::ServerOnly)
-    {
-        Err(Error::new(
-            ErrorKind::InvalidData,
-            "server-only packet from a client",
-        ))
-    } else {
-        read_packet(frame)
+pub(super) fn unpack(
+    frame: &[u8],
+    datagram: bool,
+    allow_unknown: impl FnOnce(u8) -> bool,
+) -> io::Result<Option<Vec<u8>>> {
+    let invalid = |why| Err(Error::new(ErrorKind::InvalidData, why));
+    let decoded = match frame {
+        [id, body @ ..] if *id as i8 == FRAMEWORK_MESSAGE_ID => match body {
+            [0, _, _, _, _, _] | [1 | 2] | [REGISTER_UDP | REGISTER_TCP, _, _, _, _] => {
+                read_packet(frame)
+            }
+            _ => invalid("invalid ArcNet framework message"),
+        },
+        [id, ..] => match packet_ingress(*id) {
+            Ingress::ServerOnly => invalid("server-only packet from a client"),
+            Ingress::Unregistered if !allow_unknown(*id) => invalid("unregistered packet ID"),
+            _ => read_packet(frame),
+        },
+        [] => read_packet(frame),
     };
     match decoded {
         Ok(packet) => Ok(Some(packet)),
@@ -82,7 +90,7 @@ pub(super) fn may_dispatch_packet(id: u8, confirmed: bool) -> bool {
     match packet_ingress(id) {
         Ingress::ServerOnly => false,
         Ingress::AfterConfirmation => confirmed,
-        // Preserve the diagnostic path for unknown future IDs.
+        // Only a relaxed endpoint can reach this branch with an unknown ID.
         Ingress::High | Ingress::Unregistered => true,
     }
 }

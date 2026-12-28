@@ -887,7 +887,7 @@ pub(crate) fn parse_framework_ping(packet_data: &[u8]) -> Option<(i32, bool)> {
     if packet_data.len() >= 7 && packet_data[0] as i8 == FRAMEWORK_MESSAGE_ID && packet_data[1] == 0
     {
         let id = i32::from_be_bytes(packet_data[2..6].try_into().ok()?);
-        Some((id, packet_data[6] != 0))
+        Some((id, packet_data[6] == 1))
     } else {
         None
     }

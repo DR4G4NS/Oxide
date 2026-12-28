@@ -111,3 +111,64 @@ async fn direct_replies_select_the_registered_datagram_peer_or_fall_back_to_tcp(
     .await
     .expect("both ArcNet transports must receive replies");
 }
+
+#[tokio::test]
+async fn registry_policy_is_live_and_udp_errors_leave_the_session_open() {
+    let dir = std::path::PathBuf::from(format!("target/ingress-{}", rand::random::<u64>()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let admin = Administration::with_file(dir.join("admin.json"));
+    assert!(admin.strict_connections());
+    let world = crate::network::wire::bootstrap::fresh_world_from_template(
+        &crate::state::game_state::GameState::new(),
+        crate::engine::world_stream::embedded_map_template().unwrap(),
+        "drop".into(),
+        dir.join("world.json"),
+    )
+    .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut peer = TcpStream::connect(listener.local_addr().unwrap())
+        .await
+        .unwrap();
+    let (socket, addr) = listener.accept().await.unwrap();
+    let (_out, rx) = tokio::sync::mpsc::channel(2);
+    let (udp, datagrams) = tokio::sync::mpsc::unbounded_channel();
+    let server = tokio::spawn(handle_tcp(
+        socket,
+        addr,
+        15,
+        admin.clone(),
+        rx,
+        datagrams,
+        Arc::new(DashMap::new()),
+        WorldStore::new(world),
+        Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap()),
+    ));
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let mut hello = [0; 8];
+        peer.read_exact(&mut hello).await.unwrap();
+        assert_eq!(hello, framework_registration(REGISTER_TCP, 15));
+        let unknown = [0, 4, 200, 0, 0, 0];
+        // The second datagram must be read after the first one. Its
+        // reply goes back over TCP like Connection.notifyReceived.
+        udp.send(unknown[2..].to_vec()).unwrap();
+        udp.send(framework_ping(93)[2..].to_vec()).unwrap();
+        let mut reply = [0; 9];
+        peer.read_exact(&mut reply).await.unwrap();
+        assert_eq!(reply, framework_ping_reply(93));
+        admin.set_strict_connections(false);
+        peer.write_all(&unknown).await.unwrap();
+        peer.write_all(&framework_ping(95)).await.unwrap();
+        peer.read_exact(&mut reply).await.unwrap();
+        assert_eq!(reply, framework_ping_reply(95));
+        admin.set_strict_connections(true);
+        peer.write_all(&unknown).await.unwrap();
+        assert_eq!(peer.read(&mut reply).await.unwrap(), 0);
+        assert_eq!(
+            server.await.unwrap().unwrap_err().kind(),
+            ErrorKind::InvalidData
+        );
+    })
+    .await
+    .expect("ArcNet session did not respond");
+    std::fs::remove_dir_all(dir).unwrap();
+}

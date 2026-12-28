@@ -168,6 +168,13 @@ outside negotiation. The test fails on any reply or closed connection.
 Run
 `cargo test --locked --lib session::ingress -- --test-threads=1`
 for datagram isolation, packet direction and input limits.
+[CheckRegistry](tools/inspect/CheckRegistry.java) checks the 82 unregistered
+IDs, 2,048 combinations of framework type and length and all 256 ping
+reply flag values. The JAR starts an ArcNet server on ephemeral loopback
+ports. With one registered peer, an unknown ID in UDP leaves the session
+open and the same ID over TCP closes it. The [Rust session test](src/network/session/diagnostics.rs)
+also exercises a live switch to the previous permissive policy and back.
+Only the flag byte 1 denotes a ping reply.
 [CheckForwarding](tools/inspect/CheckForwarding.java) runs all 13 generated
 forwarders with three connections through the default NetProvider delivery
 methods. It compares packet bytes and 35 recipients. Four calls exclude the

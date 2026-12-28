@@ -1168,6 +1168,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckItemActions", f"OK inventory actions build={target.build} cases=10560 "
            "filters=6336 deliveries=5808 forwards=8976 recipients=29568")
         fixture_probe(jar_path, tmp_path, "OXIDE_RPC_FIXTURES", [
+            "registry_boundary_and_framework_lengths_match_the_arcnet_reader",
+        ], "CheckRegistry", f"OK registry build={target.build} unknown=82 framework=2048 "
+           "replies=256 udpIsolated=1 tcpClosed=1")
+        fixture_probe(jar_path, tmp_path, "OXIDE_RPC_FIXTURES", [
             "server_ingress_and_menu_limits_match_the_packet_registry",
         ], "CheckIngress", f"OK ingress build={target.build} decisions=346 callbacks=112 valid=22 dispatched=22")
         fixture_probe(jar_path, tmp_path, "OXIDE_RESPAWN_FIXTURES", [

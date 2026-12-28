@@ -107,6 +107,12 @@ With `--save-file world-delta.json`, the example slots are `world-delta-before.j
 
 Legacy admin and whitelist grants may only contain a UUID. The first admitted connection binds an unbound grant to its server-specific client identifier. Oxide persists a fingerprint. Review existing grants before opening the port to other players. See [SECURITY.md](SECURITY.md).
 
+By default an unregistered packet ID closes TCP. An invalid UDP datagram
+leaves the connection open. `config strict false` retains the older warning
+and skip policy for well-formed unknown IDs. It also relaxes duplicate
+connection checks and content validation. Both supported clients use
+registered IDs.
+
 ### Managed campaigns
 
 Use a dedicated save file. To make all stock maps and derelict designs available,
@@ -246,6 +252,13 @@ Usa `reloadmaps` para actualizar la rotación. `nextmap` sin argumentos cambia d
 Con `--save-file world-delta.json`, estos ejemplos crean `world-delta-antes.json` y `world-delta-antes.msav`. Oxide lee las revisiones JSON 1 a 15 y escribe la 15. La exportación nativa usa Save13. Usa `--map-file` para empezar desde el mapa y `load-msav` para recuperar una partida en marcha, con sus reglas y temporizadores.
 
 Los permisos administrativos y las entradas de la lista blanca de instalaciones anteriores pueden contener solo un UUID. La primera conexión admitida asocia cada permiso pendiente a la huella del identificador que el cliente usa en ese servidor. Revisa los permisos antiguos antes de abrir el acceso a otros jugadores.
+
+Por defecto, un identificador de paquete sin registrar cierra la conexión
+TCP. Un datagrama UDP inválido se descarta y la conexión sigue abierta.
+`config strict false` conserva la política anterior de registrar el aviso y
+omitir paquetes desconocidos bien formados. También relaja los controles de
+conexiones duplicadas y la validación de contenido. Los dos clientes
+compatibles usan identificadores registrados.
 
 ### Campañas administradas por el servidor
 

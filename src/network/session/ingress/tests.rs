@@ -10,17 +10,23 @@ fn endpoint_checks_precede_body_decoding_and_isolate_datagrams() {
         &[UNIT_SPAWN_PACKET_ID],
         &[SEND_CHAT_PACKET_ID, 0, 3, 0, 1, 2],
     ] {
-        assert!(unpack(bytes, false).is_err());
-        assert_eq!(unpack(bytes, true).unwrap(), None);
+        assert!(unpack(bytes, false, |_| false).is_err());
+        assert_eq!(unpack(bytes, true, |_| false).unwrap(), None);
     }
     let framework = [FRAMEWORK_MESSAGE_ID as u8, 2];
-    assert_eq!(unpack(&framework, true).unwrap().unwrap(), framework);
+    assert_eq!(
+        unpack(&framework, true, |_| false).unwrap().unwrap(),
+        framework
+    );
     for id in [
         200,
         CONNECT_CONFIRM_PACKET_ID,
         REQUEST_DEBUG_STATUS_PACKET_ID,
     ] {
-        assert_eq!(unpack(&[id, 0, 0, 0], false).unwrap(), Some(vec![id]));
+        assert_eq!(
+            unpack(&[id, 0, 0, 0], false, |_| true).unwrap(),
+            Some(vec![id])
+        );
     }
     assert!(may_dispatch_packet(200, false));
     assert!(!may_dispatch_packet(REQUEST_DEBUG_STATUS_PACKET_ID, false));
@@ -173,5 +179,48 @@ fn server_ingress_and_menu_limits_match_the_packet_registry() {
     }
     if let Some(dir) = std::env::var_os("OXIDE_RPC_FIXTURES") {
         std::fs::write(std::path::Path::new(&dir).join("ingress.bin"), bytes).unwrap();
+    }
+}
+
+/// The vanilla registry leaves one high byte for ArcNet itself. Exhaust
+/// the remaining ID space separately from the framework's own type byte.
+#[test]
+fn registry_boundary_and_framework_lengths_match_the_arcnet_reader() {
+    let framework = FRAMEWORK_MESSAGE_ID as u8;
+    let mut bytes = Vec::new();
+    let mut unknown = 0;
+    for id in WORLD_DATA_BEGIN_PACKET_ID + 1..=u8::MAX {
+        if id == framework {
+            continue;
+        }
+        let frame = [id, 0, 0, 0];
+        assert!(unpack(&frame, false, |_| false).is_err());
+        assert!(unpack(&frame, true, |_| false).unwrap().is_none());
+        assert_eq!(unpack(&frame, false, |_| true).unwrap(), Some(vec![id]));
+        unknown += 1;
+        bytes.write_b(id).unwrap();
+    }
+    assert_eq!(unknown, 82);
+    let mut accepted = 0;
+    for ty in 0..=u8::MAX {
+        for size in 0..=7 {
+            let mut frame = vec![framework, ty];
+            frame.resize(2 + size, 0);
+            let valid = unpack(&frame, false, |_| panic!("reserved ID")).is_ok();
+            assert_eq!(valid, unpack(&frame, true, |_| false).unwrap().is_some());
+            bytes.write_bool(valid).unwrap();
+            accepted += usize::from(valid);
+        }
+    }
+    assert_eq!(accepted, 5);
+    for flag in 0..=u8::MAX {
+        let mut ping = crate::network::session::framework_ping(-103);
+        ping[8] = flag;
+        let (id, reply) = crate::network::listener::parse_framework_ping(&ping[2..]).unwrap();
+        assert_eq!((id, reply), (-103, flag == 1));
+        bytes.write_bool(reply).unwrap();
+    }
+    if let Some(dir) = std::env::var_os("OXIDE_RPC_FIXTURES") {
+        std::fs::write(std::path::Path::new(&dir).join("registry.bin"), bytes).unwrap();
     }
 }
