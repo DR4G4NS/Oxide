@@ -145,6 +145,9 @@ cargo run --release --locked -- --no-tui --save-file campaign.json --campaign-ja
 In the host console, enter `campaign play groundZero` for Serpulo or
 `campaign play onset` for Erekir. Check progress with `campaign status`.
 The host owns the campaign. Clients see objective, research and map updates.
+The status report lists captures, losses, waves, construction, production
+and casualties by planet. These totals start when the server first records
+the events. Existing sectors keep their individual capture and loss counts.
 
 | Console command | Effect |
 |---|---|
@@ -314,6 +317,10 @@ En la consola del servidor, usa `campaign play groundZero` para empezar
 en Serpulo o `campaign play onset` para Erekir. Consulta el progreso con
 `campaign status`. El servidor administra la campaña y comunica a los
 clientes los objetivos, las investigaciones y los cambios de mapa.
+El informe muestra las capturas, derrotas, oleadas, construcciones,
+unidades producidas y bajas por planeta. Los totales empiezan a contar
+al registrar los eventos. Los sectores existentes conservan sus cifras
+individuales de capturas y derrotas.
 
 | Comando | Función |
 |---|---|

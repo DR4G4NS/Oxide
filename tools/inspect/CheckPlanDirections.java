@@ -32,6 +32,7 @@ public final class CheckPlanDirections {
         Vars.state.rules.instantBuild = true;
         Vars.state.rules.editor = true;
         Vars.state.rules.derelictRepair = true;
+        Vars.state.stats = new mindustry.game.GameStats();
         var team = mindustry.game.Team.sharded;
         var builder = mindustry.content.UnitTypes.alpha.create(team);
         builder.id = 2_500_007;
@@ -57,7 +58,14 @@ public final class CheckPlanDirections {
                 if (tile.build == null || tile.team() != team || (tile.build.rotation & 255) != direction)
                     throw new AssertionError("tile direction " + i + " attempt=" + attempt);
                 check("begin " + i + " attempt=" + attempt, in.readNBytes(in.readUnsignedShort()), buf.toByteArray());
-                if (attempt == 0) tile.setBlock(p.block, team, tile.build.rotation);
+                if (attempt == 0) {
+                    mindustry.world.blocks.ConstructBlock.constructFinish(
+                        tile, p.block, builder, (byte)tile.build.rotation, team, null);
+                }
+                int built = in.readInt();
+                if (Vars.state.stats.buildingsBuilt != built || Vars.state.stats.getPlaced(p.block) != built)
+                    throw new AssertionError("rotation and reclaim counts at " + i + " attempt=" + attempt
+                        + " Rust=" + built + " JAR=" + Vars.state.stats.buildingsBuilt);
                 if (attempt == 1) tile.setBlock(p.block, mindustry.game.Team.derelict, 0);
             }
         }

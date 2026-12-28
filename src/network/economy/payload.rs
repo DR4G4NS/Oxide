@@ -720,7 +720,7 @@ pub(crate) fn set_cargo(world: &DynamicWorld, id: i32, what: &LObject) {
                 position: -1,
                 ..Default::default()
             };
-            create_unit_for_block(world, &source, unit).map(CarriedPayload::Unit)
+            super::factories::new_passenger(world, &source, unit).map(CarriedPayload::Unit)
         }
         _ => return,
     };

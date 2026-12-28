@@ -218,6 +218,7 @@ fn editor_terrain_changes_only_the_requested_layer_and_replays_native_data() {
         trace.extend(cell(&w, plan.position));
     }
     assert_eq!(placed, 781);
+    assert_eq!(w.game_state.game_stats.read().buildings_built, placed);
     let markers = w.enemy_spawns.read().clone();
     trace.write_i(markers.len() as i32).unwrap();
     for &(x, y) in &markers {

@@ -269,6 +269,9 @@ pub(crate) fn lost(w: &DynamicWorld) {
     let mut campaign = w.game_state.extras.campaign.lock();
     if let Some(id) = campaign.active.clone() {
         campaign.bases.get_mut(&id).unwrap().lose();
+        if let Some(s) = campaign.statistics_mut() {
+            s.sectors_lost = s.sectors_lost.saturating_add(1);
+        }
     }
 }
 
@@ -282,9 +285,16 @@ pub(crate) fn captured(w: &DynamicWorld, out: &dyn FrameEmit) {
         return;
     }
     base.capture();
+    if let Some(s) = campaign.statistics_mut() {
+        s.sectors_captured = s.sectors_captured.saturating_add(1);
+    }
     let grants = campaign.automatic();
     drop(campaign);
     publish(w, out, grants);
+}
+
+fn total(table: &std::collections::BTreeMap<i16, u32>) -> u64 {
+    table.values().copied().map(u64::from).sum()
 }
 
 /// Handle a trusted research, launch destination or status request at a
@@ -324,6 +334,16 @@ pub(crate) fn command(
                     text,
                     " rtsAI={} sectorInvasion={} clearSectorOnLose={}",
                     s.rts_ai, s.invasions, s.clear_on_loss
+                );
+            }
+            if let Some(p) = campaign.statistics.get(planet) {
+                let _ = write!(
+                    text,
+                    " captures={} losses={} waves={} built={} dismantled={} destroyed={} enemyBuildings={} produced={} unitsLost={} enemyUnits={}",
+                    p.sectors_captured, p.sectors_lost, p.waves_lasted,
+                    total(&p.buildings_built), total(&p.buildings_deconstructed),
+                    total(&p.buildings_destroyed), total(&p.enemy_buildings_destroyed),
+                    total(&p.units_produced), total(&p.units_destroyed), total(&p.enemy_units_destroyed),
                 );
             }
         }

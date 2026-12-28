@@ -292,9 +292,7 @@ fn destroy(world: &DynamicWorld, out: &dyn FrameEmit, unit: Remains, crashed: bo
     };
     // UnitDestroyEvent runs at impact. Merely killing an aircraft or
     // losing a tether during its fall is not a destruction event.
-    if unit.team != default {
-        world.game_state.game_stats.write().enemy_units_destroyed += 1;
-    }
+    crate::network::simulation::statistics::killed(world, unit.team == default, unit.kind);
     if crashed {
         if let Ok(frame) =
             frame_generated_packet(UNIT_DESTROY_PACKET_ID, &unit.id.to_be_bytes(), false)
@@ -562,7 +560,7 @@ fn reactor_blast(world: &DynamicWorld, out: &dyn FrameEmit, x: f32, y: f32, id: 
                         world,
                         out,
                         (tx << 16) | ty,
-                        -1,
+                        None,
                     );
                 }
             }

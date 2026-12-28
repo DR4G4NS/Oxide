@@ -92,6 +92,8 @@ def main():
         progress = saved["campaign"]
         if (progress["active"] != ("erekir-10" if phase == "start" else "serpulo-170")
                 or progress["seconds"] <= 0 or not 0 <= progress["fraction"] < 1
+                or progress["statistics"]["serpulo"]["sectors_captured"] != 1
+                or progress["statistics"]["serpulo"]["sectors_lost"] != int(phase == "restart")
                 or progress["bases"]["serpulo-170"]["captures"] != 1
                 or progress["bases"]["serpulo-170"]["losses"] != int(phase == "restart")
                 or progress["bases"]["serpulo-64"]["launched_from"] != "serpulo-170"
@@ -139,6 +141,9 @@ def main():
             or progress["bases"]["serpulo-170"]["losses"] != 1
             or progress["legacy_pads"] or not progress["bases"]["serpulo-170"]["has_core"]
             or progress["active"] != "erekir-10"
+            or progress["statistics"]["serpulo"]["sectors_captured"] != 1
+            or progress["statistics"]["serpulo"]["sectors_lost"] != 1
+            or progress["statistics"]["erekir"]["sectors_lost"] != 1
             or progress["bases"]["erekir-10"]["losses"] != 1
             or not progress["bases"]["erekir-10"]["has_core"]):
         raise AssertionError("relaunch did not survive shutdown")

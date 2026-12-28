@@ -139,3 +139,26 @@ fn reject_invalid_checkpoint_sectors_balances_and_payments() {
     c.paid.insert("serpulo/conveyor".into(), amount);
     assert!(c.validate().is_err());
 }
+
+#[test]
+fn campaign_statistics_are_optional_but_must_reference_known_content() {
+    let legacy: Campaign = serde_json::from_str(r#"{"turn_time":17.5}"#).unwrap();
+    legacy.validate().unwrap();
+    assert!(legacy.statistics.is_empty());
+    assert!(serde_json::to_value(&legacy)
+        .unwrap()
+        .get("statistics")
+        .is_none());
+
+    for record in [
+        r#"{"sun":{"waves_lasted":1}}"#,
+        r#"{"serpulo":{"buildings_built":{"-1":1}}}"#,
+        r#"{"erekir":{"enemy_buildings_destroyed":{"32767":1}}}"#,
+        r#"{"serpulo":{"units_produced":{"-1":3}}}"#,
+        r#"{"erekir":{"units_destroyed":{"32767":3}}}"#,
+    ] {
+        let data = format!(r#"{{"statistics":{record}}}"#);
+        let c: Campaign = serde_json::from_str(&data).unwrap();
+        assert!(c.validate().is_err(), "accepted {record}");
+    }
+}

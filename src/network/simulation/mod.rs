@@ -473,6 +473,7 @@ pub(crate) mod logic;
 pub(crate) mod objectives;
 pub(crate) mod outcome;
 pub(crate) mod remaining;
+pub(crate) mod statistics;
 mod sync;
 pub(crate) mod weather;
 pub(crate) use logic::empty_logic_program;

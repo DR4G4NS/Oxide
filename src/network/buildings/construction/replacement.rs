@@ -249,6 +249,7 @@ pub(super) fn reuse(
     drop(t);
     if reclaim {
         building_placement::change_building_team(world, pos, team);
+        build_end(world, unit, team, block, false);
     } else {
         building_placement::after_placement(world, pos, &[]);
     }

@@ -836,6 +836,7 @@ pub(crate) fn destroy_building(
 }
 
 fn remove_dynamic(world: &DynamicWorld, position: i32, building: DynamicTile) {
+    crate::network::simulation::statistics::destroyed(world, building.team, building.block);
     super::destruction::building_death(world, &building);
     building_placement::teardown_building_in_place(world, position);
     crate::network::buildings::plans::destroyed(world, dynamic_building_tombstone(&building));
@@ -855,6 +856,7 @@ fn remove_dynamic(world: &DynamicWorld, position: i32, building: DynamicTile) {
 }
 
 fn remove_base(world: &DynamicWorld, position: i32, building: BaseBuildingState) {
+    crate::network::simulation::statistics::destroyed(world, building.team, building.block);
     building_placement::retire_base_building(world, position);
     super::destruction::building_death(
         world,

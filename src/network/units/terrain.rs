@@ -412,7 +412,7 @@ impl Body {
                             world,
                             out,
                             (x << 16) | y,
-                            self.id,
+                            Some((self.id, self.team)),
                         );
                         state.tracks_changed = true;
                     }
@@ -593,7 +593,7 @@ pub(crate) fn resolve_footfalls(
                     world,
                     out,
                     (x << 16) | (y & 0xffff),
-                    id,
+                    Some((id, team)),
                 );
             }
             changed = true;

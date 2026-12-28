@@ -189,6 +189,9 @@ pub(crate) fn spawn_wave(world: &DynamicWorld, out: &dyn FrameEmit) {
         }
     }
     let wave = world.game_state.wave.fetch_add(1, Ordering::Relaxed);
+    if let Some(p) = world.game_state.extras.campaign.lock().statistics_mut() {
+        p.waves_lasted = p.waves_lasted.saturating_add(1);
+    }
     // Headless Logic.runWave advances the round, leaving the saved
     // GameStats.wavesLasted unchanged. A paused server still needs a save.
     world.persistence_dirty.store(true, Ordering::Relaxed);

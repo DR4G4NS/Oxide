@@ -8,7 +8,9 @@ mod research;
 mod routes;
 pub(crate) mod settings;
 pub(crate) mod shipping;
+mod statistics;
 mod stock;
+pub(crate) use statistics::PlanetStats;
 #[cfg(test)]
 mod tests;
 
@@ -94,6 +96,8 @@ pub(crate) struct Campaign {
     pub legacy_pads: bool,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub settings: BTreeMap<String, settings::Settings>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub statistics: BTreeMap<String, PlanetStats>,
     pub turn_time: f32,
     /// Arc time used by each sector's statistics interval. It advances
     /// across map changes, independently of the per-planet day cycle.
@@ -134,6 +138,7 @@ impl Campaign {
             && self.seconds == 0
             && self.fraction == 0.
             && self.settings.is_empty()
+            && self.statistics.is_empty()
             && self.bases.is_empty()
             && self.unlocked.is_empty()
             && self.effects.is_empty()
@@ -147,6 +152,11 @@ impl Campaign {
             .is_some_and(|id| self.bases.get(id).and_then(|s| s.archive).is_none())
         {
             return Err(invalid("campaign has no archive for the active sector"));
+        }
+        for (planet, record) in &self.statistics {
+            if !matches!(planet.as_str(), "serpulo" | "erekir") || !record.valid() {
+                return Err(invalid("invalid campaign statistics"));
+            }
         }
         for (planet, options) in &self.settings {
             if !matches!(planet.as_str(), "serpulo" | "erekir")

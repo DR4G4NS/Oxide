@@ -1179,6 +1179,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDER_FIXTURES", [
             "building_and_payload_footprints_clear_only_intersecting_team_plans",
         ], "CheckPlanOverlap", f"OK plan overlap build={target.build} cases=128 removed=10308")
+        fixture_probe(jar_path, tmp_path, "OXIDE_GAME_STATS_FIXTURES", [
+            "map_objectives_and_campaign_statistics_follow_event_teams_across_sector_visits",
+        ], "CheckGameCounters", f"OK game counters build={target.build} visits=4 steps=426 ")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDER_FIXTURES", [
             "typed_processor_build_plans_keep_permissions_queue_and_reused_config",
         ], "CheckLogicPlans", f"OK logic orders build={target.build} scenarios=132 steps=3828 queued=2432 breaks=1384 references=80")

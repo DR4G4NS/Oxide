@@ -112,7 +112,12 @@ public final class CheckEditorTerrain {
             if (block.id != 0 && block.instantBuild != tested.contains(block))
                 throw new AssertionError("instant block inventory " + block);
         }
+        var actual = Vars.state.stats;
         load(dir, "terrain-final.msav");
+        at = "MSAV after editor placement";
+        check("completed", Vars.state.stats.buildingsBuilt, actual.buildingsBuilt);
+        for (var block : Vars.content.blocks())
+            check("count " + block.name, Vars.state.stats.getPlaced(block), actual.getPlaced(block));
         for (var entry : cells.entrySet()) {
             at = "MSAV " + entry.getKey();
             check("restored", Layers.get(Vars.world.tile(entry.getKey())), entry.getValue());

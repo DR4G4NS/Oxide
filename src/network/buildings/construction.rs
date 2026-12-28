@@ -15,6 +15,7 @@ pub(crate) mod work;
 use crate::network::codec::Writes;
 use crate::network::economy::*;
 use crate::network::protocol::*;
+use crate::network::simulation::statistics::build_end;
 use crate::network::units::*;
 use crate::network::world::*;
 
@@ -893,6 +894,14 @@ fn abort_pending_construct(
         pending.position as i16,
     );
     world.persistence_dirty.store(true, Ordering::Relaxed);
+    let site = world
+        .tiles
+        .get(&pending.position)
+        .filter(|t| is_construct_block(t.block))
+        .map(|t| (t.team, t.block));
+    if let Some((team, block)) = site {
+        build_end(world, by, team, block, true);
+    }
     remove_construct_tile(world, pending.position, &pending.occupied);
     let payload = encode_deconstruct_finish(
         by,
@@ -1858,15 +1867,7 @@ fn finish_pending_build_as(
         config: final_config,
     };
     let payload = encode_construct_finish(by, &plan, pending.rotation, pending.team)?;
-    {
-        // Official GameStats: friendly buildings fully built + placed count.
-        let mut stats = world.game_state.game_stats.write();
-        stats.buildings_built += 1;
-        crate::state::game_state::GameStats::bump_block(
-            &mut stats.placed_block_count,
-            pending.block,
-        );
-    }
+    build_end(world, by, pending.team, pending.block, false);
     cores::register(world, pending.team, pending.position, pending.block);
     out.broadcast_critical(frame_generated_packet(
         CONSTRUCT_FINISH_PACKET_ID,
@@ -2018,6 +2019,16 @@ fn finish_removal(
     out: &dyn crate::network::outbound::FrameEmit,
     pending: Removal,
 ) -> std::io::Result<()> {
+    // BeginBreak normally replaces the old building with a ConstructBlock
+    // owned by the worker. Instant props skip that replacement entirely.
+    let (team, block) = if crate::game::content::block_stats(pending.block).instant_deconstruct {
+        (
+            effective_building_team(world, pending.position),
+            pending.block,
+        )
+    } else {
+        (pending.team, construct_block_id(pending.block))
+    };
     let removed_core = matches!(pending.block, 339..=344)
         .then(|| crate::network::world::core_team_at_position(world, pending.position));
     if pending.dynamic {
@@ -2067,7 +2078,7 @@ fn finish_removal(
     // ~99 ms on the user's machine during builds).
     world.persistence_dirty.store(true, Ordering::Relaxed);
     let payload = deconstruct_payload(pending.position, pending.block, pending.unit)?;
-    world.game_state.game_stats.write().buildings_deconstructed += 1;
+    build_end(world, pending.unit, team, block, true);
     out.broadcast_critical(frame_generated_packet(
         DECONSTRUCT_FINISH_PACKET_ID,
         &payload,
@@ -2165,12 +2176,19 @@ pub(crate) fn break_prop(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
     position: i32,
-    unit: i32,
+    actor: Option<(i32, u8)>,
 ) {
     let block = effective_block(world, position);
     if !crate::game::content::block_stats(block).unit_move_breakable {
         return;
     }
+    crate::network::simulation::statistics::prop(
+        world,
+        effective_building_team(world, position),
+        actor.map(|(_, team)| team),
+        block,
+    );
+    let unit = actor.map_or(-1, |(id, _)| id);
     let occupied = vec![position];
     let generation = crate::network::world::assign_new_building_generation(world, position);
     world.tiles.insert(

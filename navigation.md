@@ -1316,6 +1316,16 @@ on each MSAV visit. A JSON restart continues the current visit without
 running those callbacks again. The archive retains the wave spacing and
 remaining timer while off-world invasions can change the win condition.
 
+[CheckGameCounters](tools/inspect/CheckGameCounters.java) checks 426
+events with three default teams and eight JSON reloads in Rust. The JAR
+runs the actual Logic listeners for a standalone world, Ground Zero,
+Onset and Frozen Forest. It compares the current map and both planets
+after each event, including build ownership, destroyed construction sites,
+unit production, waves and captures. Use
+`cargo test --locked --lib map_objectives_and_campaign_statistics -- --test-threads=1`.
+The planet totals cover gameplay events. Client time in save dialogs
+is outside the headless clock.
+
 [CheckCampaign](tools/inspect/CheckCampaign.java) compares both normal-difficulty
 planet rule sets on each preset in attack mode, wave mode and from the
 original map metadata. All 95 built-in files, including 46 numeric names

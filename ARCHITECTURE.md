@@ -240,6 +240,15 @@ separately from research nodes. First applications queue typed unlock
 packets in observation order. Immunity and explicit removals are silent.
 A subsequent world transfer includes only the research tree in the rules.
 
+[Map counters](src/network/simulation/statistics.rs) use the default team
+at event time. Save13 carries GameStats for one sector, including the
+placement and destruction tables used by objectives. [Planet history](src/state/campaign/statistics.rs)
+belongs to the host's JSON checkpoint and accumulates over multiple
+visits. Only a managed campaign records it. A completed order contributes
+once. Instant floor painting records the block left on the tile. Reversing
+a paid construction records the construction site. An aircraft is counted
+on impact. Creating a payload directly with world logic bypasses production.
+
 [Sector statistics](src/state/campaign/shipping.rs) use one clock for all
 active campaign maps and a sampling timestamp per sector. In-process travel
 and named slots retain the rolling windows. On startup the saved fractional

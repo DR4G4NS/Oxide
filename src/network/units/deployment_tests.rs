@@ -29,6 +29,7 @@ impl FrameEmit for Effects {
     fn for_each_connection(&self, _: &mut dyn FnMut(i32)) {}
 }
 
+mod counters;
 mod hosting;
 
 const HOME: i32 = (17 << 16) | 34;

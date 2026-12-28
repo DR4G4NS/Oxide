@@ -671,8 +671,18 @@ pub(crate) fn create_unit_for_block(
     factory: &DynamicTile,
     unit_type: i16,
 ) -> Option<EnemyUnit> {
+    let unit = new_passenger(world, factory, unit_type)?;
+    crate::network::simulation::statistics::produced(world, factory.team, unit_type);
+    Some(unit)
+}
+
+// World processors can insert passengers without a production event.
+pub(super) fn new_passenger(
+    world: &DynamicWorld,
+    factory: &DynamicTile,
+    unit_type: i16,
+) -> Option<EnemyUnit> {
     let spec = enemy_spec(unit_type)?;
-    world.game_state.game_stats.write().units_created += 1;
     let id = world.next_enemy_id.fetch_add(1, Ordering::Relaxed);
     // UnitType.create leaves a new payload at the origin until its first
     // updatePayload. Direct spawns get their release coordinates below.

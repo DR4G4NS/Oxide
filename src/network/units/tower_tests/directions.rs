@@ -171,8 +171,14 @@ fn placements(profile: SimulationVersion, plans: &[UnitBuildPlan], trace: &mut V
             let frame = frames.pop().unwrap_or_default();
             trace.write_us(frame.len() as u16).unwrap();
             trace.extend_from_slice(&frame);
+            drop(t);
+            let stats = world.game_state.game_stats.read();
+            let total = stats.buildings_built;
+            assert_eq!(stats.placed_block_count, [(257, total)]);
+            trace.write_i(total as i32).unwrap();
         }
     }
+    assert_eq!(world.game_state.game_stats.read().buildings_built, 512);
 }
 
 #[test]

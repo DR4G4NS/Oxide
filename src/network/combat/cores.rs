@@ -181,6 +181,7 @@ fn remove(
                     .is_some_and(|id| id.starts_with("serpulo-")),
         )
     };
+    crate::network::simulation::statistics::destroyed(world, team, block);
     if spawn && world.enemy_spawns.read().is_empty() {
         terrain::overlay(world, position, 1);
     }

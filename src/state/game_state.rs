@@ -383,7 +383,7 @@ impl GameMode {
 /// meta ("stats" JSON) and shown on the game-over screen.
 #[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
 pub struct GameStats {
-    /// Enemy (red team) units destroyed.
+    /// Units destroyed outside the current default team.
     pub enemy_units_destroyed: u32,
     /// Total waves lasted.
     pub waves_lasted: u32,
@@ -393,7 +393,7 @@ pub struct GameStats {
     pub buildings_deconstructed: u32,
     /// Friendly buildings destroyed.
     pub buildings_destroyed: u32,
-    /// Total units created by any means.
+    /// Production events on the current default team.
     pub units_created: u32,
     /// Record of blocks placed by count (block id -> count).
     pub placed_block_count: Vec<(i16, u32)>,
@@ -407,7 +407,7 @@ impl GameStats {
     /// Bump a block counter, merging by block id (official ObjectIntMap).
     pub fn bump_block(counter: &mut Vec<(i16, u32)>, block: i16) {
         match counter.iter_mut().find(|(id, _)| *id == block) {
-            Some((_, count)) => *count += 1,
+            Some((_, count)) => *count = count.saturating_add(1),
             None => counter.push((block, 1)),
         }
     }
