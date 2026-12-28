@@ -26,7 +26,7 @@ fn voters(world: &DynamicWorld, connections: &Connections, admin: &Administratio
         players.push(Voter {
             id: session.id,
             team: player_team(world, &session),
-            admin: session.admin || admin.connected_admin(&session.uuid),
+            admin: admin.session_admin(session.id, &session.uuid),
             ip: ip.to_string(),
             name: session.name,
             uuid: session.uuid,

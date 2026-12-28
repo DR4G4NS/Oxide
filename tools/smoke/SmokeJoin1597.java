@@ -1466,6 +1466,8 @@ public final class SmokeJoin1597 {
         AtomicBoolean sawEnemyDeath = new AtomicBoolean();
         AtomicBoolean sawPlayerDeath = new AtomicBoolean();
         CountDownLatch playerLifecycle = new CountDownLatch(2);
+        CountDownLatch replacementUnprivileged = new CountDownLatch(1);
+        CountDownLatch replacementGranted = new CountDownLatch(1);
         CountDownLatch consolePackets = new CountDownLatch(4);
         AtomicBoolean confirmed = new AtomicBoolean();
         AtomicBoolean breakingStarted = new AtomicBoolean();
@@ -1551,6 +1553,8 @@ public final class SmokeJoin1597 {
                     if (world.size() == streamTotal.get()
                             && confirmed.compareAndSet(false, true)) {
                         loadWorld(world.toByteArray(), name);
+                        if (takeover && Vars.player.admin)
+                            throw new AssertionError("wrong device inherited the old grant in the world stream");
                         if (loading) {
                             loaded.countDown();
                             return;
@@ -1646,6 +1650,14 @@ public final class SmokeJoin1597 {
                     joinedTraffic.countDown();
                     if (trace != null || campaign!=null) return;
                     var entities = new Entities(packet);
+                    if (takeover && confirmed.get()) {
+                        var self = entities.players.get(Vars.player.id);
+                        if (self != null && entities.ship(self) != null) {
+                            if (!self.admin) replacementUnprivileged.countDown();
+                            else if (replacementUnprivileged.getCount() == 0) replacementGranted.countDown();
+                        }
+                        return;
+                    }
                     if (operator != null && confirmed.get()) {
                         operator.roles(connection, entities);
                         return;
@@ -2020,8 +2032,13 @@ public final class SmokeJoin1597 {
             }
             if (joinOnly) {
                 if (takeover) {
-                    System.out.println("REPLACEMENT id=" + Vars.player.id);
+                    if (!replacementUnprivileged.await(10, TimeUnit.SECONDS))
+                        throw new AssertionError("wrong device inherited the old grant in sync");
+                    System.out.println("REPLACEMENT id=" + Vars.player.id + " admin=false");
                     awaitGate(args[2]);
+                    if (!replacementGranted.await(10, TimeUnit.SECONDS))
+                        throw new AssertionError("new grant did not reach the replacement");
+                    System.out.println("REPLACEMENT_GRANTED id=" + Vars.player.id);
                     checkPlayers(port, 1, "replaced");
                     if (playerSpawns.get() != 1) throw new AssertionError("unexpected avatar count");
                 }

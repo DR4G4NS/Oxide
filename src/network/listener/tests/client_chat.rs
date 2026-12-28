@@ -1,4 +1,5 @@
 use super::*;
+use crate::state::administration::ClientKey;
 
 fn put(data: &mut Vec<u8>, bytes: &[u8]) {
     data.extend((bytes.len() as i32).to_be_bytes());
@@ -71,6 +72,7 @@ fn client_commands_route_colored_chat_and_private_usage_to_confirmed_recipients(
     let (world, connections, _, _) = legacy_weapons_test_world();
     let admin = test_admin();
     let mut senders = vec![];
+    let mut logins = vec![];
     let mut inboxes = vec![];
     let mut data = Vec::new();
     let names = ["Café", "Lynx", "Bob", "[red]Frost"];
@@ -85,6 +87,11 @@ fn client_commands_route_colored_chat_and_private_usage_to_confirmed_recipients(
         if p.admin {
             admin.add_admin(&p.uuid);
         }
+        logins.push(
+            admin
+                .begin_login(p.id, &p.uuid, ClientKey::new(&p.uuid))
+                .unwrap(),
+        );
         data.extend(p.id.to_be_bytes());
         data.extend(p.color.to_be_bytes());
         put(&mut data, p.name.as_bytes());
@@ -211,6 +218,26 @@ fn client_commands_route_colored_chat_and_private_usage_to_confirmed_recipients(
     );
     assert!(inboxes[1].try_recv().is_ok());
     assert!(inboxes[3].try_recv().is_err());
+    // A cached admin flag must not protect a demoted target. Conversely a
+    // newly granted target is protected before the next entity update.
+    assert!(admin.add_admin(&senders[2].uuid));
+    admin.set_votekick_enabled(true);
+    handle_client_command(
+        &world,
+        &connections,
+        &mut senders[3],
+        "/votekick #403 griefing",
+        &admin,
+    );
+    assert!(admin.vote_status().is_none());
+    handle_client_command(
+        &world,
+        &connections,
+        &mut senders[2],
+        "/votekick #404 griefing",
+        &admin,
+    );
+    assert_eq!(admin.vote_status(), Some((senders[3].name.clone(), 1)));
     if let Some(path) = std::env::var_os("OXIDE_CHAT_FIXTURES") {
         std::fs::write(std::path::Path::new(&path).join("chat.bin"), data).unwrap();
     }
@@ -247,6 +274,9 @@ fn chat_limits_separate_transport_commands_and_shared_text_history() {
         }
         world.player_sessions.insert(p.unit_id, p.clone());
         world.players.insert(p.unit_id, profile(&p, 1));
+        let _login = admin
+            .begin_login(p.id, &p.uuid, ClientKey::new(&p.uuid))
+            .unwrap();
         let (tx, mut rx) = tokio::sync::mpsc::channel(64);
         connections.insert(
             connection_for_player(p.id),

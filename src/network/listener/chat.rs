@@ -152,7 +152,7 @@ fn channel(
         .collect();
     for recipient in roster {
         let allowed = if admin_only {
-            admin.connected_admin(&recipient.uuid)
+            admin.session_admin(recipient.id, &recipient.uuid)
         } else {
             player_team(world, &recipient) == team
         };

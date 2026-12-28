@@ -685,7 +685,8 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckTurretFire", f"OK turret firing build={target.build} ticks=56280")
         fixture_probe(jar_path, tmp_path, "OXIDE_ADMIN_FIXTURES", [
             "membership_changes_bind_to_the_admitted_client_after_reload",
-        ], "CheckMembership", f"OK membership build={target.build} checks=288 granted=18 allowed=62")
+            "reconnect_grants_use_the_confirmed_session_even_before_the_old_socket_exits",
+        ], "CheckMembership", f"OK membership build={target.build} checks=288 granted=18 allowed=62 handoffs=2")
         fixture_probe(jar_path, tmp_path, "OXIDE_LIMIT_FIXTURES", [
             "chat_limits_separate_transport_commands_and_shared_text_history",
         ], "CheckChatLimits", f"OK chat limits build={target.build} cases=10 attempts=68 "

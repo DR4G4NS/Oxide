@@ -32,8 +32,11 @@ def exercise(binary, trial, port, clients, version, phase):
         if other.wait(timeout=20) or marker not in refused.read_text() or old.poll() is not None:
             raise RuntimeError("strict duplicate admission failed")
 
-        server.stdin.write(b"config strict off\n")
+        # Both clients use the same UUID. The two builds send different
+        # device IDs, so the server must bind the grant to the old client.
+        server.stdin.write(b"admin add AQIDBAUGBwg=\nconfig strict off\n")
         server.stdin.flush()
+        wait_ready(server, log, "Admin added: AQIDBAUGBwg=")
         wait_ready(server, log, "Strict mode OFF")
         gate = folder / "old-closed"
         new, after, _ = launch(second, "takeover", gate)
@@ -44,12 +47,15 @@ def exercise(binary, trial, port, clients, version, phase):
         new_id = re.search(r"REPLACEMENT id=(-?\d+)", after.read_text())[1]
         if old_id == new_id:
             raise RuntimeError("replacement inherited the old player ID")
+        server.stdin.write(b"admin add smoke-join\n")
+        server.stdin.flush()
         gate.touch()
-        if new.wait(timeout=15) or "phase=replaced players=1" not in after.read_text():
+        if (new.wait(timeout=15) or "phase=replaced players=1" not in after.read_text()
+                or f"REPLACEMENT_GRANTED id={new_id}" not in after.read_text()):
             raise RuntimeError("expected one live player after reconnect")
         if server.poll() is not None:
             raise RuntimeError("server exited during reconnect")
-        print(f"SMOKE_OK reconnect phase={phase} clients={original}->{build} strict=idInUse players=1")
+        print(f"SMOKE_OK reconnect phase={phase} clients={original}->{build} strict=idInUse players=1 rebound=true")
 
 
 def main():

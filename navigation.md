@@ -207,6 +207,16 @@ test](src/network/listener/discovery.rs) also changes the source port per
 request and verifies two matches can bind the same LAN discovery port.
 Run `cargo test --locked --lib listener::discovery -- --test-threads=1`.
 
+[CheckMembership](tools/inspect/CheckMembership.java) compares 288 role
+and admission checks plus grants to a replacement device in either order of
+connection IDs. Oxide keeps the prior reconnect policy. With `strict` off,
+a second socket for the same UUID displaces the first one. A different
+device must receive its own explicit grant. The console binds that grant
+to the confirmed connection even if the previous task is still exiting.
+The chat and vote handlers consult live permissions for recipients and
+targets. Run `python3 tools/smoke/smoke_reconnect.py` and repeat with
+`--simulation-version 160.5` to exercise both directions of the handoff.
+
 [CheckAdminRequests](tools/inspect/CheckAdminRequests.java) sends 256 generated
 calls to the official handler and compares the results with the
 [session handler](src/network/session/operator.rs). It covers grants,
