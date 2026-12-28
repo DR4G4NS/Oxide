@@ -123,27 +123,19 @@ pub(crate) fn check(world: &DynamicWorld, out: &dyn FrameEmit, hostiles: Option<
 }
 
 fn capture(world: &DynamicWorld, out: &dyn FrameEmit) {
-    let (team, serpulo) = {
+    let team = {
         let mut r = world.wave_rules.write();
         r.waves_enabled = false;
         r.attack_mode = false;
         r.disable_world_processors = true;
         r.objectives = Default::default();
-        (
-            r.wave_team,
-            r.details
-                .sector
-                .as_deref()
-                .is_some_and(|s| s.starts_with("serpulo-")),
-        )
+        r.wave_team
     };
     if !world.game_state.game_over.load(Ordering::Acquire) {
         crate::network::combat::retire_team(world, out, team);
         super::campaign::captured(world, out);
     }
-    if serpulo {
-        captured_floors(world);
-    }
+    crate::network::buildings::construction::terrain::sector::captured(world);
     *world.strategy.markers.write() = Some(Default::default());
     for frame in [
         encode_clear_objectives_frame(),
@@ -153,42 +145,6 @@ fn capture(world: &DynamicWorld, out: &dyn FrameEmit) {
     .flatten()
     {
         out.broadcast(frame);
-    }
-}
-
-/// SectorCaptureEvent also runs on each client. Preserve ore as Tile.setFloor
-/// does and keep overrides for clients that join after the event.
-fn captured_floors(world: &DynamicWorld) {
-    use crate::game::block_names::block_id_from_name;
-    let floor = |name| block_id_from_name(name).expect("vanilla metal tile");
-    let pairs = [
-        (floor("metal-tiles-12"), floor("metal-tiles-11")),
-        (floor("metal-tiles-6"), floor("metal-tiles-10")),
-    ];
-    let mut changed = false;
-    let overrides = &world.game_state.extras.floor_overrides;
-    // All four floor variants are solid metal. Read unmodified terrain
-    // linearly, plus the smaller set of world-processor overrides.
-    let mut edits = Vec::new();
-    for (index, &value) in world.floors.iter().enumerate() {
-        if let Some(&(_, replacement)) = pairs.iter().find(|(from, _)| *from == value) {
-            let pos = ((index as i32 % world.width) << 16) | (index as i32 / world.width);
-            if !overrides.contains_key(&pos) {
-                edits.push((pos, replacement));
-            }
-        }
-    }
-    for entry in overrides.iter() {
-        if let Some(&(_, replacement)) = pairs.iter().find(|(from, _)| from == entry.value()) {
-            edits.push((*entry.key(), replacement));
-        }
-    }
-    for (pos, to) in edits {
-        overrides.insert(pos, to);
-        changed = true;
-    }
-    if changed {
-        world.navigation_revision.fetch_add(1, Ordering::Relaxed);
     }
 }
 

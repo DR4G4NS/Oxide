@@ -498,6 +498,10 @@ pub(crate) struct TerrainEdits {
     /// list. A native map load scans the saved overlay layer in row order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spawn_order: Vec<(i16, i16)>,
+    /// Types observed during block changes, including floors that have
+    /// since disappeared. A floor-only edit can leave an explicit zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indexed_metals: Option<u8>,
 }
 
 /// Identity and configuration actually sent to a joining player. Health,
@@ -573,6 +577,7 @@ impl TerrainEdits {
         Self {
             data,
             spawn_order: Vec::new(),
+            indexed_metals: None,
             floors: sorted_layer(&state.extras.floor_overrides),
             overlays: sorted_layer(&state.extras.overlay_overrides),
         }
@@ -595,6 +600,7 @@ impl TerrainEdits {
             && self.overlays.is_empty()
             && self.data.is_empty()
             && self.spawn_order.is_empty()
+            && self.indexed_metals.is_none()
     }
 }
 

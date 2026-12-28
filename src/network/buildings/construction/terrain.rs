@@ -1,5 +1,6 @@
 //! Instant editor blocks change a tile layer directly. They never reserve
 //! a construction footprint, charge a core or create a building proxy.
+pub(crate) mod sector;
 use super::*;
 use crate::{
     game::content::{block_navigation, block_placement, ore_drop},
@@ -9,6 +10,22 @@ use crate::{
         units::mining::update_ore_index,
     },
 };
+
+pub(crate) fn block_changed(world: &DynamicWorld, cells: &[i32], block: i16) {
+    sector::index(world, cells, block);
+    update_ore_index(world, cells, block);
+}
+
+/// Reindex saved overrides after materializing a JSON checkpoint.
+pub(crate) fn restored(world: &DynamicWorld, edits: &TerrainEdits) {
+    if let Some(mask) = edits.indexed_metals {
+        world.strategy.capture_floors.store(mask, Ordering::Relaxed);
+        return;
+    }
+    for &(p, _) in &edits.floors {
+        sector::index(world, &[p], effective_block(world, p));
+    }
+}
 
 fn coords(pos: i32) -> (i32, i32) {
     (pos >> 16, i32::from(pos as i16))

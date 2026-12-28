@@ -1351,7 +1351,13 @@ state checks against `Logic.update`. This covers 140 game overs, 48 captures,
 packets. The dedicated server uses `UpdateGameOver` for the rotation wait.
 [CheckDefeat](tools/inspect/CheckDefeat.java) follows the conversion of enemy
 buildings and the delayed removal of units for 18 layouts, including six
-captures, plus 16 loaded payload conveyors. The gate reads planet data
+captures, plus 16 loaded payload conveyors.
+[CheckCaptureTerrain](tools/inspect/CheckCaptureTerrain.java) compares
+1,620,000 tiles across 162 losses on Serpulo, Erekir and standalone maps.
+It checks 16,404 floor changes and 231,498 copper overlays. Eight edits
+follow the official floor index through placement and repainting, then
+compare the live result and a JSON continuation with local loss or capture
+of the whole sector. The gate reads planet data
 before initializing presets. [InspectCampaign](tools/inspect/InspectCampaign.java)
 exports the 95 active [sector assignments](src/game/sectors.tsv).
 

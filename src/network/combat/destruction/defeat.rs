@@ -54,6 +54,9 @@ pub(super) fn apply_losses(world: &DynamicWorld, out: &dyn FrameEmit) -> bool {
         } else {
             let candidates = buildings(world, team, Some(loss), range, &remaining);
             convert(world, out, team, candidates);
+            crate::network::buildings::construction::terrain::sector::core_lost(
+                world, loss, range, &remaining,
+            );
         }
         changed = true;
     }

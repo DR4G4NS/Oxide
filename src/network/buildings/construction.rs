@@ -226,7 +226,7 @@ fn install_construct(world: &DynamicWorld, pending: &work::Site, previous: i16, 
         world.navigation_revision.fetch_add(1, Ordering::Relaxed);
     }
     world.tiles.insert(pending.position, tile);
-    crate::network::units::mining::update_ore_index(world, &pending.occupied, construct);
+    terrain::block_changed(world, &pending.occupied, construct);
     for cell in &pending.occupied {
         world.tile_footprint.insert(*cell, pending.position);
     }
@@ -258,7 +258,7 @@ fn remove_construct_tile(world: &DynamicWorld, position: i32, occupied: &[i32]) 
         }
     }
     replacement::mark_vacant(world, occupied);
-    crate::network::units::mining::update_ore_index(world, occupied, 0);
+    terrain::block_changed(world, occupied, 0);
     for cell in occupied {
         world.tile_footprint.remove(cell);
     }
@@ -2202,7 +2202,7 @@ pub(crate) fn break_prop(
     );
     world.tile_footprint.remove(&position);
     world.base_buildings.remove(&position);
-    crate::network::units::mining::update_ore_index(world, &[position], 0);
+    terrain::block_changed(world, &[position], 0);
     crate::network::combat::unit_combat::invalidate_navigation_for_block(world, block);
     world.persistence_dirty.store(true, Ordering::Relaxed);
     if let Ok(frame) = deconstruct_payload(position, block, unit.into())

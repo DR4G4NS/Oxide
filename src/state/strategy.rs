@@ -34,6 +34,8 @@ pub(crate) struct Strategy {
     /// registry only removes entries or restores a subset of these origins.
     /// Worlds constructed without a map retain the unindexed lookup.
     pub base_origins: Option<HashMap<i32, i32>>,
+    /// The two Serpulo replacement floors seen by BlockIndexer.
+    pub capture_floors: std::sync::atomic::AtomicU8,
     pub core_order: CoreOrder,
     /// A once-populated map cannot fall back to a fictitious legacy core.
     pub map_has_cores: bool,

@@ -765,6 +765,8 @@ def check_fixtures(jar_path, target, args, server) -> None:
             f"projectiles={94445 if target.build == '160.9' else 95041} destroyed=12 switches=16")
         fixture_probe(jar_path, tmp_path, "OXIDE_DEFEAT_FIXTURES", [
             "core_loss_converts_the_right_buildings_and_schedules_only_eligible_units",
+            "sector_core_loss_replaces_metal_only_outside_surviving_core_cover",
+            "capture_distinguishes_an_indexed_floor_from_a_newly_painted_floor_across_reload",
             "eliminated_conveyors_destroy_passengers_but_keep_carried_buildings",
         ], "CheckDefeat", f"OK defeat build={target.build} layouts=18 plans=570 wallTicks=21189 "
             "unitTicks=30467 wallsLost=115 unitsLost=144 cargos=16")

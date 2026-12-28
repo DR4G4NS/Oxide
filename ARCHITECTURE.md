@@ -133,6 +133,14 @@ store the seven native tile bytes where requested by any layer.
 [Join reconciliation](src/network/session/replay.rs) applies changed
 color and glyph configurations after any wall replacements.
 
+[Sector cleanup](src/network/buildings/construction/terrain/sector.rs)
+retains the overlay during floor conversion. Local losses use a rounded
+tile circle and protect the precise world radius of surviving cores.
+The presence of either replacement floor enables both conversions in
+that circle. Capturing a sector tests each floor independently. The
+index accumulates exposed types at load and on block changes. A floor
+edit alone leaves it unchanged. JSON also saves the observed types.
+
 [Building activity](src/network/buildings/activity.rs) walks the live group
 once for item sources, drills, crafters without heat inputs, separators,
 belts, ducts, stack conveyors and defenses. [Item updates](src/network/economy/active.rs)

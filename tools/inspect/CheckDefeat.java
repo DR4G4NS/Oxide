@@ -202,6 +202,7 @@ public final class CheckDefeat {
             for(;layout<18;layout++)run(in);
             if(in.read()!=-1)throw new AssertionError("trailing core losses");
         }
+        CheckCaptureTerrain.check(Path.of(args[0]));
         if(!errors.isEmpty())throw new AssertionError(errors.size()+" divergent properties");
         System.out.println("OK defeat build="+Version.buildString()+" layouts="+layout+" plans="+plans
             +" wallTicks="+wallTicks+" unitTicks="+unitTicks+" wallsLost="+wallsLost+" unitsLost="+unitsLost+" cargos="+cargos);

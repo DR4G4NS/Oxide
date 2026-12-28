@@ -451,3 +451,5 @@ fn eliminated_conveyors_destroy_passengers_but_keep_carried_buildings() {
         std::fs::write(std::path::Path::new(&dir).join("defeat-cargo.bin"), data).unwrap();
     }
 }
+
+mod terrain;

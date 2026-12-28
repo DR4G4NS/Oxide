@@ -101,7 +101,7 @@ pub(crate) fn register(world: &DynamicWorld, position: i32, initial_config: &[u8
         super::activity::neighbors(world, position, block, Some(team));
         // A replacement has a fresh BuildingComp.healSuppressionTime.
         world.heal_suppression.remove(&position);
-        crate::network::units::mining::update_ore_index(world, &cells, block);
+        super::construction::terrain::block_changed(world, &cells, block);
         if matches!(block,377..=383|386..=392) {
             if let Some(Some(command)) =
                 crate::network::decoders::decode_unit_command_config(initial_config)
@@ -373,7 +373,7 @@ fn retire_building(
     world
         .persistence_dirty
         .store(true, std::sync::atomic::Ordering::Relaxed);
-    crate::network::units::mining::update_ore_index(world, &cells, 0);
+    super::construction::terrain::block_changed(world, &cells, 0);
     power::relink_after_insulated_removed(world, origin, tile.block, &cells);
 }
 

@@ -140,6 +140,7 @@ pub(crate) fn apply_loaded_tiles(world: &DynamicWorld, loaded: &LoadedWorld) {
         }
         crate::network::buildings::power::normalize_power_links(world);
     }
+    crate::network::buildings::construction::terrain::restored(world, &loaded.terrain);
     crate::network::units::mining::reload_ores(world);
 }
 
@@ -578,7 +579,8 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         (0..map_width).contains(&(p >> 16)) && (0..map_height).contains(&i32::from(p as i16))
     };
     use crate::game::content::block_navigation;
-    if !terrain.floors.is_sorted_by(|a, b| a.0 < b.0)
+    if terrain.indexed_metals.is_some_and(|bits| bits > 3)
+        || !terrain.floors.is_sorted_by(|a, b| a.0 < b.0)
         || !terrain.overlays.is_sorted_by(|a, b| a.0 < b.0)
         || !terrain.data.is_sorted_by(|a, b| a.0 < b.0)
         || terrain.data.iter().any(|e| !within_map(e.0))
@@ -1455,8 +1457,12 @@ pub fn snapshot_persisted_world(
         None => cores.driver_bolts(),
     };
     let mut terrain = TerrainEdits::capture(state);
-    if !terrain.overlays.is_empty() {
-        if let Some(w) = cores.live_world() {
+    if let Some(w) = cores.live_world() {
+        let metals = w.strategy.capture_floors.load(Ordering::Relaxed);
+        if metals != 0 || !terrain.floors.is_empty() {
+            terrain.indexed_metals = Some(metals);
+        }
+        if !terrain.overlays.is_empty() {
             let order = w.enemy_spawns.read();
             if !order.is_sorted_by_key(|&(x, y)| (y, x)) {
                 terrain.spawn_order = order.clone();
