@@ -130,7 +130,10 @@ pub(crate) fn restore_pending_from_construct(world: &DynamicWorld) {
     for tile in constructs {
         if matches!(
             tile.building_data.as_deref(),
-            Some(crate::network::buildings::data::BuildingData::Deconstruction)
+            Some(
+                crate::network::buildings::data::BuildingData::Deconstruction
+                    | crate::network::buildings::data::BuildingData::PausedDeconstruction
+            )
         ) {
             continue;
         }

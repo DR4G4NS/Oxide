@@ -552,7 +552,11 @@ the balances but loses the preceding direction. Only a switch from
 construction to demolition clears the fractions. An overfilled core can
 produce a negative receipt. A final large build step can also consume
 more than the remaining bill. The compared wall leaves 88 metaglass and
-74 plastanium out of 100 each. Run
+74 plastanium out of 100 each.
+[CheckSiteSensors](tools/inspect/CheckSiteSensors.java) runs identical
+world processors before and after the site. Both read its planned block
+and progress. Only the earlier processor sees the active demolition in
+48 of 96 updates. Run
 `cargo test --locked --lib partial_build_tests:: -- --test-threads=1`.
 
 ### Projectiles and interceptions

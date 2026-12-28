@@ -4,14 +4,18 @@
 use super::logic_config_hash;
 use crate::logic::{ExecutorState, LObject, LVar, WorldView};
 use crate::network::{
-    buildings::{config, construction::dynamic_at, processor},
+    buildings::{
+        config,
+        construction::{dynamic_at, is_construct_block},
+        processor,
+    },
     economy::{building_time_scale, set_crafter_liquid, stored_liquid_amount},
     outbound::FrameEmit,
     world::DynamicWorld,
 };
 use std::sync::atomic::Ordering;
 
-struct ProgramTile {
+struct BuildingTurn {
     position: i32,
     block: i16,
     team: u8,
@@ -19,7 +23,7 @@ struct ProgramTile {
     hash: u64,
 }
 
-fn load(world: &DynamicWorld, tile: &ProgramTile, strict: bool) -> ExecutorState {
+fn load(world: &DynamicWorld, tile: &BuildingTurn, strict: bool) -> ExecutorState {
     let Some((config, saved)) = world
         .tiles
         .get(&tile.position)
@@ -87,7 +91,7 @@ fn load(world: &DynamicWorld, tile: &ProgramTile, strict: bool) -> ExecutorState
     state
 }
 
-fn update_links(world: &DynamicWorld, tile: &ProgramTile, state: &mut ExecutorState) {
+fn update_links(world: &DynamicWorld, tile: &BuildingTurn, state: &mut ExecutorState) {
     if state.link_targets.is_empty() {
         return;
     }
@@ -117,7 +121,7 @@ fn update_links(world: &DynamicWorld, tile: &ProgramTile, state: &mut ExecutorSt
     }
 }
 
-fn process(world: &DynamicWorld, tile: &ProgramTile, out: &dyn FrameEmit, delta: f32) -> bool {
+fn process(world: &DynamicWorld, tile: &BuildingTurn, out: &dyn FrameEmit, delta: f32) -> bool {
     let Some((_, mut state)) = world.logic_executors.remove(&tile.position) else {
         return false;
     };
@@ -191,8 +195,13 @@ pub fn simulate_logic(world: &DynamicWorld, out: &dyn FrameEmit, delta_ticks: f3
     let mut tiles: Vec<_> = world
         .tiles
         .iter()
-        .filter(|t| processor::budget(t.block) > 0 && !t.config.is_empty() && t.config != [0])
-        .map(|t| ProgramTile {
+        // ConstructBuild clears @breaking in its own update. Processors
+        // before that building can still see the most recent work turn.
+        .filter(|t| {
+            t.actively_breaking()
+                || processor::budget(t.block) > 0 && !t.config.is_empty() && t.config != [0]
+        })
+        .map(|t| BuildingTurn {
             position: t.position,
             block: t.block,
             team: t.team,
@@ -205,6 +214,9 @@ pub fn simulate_logic(world: &DynamicWorld, out: &dyn FrameEmit, delta_ticks: f3
     }
     tiles.sort_unstable_by_key(|t| (t.generation, t.position));
     for t in &tiles {
+        if is_construct_block(t.block) {
+            continue;
+        }
         let cached = world.logic_executors.get(&t.position).is_some_and(|s| {
             s.config_hash == t.hash
                 && s.generation == t.generation
@@ -224,7 +236,16 @@ pub fn simulate_logic(world: &DynamicWorld, out: &dyn FrameEmit, delta_ticks: f3
     while remaining > 0. {
         let delta = remaining.min(1.);
         for tile in &tiles {
-            changed |= process(world, tile, out, delta);
+            if is_construct_block(tile.block) {
+                changed |= world
+                    .tiles
+                    .get_mut(&tile.position)
+                    .is_some_and(|mut current| {
+                        current.generation == tile.generation && current.finish_site_update()
+                    });
+            } else {
+                changed |= process(world, tile, out, delta);
+            }
         }
         remaining -= delta;
     }

@@ -62,7 +62,7 @@ fn materialize(world: &DynamicWorld, site: &Site) {
     install_construct(world, site, site.block, 1.);
     if let Some(mut t) = world.tiles.get_mut(&site.position) {
         t.health *= (hp / max).clamp(0., 1.);
-        t.building_data = Some(Box::new(BuildingData::Deconstruction));
+        t.building_data = Some(Box::new(BuildingData::PausedDeconstruction));
     }
 }
 

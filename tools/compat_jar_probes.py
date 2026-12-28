@@ -390,6 +390,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "campaign_dismantling_only_refunds_unlocked_materials",
             "construction_reversals_preserve_fractional_and_signed_material_balances",
             "partial_construct_stalls_then_survives_pause_reload_and_resume",
+            "demolition_sensor_is_cleared_at_the_sites_turn_in_building_order",
             "smaller_builds_leave_destroyed_template_cells_empty_across_reloads",
             "construction_solidity_includes_the_previous_block_while_units_cross_a_site",
         ], "CheckPartialBuild", "OK partial build ticks=481 remote break and resources campaign=5 refundSamples=1205")

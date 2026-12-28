@@ -3,7 +3,7 @@
 use super::{num, DynamicTile, LAccess, LObject, SensorValue, WorldView, NULL};
 use crate::game::{building, turrets};
 use crate::network::{
-    buildings::{data::BuildingData, driver::Driver, payload::Motion, projector::Projector},
+    buildings::{driver::Driver, payload::Motion, projector::Projector},
     economy,
 };
 
@@ -83,10 +83,7 @@ pub(super) fn efficiency(t: &DynamicTile) -> f32 {
 pub(super) fn constructing(t: &DynamicTile, item: LAccess) -> SensorValue {
     match item {
         LAccess::Building => SensorValue::Obj(LObject::Block(t.stored_amount as i16)),
-        LAccess::Breaking => num(matches!(
-            t.building_data.as_deref(),
-            Some(BuildingData::Deconstruction)
-        )),
+        LAccess::Breaking => num(t.actively_breaking()),
         _ => NULL,
     }
 }

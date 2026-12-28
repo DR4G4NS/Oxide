@@ -20,7 +20,7 @@ fn record_site(w: &DynamicWorld, out: &mut Vec<u8>) {
     let stock = w.game_state.core_items.read();
     for (&(item, _), row) in block_requirements(WALL)
         .iter()
-        .zip(t.payload_accum.chunks_exact(3))
+        .zip(t.payload_accum.as_chunks::<3>().0)
     {
         out.write_i(stock[item]).unwrap();
         out.write_f(row[0]).unwrap();
@@ -140,4 +140,101 @@ fn construction_reversals_preserve_fractional_and_signed_material_balances() {
         }
     }
     fixture("site-ledgers.bin", &data);
+}
+
+#[test]
+fn demolition_sensor_is_cleared_at_the_sites_turn_in_building_order() {
+    use crate::logic::{LObject, LogicContainer};
+    use crate::network::world::stamp_new_building;
+    let (world, owner, _, _) = setup();
+    let out = Events::default();
+    let mut trace = Vec::new();
+    let code = concat!(
+        "getblock building site 44 104\n",
+        "sensor demolishing site @breaking\n",
+        "sensor fraction site @progress\n",
+        "sensor output site @building\nend"
+    );
+    trace.write_utf(code).unwrap();
+    let config = LogicContainer {
+        source: code.into(),
+        ..Default::default()
+    }
+    .compress()
+    .unwrap();
+    let before = (39 << 16) | 104;
+    let after = (49 << 16) | 104;
+    let install = |position| {
+        let mut tile = DynamicTile {
+            position,
+            block: 443,
+            team: 1,
+            enabled: true,
+            occupied: vec![position],
+            config: config.clone(),
+            ..Default::default()
+        };
+        stamp_new_building(&world, &mut tile);
+        world.tile_footprint.insert(position, position);
+        world.tiles.insert(position, tile);
+    };
+    install(before);
+    world.tiles.insert(
+        ORIGIN,
+        DynamicTile {
+            position: ORIGIN,
+            team: 1,
+            block: WALL,
+            health: block_health(WALL),
+            occupied: block_footprint(&world, ORIGIN, WALL).unwrap(),
+            config: vec![0],
+            ..Default::default()
+        },
+    );
+    rebuild_footprints(&world);
+    let worker = EnemyUnit {
+        team: 1,
+        id: 432011,
+        unit_type: 0,
+        x: owner.x,
+        y: owner.y,
+        ..Default::default()
+    };
+    let mut readings = [0_i32; 2];
+    for tick in 0..=96 {
+        let stage = tick % 8;
+        let breaking = matches!(stage, 0..=2 | 6);
+        if !matches!(stage, 5 | 7) {
+            let plan = UnitBuildPlan {
+                breaking,
+                position: ORIGIN,
+                block: WALL,
+                rotation: 0,
+                config: vec![0],
+            };
+            assert!(matches!(
+                work::advance(&world, &out, &worker, &plan, 0.5),
+                work::Progress::Building
+            ));
+        }
+        if tick == 0 {
+            install(after);
+        }
+        simulate_logic(&world, &out, 1.);
+        // The first update only accrues an instruction budget.
+        if tick == 0 {
+            continue;
+        }
+        for (index, pos) in [before, after].into_iter().enumerate() {
+            let state = world.logic_executors.get(&pos).unwrap();
+            let value = |name| &state.vars[state.program.var_index(name).unwrap()];
+            let observed = value("demolishing").num() as i32;
+            readings[index] += observed;
+            trace.write_i(observed).unwrap();
+            trace.write_f(value("fraction").num() as f32).unwrap();
+            assert_eq!(value("output").objval, LObject::Block(WALL));
+        }
+    }
+    fixture("site-motion.bin", &trace);
+    assert_eq!(readings, [48, 0]);
 }

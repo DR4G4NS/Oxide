@@ -36,11 +36,28 @@ pub(super) fn store(tile: &mut DynamicTile, rows: Vec<f32>, reverse: bool) {
     tile.payload_accum = rows;
     if !reverse {
         tile.building_data = None;
-    } else if !matches!(
-        tile.building_data.as_deref(),
-        Some(BuildingData::Deconstruction)
-    ) {
+    } else if let Some(data) = tile.building_data.as_deref_mut() {
+        *data = BuildingData::Deconstruction;
+    } else {
         tile.building_data = Some(Box::new(BuildingData::Deconstruction));
+    }
+}
+
+impl DynamicTile {
+    pub(crate) fn actively_breaking(&self) -> bool {
+        matches!(
+            self.building_data.as_deref(),
+            Some(BuildingData::Deconstruction)
+        )
+    }
+
+    pub(crate) fn finish_site_update(&mut self) -> bool {
+        if let Some(data @ BuildingData::Deconstruction) = self.building_data.as_deref_mut() {
+            *data = BuildingData::PausedDeconstruction;
+            true
+        } else {
+            false
+        }
     }
 }
 
