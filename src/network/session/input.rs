@@ -40,10 +40,11 @@ pub(crate) fn lock_for_packet<'a>(
                 })?;
             *local = active;
         } else {
-            // ConnectPacket installed the body before sending the stream.
-            // A UUID handoff may already have retired this pending owner.
+            // A UUID handoff can retire the stream before its confirm arrives.
             expected
-                .players
+                .strategy
+                .joining
+                .lock()
                 .get(&local.unit_id)
                 .filter(|p| p.player_id == local.id && p.uuid == local.uuid)?;
         }

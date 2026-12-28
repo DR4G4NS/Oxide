@@ -2,7 +2,7 @@
 use super::{core_tile_at, legacy_weapons_test_world, player};
 use crate::network::{
     session::input,
-    units::respawn::fresh_profile,
+    units::respawn::joining,
     wire::{
         transfer::actions::{self, Action, Reply},
         ChatRateLimiter,
@@ -113,17 +113,57 @@ fn a_new_unit_refreshes_the_stack_but_a_new_connection_retires_the_sender() {
 }
 
 #[test]
-fn unconfirmed_input_requires_the_body_registered_by_this_connection() {
+fn pending_login_creates_no_target_and_only_the_current_owner_can_confirm_once() {
     let mut actor = player();
     let store = WorldStore::new(arena(&actor));
     let world = store.load();
     world.player_sessions.clear();
-    let body = fresh_profile(&world, 1, actor.id, actor.unit_id, actor.uuid.clone());
-    world.players.insert(actor.unit_id, body);
+    world.players.clear();
+    world.player_profiles.clear();
+    joining::reserve_stream(&world, &actor, 1);
     assert!(input::lock_for_packet(&store, &world, Some(&mut actor), false).is_some());
     assert!(input::lock_for_packet(&store, &world, Some(&mut actor), true).is_none());
-    world.players.get_mut(&actor.unit_id).unwrap().player_id += 1;
+    assert!(world.players.is_empty());
+    assert!(world.player_profiles.is_empty());
+    let mut other = actor.clone();
+    other.id += 1;
+    assert!(input::lock_for_packet(&store, &world, Some(&mut other), false).is_none());
+    assert!(joining::activate_profile(&world, &mut other).is_err());
+    assert!(world.players.is_empty());
+    joining::activate_profile(&world, &mut actor).unwrap();
+    assert_eq!(
+        world.players.get(&actor.unit_id).unwrap().player_id,
+        actor.id
+    );
+    assert!(world.player_profiles.contains_key(&actor.uuid));
     assert!(input::lock_for_packet(&store, &world, Some(&mut actor), false).is_none());
-    world.players.clear();
-    assert!(input::lock_for_packet(&store, &world, Some(&mut actor), false).is_none());
+    assert!(joining::activate_profile(&world, &mut actor).is_err());
+}
+
+#[test]
+fn a_handoff_can_retire_a_pending_stream_without_tearing_down_the_new_one() {
+    use crate::{
+        network::session::{release_player, replace_stale_uuid_session},
+        state::administration::Administration,
+    };
+    let mut actor = player();
+    actor.id = 1_000_007;
+    actor.unit_id = 2_000_007;
+    let (world, connections, _, _) = legacy_weapons_test_world();
+    let admin = Administration::new();
+    joining::reserve_stream(&world, &actor, 1);
+    replace_stale_uuid_session(&world, &connections, &admin, &actor.uuid, 99);
+    assert!(world.strategy.joining.lock().is_empty());
+    assert!(joining::activate_profile(&world, &mut actor).is_err());
+    assert!(!world.players.contains_key(&actor.unit_id));
+    assert!(!world.player_profiles.contains_key(&actor.uuid));
+
+    let old = actor.clone();
+    actor.id = 1_000_099;
+    actor.unit_id = 2_000_099;
+    joining::reserve_stream(&world, &actor, 1);
+    release_player(&world, &connections, &admin, old.id, old.unit_id);
+    assert_eq!(world.strategy.joining.lock().len(), 1);
+    release_player(&world, &connections, &admin, actor.id, actor.unit_id);
+    assert!(world.strategy.joining.lock().is_empty());
 }

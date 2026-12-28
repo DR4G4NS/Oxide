@@ -7,6 +7,8 @@ import java.util.Arrays;
 import mindustry.Vars;
 import mindustry.ai.BlockIndexer;
 import mindustry.core.GameState;
+import mindustry.core.NetServer;
+import mindustry.net.Administration.Config;
 import mindustry.core.Version;
 import mindustry.game.Team;
 import mindustry.gen.*;
@@ -213,6 +215,69 @@ public final class CheckRespawn {
         for(var gun:ship.mounts)check("reload",in.readFloat(),gun.reload);
         docks++;
     }
+    static int arrivals, inputs, confirmedShips;
+    static void join(DataInputStream in)throws Exception{
+        Groups.clear();
+        Time.clear();
+        Time.delta=1;
+        Vars.state=new GameState();
+        Vars.indexer=new BlockIndexer();
+        Vars.state.rules.pvp=true;
+        Vars.state.rules.env=1;
+        for(int y=0;y<40;y++)for(int x=0;x<40;x++)Vars.world.tiles.set(x,y,new Tile(x,y,33,0,0));
+        int block=in.readShort();
+        Team team=Team.get(in.readUnsignedByte());
+        int change=in.readUnsignedByte(), count=in.readUnsignedByte();
+        context="arrival "+arrivals+" block "+block+" change "+change+" samples "+count;
+        if(change!=3)core(team,8,8,block);
+        if(change<2)core(team,29,28,block);
+        var actor=Player.create();
+        actor.name="downloading";
+        actor.team(team);
+        actor.con=new CheckPlayerMotion.Local();
+        actor.con.player=actor;
+        actor.con.hasBegunConnecting=true;
+        var plans=new arc.struct.Queue<mindustry.entities.units.BuildPlan>();
+        var wall=Vars.content.block(216);
+        plans.addLast(new mindustry.entities.units.BuildPlan(20,21,0,wall));
+        for(int i=0;i<count;i++){
+            NetServer.clientSnapshot(actor,new int[]{7,5,7,8}[i],-1,false,
+                new float[]{211,81,70,218}[i],new float[]{230,50,71,234}[i],
+                30+i,80+i,100,0,2,0,null,true,i!=2,i==2,true,wall,i,plans,123,111,640,480);
+            if(actor.isAdded() || actor.isBuilder() || actor.unit()!=null || Groups.player.size()!=0
+                || Groups.unit.size()!=0 || Vars.world.tile(20,21).build!=null)
+                throw new AssertionError(context+" player entered simulation during load");
+            check("sequence",in.readInt(),actor.con.lastReceivedClientSnapshot);
+            for(float actual:new float[]{actor.x,actor.y,actor.mouseX,actor.mouseY,actor.con.viewX,
+                actor.con.viewY,actor.con.viewWidth,actor.con.viewHeight})check("camera",in.readFloat(),actual);
+            check("block",in.readShort(),actor.selectedBlock.id);
+            check("rotation",in.readInt(),actor.selectedRotation);
+            for(boolean value:new boolean[]{actor.typing,actor.shooting,actor.boosting})
+                if(in.readBoolean()!=value)throw new AssertionError(context+" controls");
+            inputs++;
+        }
+        switch(change){
+            case 1 -> Vars.world.tile(29,28).remove();
+            case 2 -> Vars.world.tile(8,8).remove();
+            case 3 -> core(team,29,28,block);
+            case 4 -> core(team,29,28,341);
+        }
+        NetServer.connectConfirm(actor);
+        NetServer.connectConfirm(actor);
+        if(actor.dead()!=in.readBoolean() || Groups.player.size()!=1)
+            throw new AssertionError(context+" presence");
+        check("bodies",actor.dead()?0:1,Groups.unit.size());
+        if(!actor.dead()){
+            Unit ship=actor.unit();
+            if(!ship.plans.isEmpty())throw new AssertionError(context+" inherited an early plan");
+            check("type",in.readShort(),ship.type.id);
+            check("x",in.readFloat(),ship.x);
+            check("y",in.readFloat(),ship.y);
+            check("health",in.readFloat(),ship.health);
+            confirmedShips++;
+        }
+        arrivals++;
+    }
     public static void main(String[] args)throws Exception{
         Version.init();
         arc.util.Log.level=arc.util.Log.LogLevel.warn;
@@ -229,8 +294,15 @@ public final class CheckRespawn {
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"docking.bin"))))){
             while(in.available()>0)dock(in);
         }
+        Vars.netServer=new NetServer();
+        Config.showConnectMessages.set(false);
+        Config.motd.set("off");
+        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"joining.bin"))))){
+            while(in.available()>0)join(in);
+        }
         if(spawns==0||second==0||dead==0||buildings==0)throw new AssertionError("missing transitions");
         System.out.println("OK respawn build="+Version.buildString()+" cases="+cases+" ticks="+steps+
-            " buildings="+buildings+" spawns="+spawns+" waiting="+dead+" second="+second+" syncs="+syncs+" rejoins="+rejoins+" docks="+docks);
+            " buildings="+buildings+" spawns="+spawns+" waiting="+dead+" second="+second+" syncs="+syncs+" rejoins="+rejoins+" docks="+docks+
+            " arrivals="+arrivals+" inputs="+inputs+" ships="+confirmedShips);
     }
 }

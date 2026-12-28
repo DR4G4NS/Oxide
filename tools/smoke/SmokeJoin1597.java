@@ -1732,7 +1732,15 @@ public final class SmokeJoin1597 {
                         if (takeover && Vars.player.admin)
                             throw new AssertionError("wrong device inherited the old grant in the world stream");
                         if (loading) {
-                            loaded.countDown();
+                            // A high-priority snapshot can overtake confirmation.
+                            // Ping over the same TCP stream fences the attempted plan.
+                            var early = snapshot(connection, 41, 1);
+                            early.shooting = true;
+                            early.unitID = -1;
+                            connection.sendTCP(early);
+                            var fence = new PingCallPacket();
+                            fence.time = 444_555_666L;
+                            connection.sendTCP(fence);
                             return;
                         }
                         if (returning) {
@@ -1906,7 +1914,9 @@ public final class SmokeJoin1597 {
                     joinedTraffic.countDown();
                 } else if (operator != null && object instanceof mindustry.gen.TraceInfoCallPacket traceInfo) {
                     operator.trace(traceInfo, oldClient ? "CAcGBQQDAgE=" : "AQIDBAUGBwg=");
-                } else if (object instanceof PingResponseCallPacket) {
+                } else if (object instanceof PingResponseCallPacket reply) {
+                    reply.handled();
+                    if (loading && reply.time == 444_555_666L) loaded.countDown();
                     interactionResponses.countDown();
                 } else if(mining!=null && object instanceof mindustry.gen.TransferItemToCallPacket item){
                     mining.transfer(item);
@@ -2085,6 +2095,7 @@ public final class SmokeJoin1597 {
             if (replaced) {
                 if (!(loading ? loaded : joinedTraffic).await(12, TimeUnit.SECONDS))
                     throw new AssertionError("old client did not reach " + role);
+                checkPlayers(port, loading ? 0 : 1, role);
                 System.out.println("HOLDING " + role + " id=" + Vars.player.id);
                 if (!rejected.await(40, TimeUnit.SECONDS) || !correctReason.get()
                         || !disconnected.await(5, TimeUnit.SECONDS))

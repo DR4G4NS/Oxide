@@ -347,5 +347,6 @@ fn run(data: &mut Vec<u8>, counts: &mut [usize; 6], team: u8, block: i16, mode: 
     }
     assert!(replaced);
 }
+mod joining;
 mod limits;
 mod origins;

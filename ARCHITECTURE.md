@@ -288,6 +288,11 @@ and construction state.
    latter binds a UDP endpoint. Sessions share the registry across world
    changes and skip occupied actor IDs on admission. Snapshots and player
    control use game entity references throughout the session.
+   [World entry](src/network/units/respawn/joining.rs) reserves a team and
+   the owner of the stream when the connection is accepted. The reservation
+   has no collision body, builder or combat target. The first confirmation
+   activates the profile under the map transition lock. A replacement
+   connection retires pending and active owners under that same lock.
 8. The [RPC manifest](compat/160.9/rpc.json) records all 166 generated remote calls, including numbered variants. [Transport](src/network/outbound.rs) uses the 51 UDP flags in [the registry](src/network/protocol.rs) for live replies and broadcasts. UDP carries the serializer body only. A failed datagram falls back to framed TCP. Initial join replay and critical construction transfers stay ordered on TCP.
 9. [Ingress](src/network/session/ingress.rs) checks registered packet directions before decompression. A client sending a server-only packet loses the TCP connection. ArcNet discards an invalid UDP datagram separately. Before the first confirmation only six high-priority types reach the session. For an unregistered ID the server records the ID, peer, phase and length. By default TCP closes and UDP drops only the offending datagram. The existing `config strict false` setting preserves the previous log-and-continue policy for well-formed unknown packets. ArcNet reserves byte 254 for five framework messages with exact lengths.
    [Item requests](src/network/wire/transfer/actions.rs) resolve the building

@@ -276,6 +276,17 @@ number reach player history after name validation. List and type refusals
 come earlier. The reconnect smoke also exercises a custom type during a
 device handoff. The rules smoke checks the private message before the kick.
 
+[CheckRespawn](tools/inspect/CheckRespawn.java) compares 300 delayed
+confirmations on two teams, including 600 early camera and build inputs,
+repeating and stale sequence numbers, and two confirmations per player.
+The six core types cover a second base, loss, replacement and a new core
+during the transfer. The JARs and Oxide spawn 240 ships. The other 60
+arrivals wait for a core. Run
+`cargo test --locked --lib the_first_ship -- --test-threads=1`.
+The reconnect smoke sends a plan before confirmation, then waits for
+a reliable ping reply before saving. It checks the discovery count,
+the absence of a new profile and the untouched building site.
+
 Use `cargo test --locked --lib registration -- --test-threads=1` to check
 the UDP handshake on loopback, including late registrations after TCP exit.
 ArcNet connection IDs are opaque. Clients should read the controlled entity

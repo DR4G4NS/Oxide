@@ -28,6 +28,7 @@ use crate::network::listener::*;
 use crate::network::outbound::forward_call;
 use crate::network::packets::{KickReason, Packet};
 use crate::network::protocol::*;
+use crate::network::units::respawn::joining;
 use crate::network::wire::encode::player_call;
 use crate::network::world::{
     DynamicTile, DynamicWorld, PendingBreak, PendingBuild, PendingConnection, Projectile,
@@ -96,6 +97,7 @@ pub(crate) fn release_player(
         }
     }
     // A client can disconnect during the world stream, before ConnectConfirm.
+    joining::cancel_stream(world, player_id, unit_id);
     if let Some((_, profile)) = world
         .players
         .remove_if(&unit_id, |_, player| player.player_id == player_id)
@@ -127,6 +129,11 @@ pub(crate) fn replace_stale_uuid_session(
     for player in &world.players {
         if player.uuid == uuid {
             stale.insert((*player.key(), player.player_id));
+        }
+    }
+    for (&unit, player) in world.strategy.joining.lock().iter() {
+        if player.uuid == uuid {
+            stale.insert((unit, player.player_id));
         }
     }
     for (unit_id, player_id) in stale {
@@ -267,7 +274,7 @@ pub async fn handle_tcp(
                 }
             }
         }
-        if let Some(player) = session_player.as_mut() {
+        if let Some(player) = session_player.as_mut().filter(|_| joined) {
             if let Some(profile) = world.player_profiles.get(&player.uuid) {
                 if player.unit_id != profile.unit_id {
                     player.unit_id = profile.unit_id;
@@ -661,35 +668,11 @@ pub async fn handle_tcp(
                     uuid.clone(),
                 );
                 let (spawn_x, spawn_y) = (fresh.x, fresh.y);
-                let no_spawn = fresh.dead;
-                let mut combat = world
+                let position = world
                     .player_profiles
                     .get(&uuid)
                     .filter(|p| p.team == team)
-                    .map(|profile| profile.clone())
-                    .unwrap_or(fresh);
-                combat.player_id = player_id;
-                combat.unit_id = unit_id;
-                let kind = crate::network::combat::avatar::core_ship_type(&world, &combat);
-                combat.core_kind = Some(kind);
-                if !combat.payloads.is_empty() {
-                    let used: f32 = combat
-                        .payloads
-                        .iter()
-                        .map(crate::network::economy::payload::payload_used_of)
-                        .sum();
-                    if combat.dead
-                        || used > crate::network::economy::payload::payload_capacity(kind) + 0.001
-                    {
-                        combat.payloads.clear();
-                    }
-                }
-                if no_spawn {
-                    crate::network::units::respawn::join_without_core(&mut combat);
-                }
-                world.players.insert(unit_id, combat.clone());
-                world.player_profiles.insert(uuid.clone(), combat.clone());
-                world.persistence_dirty.store(true, Ordering::Relaxed);
+                    .map_or((spawn_x, spawn_y), |p| (p.x, p.y));
                 let projection = project_world(&world)?;
                 transferred = Some(projection.map);
                 let template = projection.template;
@@ -700,7 +683,7 @@ pub async fn handle_tcp(
                         id: player_id,
                         name: &connect.name,
                         color: connect.color | 0xff,
-                        position: Some((combat.x, combat.y)),
+                        position: Some(position),
                         team,
                         admin: is_admin_player,
                     },
@@ -721,8 +704,8 @@ pub async fn handle_tcp(
                     color: connect.color | 0xff,
                     last_snapshot: -1,
                     viewport: [0.; 4],
-                    x: combat.x,
-                    y: combat.y,
+                    x: position.0,
+                    y: position.1,
                     mouse_x: spawn_x,
                     mouse_y: spawn_y,
                     rotation: 90.0,
@@ -746,6 +729,7 @@ pub async fn handle_tcp(
                     admin: is_admin_player,
                     chat_rate: crate::network::listener::ChatRateLimiter::new(),
                 };
+                joining::reserve_stream(&world, &session, team);
                 session_player = Some(session);
                 drop(registration);
                 send_world_stream(&mut writer, &world_stream).await?;
@@ -761,13 +745,23 @@ pub async fn handle_tcp(
                 let active = login.as_mut().ok_or_else(|| {
                     Error::new(ErrorKind::InvalidData, "ConnectConfirm before admission")
                 })?;
+                let first_join = !joined;
                 joined = true;
                 awaiting_confirm = false;
                 let refreshed = std::mem::take(&mut refreshing);
+                // A pending connection can submit high-priority snapshots.
+                // Its sequence survives confirmation, but it has no builder,
+                // collision body or attackable unit while the map loads.
+                if let Some(player) = session_player.as_mut().filter(|_| first_join) {
+                    joining::activate_profile(&world, player)?;
+                }
                 info!("Client {} finished loading the world", peer);
                 // A /sync clears the client's world without resetting its
                 // outgoing sequence, possession, unit or active builder.
-                if let Some(player) = session_player.as_mut().filter(|_| !refreshed) {
+                if let Some(player) = session_player
+                    .as_mut()
+                    .filter(|_| !refreshed && !first_join)
+                {
                     // WorldDataBegin (host hot-swap) reloads the client. Accept
                     // the next ClientSnapshot even if lastSent restarted at 0.
                     player.last_snapshot = -1;
@@ -890,12 +884,16 @@ pub async fn handle_tcp(
                     let alive = world
                         .players
                         .get(&player.unit_id)
-                        .is_none_or(|combat| !combat.dead);
+                        .is_some_and(|combat| !combat.dead);
                     // The control sample and build queue precede the unit-ID
                     // check. Ignore displacement when the client reports a
                     // different body, and keep range checks on the live one.
                     let now = std::time::Instant::now();
                     let elapsed_ms = input::motion_budget(&mut last_client_snapshot_time, now);
+                    if !joined {
+                        joining::sample_before_join(player, &snapshot);
+                        continue;
+                    }
                     if alive {
                         if let Some(combat) = world.players.get(&player.unit_id) {
                             player.x = combat.x;

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Join from the other supported patch while the old socket is still open."""
 import argparse
+import json
 import re
 import sys
 from contextlib import ExitStack
@@ -26,6 +27,17 @@ def exercise(binary, trial, port, clients, version, phase):
         wait_ready(server, log, "Headless Console Ready")
         old, before, original = launch(first, phase)
         wait_ready(old, before, f"HOLDING {phase} id=")
+        # Ping is sent behind a plan on the same TCP stream. Capture the
+        # server's authoritative state while the first client is still open.
+        server.stdin.write(b"save pending\n")
+        server.stdin.flush()
+        wait_ready(server, log, "Saved runtime world to ")
+        state = json.loads((folder / "world-pending.json").read_text())
+        expected = int(phase == "hold-session")
+        if len(state["players"]) != expected:
+            raise RuntimeError(f"serialized {len(state['players'])} profiles before takeover in {phase}")
+        if not expected and any(t["position"] == (45 << 16) | 100 for t in state["tiles"]):
+            raise RuntimeError("client started construction before confirmation")
         # Strict mode rejects a duplicate even before the first world is confirmed.
         other, refused, build = launch(second, "duplicate")
         marker = f"SMOKE_OK rejected client={build} reason=idInUse"

@@ -5,6 +5,13 @@ pub(crate) mod previews;
 use dashmap::DashMap;
 use std::collections::{HashMap, HashSet};
 
+#[derive(Debug)]
+pub(crate) struct Joining {
+    pub player_id: i32,
+    pub uuid: String,
+    pub team: u8,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Strategy {
     /// Pathfinder's nearSolid flags for the neighbors of retired walls.
@@ -30,6 +37,9 @@ pub(crate) struct Strategy {
     /// Player IDs that have received this world's initial block replay.
     /// A fresh map starts empty even when it retains the entire roster.
     pub block_ready: parking_lot::Mutex<HashSet<i32>>,
+    /// Each unit ID is reserved while its owner streams the world.
+    /// It has no simulated body or persisted profile until ConnectConfirm.
+    pub joining: parking_lot::Mutex<HashMap<i32, Joining>>,
     pub player_order: parking_lot::Mutex<Vec<i32>>,
     /// Shared across sessions rejoining after a hot map change.
     pub host_map: std::sync::OnceLock<std::sync::Arc<crate::network::world::StreamMap>>,

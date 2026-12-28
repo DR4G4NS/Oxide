@@ -17,6 +17,8 @@ use crate::network::{
 use crate::state::weapons::Armament;
 use std::sync::atomic::Ordering;
 
+pub(crate) mod joining;
+
 pub(crate) const DELAY: f32 = 60.;
 
 fn clear_input(p: &mut SessionPlayer) {
@@ -155,6 +157,17 @@ pub(crate) fn fresh_profile(
     uuid: String,
 ) -> PlayerCombatState {
     let origin = crate::network::world::core_world_for_team(world, team);
+    fresh_profile_at(world, team, player_id, unit_id, uuid, origin)
+}
+
+fn fresh_profile_at(
+    world: &DynamicWorld,
+    team: u8,
+    player_id: i32,
+    unit_id: i32,
+    uuid: String,
+    origin: (f32, f32),
+) -> PlayerCombatState {
     let core = ready_core(world, team, origin.0, origin.1);
     let (x, y) = core
         .map(|c| building_world_center(c.position, c.block))
