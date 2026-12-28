@@ -68,7 +68,9 @@ fn scenario(data: &mut Vec<u8>, scenario: usize) -> (usize, usize) {
         }
     }
     data.extend_from_slice(&(-1i32).to_be_bytes());
-    let removed = world.defeat(35 * N + 35);
+    let mut removed = world.defeat(35 * N + 35);
+    assert!(removed.iter().any(|&id| world.structures[id].core));
+    removed.retain(|&id| !world.structures[id].core);
     data.extend_from_slice(&(removed.len() as i32).to_be_bytes());
     for &id in removed.iter().rev() {
         data.extend_from_slice(&positions[id].to_be_bytes());

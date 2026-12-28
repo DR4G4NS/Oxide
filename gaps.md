@@ -33,9 +33,12 @@ Oxide JSON checkpoints retain the actual ordered list and per-item cursors.
 JAR. [Launch routes](tools/inspect/CheckRoutes.java) require a captured
 adjacent base with a Foundation or Nucleus for numbered launches. Erekir
 disallows numbered launches in the pinned profiles. An operator can
-supply a custom map for an unnamed Erekir sector with `campaign play`. [Sector recovery](src/network/simulation/campaign/ruins.rs)
-covers fixed spawn positions on Serpulo. Moving a launch point to another
-core, partial construct recovery and cross-map power links need more cases.
+supply a custom map for an unnamed Erekir sector with `campaign play`.
+
+[Sector recovery](src/network/simulation/campaign/ruins.rs) covers fixed
+spawn positions, destroyed partial builds and both neutral and player
+power links. Moving a launch point to another core and surviving partial
+constructs need more cases.
 [Freight](tools/inspect/CheckShipping.java) covers two-minute turns and both
 pad modes. A map transition discards unfinished flights and stale requests.
 The rolling production samples resume from the host checkpoint. Equivalence

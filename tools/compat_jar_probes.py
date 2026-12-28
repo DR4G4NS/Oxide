@@ -76,7 +76,7 @@ def check_fixture(jar: Path, directory: Path, env_key: str, tests: list[str],
     env = dict(os.environ, CARGO_TERM_COLOR="never", **{env_key: str(directory)})
     if env_key == "OXIDE_BASE_FIXTURES":
         env["OXIDE_BASE_JAR"] = str(jar)
-    if probe in {"CheckCampaign", "CheckNumbered"}:
+    if probe in {"CheckCampaign", "CheckNumbered", "CheckRecovery"}:
         env["OXIDE_CAMPAIGN_JAR"] = str(jar.resolve())
 
     def run_test(test: str) -> None:
@@ -602,6 +602,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "launched_controllers_and_payload_filters_resolve_against_the_new_core",
             "sector_routes_observe_frozen_bases_distance_neighbors_and_fixed_stock",
         ], "CheckLaunch", f"OK launch build={target.build} deployments=5 blocks=7 requirements=39405 cargo=1418 environments=894 shields=16 routes=2912")
+        fixture_probe(jar_path, tmp_path, "OXIDE_RECOVERY_CASES", [
+            "defeat_preserves_the_order_of_ruins_power_links_and_interrupted_plans",
+        ], "CheckRecovery", f"OK recovery build={target.build} maps=2 cells=155536")
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
             "sector_loss_tracks_defense_corridors_damage_and_blueprint_order",
         ], "CheckSectorDamage", f"OK sector damage build={target.build} layouts=32 sites=2920 plans=1889 damaged=657")

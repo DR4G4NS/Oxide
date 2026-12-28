@@ -11,6 +11,7 @@ use crate::{
             block_footprint, dynamic_at, is_construct_block, rebuild_footprints, replacement,
             sites, work,
         },
+        buildings::power,
         world::{DynamicTile, DynamicWorld, UnitBuildPlan},
     },
 };
@@ -83,7 +84,11 @@ fn plan(t: &DynamicTile) -> TeamBlockPlan {
         y: t.position as i16,
         rotation: i16::from(t.rotation),
         block: t.block,
-        config: t.config.clone(),
+        config: if power::is_power_node(t.block) {
+            power::node_config(t)
+        } else {
+            t.config.clone()
+        },
     }
 }
 
@@ -111,6 +116,7 @@ fn collect(w: &DynamicWorld, spawn: i32) -> Option<Remains> {
         .collect();
     // The damage pass always targets a temporary shard core, including
     // saves taken after its last tile had already disappeared.
+    tiles.sort_unstable_by_key(|t| (t.position as i16, t.position >> 16));
     tiles.push(DynamicTile {
         block: 339,
         team: owner,
@@ -119,23 +125,47 @@ fn collect(w: &DynamicWorld, spawn: i32) -> Option<Remains> {
         health: block_health(339),
         ..Default::default()
     });
-    tiles.sort_unstable_by_key(|t| (t.position as i16, t.position >> 16));
     let mut field = battlefield(w, &tiles, owner, wave);
     let damage = field.defeat(origin);
+    // The indexer scans a loaded save in row order, then appends the
+    // temporary core. Removal fills the vacant slot with the last member.
+    // This order is visible when surviving buildings enqueue their plans.
+    let mut owned = Vec::new();
+    let mut rank = vec![0; tiles.len()];
+    let mut neutral = Vec::new();
+    for (id, tile) in tiles.iter().enumerate() {
+        if !block_stats(tile.block).has_building {
+            continue;
+        }
+        if tile.team == owner {
+            rank[id] = owned.len();
+            owned.push(id);
+        } else if tile.team == 0 {
+            neutral.push(id);
+        }
+    }
     let mut plans = Vec::new();
-    for id in damage.into_iter().rev() {
-        let tile = &tiles[id];
-        if is_construct_block(tile.block) {
-            if let Some(site) = w.pending_builds.get(&tile.position) {
-                let mut p = plan(tile);
-                p.block = site.block;
-                p.config = site.config.clone();
-                plans.push(p);
-            }
-        } else if block_stats(tile.block).rebuildable && sites::visible(w, owner, tile.block) {
+    let mut gone = std::collections::HashSet::new();
+    for id in damage {
+        let slot = rank[id];
+        let removed = owned.swap_remove(slot);
+        debug_assert_eq!(removed, id);
+        if let Some(&moved) = owned.get(slot) {
+            rank[moved] = slot;
+        }
+        let tile = &mut tiles[id];
+        tile.power_links.retain(|p| !gone.contains(p));
+        gone.insert(tile.position);
+        // Construct blocks are hidden in campaign. A destroyed partial
+        // build does not enqueue a blueprint of its intended result.
+        if !is_core(tile.block)
+            && block_stats(tile.block).rebuildable
+            && sites::visible(w, owner, tile.block)
+        {
             plans.push(plan(tile));
         }
     }
+    plans.reverse();
     if let Some(previous) = w
         .team_build_plans
         .read()
@@ -146,18 +176,20 @@ fn collect(w: &DynamicWorld, spawn: i32) -> Option<Remains> {
         plans.extend(previous.plans.iter().cloned());
     }
     let mut structures = Vec::new();
-    for (mut t, damaged) in tiles.into_iter().zip(field.structures) {
-        if (t.team == owner || t.team == 0)
-            && !damaged.core
-            && damaged.health >= 0.
-            && block_stats(t.block).has_building
-            && !is_construct_block(t.block)
-        {
-            t.health = damaged.health;
-            structures.push(t);
+    for id in neutral.into_iter().chain(owned) {
+        let damaged = &field.structures[id];
+        let mut tile = std::mem::take(&mut tiles[id]);
+        if !damaged.core && damaged.health >= 0. && !is_construct_block(tile.block) {
+            tile.health = damaged.health;
+            if tile.team == owner {
+                tile.power_links.clear();
+            }
+            if power::is_power_node(tile.block) {
+                tile.config = power::node_config(&tile);
+            }
+            structures.push(tile);
         }
     }
-    structures.sort_by_key(|t| t.team != 0);
     Some(Remains { structures, plans })
 }
 
@@ -184,7 +216,7 @@ pub(crate) fn restore(previous: &DynamicWorld, w: &DynamicWorld, spawn: i32) {
         replacement::set_block(w, p, 0, 0, 0);
     }
     let mut rebuild = Vec::new();
-    for mut tile in remains.structures {
+    for tile in remains.structures {
         let pos = tile.position;
         if dynamic_at(w, pos).is_some_and(|t| block_stats(t.block).has_building) {
             continue;
@@ -199,20 +231,9 @@ pub(crate) fn restore(previous: &DynamicWorld, w: &DynamicWorld, spawn: i32) {
         if !work::ruin_fits(w, tile.team, &proposal) {
             continue;
         }
-        let owned = tile.team == owner;
-        if replacement::set_block(w, pos, tile.block, 0, tile.rotation).is_none() {
-            continue;
-        }
-        if owned {
-            rebuild.push(plan(&tile));
-        }
-        tile.team = 0;
-        tile.logic_control = None;
-        if let Some(mut placed) = w.tiles.get_mut(&pos) {
-            tile.generation = placed.generation;
-            tile.occupied = std::mem::take(&mut placed.occupied);
-            tile.power_links = std::mem::take(&mut placed.power_links);
-            *placed = tile;
+        let blueprint = (tile.team == owner).then(|| plan(&tile));
+        if replacement::restore_ruin(w, tile) {
+            rebuild.extend(blueprint);
         }
     }
     rebuild_footprints(w);

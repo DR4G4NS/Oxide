@@ -59,7 +59,7 @@ pub(crate) fn create_controller(world: &DynamicWorld, block: i16) {
 }
 
 // Team changes and payload drops retain the existing controller.
-fn attach(world: &DynamicWorld, position: i32, initial_config: &[u8]) -> PlacementChanges {
+pub(crate) fn register(world: &DynamicWorld, position: i32, initial_config: &[u8]) {
     super::area::placed(world, position);
     if let Some((cells, block, generation, team)) = world
         .tiles
@@ -158,6 +158,10 @@ fn attach(world: &DynamicWorld, position: i32, initial_config: &[u8]) -> Placeme
             }
         }
     }
+}
+
+fn attach(world: &DynamicWorld, position: i32, initial_config: &[u8]) -> PlacementChanges {
+    register(world, position, initial_config);
     let before: HashMap<i32, (Vec<i32>, Vec<u8>)> = world
         .tiles
         .iter()

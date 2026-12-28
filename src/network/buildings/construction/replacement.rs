@@ -267,6 +267,33 @@ pub(crate) fn set_block(
     team: u8,
     rotation: u8,
 ) -> Option<building_placement::PlacementChanges> {
+    let owner = replace(world, pos, block, team, rotation)?;
+    let changes = building_placement::after_placement(world, pos, &[]);
+    cores::register(world, owner, pos, block);
+    Some(changes)
+}
+
+/// A recovered building keeps its modules. Register its new footprint and
+/// proximity without running placement autolinks against the other ruins.
+pub(crate) fn restore_ruin(world: &DynamicWorld, mut tile: DynamicTile) -> bool {
+    let pos = tile.position;
+    if replace(world, pos, tile.block, 0, tile.rotation).is_none() {
+        return false;
+    }
+    building_placement::register(world, pos, &[]);
+    let Some(mut placed) = world.tiles.get_mut(&pos) else {
+        return false;
+    };
+    tile.generation = placed.generation;
+    tile.occupied = std::mem::take(&mut placed.occupied);
+    tile.team = 0;
+    tile.enabled = false;
+    tile.logic_control = None;
+    *placed = tile;
+    true
+}
+
+fn replace(world: &DynamicWorld, pos: i32, block: i16, team: u8, rotation: u8) -> Option<u8> {
     let current = effective_block(world, pos);
     let current_team = if block_stats(current).has_building {
         effective_building_team(world, pos)
@@ -374,7 +401,5 @@ pub(crate) fn set_block(
             ..Default::default()
         },
     );
-    let changes = building_placement::after_placement(world, pos, &[]);
-    cores::register(world, team, pos, block);
-    Some(changes)
+    Some(team)
 }

@@ -344,14 +344,7 @@ pub fn sync_node_config_with_links(world: &DynamicWorld, position: i32) -> bool 
     if !is_power_node(tile.block) {
         return false;
     }
-    let mut config = vec![8u8, tile.power_links.len().min(255) as u8];
-    let node_x = (position >> 16) as i16 as i32;
-    let node_y = position as i16 as i32;
-    for link in tile.power_links.iter().copied().take(255) {
-        let dx = (link >> 16) as i16 as i32 - node_x;
-        let dy = link as i16 as i32 - node_y;
-        config.extend_from_slice(&((dx << 16) | (dy as u16 as i32)).to_be_bytes());
-    }
+    let config = node_config(&tile);
     if tile.config == config {
         return false;
     }
@@ -362,6 +355,19 @@ pub fn sync_node_config_with_links(world: &DynamicWorld, position: i32) -> bool 
     } else {
         false
     }
+}
+
+pub(crate) fn node_config(tile: &DynamicTile) -> Vec<u8> {
+    let position = tile.position;
+    let mut config = vec![8u8, tile.power_links.len().min(255) as u8];
+    let node_x = (position >> 16) as i16 as i32;
+    let node_y = position as i16 as i32;
+    for link in tile.power_links.iter().copied().take(255) {
+        let dx = (link >> 16) as i16 as i32 - node_x;
+        let dy = link as i16 as i32 - node_y;
+        config.extend_from_slice(&((dx << 16) | (dy as u16 as i32)).to_be_bytes());
+    }
+    config
 }
 
 fn add_bidirectional(world: &DynamicWorld, left: i32, right: i32) {

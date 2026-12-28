@@ -71,8 +71,11 @@ impl Field {
                 }
             }
         }
-        for b in &mut self.structures {
+        // The indexer removes the temporary core between the two passes.
+        // Its removal moves a survivor even though the core creates no plan.
+        for (id, b) in self.structures.iter_mut().enumerate() {
             if b.allied && b.core {
+                removed.push(id);
                 b.health = -1.;
             }
         }

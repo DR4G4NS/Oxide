@@ -491,6 +491,14 @@ removes the core, then relaunches immediately or after an intermediate map.
 On each version 39 of the 41 walls survive as ruins with 41 plans. The same
 terrain under Erekir rules restarts without any of these walls or plans.
 
+[CheckRecovery](tools/inspect/CheckRecovery.java) invokes the official
+`Control.playSector` callback on the lost world and fresh terrain.
+It compares all 155,536 cells across two maps, including the plan order,
+TypeIO configurations, health, enabled flags and links. The lost maps
+include constructions and deconstructions at 37.5% progress. The indexer
+fills removed slots from the end of the list. This determines the next
+plan that a rebuilding unit can receive.
+
 [CheckShipping](tools/inspect/CheckShipping.java) drives real launch payloads,
 landing pads, SectorInfo and Universe.runTurn. Replay
 `cargo test --locked --lib sector_shipments_redirect -- --test-threads=1`
