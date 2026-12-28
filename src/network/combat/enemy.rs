@@ -39,8 +39,7 @@ pub(crate) fn hostile_unit_count(world: &DynamicWorld) -> u32 {
         .extras
         .destruction
         .lock()
-        .wrecks
-        .iter()
+        .visible_falls()
         .filter(|wreck| counts(wreck.unit.team, wreck.unit.unit_type))
         .count();
     let live = world

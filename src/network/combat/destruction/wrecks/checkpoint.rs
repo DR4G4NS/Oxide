@@ -24,7 +24,7 @@ impl Wreck {
         body
     }
 
-    pub(crate) fn flight(&self) -> Fall {
+    fn flight(&self) -> Fall {
         Fall {
             id: self.unit.id,
             drag: self.drag,
@@ -40,14 +40,20 @@ pub(crate) fn saved_bodies(
     state: &GameState,
     live: &DashMap<i32, EnemyUnit>,
     order: Vec<i32>,
+    mut flights: Option<&mut Vec<Fall>>,
 ) -> Vec<EnemyUnit> {
     let mut falling: HashMap<_, _> = state
         .extras
         .destruction
         .lock()
-        .wrecks
-        .iter()
-        .map(|w| (w.unit.id, w.snapshot()))
+        .visible_falls()
+        .map(|w| {
+            // Save both sides of the checkpoint record from the same tick.
+            if let Some(flights) = &mut flights {
+                flights.push(w.flight());
+            }
+            (w.unit.id, w.snapshot())
+        })
         .collect();
     let expected = live.len() + falling.len();
     let mut bodies = Vec::with_capacity(expected);
@@ -78,15 +84,14 @@ impl DynamicWorld {
             .extras
             .destruction
             .lock()
-            .wrecks
-            .iter()
+            .visible_falls()
             .find(|w| w.unit.id == id && w.controller_active && !w.orphan)
             .map(Wreck::snapshot)
     }
 
     pub(crate) fn synced_units(&self) -> Vec<EnemyUnit> {
         let order = self.unit_group_order.lock().clone();
-        saved_bodies(&self.game_state, &self.enemies, order)
+        saved_bodies(&self.game_state, &self.enemies, order, None)
     }
 }
 

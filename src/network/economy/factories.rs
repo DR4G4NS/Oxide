@@ -877,8 +877,7 @@ pub(crate) fn team_unit_count(world: &DynamicWorld, team: u8, kind: i16) -> usiz
         .extras
         .destruction
         .lock()
-        .wrecks
-        .iter()
+        .visible_falls()
         .map(|wreck| count_unit_type_with_payloads(&wreck.unit, team, kind))
         .sum();
     // Unit.add undoes its count immediately even though destruction is

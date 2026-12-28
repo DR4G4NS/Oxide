@@ -190,6 +190,47 @@ fn falling_aircraft_restore_their_hold_and_group_slot_on_every_world_stream() {
 }
 
 #[test]
+fn readers_keep_the_last_complete_flight_during_a_controller_step() {
+    use crate::network::economy::team_unit_count;
+    let (mut base, _) = test_world();
+    base.floors.fill(33);
+    base.wave_rules.write().unit_cap = 40;
+    let id = spawn_unit_world(&base, 15, 1, 80., 96., 90.).unwrap();
+    let other = spawn_unit_world(&base, 24, 2, 192., 96., 90.).unwrap();
+    for key in [id, other] {
+        base.enemies.get_mut(&key).unwrap().health = -1.;
+    }
+    let source = save_msav_world(&base).unwrap();
+    let w = load_msav_world(&source, "during-flight").unwrap();
+    let queue = &w.game_state.extras.destruction;
+    let check = |world: &DynamicWorld, x: f32| {
+        let bodies = world.synced_units();
+        assert_eq!(bodies.iter().map(|u| u.id).collect::<Vec<_>>(), [id, other]);
+        assert_eq!(bodies[0].x, x);
+        assert_eq!(world.descending_controller(id).unwrap().x, x);
+        assert_eq!(team_unit_count(world, 1, 15), 1);
+    };
+    check(&w, 80.);
+    let mut moving = queue.lock().begin_descent(id).unwrap();
+    moving.unit.x += 4.;
+    moving.elevation -= 0.04;
+    // Take the same paths as a concurrent network reader and save worker,
+    // without depending on the operating system to interrupt at this point.
+    check(&w, 80.);
+    let json = restarted(&w, "during-flight", &source);
+    check(&json, 80.);
+    let msav = save_msav_world(&w).unwrap();
+    check(&load_msav_world(&msav, "read-flight").unwrap(), 80.);
+    queue.lock().finish_descent(Some(moving));
+    check(&w, 84.);
+    queue.lock().begin_descent(id).unwrap();
+    queue.lock().finish_descent(None);
+    assert!(w.descending_controller(id).is_none());
+    assert_eq!(team_unit_count(&w, 1, 15), 0);
+    assert_eq!(w.synced_units()[0].id, other);
+}
+
+#[test]
 fn fall_records_require_one_matching_aircraft_and_an_exclusive_lifecycle() {
     use crate::network::wire::persistence::{load_tiles, tile_tests::checkpoint};
     use serde_json::{json, Value};

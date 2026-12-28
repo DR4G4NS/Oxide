@@ -56,7 +56,7 @@ pub(crate) struct Fall {
     pub controller_active: bool,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Wreck {
     pub controller_active: bool,
     pub orphan: bool,
@@ -157,6 +157,9 @@ impl BulletTimers {
 pub(crate) struct Destruction {
     pub timers: BulletTimers,
     pub wrecks: Vec<Wreck>,
+    // The controller may search targets or emit shots without holding this
+    // lock. Readers still see its last complete frame until the handoff.
+    updating: Option<Wreck>,
     pub landed: Vec<FallingHitbox>,
     /// Deaths after an escort updated remain observable on its next turn.
     pub final_positions: [std::collections::HashMap<i32, (f32, f32)>; 2],
@@ -166,11 +169,35 @@ pub(crate) struct Destruction {
     pub next_lightning: i32,
 }
 
+impl Destruction {
+    /// Collision code uses only `wrecks` to exclude the current body.
+    pub(crate) fn visible_falls(&self) -> impl Iterator<Item = &Wreck> {
+        self.wrecks.iter().chain(self.updating.iter())
+    }
+
+    pub(crate) fn begin_descent(&mut self, id: i32) -> Option<Wreck> {
+        let index = self.wrecks.iter().position(|body| body.unit.id == id)?;
+        debug_assert!(self.updating.is_none());
+        let body = self.wrecks.remove(index);
+        self.updating = Some(body.clone());
+        Some(body)
+    }
+
+    pub(crate) fn finish_descent(&mut self, next: Option<Wreck>) {
+        debug_assert!(self.updating.is_some());
+        self.updating = None;
+        if let Some(body) = next {
+            self.wrecks.push(body);
+        }
+    }
+}
+
 impl Default for Destruction {
     fn default() -> Self {
         Self {
             timers: BulletTimers::default(),
             wrecks: Vec::new(),
+            updating: None,
             landed: Vec::new(),
             final_positions: Default::default(),
             effects: Vec::new(),

@@ -31,6 +31,7 @@ final class SmokePilot {
         final int[] descent={0,0};
         final float[] lowest={2f,2f};
         int landed, steered;
+        float leftmost=Float.POSITIVE_INFINITY;
         boolean loaded, ordered;
 
         void inspect(Unit unit,int index){
@@ -38,6 +39,11 @@ final class SmokePilot {
             if(unit==null || unit.id!=expected || unit.type.id!=(index==0?15:24) || unit.team.id!=(index==0?1:2) ||
                unit.health!=-11.5f || unit.elevation<=0 || unit.stack.item.id!=3 || unit.stack.amount!=7)
                 throw new AssertionError("flight "+expected+" body "+unit);
+            if(index==0){
+                leftmost=Math.min(leftmost,unit.x);
+                if(!loaded && (unit.x!=670f || unit.vel.x<=0))
+                    throw new AssertionError("expected rightward motion before command "+unit.x+" "+unit.vel);
+            }
             if(index==1){
                 var payloads=((Payloadc)unit).payloads();
                 if(unit.shield<4200 || payloads.size!=1 ||
@@ -470,7 +476,8 @@ final class SmokePilot {
             System.out.println("FALL_INITIAL");
             until("impact and two core avatars",()->env.initial>=5);
             if(env.descent[0]<2 || env.descent[1]<2 || env.steered<2)
-                throw new AssertionError("missing flight updates "+java.util.Arrays.toString(env.descent));
+                throw new AssertionError("missing flight updates "+java.util.Arrays.toString(env.descent)
+                    +" steered="+env.steered+" minX="+env.leftmost+" elevation="+java.util.Arrays.toString(env.lowest));
             System.out.println("ENV_INITIAL "+env.before);
             until("both removed across a normal block sync",()->env.removed.equals(env.before)
                 && env.waiting>=10 && elapsed>361 && blocks>0);

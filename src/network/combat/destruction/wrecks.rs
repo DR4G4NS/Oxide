@@ -96,14 +96,11 @@ pub(in crate::network::combat) fn sample_fall(world: &DynamicWorld, dt: f32) {
 
 fn advance(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32, id: i32) -> bool {
     let queue = &world.game_state.extras.destruction;
-    let mut w = {
-        let mut state = queue.lock();
-        let Some(index) = state.wrecks.iter().position(|body| body.unit.id == id) else {
-            return false;
-        };
-        state.wrecks.remove(index)
+    let Some(mut w) = queue.lock().begin_descent(id) else {
+        return false;
     };
     let Some(stats) = super::unit_stats(w.unit.unit_type) else {
+        queue.lock().finish_descent(None);
         return false;
     };
     w.previous = (w.unit.x, w.unit.y);
@@ -147,11 +144,15 @@ fn advance(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32, id: i32) -
             w.vx = w.unit.velocity_x;
             w.vy = w.unit.velocity_y;
         }
-        queue.lock().wrecks.push(w);
+        queue.lock().finish_descent(Some(w));
         return false;
     }
-    if let Some(body) = hitbox(&w) {
-        queue.lock().landed.push(body);
+    {
+        let mut state = queue.lock();
+        state.finish_descent(None);
+        if let Some(body) = hitbox(&w) {
+            state.landed.push(body);
+        }
     }
     if landed {
         super::destroy(world, out, w.remains(), true);

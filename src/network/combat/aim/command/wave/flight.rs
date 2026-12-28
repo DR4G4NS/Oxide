@@ -252,8 +252,7 @@ fn ally_pose(world: &DynamicWorld, g: &mut WaveGuidance, id: i32) -> Option<Targ
     let (_, last, radius) = g.last_ally.filter(|(seen, ..)| *seen == id)?;
     let effects = world.game_state.extras.destruction.lock();
     let point = effects
-        .wrecks
-        .iter()
+        .visible_falls()
         .find(|w| w.unit.id == id)
         .map(|w| (w.unit.x, w.unit.y))
         .or_else(|| {

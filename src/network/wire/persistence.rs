@@ -1289,7 +1289,9 @@ pub fn snapshot_persisted_world(
     // Startup registers the units in file order. The group swaps its last
     // member into a removed slot, so sorting by ID changes targeting ties.
     let order = cores.unit_order().unwrap_or_default();
-    let enemy_snapshot = crate::network::combat::saved_bodies(state, enemies, order);
+    let mut falls = Vec::new();
+    let enemy_snapshot =
+        crate::network::combat::saved_bodies(state, enemies, order, Some(&mut falls));
     let mut base_building_health: Vec<_> = base_buildings
         .iter()
         .filter_map(|building| {
@@ -1388,14 +1390,7 @@ pub fn snapshot_persisted_world(
         puddles: puddle_snapshot,
         fires: puddles.fire_snapshot(),
         weather: Some(state.extras.weather.read().clone()),
-        falls: state
-            .extras
-            .destruction
-            .lock()
-            .wrecks
-            .iter()
-            .map(|w| w.flight())
-            .collect(),
+        falls,
         pending_cap_deaths: state.extras.pending_cap_deaths.lock().clone(),
         driver_bolts: cores.driver_bolts(),
         launches: state.extras.launches.lock().clone(),
