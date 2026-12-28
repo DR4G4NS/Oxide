@@ -300,6 +300,7 @@ def check_tables(jar_path: Path, previous: bool) -> None:
         ("CheckDelayedWeaponOrigin", [], "OK Weapon.bullet re-evaluates live muzzle/aim and cancels removed shooter"),
         ("CheckMissileProximity", [], "OK MissileAI proximity acquisition cases=42"),
         ("CheckMissileMetadata", [str(REPO_ROOT / "src/game/unit_missiles.tsv")], "OK initialized missile metadata rows=7"),
+        ("CheckBulletInventory", [str(REPO_ROOT / "src/game/bullet_inventory.tsv")], "OK bullet inventory ids=200 paths=433"),
     ]:
         checked = subprocess.run(
             ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", probe, *probe_args],
@@ -1087,6 +1088,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "wave_formations_retarget_heal_unload_and_guide_live_salvos",
         ], "CheckWaveSquad", f"OK formations build={target.build} routes=18 ticks=7470 "
             "missiles=3566 damage=155 heals=138 unloaded=270 shoreline=84")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
+            "registered_rounds_cross_air_ground_armor_shields_and_allied_walls",
+        ], "CheckImpacts", f"OK impacts build={target.build} kinds=154 cases=770 "
+            "samples=4620 damaged=444 repaired=10")
     if not selected:
         fail(f"no probes selected for {args.shard}")
     print(f"OK {selected} Rust fixture probes")

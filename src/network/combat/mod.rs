@@ -1,11 +1,8 @@
 //! Combat simulation: turrets, projectiles, pierce/splash/rail damage,
 //! EMP effects, player combat and enemy kills.
 //!
-//! **P2-A1 bullet inventory:** every server-authoritative bullet id and
-//! whether direct/splash/pierce/status/frag/continuous/lightning/heal/point
-//! defense/spawnUnit/sticky is **IMPLEMENTED** or a **DOCUMENTED DEVIATION**
-//! lives in `src/game/bullet_inventory.tsv` with prose in
-//! `tools/BULLET_INVENTORY.md`.
+//! See `src/game/bullet_inventory.tsv` for the initialized consumers and
+//! mechanics per bullet. `navigation.md` lists the behavioural comparisons.
 
 use crate::network::buildings::construction::{dynamic_at, effective_building_team};
 use crate::network::buildings::snapshot::dynamic_tile_health;
@@ -2245,6 +2242,8 @@ mod secondary_tests;
 mod beam_tests;
 #[cfg(test)]
 mod dummy_tests;
+#[cfg(test)]
+mod impact_tests;
 #[cfg(test)]
 mod mount_tests;
 #[cfg(test)]

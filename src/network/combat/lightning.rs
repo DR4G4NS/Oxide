@@ -203,11 +203,14 @@ pub(super) fn strike(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
     owner: Owner,
-    b: &BulletStats,
+    kind: i16,
     at: (f32, f32),
     angle: f32,
 ) {
-    let c = bullet_collision(b.lightning_type);
+    let Some(b) = bullet_stats(kind) else { return };
+    // The parent chooses chain targets. Each spawned segment uses its
+    // own collision mask when dealing damage along that path.
+    let c = bullet_collision(kind);
     let roots = if b.lightning_bullet { 1 } else { b.lightning };
     for _ in 0..roots {
         let angle = if b.lightning_bullet {
@@ -337,7 +340,7 @@ pub(super) fn fire_scheduled(
             .lock()
             .rand
             .range(b.lightning_angle_rand);
-    let c = bullet_collision(b.lightning_type);
+    let c = bullet_collision(arc.kind);
     Chain {
         owner,
         bullet: b.lightning_type,

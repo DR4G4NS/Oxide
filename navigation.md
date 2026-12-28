@@ -269,6 +269,33 @@ observations of raw extraction and net core receipts.
 [CheckProperties](tools/inspect/CheckProperties.java) checks another 22,176
 changes to the sector balance through processor writes.
 
+### Projectiles and interceptions
+
+[CheckBulletInventory](tools/inspect/CheckBulletInventory.java) walks the
+initialized weapons, turret ammunition and secondary types. It checks the
+consumer list and 433 applicable effects for 200 distinct IDs in the
+[inventory](src/game/bullet_inventory.tsv). A cell marked `IMPLEMENTED`
+identifies a supported code path. The inventory alone cannot prove the
+result of a collision. The JAR gate also runs these comparisons.
+
+- [CheckImpacts](tools/inspect/CheckImpacts.java) checks 154 projectile types
+  against a shielded Dagger, shielded Flare, armored Scepter, enemy wall
+  and damaged allied wall. Its 4,620 samples cover health, shields,
+  velocity, status durations, live children and the next random value.
+  Cases include the ground-only chain selection of Obviate and Smite
+  interval bolts and Malign's radial impulse at zero splash damage.
+- [CheckBeams](tools/inspect/CheckBeams.java) checks 952 line contacts.
+  [CheckRepairBeams](tools/inspect/CheckRepairBeams.java) checks 3,240
+  updates. [CheckSupportTurrets](tools/inspect/CheckSupportTurrets.java)
+  and [CheckWaveSquad](tools/inspect/CheckWaveSquad.java) exercise
+  interception and allied repairs during live combat.
+- [CheckProjectileMotion](tools/inspect/CheckProjectileMotion.java)
+  checks 14,110 positions and guidance updates.
+  [CheckSecondary](tools/inspect/CheckSecondary.java) compares fragments,
+  periodic shots and lightning. [CheckTurretHits](tools/inspect/CheckTurretHits.java)
+  checks 5,203 launches over 34,560 ticks. The [unit comparisons](#compatibility-evidence)
+  also cover missile carriers, terminal weapons and split missiles.
+
 ### Mass drivers
 
 A [driver](src/network/buildings/driver.rs) reserves a place in the receiving

@@ -214,37 +214,6 @@ pub fn bullet_collision(id: i16) -> BulletCollision {
         })
 }
 
-fn parse_id_token(token: &str, out: &mut HashSet<i16>) {
-    let token = token.trim();
-    if token.is_empty() {
-        return;
-    }
-    if let Some((lo, hi)) = token.split_once('-') {
-        if let (Ok(lo), Ok(hi)) = (lo.parse::<i16>(), hi.parse::<i16>()) {
-            let (a, b) = if lo <= hi { (lo, hi) } else { (hi, lo) };
-            for id in a..=b {
-                out.insert(id);
-            }
-            return;
-        }
-    }
-    if token.contains('+') {
-        for part in token.split('+') {
-            parse_id_token(part, out);
-        }
-        return;
-    }
-    if token.contains('/') {
-        for part in token.split('/') {
-            parse_id_token(part, out);
-        }
-        return;
-    }
-    if let Ok(id) = token.parse::<i16>() {
-        out.insert(id);
-    }
-}
-
 fn inventory() -> &'static HashSet<i16> {
     INVENTORIED.get_or_init(|| {
         let mut ids = HashSet::new();
@@ -255,7 +224,9 @@ fn inventory() -> &'static HashSet<i16> {
             let Some(id_field) = line.split('\t').next() else {
                 continue;
             };
-            parse_id_token(id_field, &mut ids);
+            if let Ok(id) = id_field.parse::<i16>() {
+                ids.insert(id);
+            }
         }
         ids
     })
@@ -278,6 +249,34 @@ pub fn inventoried_damage(bullet_id: i16, damage: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_authoritative_type_has_exactly_one_reviewed_inventory_row() {
+        let mut seen = HashSet::new();
+        for row in include_str!("bullet_inventory.tsv")
+            .lines()
+            .filter(|r| !r.starts_with('#') && !r.is_empty())
+        {
+            let mut fields = row.split('\t');
+            let id = fields.next().unwrap().parse::<i16>().unwrap();
+            assert!(
+                bullet_stats(id).is_some() && seen.insert(id),
+                "unexpected or duplicate bullet {id}"
+            );
+            assert!(!fields.next().unwrap().is_empty());
+            let paths = fields.collect::<Vec<_>>();
+            assert_eq!(paths.len(), 11, "bullet {id}");
+            assert!(paths
+                .iter()
+                .all(|s| matches!(*s, "IMPLEMENTED" | "DEVIATION" | "—")));
+        }
+        for i in 0..=201 {
+            assert_eq!(seen.contains(&i), !matches!(i, 0 | 5), "bullet {i}");
+        }
+        assert_eq!(inventory(), &seen);
+        assert_eq!(inventoried_damage(0, 9.), 0.);
+        assert_eq!(inventoried_damage(112, 60.), 60.);
+    }
 
     #[test]
     fn inventoried_family_ranges_expand() {

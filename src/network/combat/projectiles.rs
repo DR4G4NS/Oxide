@@ -2283,7 +2283,11 @@ fn impact(
             .map_or(p.splash_damage, |b| {
                 b.splash_damage * owner.multiplier(world)
             });
-        if splash > 0.0 && p.splash_radius > 0.0 {
+        // Malign has a positive splash radius and zero base splash
+        // damage. Units in range still receive the radial impulse.
+        if p.splash_radius > 0.0
+            && (splash > 0.0 || stats.is_some_and(|b| b.splash_damage_radius > 0.))
+        {
             let collision = crate::game::bullet_catalog::bullet_collision(p.bullet_id);
             changed |= super::damage::apply_splash_damage_filtered(
                 world,
@@ -2320,9 +2324,16 @@ fn impact(
                 apply_emp_bullet_effects(world, out, p.team, x, y, emp.emp_radius, emp.damage);
         }
     }
-    if let Some(b) = stats.filter(|b| b.lightning > 0) {
+    if stats.is_some_and(|b| b.lightning > 0) {
         let center = p.motion.map_or(at, |m| (m.x, m.y));
-        super::lightning::strike(world, out, super::secondary::Owner::of(p), b, center, angle);
+        super::lightning::strike(
+            world,
+            out,
+            super::secondary::Owner::of(p),
+            p.bullet_id,
+            center,
+            angle,
+        );
         changed = true;
     }
     changed

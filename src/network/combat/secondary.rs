@@ -324,7 +324,7 @@ impl Shot {
         }
         super::beams::fire(world, out, id, b, heading);
         if b.lightning_bullet {
-            super::lightning::strike(world, out, owner, b, at, angle);
+            super::lightning::strike(world, out, owner, kind, at, angle);
         }
         Some(id)
     }
@@ -442,7 +442,7 @@ pub(super) fn at_endpoint(world: &DynamicWorld, out: &dyn FrameEmit, id: i32, at
         changed |= fragments(world, out, owner, b, at, angle);
     }
     if b.lightning_bullet || b.lightning > 0 {
-        super::lightning::strike(world, out, owner, b, at, angle);
+        super::lightning::strike(world, out, owner, p.bullet_id, at, angle);
         changed = true;
     }
     changed
