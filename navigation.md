@@ -796,6 +796,12 @@ at steps 3, 11 and 33 when the drone still exists. Run
 `cargo test --locked --lib manifold_tether_observes -- --test-threads=1`.
 
 
+[CheckLightning](tools/inspect/CheckLightning.java) compares 192 discharges,
+2,304 segment origins and 960 ticks of contact, shield and health readings.
+The 957 damaged units include equal-distance ties, three enemy teams,
+units crossing tree boundaries after indexing, and independent air and
+ground masks. Run `cargo test --locked --lib lightning_ties_follow -- --test-threads=1`.
+
 [CheckMounts](tools/inspect/CheckMounts.java) covers 120 controllable
 mounts on 50 types. During each 540-tick run the Rust producer replaces
 the weapon state, random stream and pending unit bursts with their JSON

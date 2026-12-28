@@ -146,6 +146,8 @@ impl Chain {
             state.next_lightning = seed.wrapping_add(1);
             ArcRand::new(i64::from(seed))
         };
+        // All segments are created before the next movement or collision.
+        let targets = crate::network::combat::sweep::Frame::new(world);
         let mut hit = Vec::new();
         let mut prev = None;
         for _ in 0..count {
@@ -176,7 +178,7 @@ impl Chain {
             if pierce_cap > 0 && hit.len() >= pierce_cap as usize {
                 break;
             }
-            if let Some((id, ux, uy)) = furthest_chain_enemy(world, team, x, y, &hit, target) {
+            if let Some((id, ux, uy)) = furthest_chain_enemy(&targets, team, x, y, &hit, target) {
                 hit.push(id);
                 (x, y) = (ux, uy);
             } else {

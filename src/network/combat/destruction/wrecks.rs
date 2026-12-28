@@ -18,15 +18,16 @@ impl Wreck {
     }
 }
 
-fn hitbox(w: &Wreck) -> Option<FallingHitbox> {
-    w.hittable.then_some(FallingHitbox {
+fn hitbox(w: &Wreck) -> FallingHitbox {
+    FallingHitbox {
+        hittable: w.hittable,
         id: w.unit.id,
         team: w.unit.team,
         kind: w.unit.unit_type,
         position: (w.unit.x, w.unit.y),
         previous: w.previous,
         elevation: w.elevation,
-    })
+    }
 }
 
 /// Groups.unit is an unordered sequence. A landing fills the vacated
@@ -177,9 +178,7 @@ fn advance(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32, id: i32) -
     {
         let mut state = queue.lock();
         state.finish_descent(None);
-        if let Some(body) = hitbox(&w) {
-            state.landed.push(body);
-        }
+        state.landed.push(hitbox(&w));
     }
     if landed {
         super::destroy(world, out, w.remains(), true);
@@ -206,7 +205,7 @@ pub(in crate::network::combat) fn physics_bodies(world: &DynamicWorld) -> Vec<Fa
     state
         .wrecks
         .iter()
-        .filter_map(hitbox)
+        .map(hitbox)
         .chain(state.landed.iter().copied())
         .collect()
 }
@@ -220,7 +219,7 @@ pub(in crate::network::combat) fn contacts(
     targets: &mut Vec<(f32, ProjectileHit)>,
 ) {
     let state = world.game_state.extras.destruction.lock();
-    for w in state.wrecks.iter().filter_map(hitbox) {
+    for w in state.wrecks.iter().filter(|w| w.hittable).map(hitbox) {
         if w.team == team
             || !(collision.air && w.elevation >= 0.09 || collision.ground && w.elevation < 0.001)
         {

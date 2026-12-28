@@ -36,6 +36,7 @@ pub(crate) struct Remains {
 /// consume a physical projectile in the final collision pass of this tick.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FallingHitbox {
+    pub hittable: bool,
     pub id: i32,
     pub team: u8,
     pub kind: i16,

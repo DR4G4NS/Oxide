@@ -1182,6 +1182,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckWaveSquad", f"OK formations build={target.build} routes=18 ticks=7470 "
             "missiles=3566 damage=155 heals=138 unloaded=270 shoreline=84")
         fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
+            "lightning_ties_follow_team_trees_and_deal_damage_at_each_turn",
+        ], "CheckLightning", f"OK lightning build={target.build} cases=192 segments=2304 ticks=960 damaged=957")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
             "registered_rounds_cross_air_ground_armor_shields_and_allied_walls",
         ], "CheckImpacts", f"OK impacts build={target.build} kinds=154 cases=770 "
             "samples=4620 damaged=444 repaired=10")
