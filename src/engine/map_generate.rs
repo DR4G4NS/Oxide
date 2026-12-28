@@ -1,10 +1,6 @@
-//! Official map-generator filter pipeline enough to host generated maps (audit M21).
-//! Noise uses the same simplex as logic `op noise` (Simplex.raw2d).
-//!
-//! Filter order mirrors the editor defaults: Noise → RiverNoise → Ore → Scatter
-//! → EnemySpawn (keep one spawn overlay).
-
-use crate::logic::simplex_raw2d_seeded;
+//! Deterministic editor demonstration retained for callers of generate_map.
+//! Hosted rounds use their actual recipe and campaign generator instead.
+use super::{map_filters, world_stream::NetworkMap};
 
 #[derive(Clone, Debug)]
 pub struct GeneratedMap {
@@ -15,149 +11,48 @@ pub struct GeneratedMap {
     pub blocks: Vec<i16>,
 }
 
-struct TileGen {
-    floor: i16,
-    overlay: i16,
-    block: i16,
-}
-
-/// Octave Simplex.noise2d stand-in: sum seeded raw2d octaves and map to ~[0, 1].
-fn octave_noise(seed: i32, octaves: i32, persistence: f64, scale: f64, x: f64, y: f64) -> f64 {
-    let mut amp = 1.0;
-    let mut freq = scale.max(0.0001);
-    let mut sum = 0.0;
-    let mut max = 0.0;
-    for _ in 0..octaves.max(1) {
-        sum += simplex_raw2d_seeded(seed, x * freq + 10.0, y * freq + 10.0) * amp;
-        max += amp;
-        amp *= persistence;
-        freq *= 2.0;
-    }
-    ((sum / max.max(0.0001)) + 1.0) * 0.5
-}
-
-fn ridged_noise(seed: i32, scale: f64, x: f64, y: f64) -> f64 {
-    1.0 - simplex_raw2d_seeded(seed, x / scale + 10.0, y / scale + 10.0).abs()
-}
-
-fn scatter_chance(seed: i32, x: i32, y: i32) -> f32 {
-    let mut h = seed
-        .wrapping_add(x.wrapping_mul(374_761_393))
-        .wrapping_add(y.wrapping_mul(668_265_263));
-    h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
-    (h as u32 as f32) / (u32::MAX as f32)
-}
-
-/// Procedural Serpulo-like terrain via the editor filter sequence.
+/// A fixed editor recipe for tooling. The hosted map path uses
+/// `genfilters` from its own metadata, never this demonstration preset.
 pub fn generate_map(width: usize, height: usize, seed: i32) -> GeneratedMap {
-    let width = width.max(16);
-    let height = height.max(16);
-    let stone = crate::game::block_names::block_id_from_name("stone").unwrap_or(33);
-    let stone_wall = crate::game::block_names::block_id_from_name("stone-wall").unwrap_or(80);
-    let water = crate::game::block_names::block_id_from_name("shallow-water").unwrap_or(22);
-    let deep = crate::game::block_names::block_id_from_name("deep-water").unwrap_or(21);
-    let copper = crate::game::block_names::block_id_from_name("ore-copper").unwrap_or(167);
-    let lead = crate::game::block_names::block_id_from_name("ore-lead").unwrap_or(168);
-    let coal = crate::game::block_names::block_id_from_name("ore-coal").unwrap_or(170);
-    let titanium = crate::game::block_names::block_id_from_name("ore-titanium").unwrap_or(171);
-    let thorium = crate::game::block_names::block_id_from_name("ore-thorium").unwrap_or(172);
-    let scrap = crate::game::block_names::block_id_from_name("ore-scrap").unwrap_or(169);
-    let boulder = crate::game::block_names::block_id_from_name("boulder").unwrap_or(111);
-    let spawn = crate::game::block_names::block_id_from_name("spawn").unwrap_or(1);
-
-    let mut tiles: Vec<TileGen> = (0..width * height)
-        .map(|_| TileGen {
-            floor: stone,
-            overlay: 0,
-            block: 0,
-        })
-        .collect();
-
-    // NoiseFilter: stone floor, stone-wall where noise is high.
-    for y in 0..height {
-        for x in 0..width {
-            let n = octave_noise(seed, 3, 0.5, 1.0 / 40.0, x as f64, y as f64);
-            let tile = &mut tiles[y * width + x];
-            if n > 0.55 {
-                tile.block = stone_wall;
-            }
-        }
+    let width = width.clamp(16, usize::from(u16::MAX));
+    let height = height.clamp(16, usize::from(u16::MAX));
+    let len = width * height;
+    let mut map = NetworkMap {
+        width: width as u16,
+        height: height as u16,
+        floors: vec![33; len],
+        overlays: vec![0; len],
+        blocks: vec![0; len],
+        block_centers: vec![true; len],
+        tile_data: vec![0; len],
+        tile_extras: vec![],
+        buildings: vec![],
+    };
+    let recipe = "[{class:terrain,scl:21,threshold:0.64,circleScl:0.27},
+        {class:riverNoise,scl:17,threshold:0.02,threshold2:0.18},
+        {class:ore,threshold:0.72},{class:ore,ore:ore-lead,threshold:0.71},
+        {class:ore,ore:ore-coal,threshold:0.75},{class:ore,ore:ore-titanium,threshold:0.79},
+        {class:ore,ore:ore-thorium,threshold:0.8},{class:ore,ore:ore-scrap,threshold:0.77},
+        {class:scatter,flooronto:stone,block:boulder}]";
+    map_filters::apply(
+        &mut map,
+        &[("genfilters".to_owned(), recipe.to_owned())],
+        [1, 2],
+        seed.into(),
+    );
+    if let Some(i) = (0..len).find(|&i| {
+        let (x, y) = (i % width, i / width);
+        let rim = x.min(y).min(width - 1 - x).min(height - 1 - y);
+        (1..=3).contains(&rim) && map.blocks[i] == 0 && map.floors[i] == 33
+    }) {
+        map.overlays[i] = 1;
     }
-
-    // RiverNoiseFilter: water / deep-water in ridged valleys.
-    for y in 0..height {
-        for x in 0..width {
-            let n = ridged_noise(seed.wrapping_add(1), 40.0, x as f64, y as f64);
-            if n >= 0.72 {
-                let tile = &mut tiles[y * width + x];
-                tile.floor = if n >= 0.82 { deep } else { water };
-                tile.block = 0;
-                tile.overlay = 0;
-            }
-        }
-    }
-
-    // OreFilter × copper/lead/coal/titanium/thorium/scrap.
-    for (ore_seed, ore, threshold, scale) in [
-        (seed ^ 0x51ED, copper, 0.81, 23.0),
-        (seed ^ 0xC0DE, lead, 0.82, 23.0),
-        (seed ^ 0x0A11, coal, 0.84, 25.0),
-        (seed ^ 0x71A7, titanium, 0.86, 27.0),
-        (seed ^ 0x7A07, thorium, 0.88, 29.0),
-        (seed ^ 0x5C2A, scrap, 0.90, 31.0),
-    ] {
-        for y in 0..height {
-            for x in 0..width {
-                let tile = &mut tiles[y * width + x];
-                if tile.floor == water || tile.floor == deep || tile.block != 0 {
-                    continue;
-                }
-                let n = octave_noise(ore_seed, 2, 0.3, 1.0 / scale, x as f64, y as f64);
-                if n > threshold {
-                    tile.overlay = ore;
-                }
-            }
-        }
-    }
-
-    // ScatterFilter: boulders on stone.
-    for y in 0..height {
-        for x in 0..width {
-            let tile = &mut tiles[y * width + x];
-            if tile.block != 0 || tile.floor != stone {
-                continue;
-            }
-            if scatter_chance(seed ^ 0xB0B, x as i32, y as i32) <= 0.013 {
-                tile.block = boulder;
-            }
-        }
-    }
-
-    // EnemySpawnFilter: candidate spawn overlays on coastal land, keep one.
-    let mut spawns = Vec::new();
-    for y in 1..height.saturating_sub(1) {
-        for x in 1..width.saturating_sub(1) {
-            let edge = x <= 3 || y <= 3 || x >= width - 4 || y >= height - 4;
-            if !edge {
-                continue;
-            }
-            let tile = &tiles[y * width + x];
-            if tile.block == 0 && tile.floor != water && tile.floor != deep {
-                spawns.push((x, y));
-            }
-        }
-    }
-    if let Some(&(sx, sy)) = spawns.first() {
-        tiles[sy * width + sx].overlay = spawn;
-        tiles[sy * width + sx].block = 0;
-    }
-
     GeneratedMap {
         width,
         height,
-        floors: tiles.iter().map(|tile| tile.floor).collect(),
-        overlays: tiles.iter().map(|tile| tile.overlay).collect(),
-        blocks: tiles.iter().map(|tile| tile.block).collect(),
+        floors: map.floors,
+        overlays: map.overlays,
+        blocks: map.blocks,
     }
 }
 

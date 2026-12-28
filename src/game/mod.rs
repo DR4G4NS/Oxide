@@ -1,4 +1,5 @@
 pub mod abilities;
+pub(crate) mod astar;
 pub mod block_names;
 pub mod building;
 pub mod bullet_catalog;

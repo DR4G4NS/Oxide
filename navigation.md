@@ -45,7 +45,7 @@ bash tools/compat_jar_gate.sh --previous --server-jar "$previous"
 
 [CI](.github/workflows/ci.yml) builds one Rust test executable for the JAR jobs.
 For each release it separates the manifest and tables, the complete map catalog,
-and four groups of fixtures. Each fixture goes through both official editions.
+fresh terrain generation and four groups of fixtures. Each fixture goes through both official editions.
 To repeat one failing group, use `python3 tools/compat_jar_probes.py --list-shards`
 and append `--shard` with the group name to the matching gate command above.
 Omitting `--shard` runs every group. Keep Rust test execution serial within a job.
@@ -57,6 +57,24 @@ weapon ownership and firing gates, and compares the Navanax EMP/laser
 mount traces. These focused scenarios do not replace the full-world join
 and gameplay matrix described below.
 
+
+### Fresh map generation
+
+The `maps` shard compares raw load, join and save for 114 maps. The
+`terrain` shard runs [CheckFilters](tools/inspect/CheckFilters.java) in the
+official `World.FilterContext` with a fixed random seed per load. It checks
+all 19,586,152 stock tiles plus four custom recipes with 377,696 more tiles.
+Each tile contributes its floor, overlay, block and seven data bytes. Across
+the 118 loads, 1,662 filters change 429,838 tile triples. The test also
+compares both random state words after the last filter. The buffered editor
+case uses a modern content header. Some recipes referring to modern IDs
+throw a cast exception in Java if run against a legacy content table.
+
+[InspectTerrain](tools/inspect/InspectTerrain.java) emits the terrain facts
+with no arguments and the numerical noise gradients with `gradients`. The
+[filter engine](src/engine/map_filters/mod.rs) uses the same four-direction
+search and queue tie breaking as sector recovery. Run the paired comparisons
+with `--shard terrain` and the normal gate for `CheckSectorDamage`.
 
 ### Unit inventory evidence
 
