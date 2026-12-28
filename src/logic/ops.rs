@@ -166,74 +166,7 @@ fn simplex_raw2d(x: f64, y: f64) -> f64 {
     simplex_raw2d_seeded(0, x, y)
 }
 
-/// Arc `Simplex.raw2d(seed, x, y)` (audit M22).
-pub(crate) fn simplex_raw2d_seeded(seed: i32, x: f64, y: f64) -> f64 {
-    const F2: f64 = 0.5 * (1.7320508075688772 - 1.0);
-    const G2: f64 = (3.0 - 1.7320508075688772) / 6.0;
-    const GRAD3: [[i32; 3]; 12] = [
-        [1, 1, 0],
-        [-1, 1, 0],
-        [1, -1, 0],
-        [-1, -1, 0],
-        [1, 0, 1],
-        [-1, 0, 1],
-        [1, 0, -1],
-        [-1, 0, -1],
-        [0, 1, 1],
-        [0, -1, 1],
-        [0, 1, -1],
-        [0, -1, -1],
-    ];
-    let s = (x + y) * F2;
-    let i = simplex_fastfloor(x + s);
-    let j = simplex_fastfloor(y + s);
-    let t = i.wrapping_add(j) as f64 * G2;
-    let x0 = x - (i as f64 - t);
-    let y0 = y - (j as f64 - t);
-    let (i1, j1) = if x0 > y0 { (1, 0) } else { (0, 1) };
-    let x1 = x0 - i1 as f64 + G2;
-    let y1 = y0 - j1 as f64 + G2;
-    let x2 = x0 - 1.0 + 2.0 * G2;
-    let y2 = y0 - 1.0 + 2.0 * G2;
-    let ii = i & 255;
-    let jj = j & 255;
-    let gi0 = (simplex_perm(seed, ii + simplex_perm(seed, jj)) % 12) as usize;
-    let gi1 = (simplex_perm(seed, ii + i1 + simplex_perm(seed, jj + j1)) % 12) as usize;
-    let gi2 = (simplex_perm(seed, ii + 1 + simplex_perm(seed, jj + 1)) % 12) as usize;
-    let n0 = simplex_corner(GRAD3[gi0], x0, y0);
-    let n1 = simplex_corner(GRAD3[gi1], x1, y1);
-    let n2 = simplex_corner(GRAD3[gi2], x2, y2);
-    70.0 * (n0 + n1 + n2)
-}
-
-fn simplex_corner(g: [i32; 3], x: f64, y: f64) -> f64 {
-    let mut t = 0.5 - x * x - y * y;
-    if t < 0.0 {
-        0.0
-    } else {
-        t *= t;
-        t * t * (f64::from(g[0]) * x + f64::from(g[1]) * y)
-    }
-}
-
-fn simplex_perm(seed: i32, x: i32) -> i32 {
-    let mut x = (x & 255).wrapping_mul(0x45d9f3b);
-    x = (simplex_ushr(x, 16) ^ x).wrapping_mul(0x45d9f3bi32.wrapping_add(seed));
-    x = simplex_ushr(x, 16) ^ x;
-    x & 0xff
-}
-
-fn simplex_ushr(x: i32, n: u32) -> i32 {
-    ((x as u32) >> n) as i32
-}
-
-fn simplex_fastfloor(x: f64) -> i32 {
-    if x > 0.0 {
-        x as i32
-    } else {
-        (x as i32).wrapping_sub(1)
-    }
-}
+use crate::engine::simplex::simplex_raw2d_seeded;
 
 /// Jump conditions (ConditionOp.java).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

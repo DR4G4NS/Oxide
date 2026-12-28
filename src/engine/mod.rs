@@ -10,6 +10,8 @@ pub(crate) mod map_filters;
 pub mod map_generate;
 pub mod msav_roundtrip;
 pub mod save_io;
+pub(crate) mod serpulo;
+pub(crate) mod simplex;
 pub mod spatial;
 pub mod tick;
 pub mod typeio;

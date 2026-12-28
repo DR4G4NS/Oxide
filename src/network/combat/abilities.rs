@@ -32,7 +32,7 @@ pub(crate) fn initial_shield(world: &DynamicWorld, kind: i16, team: u8) -> f32 {
 /// LiquidExplodeAbility deposits before later abilities construct any children.
 /// Puddle creation consumes the same random stream as those constructors.
 fn spill_on_death(world: &DynamicWorld, out: &dyn FrameEmit, u: &EnemyUnit, stats: &UnitStats) {
-    use crate::logic::simplex_raw2d_seeded;
+    use crate::engine::simplex::simplex_raw2d_seeded;
     let size = unit_hit_size(u.unit_type);
     let radius = ((size / 8. * stats.death_rad_scale) as i32).max(1);
     let magnitude = size / stats.death_noise_mag;

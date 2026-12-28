@@ -131,7 +131,7 @@ jobs:
         shell: bash
         env:
           # Each short probe starts a fresh JVM. The full catalog benefits from the JIT.
-          JAVA_TOOL_OPTIONS: ${{ matrix.shard != 'maps' && matrix.shard != 'terrain' && '-XX:TieredStopAtLevel=1' || '' }}
+          JAVA_TOOL_OPTIONS: ${{ matrix.shard != 'maps' && matrix.shard != 'terrain' && matrix.shard != 'geography' && '-XX:TieredStopAtLevel=1' || '' }}
           PYTHONUNBUFFERED: '1'
           OXIDE_FIXTURE_RUNNER: ./target/oxide-tests
           MINDUSTRY_GITHUB_TOKEN: ${{ github.token }}

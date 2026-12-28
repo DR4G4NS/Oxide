@@ -20,7 +20,8 @@ impl Noise {
         let mut sum = 0.;
         let mut total = 0.;
         for _ in 0..self.octaves.ceil() as u32 {
-            let n = crate::logic::simplex_raw2d_seeded(seed, frequency * x, frequency * y);
+            let n =
+                crate::engine::simplex::simplex_raw2d_seeded(seed, frequency * x, frequency * y);
             sum += (1. + n) * 0.5 * weight;
             total += weight;
             weight *= f64::from(self.falloff);

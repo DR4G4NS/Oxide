@@ -546,6 +546,19 @@ inadequate core sizes, one missing silicon, frozen bases and archived donors.
 Regenerate the [grid](src/game/sector_grid.tsv) with `InspectCampaign grid`.
 Run the campaign tests above or the four-JAR comparison.
 
+### Numbered sectors
+
+The geography shard uses [CheckGeography](tools/inspect/CheckGeography.java)
+to compare the 194 regions without a preset on Serpulo. It checks the
+projection, biome, edge darkness and local noise on 32,786 points. Six
+regions also compare the initial map, four smoothing iterations and the
+distorted map tile by tile, followed by the full darkness field. Regenerate
+the [numerical tables](src/engine/serpulo/) with
+`InspectGeography sectors`, `biomes`, `floors` and `borders` against each
+pinned JAR. The simplex implementation is shared with logic and map filters.
+
+### Campaign clients
+
 The current and previous client groups run
 [smoke_campaign.py](tools/smoke/smoke_campaign.py). Each group connects
 both clients, observes difficulty changes, research and sector capture,
