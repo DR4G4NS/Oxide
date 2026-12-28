@@ -352,7 +352,7 @@ pub(crate) fn encode_state_snapshot_for(
     payload.write_i(state.enemies_count.load(Ordering::Relaxed) as i32)?;
     payload.write_bool(state.is_paused.load(Ordering::Relaxed))?;
     payload.write_bool(state.game_over.load(Ordering::Relaxed))?;
-    payload.write_i(0)?;
+    payload.write_i(state.extras.campaign.lock().seconds)?;
     payload.write_b(state.server_tps.load(Ordering::Relaxed))?;
     let (seed0, seed1) = state.extras.rand_seeds();
     payload.write_l(seed0)?;

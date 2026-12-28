@@ -428,6 +428,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "reactor_trace_checks_temperature_coolant_restart_and_failure_tick",
         ], "CheckReactors", f"OK reactors build={target.build} cases=32 ticks=24866 snapshots=202 reloads=48 failures=8")
         fixture_probe(jar_path, tmp_path, "OXIDE_GENERATOR_FIXTURES", [
+            "planet_light_drives_solar_panels_and_snapshot_seconds_across_sector_reloads",
+        ], "CheckDaylight", f"OK daylight build={target.build} grid=3276 ticks=5760 states=1920 blocks=12")
+        fixture_probe(jar_path, tmp_path, "OXIDE_GENERATOR_FIXTURES", [
             "generator_trace_compares_burn_filters_inputs_solar_and_thermal_state",
         ], "CheckGenerators", f"OK generators build={target.build} cases=60 ticks=57600 snapshots=480 reloads=120")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [

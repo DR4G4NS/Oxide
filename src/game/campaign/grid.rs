@@ -6,7 +6,8 @@ use std::{collections::HashMap, sync::LazyLock};
 pub(crate) struct Cell {
     pub id: &'static str,
     pub planet: &'static str,
-    position: [f32; 3],
+    pub(super) index: u16,
+    pub(super) position: [f32; 3],
     pub enemy: bool,
     pub neighbors: Vec<String>,
 }
@@ -26,10 +27,11 @@ pub(crate) static CELLS: LazyLock<Vec<Cell>> = LazyLock::new(|| {
         .map(|row| {
             let [id, x, y, z, enemy, near] =
                 row.split('\t').collect::<Vec<_>>().try_into().unwrap();
-            let (planet, _) = playable(id).unwrap();
+            let (planet, index) = playable(id).unwrap();
             Cell {
                 id,
                 planet,
+                index,
                 position: [x, y, z].map(|n| n.parse().unwrap()),
                 enemy: enemy.parse().unwrap(),
                 neighbors: near

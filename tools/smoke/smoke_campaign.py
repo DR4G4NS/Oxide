@@ -59,6 +59,9 @@ def main():
                 watch("CAMPAIGN_CAPTURE")
                 send("rules remove winWave\ncampaign launch frozenForest copper=126 lead=45", "campaign launched serpulo-64 clients=2")
                 watch("CAMPAIGN_READY 1")
+                send("pause off", "Game unpaused.")
+                watch("CAMPAIGN_CLOCK")
+                send("pause on\ncampaign status", "campaign active=serpulo-64")
                 send("campaign export groundZero", "campaign export serpulo-64 -> serpulo-170")
                 send("campaign pads legacy", "campaign pads legacy")
                 send("campaign rules hideSpawns true", "campaign rules serpulo hideSpawns=true")
@@ -79,6 +82,7 @@ def main():
         saved = json.loads(save.read_text())
         progress = saved["campaign"]
         if (progress["active"] != ("erekir-10" if phase == "start" else "serpulo-170")
+                or progress["seconds"] <= 0 or not 0 <= progress["fraction"] < 1
                 or progress["bases"]["serpulo-170"]["captures"] != 1
                 or progress["bases"]["serpulo-170"]["losses"] != int(phase == "restart")
                 or progress["bases"]["serpulo-64"]["launched_from"] != "serpulo-170"

@@ -232,6 +232,8 @@ public final class SmokeJoin1597 {
         int resets;
         boolean pending;
         boolean capture;
+        int startTime=-1;
+        boolean advanced;
 
         CampaignTrace(boolean restart){ this.restart=restart; }
 
@@ -281,9 +283,15 @@ public final class SmokeJoin1597 {
             pending=true;
         }
         void state(StateSnapshotCallPacket packet){
+            packet.handled();
+            if(!restart && !advanced && stage==2 && startTime>=0 && packet.timeData>startTime){
+                advanced=true;
+                System.out.println("CAMPAIGN_CLOCK "+Version.buildString()+" seconds="+packet.timeData);
+            }
             if(!pending)return;
+            if((restart || stage==2) && packet.timeData<=0)throw new AssertionError("lost campaign clock");
             if(!restart && stage==1){
-                packet.handled();
+                startTime=packet.timeData;
                 int[] items=coreInventory(packet);
                 if(items[0]!=126 || items[1]!=45 || java.util.Arrays.stream(items).sum()!=171)
                     throw new AssertionError("launch cargo "+java.util.Arrays.toString(items));
@@ -1480,7 +1488,7 @@ public final class SmokeJoin1597 {
             }
             if(campaign!=null){
                 if(!campaign.done.await(45,TimeUnit.SECONDS) || !client.isConnected() ||
-                   campaign.resets!=campaign.stage-1 || (!campaign.restart&&!campaign.capture)){
+                   campaign.resets!=campaign.stage-1 || (!campaign.restart&&(!campaign.capture||!campaign.advanced))){
                     throw new AssertionError("missing campaign world or capture at "+campaign.stage);
                 }
                 System.out.println("SMOKE_OK campaign client="+Version.buildString()+" restart="+campaign.restart

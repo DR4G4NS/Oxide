@@ -11780,6 +11780,7 @@ fn write_production_sensors(w: &DynamicWorld, key: i32, progress: bool, trace: &
 }
 
 mod air_power;
+mod daylight;
 mod drilling;
 mod generators;
 mod reactors;

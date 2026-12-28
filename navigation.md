@@ -374,7 +374,15 @@ modes of Serpulo freight and reloads JSON during flight and at a turn boundary.
 Twelve turns cover production, shortages, storage ceilings, frozen bases and
 the other planet. The [sector balances](src/state/campaign/shipping.rs) and
 [pad queue](src/network/buildings/landing/shipping.rs) have separate owners.
-The same fixture runs 420 more universe turns over nine sectors.
+[CheckDaylight](tools/inspect/CheckDaylight.java) compares 3,276 clock and
+light samples across all 364 playable cells. A further 5,760 ticks drive
+both panel sizes, with 1,920 StateSnapshot payloads and 12 block snapshots.
+The [test](src/network/economy/tests/daylight.rs) restores fractional time
+from JSON. Regenerate [orbital data](src/game/sunlight.tsv) with
+`InspectCampaign sunlight`. Only Serpulo changes ambient light automatically,
+and Ground Zero opts out.
+
+The same freight fixture runs 420 more universe turns over nine sectors.
 [Invasions](src/network/simulation/campaign/invasions.rs) use the sector grid,
 a 20-minute grace period and the shared RNG. All four JARs report 23
 attacks, including five live rule changes. Run

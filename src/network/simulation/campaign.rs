@@ -152,14 +152,31 @@ pub(crate) fn core_delta(w: &DynamicWorld, team: u8, item: i16, amount: i32) {
 }
 
 pub(crate) fn advance(w: &DynamicWorld, dt: f32) -> bool {
+    let sector = w
+        .wave_rules
+        .read()
+        .details
+        .sector
+        .as_deref()
+        .and_then(crate::game::campaign::grid::get);
     let mut campaign = w.game_state.extras.campaign.lock();
-    if campaign.active.is_none() {
+    if campaign.active.is_none() && sector.is_none() {
         return false;
     }
+    let (before, after) = campaign.advance_clock(dt);
     let (incoming, due) = campaign.advance(dt);
     drop(campaign);
     if due {
         invasions::turn(w);
+    }
+    if let Some(darkness) =
+        sector.and_then(|s| crate::game::campaign::sunlight::darkness(s, before, after))
+    {
+        // Clients derive this from the universe seconds in StateSnapshot.
+        // No extra global SetRules is sent for each fractional change.
+        let mut rules = w.wave_rules.write();
+        rules.ambient_light.get_or_insert([0.01, 0.01, 0.04, 0.99])[3] = darkness;
+        rules.lighting = darkness > 0.000001;
     }
     if incoming.iter().any(|n| *n != 0) {
         let team = w.wave_rules.read().default_team;
@@ -249,6 +266,7 @@ pub(crate) fn command(
                 "modern"
             }
         );
+        let _ = write!(text, " seconds={}", campaign.seconds);
         for planet in ["serpulo", "erekir"] {
             let s = campaign.settings_for(planet);
             let _ = write!(

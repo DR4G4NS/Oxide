@@ -101,6 +101,10 @@ pub(crate) struct Campaign {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub settings: BTreeMap<String, settings::Settings>,
     pub turn_time: f32,
+    /// Universe time is shared across the player's planets. It is
+    /// independent of the current world's tick and pauses outside sectors.
+    pub seconds: i32,
+    pub fraction: f32,
     pub bases: BTreeMap<String, Base>,
     pub unlocked: BTreeSet<String>,
     pub paid: BTreeMap<String, Stock>,
@@ -115,8 +119,20 @@ fn invalid(reason: &str) -> Error {
 }
 
 impl Campaign {
+    pub fn advance_clock(&mut self, dt: f32) -> (f32, f32) {
+        let before = self.seconds as f32 + self.fraction;
+        self.fraction += dt / 60.;
+        if self.fraction >= 1. {
+            self.seconds = self.seconds.saturating_add(self.fraction as i32);
+            self.fraction %= 1.;
+        }
+        (before, self.seconds as f32 + self.fraction)
+    }
+
     pub fn empty(&self) -> bool {
         self.active.is_none()
+            && self.seconds == 0
+            && self.fraction == 0.
             && self.settings.is_empty()
             && self.bases.is_empty()
             && self.unlocked.is_empty()
@@ -138,7 +154,10 @@ impl Campaign {
                 return Err(invalid("invalid campaign planet settings"));
             }
         }
-        if !(0. ..7200.).contains(&self.turn_time) {
+        if self.seconds < 0 || !(0. ..1.).contains(&self.fraction) {
+            return Err(invalid("invalid campaign clock"));
+        }
+        if !(0. ..shipping::TURN).contains(&self.turn_time) {
             return Err(invalid("invalid campaign turn time"));
         }
         for (key, base) in &self.bases {

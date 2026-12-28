@@ -23,6 +23,27 @@ public final class InspectCampaign {
         return rows.toString();
     }
 
+    static String sunlight(){
+        var rows=new StringBuilder("# planet\tenabled\torbitOffset\tradius\torbitSeconds\tdaySeconds\tfrom\tto\tmin\tmax\texcluded\n");
+        for(var planet : Vars.content.planets()){
+            if(!planet.name.equals("serpulo") && !planet.name.equals("erekir"))continue;
+            var excluded=new StringJoiner(",");
+            for(var s : planet.sectors){
+                if(s.preset!=null && s.preset.noLighting)excluded.add(Integer.toString(s.id));
+            }
+            if(planet.updateLighting && (planet.tidalLock || planet.parent!=planet.solarSystem)){
+                throw new AssertionError("unexpected orbit of "+planet);
+            }
+            rows.append(planet.name).append('\t').append(planet.updateLighting).append('\t')
+                .append(planet.orbitOffset).append('\t').append(planet.orbitRadius).append('\t')
+                .append(planet.orbitTime).append('\t').append(planet.rotateTime).append('\t')
+                .append(planet.lightSrcFrom).append('\t').append(planet.lightSrcTo).append('\t')
+                .append(planet.lightDstFrom).append('\t').append(planet.lightDstTo).append('\t')
+                .append(excluded.length()==0?"-":excluded.toString()).append('\n');
+        }
+        return rows.toString();
+    }
+
     static String grid(){
         var rows = new StringBuilder("# sector\tx\ty\tz\tattackBase\tneighbors\n");
         for(var planet:Vars.content.planets()){
@@ -67,6 +88,12 @@ public final class InspectCampaign {
     public static void main(String[] args) throws Exception {
         arc.Core.files = new arc.mock.MockFiles();
         CheckPathfinder.init(8,8);
-        System.out.print(args.length == 0 ? sectors() : args[0].equals("grid") ? grid() : research());
+        System.out.print(switch(args.length==0 ? "sectors" : args[0]){
+            case "sectors" -> sectors();
+            case "sunlight" -> sunlight();
+            case "grid" -> grid();
+            case "research" -> research();
+            default -> throw new IllegalArgumentException("unknown campaign table");
+        });
     }
 }
