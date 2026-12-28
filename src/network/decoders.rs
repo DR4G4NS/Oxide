@@ -911,10 +911,6 @@ pub fn decode_set_unit_stance(payload: &[u8]) -> std::io::Result<(Vec<i32>, u8, 
     Ok((unit_ids, stance, enable))
 }
 
-/// Only mineAuto excludes the individual item filters. Multiple selected
-/// items are allowed and compete on the amount stored in the nearest core.
-const ITEM_STANCES: u32 = ((1u32 << 30) - 1) & !255;
-
 pub fn unit_allows_stance(unit_type: i16, command: u8, stance: u8) -> bool {
     if !unit_allows_command(unit_type, command) || stance > 29 {
         return false;
@@ -996,14 +992,8 @@ pub fn apply_set_unit_stance_for_team(
             .entry(*unit_id)
             .or_insert_with(|| crate::network::units::fresh_command_order(*unit_id, command));
         let before = order.stances;
-        if stance == 7 {
-            order.stances &= !ITEM_STANCES;
-            order.stances |= 1 << 7;
-        } else if enable {
-            if stance >= 8 {
-                order.stances &= !(1 << 7);
-            }
-            order.stances |= 1 << stance;
+        if stance == 7 || enable {
+            order.stances = crate::game::unit_types::enable_stance(before, stance);
         } else {
             order.stances &= !(1 << stance);
         }
@@ -1312,7 +1302,7 @@ pub fn decode_request_item(payload: &[u8]) -> std::io::Result<(i32, i16, i32)> {
 pub fn decode_unit_command_config(config: &[u8]) -> Option<Option<u8>> {
     match config {
         [0] => Some(None),
-        [23, high, low] => {
+        [23, high, low] | [5, 16, high, low] => {
             let command = i16::from_be_bytes([*high, *low]);
             (0..=9)
                 .contains(&command)

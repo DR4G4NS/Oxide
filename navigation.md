@@ -95,6 +95,11 @@ personalized world stream. The Rust test first reopens a JSON checkpoint.
 Use `cargo test --locked --lib restored_team_plans -- --test-threads=1`
 for that path. The `--rounds` clients verify 1,301 configured sorters
 on the initial join, the same queue in PvP and an empty queue on Maze.
+[CheckSavedOrders](tools/inspect/CheckSavedOrders.java) also exercises
+3,848 controllers with canonical and reordered commands and stances,
+420 sync previews with the string and byte-array budgets, and an MSAV
+with a mining order, two item stances and a configured sorter before
+and after Oxide normalizes the content tables.
 
 The `terrain` shard runs [CheckFilters](tools/inspect/CheckFilters.java) in the
 official `World.FilterContext` with a fixed random seed per load. It checks
@@ -191,14 +196,17 @@ methods. It compares packet bytes and 35 recipients. Four calls exclude the
 requester. The [test](src/network/listener/tests/forwarding.rs) makes one
 socket ID equal to the sending player's entity ID.
 [CheckBuildingActions](tools/inspect/CheckBuildingActions.java) invokes
-the generated rotate and configure handlers 608 times. It checks the
-ownership gate before the rate limit, the 409 calls to the action filter,
-351 private corrections, 217 forwarded requests, and the current
+the generated rotate and configure handlers 1,168 times. It checks the
+ownership gate before the rate limit, the 969 calls to the action filter,
+631 private corrections, 497 forwarded requests, and the current
 configuration for 56 block types. Cases include linked tiles, references
 to buildings, dead players, editor mode, repeated actions and a shared
-40-request window. The mixed survival clients predict two switch changes,
-compare which player gets each reply, then check a requested switch snapshot
-and a periodic storage snapshot over 360 ticks after the response.
+40-request window. For 14 unit blocks, the fixture sends all ten commands
+through the current content type and the legacy UnitCommand tag. The
+mixed survival clients predict changes to two switches, a factory and
+an enemy reconstructor. They check which player receives each correction
+and forward, then verify the resulting configurations and a periodic
+storage snapshot more than 360 ticks later.
 
 [CheckItemActions](tools/inspect/CheckItemActions.java) submits 10,560
 pickup and deposit requests through the generated handlers. It covers

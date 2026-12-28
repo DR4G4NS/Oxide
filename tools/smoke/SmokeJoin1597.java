@@ -808,7 +808,15 @@ public final class SmokeJoin1597 {
         static final int conduit = 104 << 16 | 122, sink = 105 << 16 | 122, beam = 124 << 16 | 122;
         static final int unloader = 112 << 16 | 122, outlet = 110 << 16 | 122;
         static final int direct = 36 << 16 | 100, linked = 46 << 16 | 101;
-        static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked};
+        static final int factory = 104 << 16 | 110, upgrade = 110 << 16 | 110;
+        static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked, factory, upgrade};
+        int orderReplies;
+
+        static int command(mindustry.gen.Building building) {
+            var value = building instanceof mindustry.world.blocks.units.UnitFactory.UnitFactoryBuild f ?
+                f.command : ((mindustry.world.blocks.units.Reconstructor.ReconstructorBuild)building).command;
+            return value == null ? -1 : value.id;
+        }
         float ruleAt = Float.NaN;
         static final int completeFlow = (1 << modules.length) - 1;
         int flow;
@@ -833,6 +841,18 @@ public final class SmokeJoin1597 {
                 var receiver = Vars.world.build(pos);
                 if (receiver == null || receiver.block.id != 266 || receiver.enabled || receiver.items.any())
                     throw new AssertionError("initial receiver at " + pos);
+            }
+            for (int pos : new int[]{factory, upgrade}) {
+                var building = Vars.world.build(pos);
+                if (command(building) != 7 || building.team.id != (pos == factory ? 1 : 2))
+                    throw new AssertionError("initial command at " + pos);
+                if (!requester) continue;
+                var packet = new mindustry.gen.TileConfigCallPacket();
+                packet.build = building;
+                packet.value = mindustry.ai.UnitCommand.mineCommand;
+                connection.sendTCP(packet);
+                building.configured(null, packet.value);
+                if (command(building) != 4) throw new AssertionError("command prediction at " + pos);
             }
             for (int pos : new int[]{own, foreign}) {
                 var building = Vars.world.build(pos);
@@ -862,6 +882,16 @@ public final class SmokeJoin1597 {
         void correction(mindustry.gen.TileConfigCallPacket packet) {
             try {
                 packet.handled();
+                if (packet.build != null && (packet.build.pos() == factory || packet.build.pos() == upgrade)) {
+                    if (++orderReplies != 1 || packet.build.pos() != (requester ? upgrade : factory)
+                            || packet.value != Vars.content.unitCommand(requester ? 7 : 4))
+                        throw new AssertionError("unexpected unit command correction " + packet.value);
+                    packet.handleClient();
+                    if (command(Vars.world.build(factory)) != 4 || command(Vars.world.build(upgrade)) != 7)
+                        throw new AssertionError("unit command predictions did not converge");
+                    if (corrections == 1) correctedAt = elapsed;
+                    return;
+                }
                 if (packet.build == null || packet.build.pos() != own && packet.build.pos() != foreign) return;
                 if (++corrections != 1 || packet.build.pos() != (requester ? foreign : own)
                         || !Boolean.valueOf(requester).equals(packet.value))
@@ -869,7 +899,7 @@ public final class SmokeJoin1597 {
                 packet.handleClient();
                 if (Vars.world.build(own).enabled || !Vars.world.build(foreign).enabled)
                     throw new AssertionError("switch predictions did not converge");
-                correctedAt = elapsed;
+                if (orderReplies == 1) correctedAt = elapsed;
             } catch (Throwable error) {
                 failure = error;
                 done.countDown();
@@ -930,6 +960,14 @@ public final class SmokeJoin1597 {
                     var build = block.newBuilding().create(block, mindustry.game.Team.sharded);
                     build.readSync(arc.util.io.Reads.get(in), build.version());
                     int x = pos >> 16;
+                    if ((pos == factory || pos == upgrade) && elapsed - correctedAt > 360) {
+                        int expected = pos == factory ? 4 : 7;
+                        if (block.id != (pos == factory ? 378 : 380) || command(build) != expected
+                                || command(Vars.world.build(pos)) != expected)
+                            throw new AssertionError("unit command reverted at " + pos);
+                        flow |= pos == factory ? 128 : 256;
+                        continue;
+                    }
                     if (pos == own && elapsed - correctedAt > 360) {
                         if (block.id != 431 || build.enabled || Vars.world.build(own).enabled ||
                                 !Vars.world.build(foreign).enabled)
@@ -1055,6 +1093,8 @@ public final class SmokeJoin1597 {
                     + " disposal=" + disposal + " flow=" + flow + " corrections=" + corrections + " verified=" + switchChecked, failure);
             System.out.println("SMOKE_OK switches client=" + Version.buildString()
                 + " received=" + (requester ? "undo" : "forward") + " ticks=" + (elapsed - correctedAt));
+            System.out.println("SMOKE_OK commands client=" + Version.buildString()
+                + " received=" + (requester ? "undo" : "forward") + " orders=4/7 ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK source client=" + Version.buildString()
                 + " water=5000/10000/0 slag=320 ticks=" + elapsed);
             System.out.println("SMOKE_OK flow client=" + Version.buildString()

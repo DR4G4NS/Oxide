@@ -52,14 +52,24 @@ fn configure_and_rotate_calls_check_ownership_before_filters_and_undo_private_pr
     ] {
         actions.push((block, Some(vec![0])));
     }
+    let commands = actions.len();
+    for block in (377..=383).chain(386..=392) {
+        for cmd in 0..10 {
+            actions.push((block, Some(vec![5, 16, 0, cmd])));
+            actions.push((block, Some(vec![23, 0, cmd])));
+        }
+    }
     let admin =
         Administration::with_file(std::path::PathBuf::from("target/action-window-admin.json"));
     let rate_index = actions.len();
     actions.push((431, Some(vec![10, 0])));
     for (index, (block, config)) in actions.into_iter().enumerate() {
         let rate = index == rate_index;
+        let command = (commands..rate_index).contains(&index);
         let entries = if rate {
             40
+        } else if command {
+            2
         } else if index < permission_cases {
             32
         } else {
@@ -74,6 +84,8 @@ fn configure_and_rotate_calls_check_ownership_before_filters_and_undo_private_pr
                 } else {
                     17
                 }
+            } else if command {
+                1 | (trial << 4)
             } else if index < permission_cases {
                 trial
             } else {
@@ -92,6 +104,9 @@ fn configure_and_rotate_calls_check_ownership_before_filters_and_undo_private_pr
             replacement::set_block(&w, SOURCE, 265, 1, 0).unwrap();
             w.tiles.get_mut(&SOURCE).unwrap().config = vec![5, 0, 0, 3];
             replacement::set_block(&w, AT, block, team, 0).unwrap();
+            if command {
+                w.tiles.get_mut(&AT).unwrap().factory_command = Some(7);
+            }
             if config.as_deref() == Some(&[12, 255, 255, 255, 255][..]) {
                 w.tiles.get_mut(&AT).unwrap().config = vec![5, 0, 0, 1];
             }
@@ -171,12 +186,17 @@ fn configure_and_rotate_calls_check_ownership_before_filters_and_undo_private_pr
             let tile = w.tiles.get(&AT).unwrap().clone();
             data.write_b(tile.rotation).unwrap();
             record_action_body(&mut data, &interaction::value(&tile).unwrap());
+            if command {
+                let id = *config.as_ref().unwrap().last().unwrap();
+                assert_eq!(tile.factory_command, Some(if permit { id } else { 7 }));
+                data.write_b(tile.factory_command.unwrap()).unwrap();
+            }
             fixtures += 1;
         }
     }
     assert_eq!(
         (fixtures, filter_calls, rejected, forwarded),
-        (608, 409, 351, 217)
+        (1168, 969, 631, 497)
     );
     if let Some(dir) = std::env::var_os("OXIDE_RPC_FIXTURES") {
         std::fs::write(

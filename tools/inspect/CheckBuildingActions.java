@@ -96,6 +96,8 @@ public final class CheckBuildingActions {
         var out = new DataOutputStream(payload);
         out.writeInt(target);
         byte[] obj = blob(in);
+        boolean command = obj[0]==23 || obj[0]==5 && obj[1]==16;
+        if (command) build.configured(null,Vars.content.unitCommand(7));
         if (Arrays.equals(obj, new byte[]{12, -1, -1, -1, -1})) build.configured(null, Items.lead);
         out.write(obj);
         Packet p = Net.newPacket((byte)id);
@@ -118,6 +120,13 @@ public final class CheckBuildingActions {
         var buffer = new ByteArrayOutputStream();
         TypeIO.writeObject(new Writes(new DataOutputStream(buffer)), build.config());
         compare("current config", blob(in), buffer.toByteArray(), 0);
+        if (command) {
+            var actual = build instanceof mindustry.world.blocks.units.UnitFactory.UnitFactoryBuild f ?
+                f.command : ((mindustry.world.blocks.units.Reconstructor.ReconstructorBuild)build).command;
+            int expectedId = in.readUnsignedByte();
+            if (actual==null || actual.id!=expectedId)
+                throw mismatch("factory command Rust="+expectedId+" JAR="+actual);
+        }
     }
 
     public static void main(String[] args) throws Exception {

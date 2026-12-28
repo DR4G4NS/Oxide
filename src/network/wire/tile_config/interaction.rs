@@ -49,7 +49,7 @@ pub(crate) fn value(t: &DynamicTile) -> io::Result<Vec<u8>> {
             factory_plan_config(plan)
         }
         380..=383 | 389..=392 => {
-            configured_unit_command(t).map_or_else(|| vec![0], |cmd| vec![23, 0, cmd])
+            configured_unit_command(t).map_or_else(|| vec![0], |cmd| vec![5, 16, 0, cmd])
         }
         419 => dummy::Dummy::get(t).config(t),
         420 => {
@@ -116,6 +116,15 @@ pub(crate) fn process(
             Reply::Undo(encode_tile_config_frame(player, pos, &value(&tile)?)?)
         }
         Action::Configure(raw) => {
+            // TypeIO.readObject also accepts the legacy command tag.
+            // writeObject sends the registered Content reference.
+            let command;
+            let raw = if let [23, 0, id @ 0..=9] = raw {
+                command = [5, 16, 0, *id];
+                &command[..]
+            } else {
+                raw
+            };
             let mut sent = raw;
             let stored;
             let mut config = raw;
@@ -156,6 +165,8 @@ pub(crate) fn process(
                 // for restricted content, compressed programs and arrays.
                 let forward = if valid_tile_config(tile.block, config) {
                     value(&tile)? == config
+                        || matches!(tile.block,377..=383|386..=392)
+                            && decode_unit_command_config(config).is_some()
                 } else {
                     scalar_object(config)
                 };
@@ -174,7 +185,7 @@ pub(crate) fn process(
 fn scalar_object(raw: &[u8]) -> bool {
     match raw {
         [0] | [10, 0 | 1] | [1, _, _, _, _] => true,
-        [5, kind @ (0 | 1 | 4 | 6), h, l] => {
+        [5, kind @ (0 | 1 | 4 | 6 | 16), h, l] => {
             crate::game::content::valid_content_id(*kind, i16::from_be_bytes([*h, *l]))
         }
         _ => false,

@@ -27,6 +27,14 @@ def main():
         # core access. Only the linked one touches the wall at (45,100)
         # that the second client will build after the rule is enabled.
         world["rules_json"] = json.dumps(dict(waves=True, waveTimer=True, allowCoreUnloaders=False))
+        # The joining client can change its factory but must receive the
+        # other team's prior command back for the predicted reconstructor.
+        for x, block, team in [(104, 378, 1), (110, 380, 2)]:
+            pos = (x << 16) | 110
+            cells = [pos + (i << 16) + j for i in range(-1, 2) for j in range(-1, 2)]
+            world["tiles"].append(dict(tile, position=pos, block=block, team=team, occupied=cells,
+                                       inventory=[], power_links=[], enabled=True, health=10.,
+                                       config=[0], factory_command=7))
         for x, y, block in [(37, 100, 270), (36, 100, 266),
                             (43, 101, 345), (45, 101, 270), (46, 101, 266)]:
             size = 2 if block == 345 else 1
@@ -162,6 +170,8 @@ def main():
                 role = "undo" if build == current_build else "forward"
                 if args.mode == "survival" and f"SMOKE_OK switches client={build} received={role} " not in text:
                     raise RuntimeError(f"missing switch prediction trace for {build}")
+                if args.mode == "survival" and f"SMOKE_OK commands client={build} received={role} orders=4/7 " not in text:
+                    raise RuntimeError(f"missing factory and reconstructor orders for {build}")
                 if args.mode == "survival" and f"SMOKE_OK source client={build} " not in text:
                     raise RuntimeError(f"missing live source trace for {build}")
                 if args.mode == "survival" and f"SMOKE_OK disposal client={build} " not in text:
