@@ -45,7 +45,7 @@ pub(crate) fn embark(world: &DynamicWorld, p: &mut SessionPlayer, t: &DynamicTil
     // between admission and removal cannot be undone by an old snapshot.
     let mut held = original;
     held.authority = authority;
-    held.id = world.next_enemy_id.fetch_add(1, Ordering::Relaxed);
+    held.id = world.next_entity_id();
     if held.authority == UnitAuthority::Command {
         let command = p
             .last_command

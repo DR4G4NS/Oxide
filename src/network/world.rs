@@ -881,7 +881,7 @@ pub struct DynamicWorld {
     pub(crate) building_commands: DashMap<i32, BuildingCommand>,
     pub(crate) unit_orders: DashMap<i32, UnitOrder>,
     pub(crate) next_player_unit_id: AtomicI32,
-    pub(crate) next_enemy_id: AtomicI32,
+    pub(crate) next_enemy_id: Arc<AtomicI32>,
     pub(crate) projectiles: DashMap<i32, Projectile>,
     /// Scheduled shots which have not yet become live projectiles.
     pub(crate) pending_projectiles: DashMap<i32, PendingProjectile>,
@@ -1047,19 +1047,27 @@ impl DynamicWorld {
         }
     }
 
+    pub(crate) fn next_entity_id(&self) -> i32 {
+        self.strategy.synced.allocate(&self.next_enemy_id)
+    }
+
     /// Save13 embeds units without IDs. Assign them after the world entities
     /// and reserve checkpoint IDs before any production can reuse them.
     pub(crate) fn restore_payload_ids(&self) {
-        fn visit(unit: &mut EnemyUnit, allocator: &AtomicI32) {
+        fn visit(
+            unit: &mut EnemyUnit,
+            ids: &AtomicI32,
+            group: &crate::state::strategy::sync::SyncGroup,
+        ) {
             if unit.id <= 0 {
-                unit.id = allocator.fetch_add(1, Ordering::Relaxed);
+                unit.id = group.allocate(ids);
             }
             if let Some(order) = unit.stored_order.as_deref_mut() {
                 order.unit_id = unit.id;
             }
             for payload in &mut unit.payloads {
                 if let CarriedPayload::Unit(child) = payload {
-                    visit(child, allocator);
+                    visit(child, ids, group);
                 }
             }
         }
@@ -1090,13 +1098,13 @@ impl DynamicWorld {
             .fetch_max(live.max(held).saturating_add(1), Ordering::Relaxed);
         for mut tile in self.tiles.iter_mut() {
             if let Some(CarriedPayload::Unit(unit)) = tile.payload.as_deref_mut() {
-                visit(unit, &self.next_enemy_id);
+                visit(unit, &self.next_enemy_id, &self.strategy.synced);
             }
         }
         for mut unit in self.enemies.iter_mut() {
             for payload in &mut unit.payloads {
                 if let CarriedPayload::Unit(child) = payload {
-                    visit(child, &self.next_enemy_id);
+                    visit(child, &self.next_enemy_id, &self.strategy.synced);
                 }
             }
         }

@@ -252,15 +252,23 @@ pub(crate) fn ready_core(world: &DynamicWorld, team: u8, x: f32, y: f32) -> Opti
 pub(crate) fn next_id(world: &DynamicWorld) -> i32 {
     const FIRST: i32 = 2_500_000;
     let counter = &world.next_player_unit_id;
-    loop {
+    // Every socket can have an outstanding hull and the map may also
+    // reserve some of this range. Do not spin if all slots are occupied.
+    for _ in 0..=500_000 {
         let id = counter.fetch_add(1, Ordering::Relaxed);
-        if id < FIRST {
-            // Restoring an old session or rolling over i32::MAX can leave
-            // the counter below the range reserved for player avatars.
-            counter.fetch_max(FIRST, Ordering::Relaxed);
+        if !(FIRST..3_000_000).contains(&id) {
+            // A long-running round can exhaust the player band. Stay
+            // below the IDs reserved for newly produced world entities.
+            let _ = counter.compare_exchange(
+                id.wrapping_add(1),
+                FIRST,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            );
             continue;
         }
-        if !world.players.contains_key(&id)
+        if !world.strategy.synced.occupied(id)
+            && !world.players.contains_key(&id)
             && !world.enemies.contains_key(&id)
             && !world.player_sessions.contains_key(&id)
             && !world.strategy.joining.lock().contains_key(&id)
@@ -268,6 +276,7 @@ pub(crate) fn next_id(world: &DynamicWorld) -> i32 {
             return id;
         }
     }
+    world.next_entity_id()
 }
 
 /// Docking creates a new body at the controlled unit, without the core's
@@ -507,7 +516,10 @@ fn respawn_skips_occupied_ids_after_restore_and_rollover() {
     let counter = &world.next_player_unit_id;
     counter.store(i32::MIN, Ordering::Relaxed);
     assert_eq!(next_id(&world), 2_500_001);
+    counter.store(2_999_999, Ordering::Relaxed);
+    assert_eq!(next_id(&world), 2_999_999);
+    assert_eq!(next_id(&world), 2_500_001);
+    // EntityGroup wraps before assigning either of the last two IDs.
     counter.store(i32::MAX, Ordering::Relaxed);
-    assert_eq!(next_id(&world), i32::MAX);
     assert_eq!(next_id(&world), 2_500_001);
 }

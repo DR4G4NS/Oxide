@@ -814,7 +814,7 @@ pub(crate) fn drop_passenger(
         return false;
     }
 
-    unit.id = world.next_enemy_id.fetch_add(1, Ordering::Relaxed);
+    unit.id = world.next_entity_id();
     unit.x = x;
     unit.y = y;
     unit.rotation = carrier.rotation;

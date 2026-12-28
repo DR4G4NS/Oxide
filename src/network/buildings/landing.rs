@@ -368,9 +368,7 @@ pub(crate) fn advance(
                 crate::network::simulation::campaign::add_launch(
                     world,
                     crate::state::launch::Flight {
-                        id: world
-                            .next_enemy_id
-                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+                        id: world.next_entity_id(),
                         team,
                         cargo,
                         at: super::construction::building_world_center(pos, block),

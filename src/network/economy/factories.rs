@@ -683,7 +683,7 @@ pub(super) fn new_passenger(
     unit_type: i16,
 ) -> Option<EnemyUnit> {
     let spec = enemy_spec(unit_type)?;
-    let id = world.next_enemy_id.fetch_add(1, Ordering::Relaxed);
+    let id = world.next_entity_id();
     // UnitType.create leaves a new payload at the origin until its first
     // updatePayload. Direct spawns get their release coordinates below.
     let mut unit = EnemyUnit {

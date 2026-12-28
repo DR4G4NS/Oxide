@@ -129,8 +129,8 @@ pub const FIRE_BALL_BULLET_ID: i16 = 4;
 pub struct PuddleSystem {
     synced: SyncGroup,
     pub puddles: Arc<DashMap<i32, PuddleState>>,
-    /// Entity-id allocator for puddles (see `PuddleState.entity_id`).
-    next_entity_id: AtomicI32,
+    /// A hosted world shares its counter with every non-player entity.
+    next_entity_id: Arc<AtomicI32>,
     /// Authoritative tile fires (`Fires` / `FireComp`). Kept next to
     /// puddles so `DynamicWorld` constructors stay untouched; fires are
     /// transient and are not part of puddle writeSync.
@@ -142,7 +142,7 @@ impl Default for PuddleSystem {
         Self {
             synced: SyncGroup::default(),
             puddles: Arc::new(DashMap::new()),
-            next_entity_id: AtomicI32::new(100),
+            next_entity_id: Arc::new(AtomicI32::new(100)),
             fires: Arc::new(DashMap::new()),
         }
     }
@@ -175,9 +175,10 @@ impl PuddleSystem {
         Self::default()
     }
 
-    pub(crate) fn in_group(group: &SyncGroup) -> Self {
+    pub(crate) fn in_group(group: &SyncGroup, ids: &Arc<AtomicI32>) -> Self {
         Self {
             synced: group.clone(),
+            next_entity_id: ids.clone(),
             ..Default::default()
         }
     }
@@ -260,7 +261,7 @@ impl PuddleSystem {
             Entry::Vacant(entry) => {
                 let (x, y) = puddle_world_center(tile);
                 let (sx, sy) = puddle_world_center(source);
-                let entity_id = self.allocate_entity_id();
+                let entity_id = self.synced.allocate(&self.next_entity_id);
                 self.synced.add(Member::Puddle(entity_id));
                 entry.insert(PuddleState {
                     entity_id,
@@ -426,7 +427,7 @@ impl PuddleSystem {
 
     /// Shared stable-id allocator for puddles and fires (never collides).
     pub fn allocate_entity_id(&self) -> i32 {
-        self.next_entity_id.fetch_add(1, Ordering::Relaxed)
+        self.synced.allocate(&self.next_entity_id)
     }
 
     pub fn has_fire(&self, tile: i32) -> bool {

@@ -30,7 +30,8 @@ pub(crate) struct Lease {
 impl Registrations {
     pub(crate) fn reserve(&self, world: &DynamicWorld) -> Option<Lease> {
         self.allocate(|id| {
-            world.enemies.contains_key(&id)
+            world.strategy.synced.occupied(id)
+                || world.enemies.contains_key(&id)
                 || world.players.contains_key(&id)
                 || world
                     .game_state

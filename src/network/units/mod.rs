@@ -387,7 +387,11 @@ mod authority_tests {
             crate::state::game_state::GameMode::Survival,
         );
         let strategy = crate::state::strategy::Strategy::default();
-        let puddles = crate::network::buildings::puddles::PuddleSystem::in_group(&strategy.synced);
+        let next_enemy_id = std::sync::Arc::new(std::sync::atomic::AtomicI32::new(3_000_100));
+        let puddles = crate::network::buildings::puddles::PuddleSystem::in_group(
+            &strategy.synced,
+            &next_enemy_id,
+        );
         DynamicWorld {
             game_state: state,
             width: 40,
@@ -413,7 +417,7 @@ mod authority_tests {
             building_commands: dashmap::DashMap::new(),
             unit_orders: dashmap::DashMap::new(),
             next_player_unit_id: std::sync::atomic::AtomicI32::new(2_500_000),
-            next_enemy_id: std::sync::atomic::AtomicI32::new(3_000_100),
+            next_enemy_id,
             unit_group_order: parking_lot::Mutex::new(Vec::new()),
             strategy,
             projectiles: dashmap::DashMap::new(),
@@ -2440,7 +2444,7 @@ mod p2b1_unit_ai_breadth_tests {
             building_commands: DashMap::new(),
             unit_orders: DashMap::new(),
             next_player_unit_id: AtomicI32::new(2_500_000),
-            next_enemy_id: AtomicI32::new(1),
+            next_enemy_id: AtomicI32::new(1).into(),
             unit_group_order: parking_lot::Mutex::new(Vec::new()),
             strategy: Default::default(),
             projectiles: DashMap::new(),

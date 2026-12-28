@@ -280,8 +280,63 @@ final class CheckSyncOrder {
         }
         if (trace.steps != 45 || trace.saves != 4 || trace.differences != 0 || !trace.members().isEmpty()) throw new AssertionError("edits=" + trace.steps + " differences=" + trace.differences + "/" + trace.chunks);
         trace.decode();
+        trace.imported(directory);
         System.out.println("OK group changes=" + trace.steps + " packets=" + trace.packets +
             " records=" + trace.records + " saves=" + trace.saves + " chunks=" + trace.chunks);
+    }
+
+    // Entity IDs are local to a process. The first loaded ID must survive
+    // and each of the three subsequent entities must map back to itself.
+    private void imported(Path directory) throws IOException {
+        int cases = 0;
+        try (var in = new DataInputStream(Files.newInputStream(directory.resolve("entity-ids.bin")))) {
+            while (in.available() > 0) {
+                var types = new ArrayList<Integer>();
+                int seed = 0;
+                for (boolean live : new boolean[]{true, false}) {
+                    Groups.clear();
+                    Groups.updatePooling();
+                    for (int y = 12; y <= 13; y++) Vars.world.tiles.set(10, y, new Tile(10, y, 33, 0, 0));
+                    byte[] world = in.readNBytes(in.readInt());
+                    var bytes = new DataInputStream(new ByteArrayInputStream(world));
+                    mindustry.io.SaveIO.getSaveWriter().readWorldEntities(bytes, EntityMapping.idMap,
+                        new mindustry.io.SaveReadState(Vars.world.context));
+                    var saved = readChunks(world, null);
+                    if (bytes.available() != 0 || saved.size() != (live ? 1 : 4))
+                        throw new AssertionError("wrong image size");
+                    for (var e : saved) {
+                        var actor = Groups.sync.getByID(e.id());
+                        if (actor == null || actor.classId() != e.type())
+                            throw new AssertionError("unresolved entity " + e);
+                    }
+                    if (live) {
+                        seed = saved.get(0).id();
+                        var puddle = Puddle.create();
+                        puddle.tile = Vars.world.tile(10, 12);
+                        puddle.liquid = Liquids.water;
+                        puddle.amount = 7;
+                        puddle.add();
+                        var fire = Fire.create();
+                        fire.tile = Vars.world.tile(10, 13);
+                        fire.add();
+                        var storm = WeatherState.create();
+                        storm.weather = Vars.content.weathers().get(1);
+                        storm.add();
+                        for (var e : Groups.sync) types.add(e.classId());
+                    } else if (seed != saved.get(0).id() ||
+                               !types.equals(saved.stream().map(Saved::type).toList())) {
+                        throw new AssertionError("seed=" + seed + " Rust=" + saved + " Java=" + types);
+                    }
+                    if (Groups.sync.size() != 4) throw new AssertionError("missing actors");
+                    for (var e : Groups.sync) if (Groups.sync.getByID(e.id()) != e)
+                        throw new AssertionError("alias " + e.id());
+                }
+                cases++;
+            }
+        }
+        Groups.clear();
+        if (cases != 6) throw new AssertionError("ID cases=" + cases);
+        System.out.println("OK imported IDs worlds=" + cases * 2 + " actors=" + cases * 4);
     }
 
     static List<Integer> population(int count) {

@@ -12,7 +12,6 @@ use crate::{
     state::strategy::sync::Member,
     state::weather::{WeatherEntry, WeatherState},
 };
-use std::sync::atomic::Ordering;
 
 /// PlayEvent shuffles a copy. Preserve the rule order for subsequent ticks.
 pub(crate) fn play(w: &DynamicWorld) {
@@ -50,7 +49,7 @@ fn spawn(w: &DynamicWorld, state: &mut WeatherState, id: i16, intensity: f32, li
     } else {
         state.free -= 1
     }
-    let entity_id = w.next_enemy_id.fetch_add(1, Ordering::Relaxed);
+    let entity_id = w.next_entity_id();
     w.strategy.synced.add(Member::Weather(entity_id));
     state.entries.push(WeatherEntry {
         entity_id,

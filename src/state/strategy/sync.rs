@@ -109,6 +109,32 @@ impl SavedGroups {
 pub(crate) struct SyncGroup(Arc<Mutex<Groups>>);
 
 impl SyncGroup {
+    /// Numeric IDs, unlike group slots, share a namespace on the client.
+    /// Check both groups so a live export can also be saved unambiguously.
+    pub fn occupied(&self, id: i32) -> bool {
+        use Member::*;
+        let groups = self.0.lock();
+        [Player(id), Unit(id)]
+            .iter()
+            .any(|m| groups.sync.positions.contains_key(m))
+            || [Weather(id), Fire(id), Puddle(id), Launch(id)]
+                .iter()
+                .any(|m| groups.all.positions.contains_key(m))
+    }
+
+    pub fn allocate(&self, counter: &std::sync::atomic::AtomicI32) -> i32 {
+        use std::sync::atomic::Ordering::Relaxed;
+        loop {
+            let id = counter.fetch_add(1, Relaxed);
+            if !(0..i32::MAX - 2).contains(&id) || (1_000_000..3_000_000).contains(&id) {
+                // Reserve the player bands even for a pending connection.
+                let _ = counter.compare_exchange(id.wrapping_add(1), 3_000_000, Relaxed, Relaxed);
+            } else if !self.occupied(id) {
+                return id;
+            }
+        }
+    }
+
     pub fn add(&self, actor: Member) {
         let mut groups = self.0.lock();
         if actor.sync() {

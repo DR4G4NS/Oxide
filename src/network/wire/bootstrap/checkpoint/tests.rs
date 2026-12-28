@@ -439,3 +439,62 @@ fn serialized_weather_and_group_slots_survive_native_and_json_startup() {
     assert_eq!(packets(&again), packets(&world));
     assert_eq!(entities(&again), entities(&world));
 }
+
+#[test]
+fn imported_weather_cannot_alias_fresh_puddles_players_or_core_ships() {
+    use crate::engine::save_io::network_world_entities;
+    use crate::network::{simulation::weather, units::respawn, wire::registration::Registrations};
+    let save = std::path::PathBuf::from(format!("target/imported-ids-{}.json", std::process::id()));
+    let mut data = vec![];
+    let mut failures = vec![];
+    for id in [
+        100,
+        1_000_001,
+        2_000_001,
+        2_500_000,
+        3_000_000,
+        i32::MAX - 3,
+    ] {
+        let seed = boot(&save, &source("[]"));
+        weather::set(&seed, 0, true);
+        seed.game_state.extras.weather.write().entries[0].entity_id = id;
+        let native = msav_roundtrip::save_msav_world(&seed).unwrap();
+        let live = boot(&save, &native);
+        assert_eq!(
+            live.game_state.extras.weather.read().entries[0].entity_id,
+            id
+        );
+        let before = network_world_entities(&live, 1).unwrap();
+        let lease = Registrations::default().reserve(&live).unwrap();
+        let player = crate::network::protocol::player_id_for_connection(lease.slot);
+        let avatar = crate::network::protocol::initial_unit_for_connection(lease.slot);
+        let second = respawn::next_id(&live);
+        let pos = 10 << 16 | 12;
+        live.puddles.deposit(pos, 0, 7.);
+        live.puddles.create_fire(pos + 1);
+        let puddle = live.puddles.puddles.get(&pos).unwrap().entity_id;
+        let fire = live.puddles.fires.get(&(pos + 1)).unwrap().entity_id;
+        weather::set(&live, 1, true);
+        let storm = live.game_state.extras.weather.read().entries[1].entity_id;
+        let ids = [id, player, avatar, second, puddle, fire, storm];
+        if ids
+            .into_iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+            != ids.len()
+            || ids.iter().any(|n| !(0..i32::MAX - 2).contains(n))
+        {
+            failures.push(ids);
+            continue;
+        }
+        let after = network_world_entities(&live, 1).unwrap();
+        for bytes in [before, after] {
+            data.extend((bytes.len() as i32).to_be_bytes());
+            data.extend(bytes);
+        }
+    }
+    assert!(failures.is_empty(), "colliding IDs {failures:?}");
+    if let Ok(dir) = std::env::var("OXIDE_FOG_FIXTURES") {
+        fs::write(format!("{dir}/entity-ids.bin"), data).unwrap();
+    }
+}

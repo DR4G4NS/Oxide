@@ -900,6 +900,11 @@ and the class and identity of 421 entries in 45 join sections and four
 MSAVs against `SaveVersion.writeWorldEntities`. Launches affect the order
 of saved hazards but do not have periodic packets. Player ships share the
 unit list with AI ships on both native paths.
+The same probe loads six saved weather IDs before and after a puddle,
+a fire and a second weather state appear. It reads all 12 world sections,
+looks up each actor through `Groups.sync` and checks the original ID.
+Run `cargo test --locked --lib imported_weather_cannot -- --test-threads=1`
+to include TCP registration and replacement hull reservations.
 With fog enabled, `writeEntitySnapshotsTeam` produces 13 hidden lists
 containing 11,571 IDs across 14 group states. A local case with 7,000
 hidden units also checks splitting for the client's 25,000-byte limit.

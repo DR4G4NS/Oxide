@@ -441,6 +441,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "fog_wire_scouts_and_player_cross_sight_and_shoot_in_darkness",
             "periodic_sync_chunks_complete_entities_and_keeps_arcnet_lengths",
             "periodic_sync_interleaves_arrivals_and_hazards_after_swapped_removals",
+            "imported_weather_cannot_alias_fresh_puddles_players_or_core_ships",
             "periodic_sync_hides_armies_in_group_order_and_respects_the_client_buffer",
         ], "CheckFogWire", f"OK fog network build={target.build} ticks=180 packets=274 hidden=246 returns=12 firing=28 worlds=180 loaded=446")
         fixture_probe(jar_path, tmp_path, "OXIDE_PUMP_FIXTURES", [

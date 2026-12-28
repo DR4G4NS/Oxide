@@ -567,7 +567,11 @@ fn prepare_selected_round(
     // First wave uses the map's initial spacing (official Logic.play()).
     *state.wave_time.write() = wave_rules.initial_wave_spacing;
     wave_rules.publish_settings(state);
-    let puddles = crate::network::buildings::puddles::PuddleSystem::in_group(&strategy.synced);
+    let next_enemy_id = Arc::new(AtomicI32::new(3_000_000));
+    let puddles = crate::network::buildings::puddles::PuddleSystem::in_group(
+        &strategy.synced,
+        &next_enemy_id,
+    );
     let mut world = DynamicWorld {
         game_state: state.clone(),
         width,
@@ -599,7 +603,7 @@ fn prepare_selected_round(
         building_commands: DashMap::new(),
         unit_orders: DashMap::new(),
         next_player_unit_id: AtomicI32::new(2_500_000),
-        next_enemy_id: AtomicI32::new(3_000_000),
+        next_enemy_id,
         unit_group_order: parking_lot::Mutex::new(Vec::new()),
         strategy,
         projectiles: DashMap::new(),

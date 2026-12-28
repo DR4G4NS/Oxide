@@ -170,7 +170,7 @@ pub(crate) fn new_body(
     rotation: f32,
     unloaded: bool,
 ) -> EnemyUnit {
-    let id = world.next_enemy_id.fetch_add(1, Ordering::Relaxed);
+    let id = world.next_entity_id();
     let unit = body(world, spec, team, id, at, rotation);
     initialize_spawn(world, &unit, Some(unloaded));
     unit

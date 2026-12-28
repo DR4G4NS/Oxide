@@ -29,7 +29,6 @@ use crate::{
     },
 };
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::Ordering;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Lane {
@@ -251,7 +250,7 @@ fn release(world: &DynamicWorld, out: &dyn FrameEmit, t: &DynamicTile) -> bool {
     else {
         return false;
     };
-    unit.id = world.next_enemy_id.fetch_add(1, Ordering::Relaxed);
+    unit.id = world.next_entity_id();
     launch_unit_payload(&mut unit);
     unit.authority = default_unit_authority(world, &unit);
     let mut order = unit

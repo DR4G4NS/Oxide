@@ -265,7 +265,7 @@ fn parity_world_sized(save_name: &str, width: i32, height: i32) -> DynamicWorld 
         building_commands: DashMap::new(),
         unit_orders: DashMap::new(),
         next_player_unit_id: AtomicI32::new(2_500_000),
-        next_enemy_id: AtomicI32::new(3_000_000),
+        next_enemy_id: AtomicI32::new(3_000_000).into(),
         unit_group_order: parking_lot::Mutex::new(Vec::new()),
         strategy: Default::default(),
         projectiles: DashMap::new(),

@@ -20,7 +20,7 @@ use std::collections::HashMap;
 #[test]
 fn periodic_sync_interleaves_arrivals_and_hazards_after_swapped_removals() {
     let (mut w, connections, _, _) = legacy_weapons_test_world();
-    w.puddles = PuddleSystem::in_group(&w.strategy.synced);
+    w.puddles = PuddleSystem::in_group(&w.strategy.synced, &w.next_enemy_id);
     core_tile_at(&mut w, 1, 60, 60, 339);
     let admin = Administration::new();
     let mut players = HashMap::new();
