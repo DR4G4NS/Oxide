@@ -134,6 +134,75 @@ fn campaign_play_preserves_sector_state_and_rejects_bad_transitions() {
 }
 
 #[test]
+fn saved_pad_credits_departure_and_again_on_expiry_only_after_live_unload() {
+    use crate::state::launch::Flight;
+    const GROUND: &str = "serpulo-170";
+    const FOREST: &str = "serpulo-64";
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        let dir = PathBuf::from(format!(
+            "target/sector-pod-{}-{}",
+            std::process::id(),
+            version.name()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let save = dir.join("world.json");
+        let store = initial(save.clone(), version);
+        let clients = DashMap::new();
+        play(&store, &clients, GROUND, None).unwrap();
+        let ground = store.load();
+        ground.game_state.core_items.write()[0] = 380;
+        for name in ["conveyor", "junction", "router"] {
+            progress::command(&ground, &NOOP, CampaignCommand::Research(name.into())).unwrap();
+        }
+        ground.game_state.wave.store(10, Ordering::Relaxed);
+        outcome::check(&ground, &NOOP, Some(0));
+        ground.game_state.core_items.write()[1] = 20;
+        play(&store, &clients, FOREST, None).unwrap();
+        let forest = store.load();
+        {
+            let mut account = forest.game_state.extras.campaign.lock();
+            account.legacy_pads = true;
+            account.set_destination(FOREST, GROUND).unwrap();
+        }
+        let flight = Flight {
+            id: 600000,
+            team: 1,
+            at: (48., 64.),
+            elapsed: 117.,
+            lifetime: 120.,
+            cargo: vec![(1, 45)],
+            smoke_at: 0.,
+        };
+        forest
+            .game_state
+            .extras
+            .launches
+            .lock()
+            .push(flight.clone());
+        // Reject a bad transition before settling cargo on the candidate.
+        assert!(play(&store, &clients, FOREST, None).is_err());
+        assert_eq!(progress::snapshot(&forest).bases[GROUND].items[1], 20);
+        play(&store, &clients, GROUND, None).unwrap();
+        assert_eq!(items_for_team(&store.load(), 1)[1], 65);
+        assert!(store.load().game_state.extras.launches.lock().is_empty());
+        play(&store, &clients, FOREST, None).unwrap();
+        let resumed = store.load();
+        assert_eq!(*resumed.game_state.extras.launches.lock(), vec![flight]);
+        let loaded = load_tiles(&save, Some((resumed.width, resumed.height))).unwrap();
+        assert_eq!(loaded.launches, *resumed.game_state.extras.launches.lock());
+        for expected in [65, 65, 110, 110] {
+            progress::advance(&resumed, 1.);
+            assert_eq!(
+                progress::snapshot(&resumed).bases[GROUND].items[1],
+                expected
+            );
+        }
+        assert!(resumed.game_state.extras.launches.lock().is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
 fn invaded_archive_must_be_defended_again_before_it_can_pay_for_research() {
     const SECTOR: &str = "serpulo-0";
     for version in [SimulationVersion::Current, SimulationVersion::Previous] {

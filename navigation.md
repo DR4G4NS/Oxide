@@ -577,6 +577,15 @@ modes of Serpulo freight and reloads JSON during flight and at a turn boundary.
 Twelve turns cover production, shortages, storage ceilings, frozen bases and
 the other planet. The [sector balances](src/state/campaign/shipping.rs) and
 [pad queue](src/network/buildings/landing/shipping.rs) have separate owners.
+[CheckLaunchPayload](tools/inspect/CheckLaunchPayload.java) compares 2,304
+ticks, 12 class 15 records in MSAV and NetworkIO, and six native reloads.
+It checks expiry, both destinations, launch team, export rate and the shared
+random stream. Legacy pads credit a departing world on reset. Reloading
+that saved payload can credit the destination again, whereas a cold read
+alone credits once. Run `cargo test --locked --lib saved_pad_credits -- --test-threads=1`
+for the live Ground Zero and Frozen Forest transition. The [host checkpoint
+test](src/network/economy/tests/shipping/flight.rs) also restores numeric
+per-item histories and rejects an unknown cargo item.
 [CheckDaylight](tools/inspect/CheckDaylight.java) compares 3,276 clock and
 light samples across all 364 playable cells. A further 5,760 ticks drive
 both panel sizes, with 1,920 StateSnapshot payloads and 12 block snapshots.

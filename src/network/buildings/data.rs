@@ -71,8 +71,8 @@ pub enum BuildingData {
     Memory(#[serde(deserialize_with = "read_slots")] BTreeMap<u16, Object>),
 }
 
-// PersistedWorldCompat is untagged. Its buffered JSON representation
-// retains string map keys, even when deserializing integer addresses.
+// Read the text keys explicitly to reject out-of-range addresses and
+// aliases which would silently overwrite the same numeric slot.
 fn read_slots<'de, D: serde::Deserializer<'de>>(
     input: D,
 ) -> std::result::Result<BTreeMap<u16, Object>, D::Error> {

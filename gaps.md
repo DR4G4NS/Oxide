@@ -36,8 +36,12 @@ disallows numbered launches in the pinned profiles. An operator can
 supply a custom map for an unnamed Erekir sector with `campaign play`.
 
 [Freight](tools/inspect/CheckShipping.java) covers two-minute turns and both
-pad modes. A map transition discards unfinished flights and stale requests.
-The rolling production samples resume from the host checkpoint. Equivalence
+pad modes. [Launch payloads](tools/inspect/CheckLaunchPayload.java) survive
+in MSAV. In legacy mode, leaving a live sector credits the destination when
+the entity group resets. Resuming the saved flight can credit it again at
+expiry. A cold read alone credits it once. Pending landing-pad requests are
+transient on sector changes. The host JSON checkpoint retains the rolling
+production samples. Equivalence
 of every item ingress path and of transient averages after a native reload
 remains open. A normal multiplayer `host` command starts a standalone match.
 

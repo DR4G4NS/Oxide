@@ -1095,6 +1095,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "configured_sources_keep_transient_stocks_and_production_while_voids_close",
         ], "CheckSources", f"OK sources build={target.build} layouts=3 ticks=2160 bodies=4320 snapshots=36")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "launch_payload_world_stream_and_save_reload_share_cargo_and_expiry",
+        ], "CheckLaunchPayload", f"OK launch payloads build={target.build} ticks=2304 saves=12 reads=6")
     if not selected:
         fail(f"no probes selected for {args.shard}")
     print(f"OK {selected} Rust fixture probes")

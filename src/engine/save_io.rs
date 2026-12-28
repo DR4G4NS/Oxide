@@ -1051,8 +1051,12 @@ fn write_world_entities(
     let weather = runtime
         .map(|w| w.game_state.extras.weather.read().entries.clone())
         .unwrap_or_default();
+    let launches = runtime
+        .map(|w| w.game_state.extras.launches.lock().clone())
+        .unwrap_or_default();
     let units = enemy_units.iter().filter(|unit| !unit.block_unit());
-    let count = units.clone().count() + puddles.len() + fires.len() + weather.len();
+    let count =
+        units.clone().count() + puddles.len() + fires.len() + weather.len() + launches.len();
     if count > 50_000 {
         return Err(Error::new(
             ErrorKind::InvalidData,
@@ -1101,6 +1105,9 @@ fn write_world_entities(
     }
     for entry in &weather {
         crate::network::wire::weather::write_chunk(&mut out, entry)?;
+    }
+    for flight in &launches {
+        super::msav_roundtrip::launch::write_chunk(&mut out, flight)?;
     }
     // Groups.unit is serialized after the non-unit entities.
     for unit in units {

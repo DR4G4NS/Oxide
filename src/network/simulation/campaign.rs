@@ -152,19 +152,35 @@ pub(crate) fn core_delta(w: &DynamicWorld, team: u8, item: i16, amount: i32) {
 }
 
 pub(crate) fn advance(w: &DynamicWorld, dt: f32) -> bool {
-    let sector = w
-        .wave_rules
-        .read()
+    let extras = &w.game_state.extras;
+    let now = *w.game_state.simulation_time.read();
+    let mut launches = extras.launches.lock();
+    let flying = !launches.is_empty();
+    let (landed, draws) = crate::state::launch::Flight::advance(&mut launches, now, dt);
+    drop(launches);
+    if draws > 0 {
+        let mut state = extras.destruction.lock();
+        for _ in 0..draws {
+            state.rand.next_float();
+        }
+    }
+    let rules = w.wave_rules.read();
+    let team = rules.default_team;
+    let sector = rules
         .details
         .sector
         .as_deref()
         .and_then(crate::game::campaign::grid::get);
-    let mut campaign = w.game_state.extras.campaign.lock();
+    drop(rules);
+    let mut campaign = extras.campaign.lock();
     if campaign.active.is_none() && sector.is_none() {
-        return false;
+        return flying;
     }
     let (before, after) = campaign.advance_clock(dt);
     let (incoming, due) = campaign.advance(dt);
+    if !landed.is_empty() {
+        campaign.deliver(team, &landed);
+    }
     drop(campaign);
     if due {
         invasions::turn(w);

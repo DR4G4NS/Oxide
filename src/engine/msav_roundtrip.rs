@@ -5,6 +5,7 @@
 //! expiry, logic processors, puddles, power-link sanitizing, LogicAI leases)
 //! and snapshots observable fields. Byte-identical MSAV is not required.
 
+pub(crate) mod launch;
 pub(crate) mod resume;
 
 use super::world_stream::entity_content::EntityContent;
@@ -243,6 +244,7 @@ fn apply_msav_world_entity_section(
         };
         let body = if serialized_ids { &rest[4..] } else { rest };
         match slot {
+            WorldEntitySlot::Launch => launch::restore_entity(world, assigned_id, body, ids)?,
             WorldEntitySlot::Weather => {
                 crate::network::wire::weather::restore_entity(world, assigned_id, body)?
             }
@@ -294,6 +296,7 @@ enum WorldEntitySlot {
     Skip,
     Fire,
     Puddle,
+    Launch,
     Weather,
     Unit,
 }
@@ -314,16 +317,18 @@ fn vanilla_entity_slot(class_id: u8) -> WorldEntitySlot {
     match class_id {
         10 => WorldEntitySlot::Fire,
         13 => WorldEntitySlot::Puddle,
+        launch::CLASS => WorldEntitySlot::Launch,
         crate::network::wire::weather::CLASS_ID => WorldEntitySlot::Weather,
         0 | 2 | 3 | 4 | 5 | 16 | 17 | 18 | 19 | 20 | 21 | 23 | 24 | 26 | 29 | 30 | 31 | 32 | 33
         | 36 | 39 | 43 | 45 | 46 | 49 => WorldEntitySlot::Unit,
-        6 | 7 | 8 | 9 | 11 | 12 | 15 | 28 | 35 | 42 => WorldEntitySlot::Skip,
+        6 | 7 | 8 | 9 | 11 | 12 | 28 | 35 | 42 => WorldEntitySlot::Skip,
         _ => WorldEntitySlot::Unknown,
     }
 }
 
 fn slot_from_mapping_name(name: &str) -> WorldEntitySlot {
     match name {
+        "LaunchPayload" | "launch-payload" => WorldEntitySlot::Launch,
         "Fire" | "fire" => WorldEntitySlot::Fire,
         "Puddle" | "puddle" => WorldEntitySlot::Puddle,
         "WeatherState" | "weather-state" => WorldEntitySlot::Weather,
@@ -339,8 +344,6 @@ fn slot_from_mapping_name(name: &str) -> WorldEntitySlot {
         | "launch-core"
         | "Player"
         | "player"
-        | "LaunchPayload"
-        | "launch-payload"
         | "PosTeam"
         | "pos-team"
         | "WorldLabel"

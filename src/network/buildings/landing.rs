@@ -217,7 +217,7 @@ fn launch(t: &mut DynamicTile, s: &PadStats, dt: f32, power: f32) -> (bool, Vec<
         changed = true;
     }
     // A charged pad can fire when the last item arrives without using
-    // further power. In custom games the payload leaves this map.
+    // further power. Custom games also create the timed payload.
     if t.production_progress >= s.duration
         && inventory_total(&t.inventory) >= block_stats(t.block).item_capacity
     {
@@ -350,11 +350,30 @@ pub(crate) fn advance(
         if block != 428 {
             let (busy, payload) = launch(&mut live, s, dt, power.get(&pos).copied().unwrap_or(0.));
             changed |= busy;
-            if Some(live.team) == owner && !payload.is_empty() {
+            if !payload.is_empty() {
+                let team = live.team;
                 drop(live);
-                if let Some(freight) = world.game_state.extras.campaign.lock().freight() {
-                    freight.launch(payload);
-                }
+                let mut cargo = payload;
+                cargo.retain(|(_, n)| *n > 0);
+                cargo.sort_unstable_by_key(|(item, _)| *item);
+                // Launch sound pitch shares the random stream.
+                world.game_state.extras.destruction.lock().rand.next_float();
+                world
+                    .game_state
+                    .extras
+                    .launches
+                    .lock()
+                    .push(crate::state::launch::Flight {
+                        id: world
+                            .next_enemy_id
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+                        team,
+                        cargo,
+                        at: super::construction::building_world_center(pos, block),
+                        lifetime: 120.,
+                        elapsed: 0.,
+                        smoke_at: 0.,
+                    });
             }
             continue;
         }

@@ -167,6 +167,12 @@ fn restore(
         world.persistence_dirty.store(true, Ordering::Relaxed);
     }
     if has_checkpoint {
+        for entry in &loaded.launches {
+            world
+                .next_enemy_id
+                .fetch_max(entry.id + 1, Ordering::Relaxed);
+        }
+        *world.game_state.extras.launches.lock() = loaded.launches;
         crate::network::combat::bolts::restore_driver_bolts(world, loaded.driver_bolts);
         world.restore_payload_ids();
         world.restore_assembler_drones(loaded.assembler_drones);

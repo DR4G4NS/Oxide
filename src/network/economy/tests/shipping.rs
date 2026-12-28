@@ -1,5 +1,6 @@
 //! Byte-for-byte freight replays. CheckShipping replays the same inputs
 //! using the stock buildings, payloads, sector statistics and universe.
+mod flight;
 use super::{ducts::record, erekir_test_world, erekir_tile, sorter_config};
 use crate::{
     engine::save_io::apply_msav_building_tail_revision,
@@ -42,6 +43,7 @@ impl FrameEmit for Arrivals {
 
 fn sector(legacy: bool) -> DynamicWorld {
     let w = erekir_test_world();
+    *w.game_state.map_name.write() = LIVE.into();
     let mut p = Campaign {
         active: Some(LIVE.to_owned()),
         legacy_pads: legacy,
@@ -74,6 +76,10 @@ fn reload(w: &DynamicWorld) {
     let restored: Campaign = serde_json::from_slice(&bytes).unwrap();
     restored.validate().unwrap();
     *p = restored;
+    drop(p);
+    let mut launches = w.game_state.extras.launches.lock();
+    let bytes = serde_json::to_vec(&*launches).unwrap();
+    *launches = serde_json::from_slice(&bytes).unwrap();
 }
 
 fn launch(data: &mut Vec<u8>, legacy: bool) {

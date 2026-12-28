@@ -306,7 +306,7 @@ pub(super) fn transition(
                 .map(|s| loadout::Deployment::plan(world, &campaign, &next.id, s))
         })
         .transpose()?;
-    let previous = campaign.active.take();
+    let previous = campaign.active.clone();
     if let Some(id) = previous.as_deref() {
         let base = campaign.bases.get_mut(id).unwrap();
         if base.has_core {
@@ -324,6 +324,13 @@ pub(super) fn transition(
         {
             base.archive = Some(pending.archive(old, id)?);
         }
+    }
+    if previous.is_some() {
+        // Control saves the entity group first. Reset removes its members
+        // while the departing sector is still active.
+        let team = old.wave_rules.read().default_team;
+        campaign.deliver(team, &old.game_state.extras.launches.lock());
+        campaign.active = None;
     }
     let Some(Launch {
         id,

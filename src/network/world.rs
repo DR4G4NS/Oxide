@@ -451,6 +451,8 @@ pub struct PersistedWorld {
     pub(crate) terrain_seed: Option<i64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) driver_bolts: Vec<crate::network::combat::bolts::Saved>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) launches: Vec<crate::state::launch::Flight>,
     /// GlobalVars.rand words. Earlier checkpoints have no shared stream.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) logic_random: Option<(i64, i64)>,
@@ -722,11 +724,37 @@ pub(crate) const fn initial_core_health() -> f32 {
     6000.0
 }
 
-#[derive(serde::Deserialize)]
-#[serde(untagged)]
 pub(crate) enum PersistedWorldCompat {
     Current(Box<PersistedWorld>),
     Legacy(Vec<DynamicTile>),
+}
+
+// Dispatch on the outer JSON container. Buffering the complete world via
+// serde(untagged) drops serde_json's integer-key conversion for nested
+// maps such as the sector's per-item freight history.
+impl<'de> serde::Deserialize<'de> for PersistedWorldCompat {
+    fn deserialize<D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        use serde::de::{value, Deserialize, MapAccess, SeqAccess, Visitor};
+
+        struct WorldReader;
+        impl<'de> Visitor<'de> for WorldReader {
+            type Value = PersistedWorldCompat;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a saved world or a legacy tile array")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, fields: A) -> Result<Self::Value, A::Error> {
+                Box::deserialize(value::MapAccessDeserializer::new(fields))
+                    .map(PersistedWorldCompat::Current)
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, tiles: A) -> Result<Self::Value, A::Error> {
+                Vec::deserialize(value::SeqAccessDeserializer::new(tiles))
+                    .map(PersistedWorldCompat::Legacy)
+            }
+        }
+
+        input.deserialize_any(WorldReader)
+    }
 }
 
 pub struct LoadedWorld {
@@ -758,6 +786,7 @@ pub struct LoadedWorld {
     pub(crate) fires: Vec<(i32, crate::network::buildings::puddles::FireState)>,
     pub(crate) weather: Option<crate::state::weather::WeatherState>,
     pub(crate) driver_bolts: Vec<crate::network::combat::bolts::Saved>,
+    pub(crate) launches: Vec<crate::state::launch::Flight>,
     pub(crate) logic_random: Option<(i64, i64)>,
     pub(crate) terrain_seed: Option<i64>,
     pub(crate) campaign: crate::state::campaign::Campaign,

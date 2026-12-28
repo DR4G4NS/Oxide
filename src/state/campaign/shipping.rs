@@ -60,7 +60,7 @@ impl Flow {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-struct Flight {
+struct LegacyFlight {
     elapsed: f32,
     cargo: Stock,
 }
@@ -77,7 +77,9 @@ pub(crate) struct Request {
 pub(crate) struct Freight {
     elapsed: f32,
     flows: BTreeMap<usize, Flow>,
-    flights: Vec<Flight>,
+    // Older host checkpoints stored only cargo and age on the base.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    flights: Vec<LegacyFlight>,
     pub timers: [f32; ITEMS],
     pub waiting: Vec<Request>,
 }
@@ -116,18 +118,8 @@ impl Freight {
             .add(RECEIVED, n);
     }
 
-    pub fn launch(&mut self, contents: Vec<(i16, i32)>) {
-        let mut cargo = [0; ITEMS];
-        for (item, n) in contents {
-            if let Some(stored) = cargo.get_mut(item as usize) {
-                *stored = n.max(0);
-            }
-        }
-        self.flights.push(Flight { elapsed: 0., cargo });
-    }
-
     pub fn depart(&mut self, active_pads: bool) {
-        // A map transfer removes transient entities and pad identities.
+        // Pad requests belong to this instance of the map.
         self.flights.clear();
         self.waiting.clear();
         if !active_pads {
@@ -208,12 +200,50 @@ impl Campaign {
             // Planet.sectors iterates numeric indices, including those above 99.
             sources.sort_unstable_by_key(|(id, _)| super::playable(id).unwrap().1);
             for (_, base) in sources {
+                if base
+                    .freight
+                    .flows
+                    .values()
+                    .map(|f| f.mean[SENT])
+                    .sum::<f32>()
+                    < 0.01
+                {
+                    continue;
+                }
                 for (&i, flow) in &base.freight.flows {
                     rates[i] += flow.mean[SENT];
                 }
             }
         }
         rates
+    }
+
+    /// A pad reads its destination at removal, so redirection also
+    /// affects cargo that is already above the launch site.
+    pub fn deliver(&mut self, team: u8, flights: &[crate::state::launch::Flight]) {
+        let legacy = self.legacy();
+        let Some(id) = self.active.as_ref() else {
+            return;
+        };
+        let Some(source) = self.bases.get_mut(id) else {
+            return;
+        };
+        let Some(to) = source.destination.clone().filter(|to| to != id) else {
+            return;
+        };
+        let mut cargo: Stock = [0; ITEMS];
+        for flight in flights.iter().filter(|f| f.team == team) {
+            for &(item, n) in &flight.cargo {
+                let i = item as usize;
+                cargo[i] = cargo[i].saturating_add(n);
+                source.freight.flows.entry(i).or_default().add(SENT, n);
+            }
+        }
+        if legacy {
+            if let Some(target) = self.bases.get_mut(&to).filter(|b| b.has_core) {
+                target.credit(&cargo);
+            }
+        }
     }
 
     /// Universe advances only the played planet. Return live credits to
