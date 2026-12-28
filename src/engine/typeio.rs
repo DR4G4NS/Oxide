@@ -40,8 +40,27 @@ pub struct TeamBlockPlan {
     pub y: i16,
     pub rotation: i16,
     pub block: i16,
-    #[serde(default)]
+    #[serde(default = "null_config", deserialize_with = "saved_config")]
     pub config: Vec<u8>,
+}
+
+fn null_config() -> Vec<u8> {
+    vec![0]
+}
+
+fn saved_config<'de, D: serde::Deserializer<'de>>(source: D) -> Result<Vec<u8>, D::Error> {
+    let bytes = <Vec<u8> as serde::Deserialize>::deserialize(source)?;
+    Ok(plan_config(&bytes))
+}
+
+/// Old tiles may store the first TypeIO object with extra local state.
+/// Produce exactly one object before queuing it for rebuild, saves and
+/// joining clients. A missing object would consume the next record's tag.
+pub(crate) fn plan_config(bytes: &[u8]) -> Vec<u8> {
+    if bytes.first().is_none_or(|&tag| tag == 0) {
+        return null_config();
+    }
+    read_object_bytes(&mut Cursor::new(bytes)).unwrap_or_else(|_| null_config())
 }
 
 impl TeamBlockPlan {
@@ -377,6 +396,35 @@ mod tests {
         assert!(read_object_bytes(&mut input).is_err());
         let mut input = Cursor::new([99u8]);
         assert!(read_object_bytes(&mut input).is_err());
+    }
+
+    #[test]
+    fn old_plans_without_config_keep_the_next_record_and_marker_aligned() {
+        let plans: TeamBlocks = serde_json::from_str(
+            r#"{"teams":[{"team":1,"plans":[
+            {"x":4,"y":7,"rotation":0,"block":217},
+            {"x":5,"y":7,"rotation":0,"block":217,"config":[127]},
+            {"x":6,"y":7,"rotation":0,"block":217,"config":[1,0,0,0,2,254,7]},
+            {"x":7,"y":7,"rotation":0,"block":217,"config":[5,1]}
+        ]}]}"#,
+        )
+        .unwrap();
+        let mut packet = plans.encode().unwrap();
+        let end = packet.len();
+        packet.extend_from_slice(b"{}");
+        let (decoded, count) = TeamBlocks::decode(&packet).unwrap();
+        for p in &decoded.teams[0].plans {
+            assert_eq!(
+                p.config,
+                if p.x == 6 {
+                    vec![1, 0, 0, 0, 2]
+                } else {
+                    vec![0]
+                }
+            );
+        }
+        assert_eq!(count, end);
+        assert_eq!(decoded, plans);
     }
 
     #[test]

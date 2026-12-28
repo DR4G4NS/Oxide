@@ -298,8 +298,9 @@ fn project_with_rules(
 pub(crate) fn add_team_plan(
     world: &DynamicWorld,
     team: u8,
-    plan: crate::engine::typeio::TeamBlockPlan,
+    mut plan: crate::engine::typeio::TeamBlockPlan,
 ) {
+    plan.config = crate::engine::typeio::plan_config(&plan.config);
     let mut plans = world.team_build_plans.write();
     let teams = &mut plans.teams;
     if let Some(entry) = teams.iter_mut().find(|entry| entry.team == i32::from(team)) {
