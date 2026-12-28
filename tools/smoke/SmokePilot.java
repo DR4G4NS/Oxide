@@ -41,11 +41,13 @@ final class SmokePilot {
                 throw new AssertionError("flight "+expected+" body "+unit);
             if(index==0){
                 leftmost=Math.min(leftmost,unit.x);
-                if(!loaded && (unit.x!=670f || unit.vel.x<=0))
+                if(!loaded && (unit.x!=670f || unit.vel.x!=.125f || unit.elevation!=.79f))
                     throw new AssertionError("expected rightward motion before command "+unit.x+" "+unit.vel);
             }
             if(index==1){
                 var payloads=((Payloadc)unit).payloads();
+                if(!loaded && (unit.x!=820f || unit.vel.x!=-.125f || unit.elevation!=1f))
+                    throw new AssertionError("Oct moved before resume "+unit.x+" "+unit.vel);
                 if(unit.shield<4200 || payloads.size!=1 ||
                    !(payloads.first() instanceof mindustry.world.blocks.payloads.UnitPayload p) ||
                    p.unit.type.id!=7 || p.unit.shield!=-84.25f)

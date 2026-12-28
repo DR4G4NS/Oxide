@@ -76,6 +76,10 @@ pub struct ServerConfig {
     #[arg(long, default_value = "official")]
     pub version_type: String,
 
+    /// Pause before the first simulation step. Resume with `pause off`.
+    #[arg(long)]
+    pub start_paused: bool,
+
     /// File used to persist player-built tiles across restarts.
     #[arg(long, default_value = "world-delta.json")]
     pub save_file: PathBuf,
@@ -167,6 +171,15 @@ mod tests {
         assert_eq!(explicit.server_description(), "Saved description");
         assert!(explicit.is_admin("legacy"));
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn startup_pause_is_opt_in_for_fresh_worlds_and_restarts() {
+        for mut args in [vec!["oxide"], vec!["oxide", "--save-file", "resume.json"]] {
+            assert!(!config(&args).start_paused);
+            args.push("--start-paused");
+            assert!(config(&args).start_paused);
+        }
     }
 
     #[test]

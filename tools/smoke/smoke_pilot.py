@@ -99,6 +99,8 @@ stop"""
         ])
     save.write_text(json.dumps(world))
     command = [binary, "--port", str(args.port), "--no-tui", "--mode", "survival" if (args.dock or args.editor or args.select or args.core_loss or args.environment) else "sandbox", "--save-file", save]
+    if args.environment:
+        command.append("--start-paused")
     pilot = "previous" if args.simulation_version else "target"
     if args.simulation_version:
         command += ["--simulation-version", args.simulation_version]
@@ -107,9 +109,7 @@ stop"""
             log = trial / "server.log"
             server = stack.enter_context(running(command, log, console=args.rounds or args.environment))
             if args.environment:
-                server.stdin.write(b"pause on\n")
-                server.stdin.flush()
-                wait_ready(server, log, "Game paused.")
+                wait_ready(server, log, "Game paused at startup.")
             wait_ready(server, log, "Headless Console Ready")
             if args.rounds:
                 server.stdin.write(b"save-msav teams\n")

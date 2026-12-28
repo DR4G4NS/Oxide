@@ -118,6 +118,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Auto-start hosting on configured map and game mode
     let mode = GameMode::from_name(&config.mode).unwrap_or(GameMode::Survival);
     state.start_hosting(config.map_name, mode);
+    if config.start_paused {
+        state.is_paused.store(true, Ordering::Relaxed);
+        info!("Game paused at startup. Resume with `pause off`.");
+    }
 
     // Initialize Multithreaded Fixed Tick Engine
     let tick_engine = Arc::new(TickEngine::new(config.tps, state.clone()));
