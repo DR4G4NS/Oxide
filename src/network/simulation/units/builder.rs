@@ -380,6 +380,21 @@ fn drive(
     step(world, out, &mut snapshot.clone(), mode, dt, false)
 }
 
+/// Construction runs before the boundary correction and the fall. It
+/// spends the final tick even if impact prevents the controller update.
+pub(crate) fn falling_work(world: &DynamicWorld, out: &dyn FrameEmit, u: &mut EnemyUnit, dt: f32) {
+    let controls = &world.game_state.extras.builders;
+    let mut credit = controls.get(&u.id).map_or(0., |s| s.credit);
+    contribute(world, out, u, &mut credit, dt, work::unrestricted(world));
+    controls
+        .entry(u.id)
+        .or_insert_with(|| BuilderState {
+            mode: BuilderMode::Core,
+            ..Default::default()
+        })
+        .credit = credit;
+}
+
 pub(crate) fn descending(world: &DynamicWorld, out: &dyn FrameEmit, u: &mut EnemyUnit, dt: f32) {
     let mode = if prebuilding(world, u) {
         BuilderMode::Prebuild
@@ -431,7 +446,13 @@ fn step(
         let drag = terrain_drag(world, u);
         integrate_world_velocity(world, out, u, dt, drag);
     }
-    let built = contribute(world, out, u, &mut state.credit, dt, unlimited);
+    let built = if descending {
+        // The credit belongs to the body across a controller change.
+        state.credit = previous.map_or(0., |s| s.credit);
+        false
+    } else {
+        contribute(world, out, u, &mut state.credit, dt, unlimited)
+    };
     if prebuild || core {
         prebuild::advance(world, u, &mut state.prebuild, dt);
     }

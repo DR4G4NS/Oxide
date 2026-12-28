@@ -559,6 +559,16 @@ commands, ten missile launches, 1,786 nonempty AI targets and 96 leader
 references. The Rust producer repeats every run
 with JSON restarts before steps 13 and 34 and requires identical bytes.
 
+[CheckFallingBuild](tools/inspect/CheckFallingBuild.java) follows 36 more
+descents with small and large walls, insufficient copper, a nearby
+attacker, a team blueprint and prebuilding. Across 1,764 ticks and 1,800
+observations it compares the active plan, block, work fraction, material
+counters and core stock. Nine walls finish, including one on impact.
+Construction runs before the boundary correction and the landing test.
+A builder may spend its last tick on the wall even though its next
+controller update never runs. The traces also exercise the one-tile
+flight margin and velocity correction at the map edge.
+
 [CheckFallingLoader](tools/inspect/CheckFallingLoader.java) follows a
 Manifold bound to a real unit cargo loader. Eight scenarios compare
 240 ticks and 240 body and sync records, 123 items picked up, 74 delivered

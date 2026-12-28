@@ -135,11 +135,12 @@ mod respawn_tests;
 #[cfg(test)]
 pub(crate) use control::apply_logic_unit_movement;
 pub(crate) use control::{
-    acquire_command_control, bound_controlled, detach_unit_control, integrate_unit_velocity,
-    integrate_unit_velocity_drag, integrate_world_velocity, logic_accelerate_toward, logic_move_at,
-    logic_movement_snapshot, release_command_control, switch_player_unit,
-    switch_player_unit_with_snapshot, unit_move_physics, unit_move_toward_angle, unit_possessed_by,
-    update_flight_wobble, update_logic_controller, LogicMovementSnapshot,
+    acquire_command_control, bound_controlled, bounds, detach_unit_control,
+    integrate_unit_velocity, integrate_unit_velocity_drag, integrate_world_velocity,
+    logic_accelerate_toward, logic_move_at, logic_movement_snapshot, release_command_control,
+    switch_player_unit, switch_player_unit_with_snapshot, unit_move_physics,
+    unit_move_toward_angle, unit_possessed_by, update_flight_wobble, update_logic_controller,
+    LogicMovementSnapshot,
 };
 
 /// Official `UnitType` movement constants for LogicAI `moveAt`/`moveTo`.

@@ -4,6 +4,8 @@
 use super::*;
 use crate::network::decoders::{apply_command_units_for_team, CommandUnitsRequest};
 
+const SITE: i32 = (18 << 16) | 20;
+
 fn request(id: i32, foe: i32, path: u8) -> CommandUnitsRequest {
     let attack = matches!(path, 1 | 2 | 5);
     CommandUnitsRequest {
@@ -34,9 +36,12 @@ fn run(dir: Option<&std::path::Path>, kind: i16, path: u8) -> usize {
             r.wave_team = team;
             if path >= 10 {
                 r.attack_mode = true;
+                if path >= 14 {
+                    r.enemy_core_build_radius = 0.;
+                }
                 let rules = r.team_rules.entry(team).or_default();
                 rules.rts_ai = path == 12;
-                rules.prebuild_ai = path == 13;
+                rules.prebuild_ai = matches!(path, 13 | 19);
             }
         }
     }
@@ -72,12 +77,50 @@ fn run(dir: Option<&std::path::Path>, kind: i16, path: u8) -> usize {
         );
     }
     let id = spawn_unit_world(&base, kind, team, 80., 160., 90.).unwrap();
-    let x = if matches!(path, 2 | 6 | 7 | 9..=13) {
+    if path >= 14 {
+        use crate::{
+            engine::typeio::TeamBlockPlan,
+            network::{buildings::construction::add_team_plan, world::UnitBuildPlan},
+        };
+        let stock = if path == 16 { 3 } else { 120 };
+        base.game_state.team_items.insert(team, vec![stock; 22]);
+        let block = if path == 14 { 216 } else { 217 };
+        if path == 18 {
+            add_team_plan(
+                &base,
+                team,
+                TeamBlockPlan {
+                    x: 18,
+                    y: 20,
+                    rotation: 0,
+                    block,
+                    config: vec![0],
+                },
+            );
+        } else {
+            base.enemies
+                .get_mut(&id)
+                .unwrap()
+                .build_plans
+                .push(UnitBuildPlan {
+                    position: SITE,
+                    block,
+                    config: vec![0],
+                    ..Default::default()
+                });
+        }
+    }
+    let x = if matches!(path, 2 | 6 | 7 | 9..=13 | 17) {
         170.
     } else {
         275.
     };
-    let foe = spawn_unit_world(&base, 0, 3 - team, x, 186., 0.).unwrap();
+    let side = if path >= 14 && path != 17 {
+        team
+    } else {
+        3 - team
+    };
+    let foe = spawn_unit_world(&base, 0, side, x, 186., 0.).unwrap();
     if path == 9 {
         spawn_unit_world(&base, 0, team, 154., 98., 0.).unwrap();
     }
@@ -164,6 +207,9 @@ fn trace(native: &[u8], id: i32, foe: i32, kind: i16, path: u8, resume: bool) ->
             w.unregister_unit_group(missile);
         }
         sample(&w, &mut data);
+        if path >= 14 {
+            construction_frame(&w, id, &mut data);
+        }
         if w.synced_units().len() == 1 + usize::from(ally.is_some()) {
             break;
         }
@@ -195,6 +241,41 @@ fn trace(native: &[u8], id: i32, foe: i32, kind: i16, path: u8, resume: bool) ->
     assert!(!w.unit_orders.contains_key(&id));
     assert!(!w.game_state.extras.weapons.contains_key(&id));
     (t, data)
+}
+
+fn construction_frame(w: &DynamicWorld, id: i32, data: &mut Vec<u8>) {
+    use crate::network::{buildings::construction::is_construct_block, economy::items_for_team};
+    let plan = w
+        .descending_controller(id)
+        .and_then(|u| u.build_plans.first().cloned());
+    data.write_i(plan.as_ref().map_or(-1, |p| p.position))
+        .unwrap();
+    data.write_s(plan.map_or(-1, |p| p.block)).unwrap();
+    let mut bill = [0.; 4];
+    let block = w.tiles.get(&SITE).map_or(0, |t| {
+        if is_construct_block(t.block) {
+            bill[0] = t.production_progress;
+            bill[1..].copy_from_slice(&t.payload_accum[..3]);
+        }
+        t.block
+    });
+    data.write_s(block).unwrap();
+    data.write_i(items_for_team(w, 2)[0]).unwrap();
+    for amount in bill {
+        data.write_f(amount).unwrap();
+    }
+}
+
+#[test]
+fn saved_plans_contribute_during_descent_and_stop_on_impact() {
+    let dir = std::env::var_os("OXIDE_FALL_ORDER_FIXTURES").map(PathBuf::from);
+    let mut ticks = 0;
+    for kind in [35, 36, 37, 58, 59, 60] {
+        for path in 14..20 {
+            ticks += run(dir.as_deref(), kind, path);
+        }
+    }
+    assert_eq!(ticks, 1764);
 }
 
 #[test]

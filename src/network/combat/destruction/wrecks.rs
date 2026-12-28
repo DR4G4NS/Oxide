@@ -119,6 +119,17 @@ fn advance(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32, id: i32) -
     w.vx *= friction;
     w.vy *= friction;
     w.drag = 0.01;
+    w.unit.elevation = w.elevation;
+    if stats.build_speed > 0. {
+        crate::network::simulation::units::builder::falling_work(world, out, &mut w.unit, dt);
+    }
+    if stats.bounded {
+        w.unit.velocity_x = w.vx;
+        w.unit.velocity_y = w.vy;
+        crate::network::units::bounds(world, &mut w.unit, dt);
+        w.vx = w.unit.velocity_x;
+        w.vy = w.unit.velocity_y;
+    }
     super::super::abilities::barriers::falling(world, out, &mut w, dt);
     sample_fall(world, dt);
     w.elevation -= stats.fall_speed * dt;

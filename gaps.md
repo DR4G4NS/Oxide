@@ -15,18 +15,6 @@ Keep the remaining case if a test covers only part of a divergence.
 
 ## Remaining vanilla behaviour and validation gaps
 
-### Other controllers during a native descent
-
-[CheckFallingOrders](tools/inspect/CheckFallingOrders.java) covers six
-aircraft with CommandAI, including saved and newly received destinations,
-attack targets and autonomous weapons. It uses a stationary target.
-The producer repeats each trace across two JSON restarts in mid-attack.
-The same check covers 20 wave types including the six builder fallbacks
-and 24 attack, RTS and prebuild cases with the core builders.
-[CheckFallingLoader](tools/inspect/CheckFallingLoader.java) covers the
-Manifold and replacement of its loader. An active construction plan
-during a descent still needs a comparison.
-
 ### Unknown packet IDs
 
 The [ingress check](src/network/session/ingress.rs) keeps the legacy

@@ -80,6 +80,7 @@ public final class CheckFallingOrders {
                 CheckFallingSave.check("kills",in.readInt(),Vars.state.stats.enemyUnitsDestroyed);
                 for(var unit:Groups.unit.copy())CheckFallingSave.body(in,unit);
                 CheckFallingSave.sync(in,true);
+                if(path>=14)CheckFallingBuild.sample(in,u);
                 if(!u.isAdded())break;
                 if(path>=7)locks(in,u);
                 CheckFallingSave.check("queued",in.readUnsignedShort(),ai==null?0:ai.commandQueue.size);
