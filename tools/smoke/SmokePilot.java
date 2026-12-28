@@ -23,6 +23,20 @@ final class SmokePilot {
     private int forwarded,selections;
     private static final int BELT=(49<<16)|100;
     private int frozen,copper,lateVault,belt=-1;
+    private static final int COLOR=0x524ce2ff, GLYPH=29;
+    private final boolean terrainReturn;
+    private int edits, afterEdits;
+    private float editedAt=-1;
+
+    private static void terrain() {
+        var floor=Vars.world.tile(49,100);
+        var glyph=Vars.world.tile(50,100);
+        if(floor.floor()!=Blocks.coloredFloor || floor.extraData!=COLOR ||
+           floor.block()!=Blocks.conveyor || glyph.overlay()!=Blocks.characterOverlayGray ||
+           (glyph.overlayData & 255)!=(GLYPH | 192) || glyph.block()!=Blocks.vault)
+            throw new AssertionError("editor layers "+floor.floor()+"/"+floor.extraData+"/"+floor.block()+
+                " "+glyph.overlay()+"/"+glyph.overlayData+"/"+glyph.block());
+    }
     private float resumedAt=-1;
     private final Environment environment;
 
@@ -172,6 +186,7 @@ final class SmokePilot {
         dock=args.length>4 && args[4].equals("dock");
         select=args.length>4 && args[4].equals("select");
         editor=args.length>4 && args[4].equals("editor");
+        terrainReturn=args.length>4 && args[4].equals("terrain-return");
         loss=returning || args.length>4 && args[4].equals("loss");
         builder=args.length>4 && args[4].equals("builder");
     }
@@ -191,6 +206,24 @@ final class SmokePilot {
             try{
                 if(environment.message(packet)){notifyAll();return true;}
             }catch(Throwable e){problem=e;notifyAll();return true;}
+        }
+        if(editor && ready && packet instanceof BeginPlaceCallPacket edit){
+            try{
+                edit.handled();
+                if(edit.result==Blocks.conveyor)return true;
+                if(edit.team.id!=1 || edit.y!=100 || !Vars.state.rules.editor ||
+                   !(edit.result==Blocks.coloredFloor && edit.x==49 && Integer.valueOf(COLOR).equals(edit.placeConfig) ||
+                     edit.result==Blocks.characterOverlayGray && edit.x==50 && edit.rotation==3 && Integer.valueOf(GLYPH).equals(edit.placeConfig)))
+                    throw new AssertionError("unexpected terrain packet "+edit.result+" at "+edit.x+","+edit.y);
+                edit.handleClient();
+                if(++edits==2){
+                    terrain();
+                    editedAt=elapsed;
+                    afterEdits=blocks;
+                }else if(edits>2)throw new AssertionError("duplicate terrain placement");
+            }catch(Throwable e){problem=e;}
+            notifyAll();
+            return true;
         }
         if(editor && ready && packet instanceof SetRulesCallPacket mode){
             try{
@@ -502,6 +535,12 @@ final class SmokePilot {
             " reclaimed="+reclaimed+" released="+released+" ticks="+(int)elapsed+" blocks="+blocks);
     }
     void run(Client client)throws Exception{
+        if(terrainReturn){
+            if(Vars.state.rules.editor)throw new AssertionError("editor still active on rejoin");
+            terrain();
+            System.out.println("SMOKE_OK terrain-return client="+Version.buildString()+" layers=2");
+            return;
+        }
         if(returning){recover(client);return;}
         Files.writeString(folder.resolve(me+".id"),Integer.toString(Vars.player.id));
         meet("joined");
@@ -571,8 +610,18 @@ final class SmokePilot {
                 client.sendUDP(create);
             }
             until("editor conveyor",()->placed==1);
+            if(!owner){
+                var paint=SmokeJoin1597.snapshot(client,2,1);
+                paint.selectedBlock=Blocks.coloredFloor;
+                paint.plans.clear();
+                paint.plans.add(new BuildPlan(49,100,0,Blocks.coloredFloor,COLOR));
+                paint.plans.add(new BuildPlan(50,100,3,Blocks.characterOverlayGray,GLYPH));
+                client.sendUDP(paint);
+            }
+            until("editor terrain",()->edits==2);
             until("editor team across a normal block sync",
-                ()->post>=10 && elapsed>361 && blocks>0 && frozen>0 && forwarded==(owner?0:1));
+                ()->post>=10 && elapsed-editedAt>361 && blocks>afterEdits && frozen>0 && forwarded==(owner?0:1));
+            terrain();
             System.out.println("EDITOR_FROZEN "+Version.buildString());
             until("production resumed",()->resumedAt>=0 && elapsed-resumedAt>361 && blocks>=2 && copper>0 && lateVault>0);
             if(!owner){
@@ -584,9 +633,11 @@ final class SmokePilot {
             meet("checked");
             if(!client.isConnected()||spawns!=0||waiting!=0||problem!=null)
                 throw new AssertionError("editor team lost its controller",problem);
+            terrain();
             System.out.println("SMOKE_OK editor client="+Version.buildString()+" pilot="+watch+
                 " team=5 forwards="+forwarded+" ticks="+(int)elapsed+" blocks="+blocks+" spawns="+spawns+
-                " frozen="+frozen+" copper="+copper+" resumed="+(int)(elapsed-resumedAt)+" late=0 belt="+belt);
+                " frozen="+frozen+" copper="+copper+" resumed="+(int)(elapsed-resumedAt)+" late=0 belt="+belt+
+                " edits="+edits+" held="+(int)(resumedAt-editedAt));
             return;
         }
         if(rounds){

@@ -215,10 +215,10 @@ stop"""
                 if args.editor:
                     m = re.search(rf"SMOKE_OK editor client={re.escape(build)} pilot=(-?\d+) "
                                   r"team=5 forwards=(\d+) ticks=(\d+) blocks=(\d+) spawns=0 "
-                                  r"frozen=(\d+) copper=(\d+) resumed=(\d+) late=0 belt=(-?\d+)", text)
+                                  r"frozen=(\d+) copper=(\d+) resumed=(\d+) late=0 belt=(-?\d+) edits=2 held=(\d+)", text)
                     if (not m or int(m[2]) != int(log.stem != pilot) or int(m[3]) <= 360 or int(m[4]) < 2
                             or not int(m[5]) or not int(m[6]) or int(m[7]) <= 360
-                            or int(m[8]) != (-1 if log.stem == pilot else 3)):
+                            or int(m[8]) != (-1 if log.stem == pilot else 3) or int(m[9]) <= 360):
                         raise RuntimeError(f"incomplete editor trace for {build}")
                     evidence.add(m[1])
                     print(text.strip(), flush=True)
@@ -248,6 +248,13 @@ stop"""
                     raise RuntimeError(f"incomplete pilot trace for {build}")
                 evidence.add((m[1], m[2]))
                 print(text.strip(), flush=True)
+            if args.editor:
+                returning = trial / "terrain-return.log"
+                cmd, _, build = clients[pilot]
+                again = stack.enter_context(running(cmd[:-1] + ["terrain-return"], returning))
+                if again.wait(timeout=40) or f"SMOKE_OK terrain-return client={build} layers=2" not in returning.read_text():
+                    raise RuntimeError(f"terrain missing on rejoin for {build}")
+                print(returning.read_text().strip(), flush=True)
             if args.rounds and evidence != {1, 5}:
                 raise RuntimeError(f"PvP allocation {evidence}")
             if len(evidence) != (2 if args.rounds else 1) or server.poll() is not None:
