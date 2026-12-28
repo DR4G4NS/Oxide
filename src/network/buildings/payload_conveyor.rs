@@ -217,7 +217,7 @@ fn blocked(world: &DynamicWorld, t: &DynamicTile, b: Option<&DynamicTile>) -> bo
         .as_ref()
         .map_or_else(|| base_block(world, p), |b| b.block);
     !payload(id).is_some_and(|p| p.outputs_payload || p.accepts_payload)
-        && building_check_solid(id, front.is_some_and(|b| b.door_open))
+        && front.map_or_else(|| building_check_solid(id, false), |b| b.check_solid())
 }
 fn matches(t: &DynamicTile, cargo: &CarriedPayload) -> bool {
     let sorted = match t.config.as_slice() {

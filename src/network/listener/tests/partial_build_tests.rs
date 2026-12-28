@@ -696,3 +696,5 @@ fn paid_break_reloads_and_can_continue_or_change_direction_without_duplicate_ref
         assert_eq!(*events.0.borrow(), [BEGIN_BREAK_PACKET_ID, last]);
     }
 }
+
+mod proxies;

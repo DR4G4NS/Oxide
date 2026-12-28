@@ -388,6 +388,8 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_CLIENT_FIXTURES", [
             "partial_construct_reverses_on_tick_481_and_preserves_breaking_plan",
             "campaign_dismantling_only_refunds_unlocked_materials",
+            "smaller_builds_leave_destroyed_template_cells_empty_across_reloads",
+            "construction_solidity_includes_the_previous_block_while_units_cross_a_site",
         ], "CheckPartialBuild", "OK partial build ticks=481 remote break and resources campaign=5 refundSamples=1205")
         fixture_probe(jar_path, tmp_path, "OXIDE_CLIENT_FIXTURES", [
             "joining_replays_autonomous_sites_and_actual_builder_refs_before_snapshot",

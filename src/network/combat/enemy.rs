@@ -378,7 +378,7 @@ struct PathCell {
     health: u8,
 }
 
-pub(super) const NO_PATH: u32 = u32::MAX / 4;
+pub(crate) const NO_PATH: u32 = u32::MAX / 4;
 
 /// Snapshot positions before looking up neighbours. No map guards are kept
 /// during field expansion, and every terrain property is evaluated once.
@@ -386,22 +386,31 @@ fn navigation_cells(world: &DynamicWorld) -> Vec<PathCell> {
     use crate::game::content::{block_navigation, building_check_solid};
     let total = (world.width * world.height).max(0) as usize;
     let mut buildings = vec![None; total];
-    let mut apply = |position: i32, block: i16, team: u8, health: f32, door_open: bool| {
+    let mut apply = |position: i32, block: i16, team: u8, health: f32, solid: bool| {
         if let Some(i) = navigation_index(world, position >> 16, i32::from(position as i16)) {
-            buildings[i] = Some((block, team, health, door_open));
+            buildings[i] = Some((block, team, health, solid));
         }
     };
     for building in world.base_buildings.iter() {
         for &pos in std::iter::once(&building.position).chain(&building.occupied) {
-            apply(pos, building.block, building.team, building.health, false);
+            apply(
+                pos,
+                building.block,
+                building.team,
+                building.health,
+                building_check_solid(building.block, false),
+            );
         }
     }
-    for tile in world.tiles.iter() {
-        let health = dynamic_tile_health(&tile);
-        for &pos in std::iter::once(&tile.position).chain(&tile.occupied) {
-            apply(pos, tile.block, tile.team, health, tile.door_open);
-        }
-    }
+    crate::network::buildings::construction::visit_map_cells(world, |pos, tile| {
+        apply(
+            pos,
+            tile.block,
+            tile.team,
+            dynamic_tile_health(tile),
+            tile.check_solid(),
+        );
+    });
     let core_capture = world.wave_rules.read().core_capture;
     let floors_changed = !world.game_state.extras.floor_overrides.is_empty();
     let remembered = world.strategy.near_solid.read();
@@ -414,17 +423,13 @@ fn navigation_cells(world: &DynamicWorld) -> Vec<PathCell> {
             } else {
                 world.floors.get(i).copied().unwrap_or(0)
             };
-            let (block, owner, hp, open) = building.unwrap_or_else(|| {
-                (
-                    world.base_blocks.get(i).copied().unwrap_or(0),
-                    0,
-                    0.0,
-                    false,
-                )
+            let (block, owner, hp, blocked) = building.unwrap_or_else(|| {
+                let block = world.base_blocks.get(i).copied().unwrap_or(0);
+                (block, 0, 0., building_check_solid(block, false))
             });
             let floor = block_navigation(floor_id);
             let nav = block_navigation(block);
-            let solid = floor.solid || nav.solid || building_check_solid(block, open);
+            let solid = floor.solid || blocked;
             PathCell {
                 near_solid: remembered.contains(&i),
                 solid,

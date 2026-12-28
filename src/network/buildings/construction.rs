@@ -200,11 +200,29 @@ fn construct_tile(
     }
 }
 
+impl DynamicTile {
+    /// A site keeps the solidity of both the previous and proposed block.
+    /// In particular a door under construction uses its block's static
+    /// flag, without the closed-state collision of a finished door.
+    pub(crate) fn check_solid(&self) -> bool {
+        use crate::game::content::{block_navigation, building_check_solid};
+        if is_construct_block(self.block) {
+            block_navigation(self.stored_item).solid
+                || i16::try_from(self.stored_amount).is_ok_and(|id| block_navigation(id).solid)
+        } else {
+            building_check_solid(self.block, self.door_open)
+        }
+    }
+}
+
 fn install_construct(world: &DynamicWorld, pending: &work::Site, previous: i16, progress: f32) {
     let mut tile = construct_tile(world, pending, previous, progress);
     replacement::clear_covered(world, &pending.occupied);
     tile.generation = crate::network::world::next_building_generation();
     let construct = tile.block;
+    if tile.check_solid() {
+        world.navigation_revision.fetch_add(1, Ordering::Relaxed);
+    }
     world.tiles.insert(pending.position, tile);
     crate::network::units::mining::update_ore_index(world, &pending.occupied, construct);
     for cell in &pending.occupied {
@@ -232,7 +250,11 @@ fn remove_construct_tile(world: &DynamicWorld, position: i32, occupied: &[i32]) 
     if !is_construct {
         return;
     }
-    world.tiles.remove(&position);
+    if let Some((_, site)) = world.tiles.remove(&position) {
+        if site.check_solid() {
+            world.navigation_revision.fetch_add(1, Ordering::Relaxed);
+        }
+    }
     replacement::mark_vacant(world, occupied);
     crate::network::units::mining::update_ore_index(world, occupied, 0);
     for cell in occupied {
@@ -1178,14 +1200,30 @@ pub(super) fn index_deletion(world: &DynamicWorld, origin: i32, cells: &[i32]) {
     }
 }
 
+/// Match SaveIO's two layers whenever a dense grid is rebuilt. An empty
+/// override may overlap an active building on the original footprint.
+/// The visitor may only inspect this tile, never re-enter the tile map.
+pub(crate) fn visit_map_cells(world: &DynamicWorld, mut visit: impl FnMut(i32, &DynamicTile)) {
+    for empty in [true, false] {
+        for tile in world.tiles.iter().filter(|t| (t.block == 0) == empty) {
+            visit(tile.position, &tile);
+            for &p in &tile.occupied {
+                if p != tile.position {
+                    visit(p, &tile);
+                }
+            }
+        }
+    }
+}
+
 pub(crate) fn dynamic_at(world: &DynamicWorld, position: i32) -> Option<DynamicTile> {
     project_at(world, position, DynamicTile::clone)
 }
 
-/// Collision tests only need these two fields. Do not allocate copies of
+/// Collision tests only need block identity and solidity. Do not allocate copies of
 /// inventories, payloads or logic state for each cell in a hitbox.
 pub(crate) fn collision_block(world: &DynamicWorld, position: i32) -> Option<(i16, bool)> {
-    project_at(world, position, |t| (t.block, t.door_open))
+    project_at(world, position, |t| (t.block, t.check_solid()))
 }
 
 fn project_at<T>(world: &DynamicWorld, position: i32, project: fn(&DynamicTile) -> T) -> Option<T> {

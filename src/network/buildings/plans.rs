@@ -136,6 +136,7 @@ pub(crate) fn destroyed(world: &DynamicWorld, mut tile: DynamicTile) {
         tile.stored_amount = 0;
     }
     let team = tile.team;
+    super::construction::index_deletion(world, pos, &tile.occupied);
     world.tiles.insert(pos, tile);
     if let Some(b) = plan {
         super::construction::add_team_plan(world, team, b);

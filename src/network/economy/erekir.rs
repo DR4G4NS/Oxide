@@ -374,7 +374,7 @@ pub(super) fn output_occupied(world: &DynamicWorld, assembler: &DynamicTile, tie
                 }
                 let position = (x << 16) | (y as u16 as i32);
                 let solid = if let Some(tile) = dynamic_at(world, position) {
-                    crate::game::content::building_check_solid(tile.block, tile.door_open)
+                    tile.check_solid()
                 } else {
                     let block = crate::network::combat::enemy::base_building_at(world, position)
                         .map(|tile| tile.block)

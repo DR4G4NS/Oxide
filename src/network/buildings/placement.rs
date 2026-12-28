@@ -342,8 +342,8 @@ fn retire_building(
     super::activity::neighbors(world, origin, tile.block, None);
     world.weapon_aims.remove(&(true, origin));
     let cells = occupied_cells(origin, tile);
-    let wall = crate::game::content::building_check_solid(tile.block, tile.door_open)
-        && !crate::game::content::block_navigation(tile.block).team_passable;
+    let wall =
+        tile.check_solid() && !crate::game::content::block_navigation(tile.block).team_passable;
     refresh_neighbors(world, origin, &cells, wall);
     power::disconnect_building(world, origin);
     world.building_commands.remove(&origin);
@@ -355,9 +355,13 @@ fn retire_building(
             crate::network::world::note_building_generation(live.generation);
         }
         world.tiles.remove(&origin);
-        for cell in &tile.occupied {
-            world.tile_footprint.remove(cell);
-        }
+    }
+    // Destruction leaves the center slot in place until the caller
+    // publishes its deletion. None of the old links remain occupied.
+    for cell in &cells {
+        world
+            .tile_footprint
+            .remove_if(cell, |_, owner| *owner == origin);
     }
     world
         .navigation_revision

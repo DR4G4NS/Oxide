@@ -184,12 +184,9 @@ impl OreIndex {
                 }
             }
         };
-        for tile in world.tiles.iter() {
-            apply(tile.position, tile.block);
-            for &pos in &tile.occupied {
-                apply(pos, tile.block);
-            }
-        }
+        crate::network::buildings::construction::visit_map_cells(world, |pos, tile| {
+            apply(pos, tile.block)
+        });
         for build in world.pending_builds.iter() {
             apply(build.position, build.block);
             for &pos in &build.occupied {

@@ -43,6 +43,107 @@ public final class CheckPartialBuild {
             throw new AssertionError("unexpected core inventory " + core.items);
     }
 
+    static int samples, mismatches;
+    static void compareCells(DataInputStream in,int[] cells,int scenario,String stage) throws IOException {
+        for(int pos:cells){
+            var tile=Vars.world.tile(pos);
+            int id=in.readShort(), origin=in.readInt(), stream=in.readShort();
+            int jar=tile.block().id, linked=tile.build==null?-1:tile.build.pos();
+            boolean solid=in.readBoolean(), blocked=in.readBoolean(), ore=in.readBoolean();
+            boolean available=tile.block()==Blocks.air && tile.drop()==Items.copper;
+            int packed=Vars.pathfinder.packTile(tile);
+            boolean impassable=Pathfinder.costTypes.get(Pathfinder.costGround).getCost(Team.sharded.id,packed)<0;
+            if(id!=jar || origin!=linked || stream!=jar || solid!=tile.solid() || blocked!=impassable || ore!=available){
+                if(++mismatches<=10) System.err.printf(
+                    "scenario=%d %s at %d,%d live=%d link=%d join=%d solid=%b blocked=%b ore=%b JAR=%d link=%d solid=%b blocked=%b ore=%b%n",
+                    scenario,stage,tile.x,tile.y,id,origin,stream,solid,blocked,ore,jar,linked,tile.solid(),impassable,available);
+            }
+            samples++;
+        }
+    }
+
+    /** Compare linked cells against the live game as the server restarts between placements. */
+    static void vacancies(Path dir,Unit builder) throws IOException {
+        Vars.state.rules.sector=null;
+        Vars.world.beginMapLoad();
+        Core.app=new arc.mock.MockApplication();
+        Core.audio=new arc.mock.MockAudio();
+        Vars.fogControl=new mindustry.game.FogControl();
+        Vars.player=Player.create();
+        int n=0;
+        try(var in=new DataInputStream(Files.newInputStream(dir.resolve("vacated-footprint.bin")))){
+            while(in.available()>0){
+                var old=Vars.content.block(in.readShort());
+                boolean instant=in.readBoolean();
+                int[] order={in.readInt(),in.readInt()};
+                int[] cells=new int[in.readInt()];
+                for(int i=0;i<cells.length;i++) cells[i]=in.readInt();
+                var center=Vars.world.tile(44,104);
+                int edge=Math.max(order[0],order[1]);
+                for(int pos:cells) Vars.world.tile(pos).setOverlayQuiet(pos==edge?Blocks.oreCopper:Blocks.air);
+                center.setBlock(old,Team.sharded,0);
+                compareCells(in,cells,n,"initial");
+                center.build.damage(center.build.health+1);
+                compareCells(in,cells,n,"destroyed");
+                for(int pos:order){
+                    var tile=Vars.world.tile(pos);
+                    if(!instant){
+                        tile.setBlock(ConstructBlock.get(1),Team.sharded,0);
+                        ((ConstructBuild)tile.build).setConstruct(Blocks.air,Blocks.copperWall);
+                        compareCells(in,cells,n,"site");
+                    }
+                    ConstructBlock.constructFinish(tile,Blocks.copperWall,builder,(byte)0,Team.sharded,null);
+                    if(instant) compareCells(in,cells,n,"instant");
+                    compareCells(in,cells,n,"completed");
+                    compareCells(in,cells,n,"restored");
+                }
+                for(int pos:order){
+                    ConstructBlock.deconstructFinish(Vars.world.tile(pos),Blocks.copperWall,builder);
+                    compareCells(in,cells,n,"removed");
+                }
+                compareCells(in,cells,n,"restored empty");
+                n++;
+            }
+        }
+        if(mismatches!=0 || n!=12 || samples!=1276)
+            throw new AssertionError("vacated cells scenarios="+n+" samples="+samples+" mismatches="+mismatches);
+        System.out.println("Vacated cells scenarios="+n+" samples="+samples);
+    }
+
+    static void siteMovement(Path dir) throws IOException {
+        Vars.collisions=new mindustry.entities.EntityCollisions();
+        for(var tile:Vars.world.tiles) tile.setFloor(Blocks.stone.asFloor());
+        var center=Vars.world.tile(44,104);
+        int sites=0, solid=0, moves=0, errors=0;
+        var kinds=new java.util.HashSet<Short>();
+        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(dir.resolve("construction-solidity.bin"))))){
+            while(in.available()>0){
+                var next=Vars.content.block(in.readShort());
+                var previous=Vars.content.block(in.readShort());
+                kinds.add(next.id);
+                center.setAir();
+                center.setBlock(ConstructBlock.get(next.size),Team.sharded,0);
+                var site=(ConstructBuild)center.build;
+                site.setConstruct(previous,next);
+                if(in.readBoolean()!=center.solid()) throw new AssertionError("solid "+previous.name+" -> "+next.name);
+                if(center.solid()) ++solid;
+                ++sites;
+                for(int side=0;side<6;side++){
+                    var u=Vars.content.unit(in.readShort()).create(Team.sharded);
+                    u.elevation=in.readFloat();
+                    u.set(in.readFloat(),center.worldy());
+                    float x=in.readFloat(),y=in.readFloat();
+                    u.move(40,0);
+                    if((u.x!=x || u.y!=y) && ++errors<=6)
+                        System.err.println(previous.name+" -> "+next.name+" "+u.type+" JAR="+u.x+","+u.y+" Rust="+x+","+y);
+                    ++moves;
+                }
+            }
+        }
+        if(errors!=0 || kinds.size()!=266 || sites!=658 || solid!=569 || moves!=3948) throw new AssertionError("sites="+sites+" errors="+errors);
+        System.out.println("Site contacts buildings="+kinds.size()+" sites="+sites+" solid="+solid+" moves="+moves);
+    }
+
     public static void main(String[] args) throws Exception {
         Vars.headless = true;
         Core.settings = new arc.Settings();
@@ -126,6 +227,8 @@ public final class CheckPartialBuild {
             }
             if(balances.read()!=-1)throw new AssertionError("unread balances");
         }
+        vacancies(dir,builder);
+        siteMovement(dir);
         System.out.println("OK partial build ticks=481 remote break and resources campaign=5 refundSamples=1205");
     }
 }

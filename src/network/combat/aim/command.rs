@@ -73,8 +73,11 @@ impl Sight {
                 && unit_stats(u.unit_type).is_some_and(|s| s.control_path_type != 2)
             {
                 if let Some(b) = targeting::structure(world, self.lock.hit) {
-                    let open = world.tiles.get(&pos).is_some_and(|b| b.door_open);
-                    if building_check_solid(b.block, open) {
+                    let solid = world
+                        .tiles
+                        .get(&pos)
+                        .map_or_else(|| building_check_solid(b.block, false), |t| t.check_solid());
+                    if solid {
                         if let Some(edge) = waypoint::edge(world, u, pos, b.block) {
                             return edge;
                         }

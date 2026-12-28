@@ -1783,7 +1783,7 @@ fn read_module_count(cursor: &mut Cursor<&[u8]>, legacy: bool) -> std::io::Resul
     Ok(count)
 }
 
-fn read_network_map(cursor: &mut Cursor<&[u8]>) -> std::io::Result<NetworkMap> {
+pub(crate) fn read_network_map(cursor: &mut Cursor<&[u8]>) -> std::io::Result<NetworkMap> {
     read_network_map_remapped(cursor, None)
 }
 

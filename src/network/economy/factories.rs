@@ -317,10 +317,9 @@ pub(crate) fn move_out_payload(
     let can_move = front.as_ref().is_some_and(|t| {
         payload_stats(t.block).is_some_and(|s| s.outputs_payload || s.accepts_payload)
     });
-    let can_dump = front.as_ref().is_none_or(|front| {
-        !crate::game::content::building_check_solid(front.block, front.door_open)
-            || front.position == snapshot.position
-    });
+    let can_dump = front
+        .as_ref()
+        .is_none_or(|front| !front.check_solid() || front.position == snapshot.position);
     if can_dump && !can_move {
         if let Some(cargo) = snapshot.payload.as_deref() {
             let point = match cargo {
@@ -1090,10 +1089,7 @@ pub(crate) fn entry_destination(t: &DynamicTile, unit: &EnemyUnit) -> bool {
 
 fn within_entry_range(world: &DynamicWorld, unit: &EnemyUnit, t: &DynamicTile) -> bool {
     let movement = crate::game::content::unit_movement(unit.unit_type);
-    if unit.elevation < 0.001
-        && !movement.allow_leg_step
-        && crate::game::content::building_check_solid(t.block, t.door_open)
-    {
+    if unit.elevation < 0.001 && !movement.allow_leg_step && t.check_solid() {
         let (x, y) = building_center(t.position, t.block);
         let limit = f32::from(block_size(t.block)) * 8. * 0.7 + movement.hit_size * 0.5;
         let (dx, dy) = (unit.x - x, unit.y - y);

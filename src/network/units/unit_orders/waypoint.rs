@@ -269,7 +269,7 @@ pub(super) fn enter(
             && unit_is_grounded(u.elevation)
             && order.stances & (1 << 4) == 0
             && unit_stats(u.unit_type).is_some_and(|s| s.control_path_type != 2)
-            && crate::game::content::building_check_solid(t.block, t.door_open)
+            && t.check_solid()
     }) {
         if let Some(p) = edge(world, &u, t.position, t.block) {
             point = p;

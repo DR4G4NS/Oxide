@@ -504,6 +504,18 @@ clients must see one copper there and zero at the direct outlet.
 counters for all 22 items in ten of its 20 cases across both separator
 types. Sending a stored item after it was produced cannot count it twice.
 
+### Building footprints and construction
+
+[CheckPartialBuild](tools/inspect/CheckPartialBuild.java) destroys 2×2,
+3×3 and 4×4 map walls. It compares 1,276 cell samples during smaller
+placements in both orders, demolition and JSON restores. The observations
+include origin links, the map sent on join, ore access, solidity and
+ground path costs. It also compares 3,948 moves through 658 construction
+sites covering 266 building types. An unfinished site is solid when
+either the previous or the planned block has its static solid flag set.
+An unconfigured plan from old JSON needs an explicit TypeIO null in the
+world stream so the next plan and map markers remain readable.
+
 ### Projectiles and interceptions
 
 [CheckBulletInventory](tools/inspect/CheckBulletInventory.java) walks the

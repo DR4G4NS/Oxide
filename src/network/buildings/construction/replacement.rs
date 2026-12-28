@@ -242,6 +242,40 @@ pub(crate) fn pending(world: &DynamicWorld, team: u8, p: &UnitBuildPlan) -> bool
     (owner == 0 && team != 0) || (block_placement(p.block).rotate && rotation != p.rotation)
 }
 
+fn mark_empty_cell(world: &DynamicWorld, pos: i32) {
+    if world.tile_footprint.contains_key(&pos) {
+        return;
+    }
+    world.tiles.entry(pos).or_insert_with(|| DynamicTile {
+        position: pos,
+        occupied: vec![pos],
+        config: vec![0],
+        health: f32::MAX,
+        ..Default::default()
+    });
+}
+
+/// A smaller replacement can consume the center that masked all of a
+/// map building's old cells. Preserve the uncovered part as individual
+/// overrides, leaving newer structures and their links alone.
+fn consume_marker(world: &DynamicWorld, origin: i32, cells: &[i32]) {
+    let Some((_, empty)) = world.tiles.remove_if(&origin, |_, t| t.block == 0) else {
+        return;
+    };
+    if let Some(removed) = world.strategy.indexed_deletions.write().as_mut() {
+        for old in &empty.occupied {
+            if removed.get(old) == Some(&origin) {
+                removed.remove(old);
+            }
+        }
+    }
+    for p in empty.occupied {
+        if !cells.contains(&p) && base_block(world, p) != 0 {
+            mark_empty_cell(world, p);
+        }
+    }
+}
+
 /// Collect all affected origins before removing any footprint. A large
 /// site can take the place of several independent buildings at once.
 pub(super) fn clear_covered(world: &DynamicWorld, cells: &[i32]) {
@@ -259,7 +293,7 @@ pub(super) fn clear_covered(world: &DynamicWorld, cells: &[i32]) {
     }
     for (origin, block) in live {
         if block == 0 {
-            world.tiles.remove(&origin);
+            consume_marker(world, origin, cells);
         } else {
             building_placement::remove_building_from_world(world, origin);
         }
@@ -280,7 +314,13 @@ pub(super) fn mark_vacant(world: &DynamicWorld, cells: &[i32]) {
             continue;
         }
         let origin = base_origin(world, p);
-        if !originals.insert(origin) || dynamic_at(world, origin).is_some_and(|t| t.block != 0) {
+        if let Some(tile) = dynamic_at(world, origin) {
+            if tile.block != 0 || !tile.occupied.contains(&p) {
+                mark_empty_cell(world, p);
+                continue;
+            }
+        }
+        if !originals.insert(origin) {
             continue;
         }
         let occupied = block_footprint(world, origin, original).unwrap_or_else(|| vec![origin]);
@@ -402,22 +442,8 @@ fn replace(world: &DynamicWorld, pos: i32, block: i16, team: u8, rotation: u8) -
     if block == 0 {
         return Some(Default::default());
     }
-    // Consuming the old center must not uncover its template proxies.
-    // Keep an explicit empty override for each cell outside the new block.
     for &p in &cells {
-        if let Some((_, empty)) = world.tiles.remove_if(&p, |_, t| t.block == 0) {
-            for old in empty.occupied {
-                if !cells.contains(&old) && base_block(world, old) != 0 {
-                    world.tiles.entry(old).or_insert_with(|| DynamicTile {
-                        position: old,
-                        occupied: vec![old],
-                        config: vec![0],
-                        health: f32::MAX,
-                        ..Default::default()
-                    });
-                }
-            }
-        }
+        consume_marker(world, p, &cells);
     }
     let generation = assign_new_building_generation(world, pos);
     for &p in &cells {

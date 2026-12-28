@@ -842,7 +842,9 @@ pub fn block_navigation(block: i16) -> BlockNavigation {
 }
 
 /// Official `Building.checkSolid()` for doors (`Door`/`AutoDoor`: `!open`)
-/// and `Block.solid` for every other block. Closed doors are path-solid even
+/// and `Block.solid` for fixed blocks. Live construction sites also need
+/// the current and previous block, handled in `DynamicTile::check_solid`.
+/// Closed doors are path-solid even
 /// though `block_navigation.tsv` records `solid=false` (`solidifes=true`).
 pub fn building_check_solid(block: i16, door_open: bool) -> bool {
     match block {

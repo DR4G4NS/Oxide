@@ -11,7 +11,8 @@ use crate::state::game_state::GroundContact;
 use super::{floor_id_under_unit, unit_is_grounded};
 
 /// Resolve the footprint of a live building before consulting the original
-/// static block. An explicit tombstone overrides the original map.
+/// static block. The result contains the block ID and its live solidity.
+/// An explicit tombstone overrides the original map.
 pub(super) fn surface_block(world: &DynamicWorld, x: i32, y: i32) -> Option<(i16, bool)> {
     let index = navigation_index(world, x, y)?;
     let position = (x << 16) | y;
@@ -22,13 +23,14 @@ pub(super) fn surface_block(world: &DynamicWorld, x: i32, y: i32) -> Option<(i16
         .unwrap_or(position);
     if let Some(tile) = world.tiles.get(&origin) {
         return Some(if tile.health > 0.0 {
-            (tile.block, tile.door_open)
+            (tile.block, tile.check_solid())
         } else {
             (0, false)
         });
     }
     if let Some(base) = world.base_buildings.get(&position) {
-        return Some((if base.health > 0.0 { base.block } else { 0 }, false));
+        let block = if base.health > 0. { base.block } else { 0 };
+        return Some((block, building_check_solid(block, false)));
     }
     let block = world.base_blocks.get(index).copied().unwrap_or_default();
     // Map buildings only store their live state at the origin. Destruction
@@ -42,14 +44,13 @@ pub(super) fn surface_block(world: &DynamicWorld, x: i32, y: i32) -> Option<(i16
             return Some((0, false));
         }
     }
-    Some((block, false))
+    Some((block, building_check_solid(block, false)))
 }
 
 /// Geometry.circle clips to the map bounds for wave core clearance.
 pub(crate) fn solid_tile(world: &DynamicWorld, x: i32, y: i32) -> bool {
-    surface_block(world, x, y).is_some_and(|(block, open)| {
-        building_check_solid(block, open) || block_navigation(floor_at_tile(world, x, y)).solid
-    })
+    surface_block(world, x, y)
+        .is_some_and(|(_, solid)| solid || block_navigation(floor_at_tile(world, x, y)).solid)
 }
 
 /// Movement collisions cannot separate a stationary body from a tile
@@ -81,9 +82,8 @@ pub(crate) fn ensure_passable(
 
 pub(crate) fn solid_under(world: &DynamicWorld, u: &EnemyUnit) -> bool {
     let (x, y) = (world_to_tile(u.x), world_to_tile(u.y));
-    surface_block(world, x, y).is_none_or(|(block, open)| {
-        building_check_solid(block, open) || block_navigation(floor_at_tile(world, x, y)).solid
-    })
+    surface_block(world, x, y)
+        .is_none_or(|(_, solid)| solid || block_navigation(floor_at_tile(world, x, y)).solid)
 }
 
 /// The footprint used for landing is narrower than the body's full
@@ -387,7 +387,7 @@ impl Body {
                 }
                 total += 1;
                 let (x, y) = (cx + dx, cy + dy);
-                let Some((block, open)) = surface_block(world, x, y) else {
+                let Some((block, blocked)) = surface_block(world, x, y) else {
                     solid += 1;
                     continue;
                 };
@@ -423,7 +423,7 @@ impl Body {
                     world.game_state.extras.destruction.lock().rand.next_float();
                 }
                 let floor = floor_at_tile(world, x, y);
-                if building_check_solid(block, open) || block_navigation(floor).solid {
+                if blocked || block_navigation(floor).solid {
                     solid += 1;
                 }
                 if block_navigation(floor).deep {

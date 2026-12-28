@@ -181,6 +181,15 @@ preset. A return uses the archived terrain and live state.
 
 [Native saves](src/engine/msav_roundtrip.rs) use the Mindustry format. Starting from a map applies the game preset and map overrides. Resuming a native match preserves its saved rules and wave state. Before publishing a replacement, [world bootstrap](src/network/wire/bootstrap.rs) prepares the candidate and the client stream. The two-client recovery test checks a truncated input and repeated restores on the existing connections.
 
+[World bootstrap](src/network/wire/bootstrap.rs) indexes the origins of map
+buildings and the occupied cells of live structures before publication.
+[Placement](src/network/buildings/placement.rs) and destruction maintain
+these links as the map changes. Empty overrides hide the original terrain
+without occupying a construction site. Dense grids for mining, navigation
+and saves apply those overrides before live buildings. A single swept
+movement can reuse cell queries. The next movement reads the current door
+and construction state.
+
 ## Protocol contract
 
 1. A packet has a fixed ID, direction, variant, priority, and transport. Do not reuse an S→C layout for C→S.

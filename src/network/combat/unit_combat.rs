@@ -51,9 +51,13 @@ pub(crate) fn collision_position_passable(
     };
     let position = (tile_x << 16) | (tile_y as u16 as i32);
     let floor_id = crate::network::combat::floor_at_tile(world, tile_x, tile_y);
-    let (block, open) = collision_block(world, position)
-        .or_else(|| base_building_at(world, position).map(|building| (building.block, false)))
-        .unwrap_or_else(|| (world.base_blocks.get(index).copied().unwrap_or(0), false));
+    let (block, solid) = collision_block(world, position).unwrap_or_else(|| {
+        let block = base_building_at(world, position).map_or_else(
+            || world.base_blocks.get(index).copied().unwrap_or(0),
+            |building| building.block,
+        );
+        (block, building_check_solid(block, false))
+    });
     if movement.allow_leg_step {
         return !tile_is_leg_solid(
             block,
@@ -62,7 +66,7 @@ pub(crate) fn collision_position_passable(
         );
     }
     let floor = block_navigation(floor_id);
-    !floor.solid && !building_check_solid(block, open) && (!movement.naval || floor.liquid)
+    !floor.solid && !solid && (!movement.naval || floor.liquid)
 }
 
 /// Navigation fields only depend on solid building occupancy/health. Belts,

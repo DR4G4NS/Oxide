@@ -650,7 +650,8 @@ pub fn spawn_world_simulation(
             // made client ping equal world_tick_us (debug + a busy map =
             // hundreds of ms). Tile DashMaps are already concurrent. Serialize
             // only against player place/break (below) and the 1 s save clone.
-            crate::network::buildings::construction::rebuild_footprints(&world);
+            // Map publication indexes the initial footprint. Placement,
+            // destruction and removal maintain the affected cells in place.
             dirty |= world.persistence_dirty.swap(false, Ordering::Relaxed);
             let delta = world.game_state.simulation_time.advance(elapsed);
             dirty |= campaign::advance(&world, delta);
