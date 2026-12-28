@@ -635,137 +635,21 @@ fn format_substitutes_the_last_placeholder_in_the_runtime_buffer() {
 
 #[test]
 fn fetch_resolves_units_buildings_and_count_in_world() {
-    use crate::network::world::{EnemyUnit, PlayerCombatState, UnitAuthority};
+    use crate::network::{
+        simulation::teams::assignment,
+        units::{respawn, test_session},
+    };
     use std::sync::Arc;
     let world = logic_test_world("fetch-test");
-    // A team-1 enemy unit and a team-1 player, plus one enemy of team 2.
-    world.enemies.insert(
-        3_000_001,
-        EnemyUnit {
-            id: 3_000_001,
-            unit_type: 0,
-            entity_class: 0,
-            team: 1,
-            x: 0.0,
-            y: 0.0,
-            rotation: 0.0,
-            health: 100.0,
-            shield: 0.0,
-            status_effect: -1,
-            status_duration: 0.0,
-            statuses: Vec::new(),
-            velocity_x: 0.0,
-            velocity_y: 0.0,
-            elevation: 0.0,
-            payloads: Vec::new(),
-            flag: 0.0,
-            items: Vec::new(),
-            mine_progress: 0.0,
-            attack_reload: 0.0,
-            secondary_attack_reload: 0.0,
-            tertiary_attack_reload: 0.0,
-            quaternary_attack_reload: 0.0,
-            move_speed: 1.0,
-            attack_damage: 1.0,
-            attack_reload_time: 1.0,
-            attack_range: 1.0,
-            authority: UnitAuthority::DefaultAi,
-            build_plans: Vec::new(),
-            update_building: true,
-            missile_retarget: 0.0,
-            missile_target: None,
-            missile_shooter: None,
-            navanax_emp_reload: [0.0; 2],
-            navanax_emp_side: [false; 2],
-            navanax_lasers: Default::default(),
-            missile_source_position: None,
-            missile_source_generation: None,
-            spawned_by_core: false,
-            missile_time: 0.0,
-            status_agg: None,
-            mech_base_rotation: None,
-            tether: None,
-            ability_runtime: None,
-            ability_data: Vec::new(),
-            drown_progress: 0.0,
-            stored_order: None,
-        },
-    );
-    world.enemies.insert(
-        3_000_002,
-        EnemyUnit {
-            id: 3_000_002,
-            unit_type: 0,
-            entity_class: 0,
-            team: 2,
-            x: 0.0,
-            y: 0.0,
-            rotation: 0.0,
-            health: 100.0,
-            shield: 0.0,
-            status_effect: -1,
-            status_duration: 0.0,
-            statuses: Vec::new(),
-            velocity_x: 0.0,
-            velocity_y: 0.0,
-            elevation: 0.0,
-            payloads: Vec::new(),
-            flag: 0.0,
-            items: Vec::new(),
-            mine_progress: 0.0,
-            attack_reload: 0.0,
-            secondary_attack_reload: 0.0,
-            tertiary_attack_reload: 0.0,
-            quaternary_attack_reload: 0.0,
-            move_speed: 1.0,
-            attack_damage: 1.0,
-            attack_reload_time: 1.0,
-            attack_range: 1.0,
-            authority: UnitAuthority::DefaultAi,
-            build_plans: Vec::new(),
-            update_building: true,
-            missile_retarget: 0.0,
-            missile_target: None,
-            missile_shooter: None,
-            navanax_emp_reload: [0.0; 2],
-            navanax_emp_side: [false; 2],
-            navanax_lasers: Default::default(),
-            missile_source_position: None,
-            missile_source_generation: None,
-            spawned_by_core: false,
-            missile_time: 0.0,
-            status_agg: None,
-            mech_base_rotation: None,
-            tether: None,
-            ability_runtime: None,
-            ability_data: Vec::new(),
-            drown_progress: 0.0,
-            stored_order: None,
-        },
-    );
-    world.players.insert(
-        2_000_001,
-        PlayerCombatState {
-            core_kind: None,
-            flag: 0.,
-            payloads: Vec::new(),
-            uuid: "p".into(),
-            player_id: 1_000_001,
-            unit_id: 2_000_001,
-            x: 0.0,
-            y: 0.0,
-            health: 150.0,
-            shield: 0.0,
-            status_effect: -1,
-            status_duration: 0.0,
-            statuses: Vec::new(),
-            dead: false,
-            respawn_timer: 0.0,
-            team: 1,
-        },
-    );
-    assert_eq!(world.enemies.len(), 2, "enemies inserted");
-    assert_eq!(world.players.len(), 1, "player inserted");
+    ubind_insert_unit(&world, 3_000_001, 1, 0, 0.);
+    ubind_insert_unit(&world, 3_000_002, 2, 0, 0.);
+    let mut pilot = test_session(1_000_001);
+    pilot.unit_id = 2_000_001;
+    let mut ship = respawn::fresh_profile(&world, 1, pilot.id, pilot.unit_id, pilot.uuid.clone());
+    ship.dead = false;
+    ship.health = 150.;
+    ship.core_kind = Some(35);
+    world.players.insert(pilot.unit_id, ship);
     let world = Arc::new(world);
     let program =
         compile("fetch unit u @sharded 0\nfetch unitCount c @sharded\nfetch player p @sharded 0")
@@ -777,6 +661,16 @@ fn fetch_resolves_units_buildings_and_count_in_world() {
         processor_pos: (1 << 16) | 1,
         out: &crate::network::outbound::NOOP,
     };
+    // A restored profile alone belongs to neither live entity group.
+    state.run_tick(Some(&view), 8);
+    assert_eq!(state.vars[state.program.var_index("c").unwrap()].num(), 1.);
+    assert_eq!(
+        state.vars[state.program.var_index("p").unwrap()].objval,
+        LObject::Null
+    );
+    assignment::confirmed(&world, pilot.id);
+    world.register_unit_group(pilot.unit_id);
+    world.player_sessions.insert(pilot.unit_id, pilot);
     state.run_tick(Some(&view), 8);
     let unit_idx = state.program.var_index("u").unwrap();
     assert_eq!(
