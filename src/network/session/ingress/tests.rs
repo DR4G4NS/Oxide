@@ -130,6 +130,22 @@ fn callbacks() -> Vec<(u8, bool, Vec<u8>)> {
         cases.push((REQUEST_ASSETS_PACKET_ID, valid, data));
     }
     cases.push((REQUEST_WORLD_PACKET_ID, true, vec![]));
+    // The vanilla event receivers need a valid payload even if there is
+    // no registered game handler. Include every truncation and a tail.
+    for (id, mut payload) in [
+        (
+            TILE_TAP_PACKET_ID,
+            (12i32 << 16 | 14).to_be_bytes().to_vec(),
+        ),
+        (MENU_CHOOSE_PACKET_ID, vec![0, 0, 0, 0, 0, 0, 0, 3]),
+    ] {
+        for end in 0..payload.len() {
+            cases.push((id, false, payload[..end].to_vec()));
+        }
+        cases.push((id, true, payload.clone()));
+        payload.push(0);
+        cases.push((id, false, payload));
+    }
     cases
 }
 

@@ -15,6 +15,14 @@ Keep the remaining case if a test covers only part of a divergence.
 
 ## Remaining vanilla behaviour and validation gaps
 
+### Unknown packet IDs
+
+The [ingress check](src/network/session/ingress.rs) keeps the legacy
+diagnostic for a well-formed frame with an unregistered ID. Oxide logs
+and drops it. The official TCP reader closes that connection. The
+[registry comparison](tools/inspect/CheckIngress.java) covers the
+173 registered IDs of each profile.
+
 ### Router identity across processes
 
 [CheckProximity](tools/inspect/CheckProximity.java) compares each output after

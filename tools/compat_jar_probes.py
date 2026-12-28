@@ -1131,7 +1131,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckBuildingActions", f"OK building actions build={target.build} cases=608 filters=409 undos=351 forwarded=217")
         fixture_probe(jar_path, tmp_path, "OXIDE_RPC_FIXTURES", [
             "server_ingress_and_menu_limits_match_the_packet_registry",
-        ], "CheckIngress", f"OK ingress build={target.build} decisions=346 callbacks=96 valid=20")
+        ], "CheckIngress", f"OK ingress build={target.build} decisions=346 callbacks=112 valid=22 dispatched=22")
         fixture_probe(jar_path, tmp_path, "OXIDE_RESPAWN_FIXTURES", [
             "team_changes_retain_possession_and_require_editor_or_operator",
         ], "CheckEditorTeams", f"OK editor teams build={target.build} syncs=144 transferred=48 saves=2")

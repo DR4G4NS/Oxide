@@ -24,7 +24,8 @@ public final class CheckIngress extends Packet {
     public static void main(String[] args) throws Exception {
         Path root = Path.of(args[0]);
         CheckRoundState.init(root);
-        int valid = 0;
+        CheckShipping.init();
+        int valid = 0, dispatched = 0;
         try (var src = new DataInputStream(Files.newInputStream(root.resolve("ingress.bin")))) {
             for (boolean joined : new boolean[]{false, true}) {
                 for (int id = 0; id <= 172; id++) {
@@ -58,14 +59,19 @@ public final class CheckIngress extends Packet {
                     if (id == 94 || id == 101) {
                         peer.hasConnected = false;
                         p.handleServer(peer);
-                        peer.hasConnected = true;
-                        p.handleServer(peer);
                     }
+                    // In vanilla the other callbacks only dispatch UI
+                    // events. No connection should get a reply.
+                    peer.hasConnected = true;
+                    p.handleServer(peer);
+                    dispatched++;
+                    if (!peer.hasConnected || peer.receivingAssets || peer.determiningAssets)
+                        throw new AssertionError("connection changed after " + p.getClass());
                 }
             }
             if (src.read() != -1 || valid == 0 || valid == cases)
                 throw new AssertionError("incomplete callback set");
-            System.out.println("OK ingress build=" + Version.buildString() + " decisions=346 callbacks=" + cases + " valid=" + valid);
+            System.out.println("OK ingress build=" + Version.buildString() + " decisions=346 callbacks=" + cases + " valid=" + valid + " dispatched=" + dispatched);
         }
     }
 }

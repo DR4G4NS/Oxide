@@ -134,8 +134,13 @@ reply, submit a typed menu and compare both acknowledgements to the latest
 input from each player.
 [CheckIngress](tools/inspect/CheckIngress.java) compares all 173 registered
 IDs before and after confirmation. The six high-priority inputs include the
-handshake and five RPCs. The JAR readers consume 96 menu, text and handshake
-cases, including malformed forms and modified UTF-8 boundaries. Run
+handshake and five RPCs. The JAR readers consume 112 menu, text, tap and
+handshake cases, including malformed forms and modified UTF-8 boundaries.
+The 22 valid callbacks run through the generated server handlers.
+`InputHandler.tileTap` and the menu and text callbacks raise events with
+no installed vanilla listener. The two asset-stage requests have no effect
+outside negotiation. The test fails on any reply or closed connection.
+Run
 `cargo test --locked --lib session::ingress -- --test-threads=1`
 for datagram isolation, packet direction and input limits.
 [CheckForwarding](tools/inspect/CheckForwarding.java) runs all 13 generated
