@@ -714,77 +714,54 @@ fn prune_dead_power_links(world: &DynamicWorld) {
     }
 }
 
-/// Rescan every BeamNode and write bidirectional `power_links`, matching
-/// `BeamNodeBuild.updateDirections` after the power-graph pass.
+/// Refresh beam links after power distribution. A beam with a shorter range
+/// can receive a link from a longer beam and a power node can independently
+/// attach a laser. Only retire the old edge if neither beam still targets it.
 pub(crate) fn refresh_beam_power_links(world: &DynamicWorld) {
     prune_dead_power_links(world);
-    let beams: Vec<(DynamicTile, Vec<i32>)> = world
+    let mut beams: Vec<_> = world
         .tiles
         .iter()
-        .filter(|tile| beam_node_spec(tile.block).is_some())
-        .map(|tile| (tile.clone(), tile.power_links.clone()))
+        .filter(|t| beam_node_spec(t.block).is_some())
+        .map(|t| t.clone())
         .collect();
-    for (beam, old_links) in &beams {
-        let stale_links: Vec<i32> = world
-            .tiles
-            .get(&beam.position)
-            .map(|live| live.power_links.clone())
-            .unwrap_or_default();
-        for old in stale_links {
-            if let Some(mut other) = world.tiles.get_mut(&old) {
-                other.power_links.retain(|link| *link != beam.position);
-            }
-        }
-        if let Some(mut live) = world.tiles.get_mut(&beam.position) {
-            live.power_links.clear();
-        }
-        let beam_x = beam.position >> 16;
-        let lost_east = old_links.iter().any(|pos| (pos >> 16) > beam_x)
-            && beam_target(world, beam, 0).is_none();
-        if lost_east {
-            // BeamNode reflow after an east unlink leaves `power.links` empty
-            // until a later rescan (158.1 ParPowerTiming158 end_n).
-            //
-            // The server's instant `relink_nearby_nodes` can also create a direct
-            // node↔consumer laser parallel to the beam hop. Java 158.1 never
-            // forms that link on consumer placement, so drop it when the beam
-            // edge disappears or graphs stay merged one tick too long.
-            for old in old_links.iter().copied().filter(|pos| (pos >> 16) > beam_x) {
-                let adjacent_nodes: Vec<i32> = [(1, 0), (-1, 0), (0, 1), (0, -1)]
-                    .iter()
-                    .filter_map(|(dx, dy)| {
-                        let x = beam_x + dx;
-                        let y = (beam.position as i16 as i32) + dy;
-                        let position = (x << 16) | (y as u16 as i32);
-                        world
-                            .tiles
-                            .get(&position)
-                            .and_then(|tile| economy_is_power_node(tile.block).then_some(position))
-                    })
-                    .collect();
-                for node in adjacent_nodes {
-                    crate::network::buildings::power::remove_bidirectional_link(world, node, old);
-                    crate::network::buildings::power::sync_node_config_with_links(world, node);
-                }
-            }
-            continue;
-        }
-        let targets: Vec<i32> = (0..4u8)
-            .filter_map(|direction| beam_target(world, beam, direction))
-            .collect();
-        let mut unique = targets;
-        unique.sort_unstable();
-        unique.dedup();
-        if let Some(mut live) = world.tiles.get_mut(&beam.position) {
-            live.power_links = unique.clone();
-        }
-        for target in unique {
-            if let Some(mut other) = world.tiles.get_mut(&target) {
-                if !other.power_links.contains(&beam.position) {
-                    other.power_links.push(beam.position);
+    if beams.is_empty() {
+        return;
+    }
+    // A newly observed destination appends to the power module in scan
+    // order (east, north, west, south). Leave steady links in place.
+    beams.sort_unstable_by_key(|t| (t.generation, t.position));
+    let mut connected = HashSet::new();
+    let mut links = Vec::new();
+    for beam in &beams {
+        for direction in 0..4 {
+            if let Some(to) = beam_target(world, beam, direction) {
+                if connected.insert((beam.position, to)) {
+                    connected.insert((to, beam.position));
+                    links.push((beam.position, to));
                 }
             }
         }
+    }
+    for beam in &beams {
+        for &old in &beam.power_links {
+            if connected.contains(&(beam.position, old))
+                || world.tiles.get(&old).is_some_and(|other| {
+                    // Standalone batteries stay outside Groups.build.
+                    // BeamNode only unlinks an old, still-added target.
+                    // A PowerNode is never a ray target and owns its laser.
+                    other.team == beam.team
+                        && (economy_is_power_node(other.block)
+                            || !crate::game::content::block_stats(other.block).update)
+                })
+            {
+                continue;
+            }
+            power_nodes::remove_bidirectional_link(world, beam.position, old);
+        }
+    }
+    for (from, to) in links {
+        power_nodes::add_bidirectional(world, from, to);
     }
 }
 
@@ -796,7 +773,7 @@ pub(crate) fn refresh_beam_power_links(world: &DynamicWorld) {
 ///      footprints are orthogonally adjacent share an edge when the pair is
 ///      not two non-conductive consumers — this INCLUDES power nodes;
 ///   3. radius fallback stays ONLY for non-power-node blocks that expose a
-///      node range (beam nodes etc., whose link topology is not modelled).
+///      node range. Beam nodes use their materialized directional links.
 pub(crate) fn power_connected(
     world: &DynamicWorld,
     left: &(DynamicTile, PowerRole),
@@ -807,10 +784,7 @@ pub(crate) fn power_connected(
     }
     let left_explicit = left.0.power_links.contains(&right.0.position);
     let right_explicit = right.0.power_links.contains(&left.0.position);
-    // Beam PowerModule links are derived and can be stale after an obstacle
-    // or rotation/topology change; re-evaluate their four Java rays instead
-    // of trusting the persisted list.
-    //
+    // A beam uses the directional links observed on its previous update.
     // Already-materialized PowerModule.links are live edges, matching
     // BuildingComp.getPowerConnections (it walks `power.links` without
     // re-running PowerNode.linkValid / maxNodes). Re-validating capacity

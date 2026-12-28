@@ -370,7 +370,7 @@ pub(crate) fn node_config(tile: &DynamicTile) -> Vec<u8> {
     config
 }
 
-fn add_bidirectional(world: &DynamicWorld, left: i32, right: i32) {
+pub(crate) fn add_bidirectional(world: &DynamicWorld, left: i32, right: i32) {
     if let Some(mut tile) = world.tiles.get_mut(&left) {
         if !tile.power_links.contains(&right) {
             tile.power_links.push(right);

@@ -296,6 +296,16 @@ compares 2,880 updates, 8,549 bullet absorptions, 1,105 pushes,
 Run `cargo test --locked --lib base_shield -- --test-threads=1` for
 the trace, controller transitions and rejection of malformed saves.
 
+### Directional power links
+
+[CheckPowerRays](tools/inspect/CheckPowerRays.java) changes the first object
+on each ray 320 times over 4,800 updates. It compares ordered links and
+graph membership in 26,880 observations, plus 40 snapshot bodies from
+both beam sizes. A battery stays outside the active building group, so
+obstructing its ray can leave an old link in place. An updating consumer
+loses its ray. A separate power-node laser can still supply that consumer.
+Run `cargo test --locked --lib economy::tests::rays -- --test-threads=1`.
+
 ### Grid demand and supply
 
 [CheckPowerDemand](tools/inspect/CheckPowerDemand.java) measures all 129
