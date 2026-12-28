@@ -627,7 +627,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "wave_origins_group_loadouts_controller_timers_and_spawn_effect_packets",
             "wave_shockwave_clears_every_hostile_cell_before_the_next_tick",
             "latum_death_places_renale_with_independent_heading_and_controller_clocks",
-        ], "CheckDeployment", f"OK wave deployment build={target.build} cases=32 units=3076 children=160 puddles=882 cleared=73")
+        ], "CheckDeployment", f"OK wave deployment build={target.build} cases=32 units=3076 children=160 puddles=882 cleared=73 maps=3")
         fixture_probe(jar_path, tmp_path, "OXIDE_BASE_FIXTURES", [
             "base_designs_sort_anchors_rotate_multiblocks_and_transform_relative_links",
         ], "CheckBaseParts", f"OK base designs build={target.build} parts=210 tiles=83920")

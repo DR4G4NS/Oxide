@@ -1124,7 +1124,13 @@ The [planet settings fixture](src/network/simulation/campaign/settings.rs)
 also sends 640 SetRules packets across five difficulties, both planets,
 attack and survival, fog, hidden spawns, random wave AI, RTS AI and pause
 control. [CheckDeployment](tools/inspect/CheckDeployment.java) compares
-32 waves and 3,076 bodies. All five difficulties include regular enemies
+32 waves and 3,076 bodies. Three attack maps go through the native
+save loader in both servers. The JAR repeats the wave after loading,
+including a blocked route, an explicit core rally and a map with
+`wavesSpawnAtCores` disabled. The [restart test](src/network/units/deployment_tests/hosting.rs)
+checks that a JSON checkpoint can replace or clear the rally.
+
+All five difficulties include regular enemies
 and bosses, whose fractional spawn counts round differently. A live
 difficulty change preserves the current timer and scales subsequent waves.
 

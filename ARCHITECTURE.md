@@ -172,6 +172,12 @@ server unlocks. Only fresh maps infer Erekir from the scorching environment.
 Discovery advertises the effective rules and mode name. Map rotation keeps the
 configured preset. PvP auto-pause counts confirmed players on active teams.
 
+[Waves](src/network/combat/enemy/deployment.rs) read spawn overlays in
+map order. Active enemy cores supply separate attack origins when
+`wavesSpawnAtCores` is on. Those origins follow live ownership and the
+core rally point and never trigger a marker shockwave. The console
+`spawn` command still accepts both kinds of coordinates.
+
 [Fresh generation](src/engine/map_filters/mod.rs) runs before core registration and spawn selection on fresh MSAV maps. The raw decoder stays independent of generation. The revision 15 optional `terrain_seed` field reconstitutes the base layers of standalone games, then the host restores saved terrain edits and live buildings. Older checkpoints use the unfiltered original. Campaign archives and native saves already contain the generated layers. [Slot restore](src/network/wire/bootstrap/checkpoint.rs) prepares a candidate world like startup and retires the old generation only after a successful write.
 
 [Campaign transitions](src/network/wire/bootstrap/campaign.rs) use the same

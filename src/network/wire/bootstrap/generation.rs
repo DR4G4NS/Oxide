@@ -11,13 +11,15 @@ use crate::{
     network::{
         buildings::construction::{project_world, replacement},
         outbound::NOOP,
-        units::{mining::reload_ores, WaveRules},
-        world::{team_core_snapshot, DynamicWorld},
+        units::mining::reload_ores,
+        world::DynamicWorld,
     },
 };
 use std::io::Result;
 
-pub(crate) fn spawns(world: &DynamicWorld, rules: &WaveRules) -> Vec<(i16, i16)> {
+/// WaveSpawner.reset scans only the overlay layer. The attack core
+/// collection can change without a world reload.
+pub(crate) fn markers(world: &DynamicWorld) -> Vec<(i16, i16)> {
     let width = world.width as usize;
     let mut overlays = world.overlays.clone();
     for entry in world.game_state.extras.overlay_overrides.iter() {
@@ -27,20 +29,11 @@ pub(crate) fn spawns(world: &DynamicWorld, rules: &WaveRules) -> Vec<(i16, i16)>
             *overlay = *entry;
         }
     }
-    let mut spawns: Vec<_> = overlays
+    overlays
         .into_iter()
         .enumerate()
         .filter_map(|(i, id)| (id == 1).then_some(((i % width) as i16, (i / width) as i16)))
-        .collect();
-    if rules.attack_mode && rules.waves_spawn_at_cores {
-        for core in team_core_snapshot(world, rules.wave_team) {
-            let pos = ((core.position >> 16) as i16, core.position as i16);
-            if !spawns.contains(&pos) {
-                spawns.push(pos);
-            }
-        }
-    }
-    spawns
+        .collect()
 }
 
 fn apply_changes(world: &mut DynamicWorld, before: NetworkMap, after: NetworkMap) {
@@ -89,6 +82,6 @@ pub(super) fn run_scripts(world: &mut DynamicWorld, generated: Generated) -> Res
         }
     }
     world.game_state.extras.take_calls();
-    *world.enemy_spawns.write() = spawns(world, &world.wave_rules.read());
+    *world.enemy_spawns.write() = markers(world);
     Ok(())
 }

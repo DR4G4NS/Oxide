@@ -830,9 +830,8 @@ pub struct DynamicWorld {
     pub(crate) base_buildings: DashMap<i32, BaseBuildingState>,
     pub(crate) floors: Vec<i16>,
     pub(crate) overlays: Vec<i16>,
-    /// Wave spawn points for the CURRENT mode. Runtime mode switches
-    /// rewrite this (Attack adds wave-team cores, leaving Attack drops
-    /// them), so it lives behind a lock instead of being fixed at host time.
+    /// WaveSpawner.getSpawns in iteration order. This holds only the
+    /// spawn overlays. A wave visits the current attack cores separately.
     pub(crate) enemy_spawns: parking_lot::RwLock<Vec<(i16, i16)>>,
     pub(crate) enemies: DashMap<i32, EnemyUnit>,
     /// Insertion order of live units, mirroring `Groups.unit` (desktop 158.1

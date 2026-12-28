@@ -81,8 +81,8 @@ pub(crate) fn apply_mode_switch_world_state(
     // Official Logic.play(): the first wave countdown uses the newly
     // selected rules' initial spacing.
     *world.game_state.wave_time.write() = world.wave_rules.read().initial_wave_spacing;
-    // Spawn set follows the new mode: entering Attack gains the wave team's
-    // cores as spawn points, leaving Attack drops them again.
+    // Re-stream the map in overlay order. The mode controls whether a
+    // wave also uses the current core list.
     *world.enemy_spawns.write() = next_enemy_spawns;
     let mut removed_wave_units = 0usize;
     if matches!(
@@ -663,10 +663,8 @@ pub fn spawn_runtime_commands(
                         }
                     };
                     crate::network::wire::bootstrap::apply_global_rules(&mut next_rules, &admin);
-                    // Include the selected spawns and surviving cores, even
-                    // when their original editor template contained more.
                     let next_enemy_spawns =
-                        crate::network::wire::bootstrap::generation::spawns(&world, &next_rules);
+                        crate::network::wire::bootstrap::generation::markers(&world);
                     // Vanilla `Call.setRules` (id 119). WorldDataBegin plus a
                     // full world restream is the host-map path. ConstructBlock
                     // re-reads `infiniteResources` every update, so pending
@@ -823,7 +821,8 @@ mod tests {
         let mut rules = world.wave_rules.read().clone();
         rules.attack_mode = mode == GameMode::Attack;
         rules.wave_team = team;
-        crate::network::wire::bootstrap::generation::spawns(&world, &rules)
+        *world.enemy_spawns.write() = crate::network::wire::bootstrap::generation::markers(&world);
+        crate::network::units::console_spawns(&world, &rules)
     }
 
     #[test]
@@ -854,7 +853,8 @@ mod tests {
         let mut rules = world.wave_rules.read().clone();
         rules.attack_mode = true;
         rules.waves_spawn_at_cores = false;
-        let spawns = crate::network::wire::bootstrap::generation::spawns;
+        let spawns = crate::network::units::console_spawns;
+        *world.enemy_spawns.write() = crate::network::wire::bootstrap::generation::markers(&world);
         assert_eq!(spawns(&world, &rules), [(5, 1), (9, 3)]);
         rules.waves_spawn_at_cores = true;
         assert_eq!(spawns(&world, &rules), [(5, 1), (9, 3), (2, 1)]);
@@ -1211,8 +1211,24 @@ mod tests {
             vec![(5, 5), (9, 9)],
             "entering Attack adds the wave team's core spawn"
         );
-        apply_mode_switch_world_state(&world, GameMode::Attack, survival_rules(), attack_spawns);
-        assert_eq!(world.enemy_spawns.read().len(), base_spawns.len() + 1);
+        let mut next_rules = survival_rules();
+        next_rules.attack_mode = true;
+        next_rules.waves_spawn_at_cores = true;
+        crate::network::world::register_team_core(
+            &world,
+            next_rules.wave_team,
+            crate::network::world::TeamCore {
+                position: (9 << 16) | 9,
+                block: 344,
+                health: 100.,
+                max_health: 100.,
+            },
+        );
+        apply_mode_switch_world_state(&world, GameMode::Attack, next_rules, base_spawns.clone());
+        assert_eq!(*world.enemy_spawns.read(), base_spawns);
+        let anchors = crate::network::units::console_spawns(&world, &world.wave_rules.read());
+        assert_eq!(anchors, attack_spawns);
+        assert_eq!(anchors.len(), base_spawns.len() + 1);
 
         // --- Hop 4: Attack -> Survival ---
         apply_mode_switch_world_state(

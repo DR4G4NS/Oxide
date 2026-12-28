@@ -71,6 +71,9 @@ pub(crate) fn apply_loaded_tiles(world: &DynamicWorld, loaded: &LoadedWorld) {
     *world.strategy.indexed_deletions.write() = None;
     world.tile_footprint.clear();
     if loaded.core_team_order.is_some() {
+        // An empty list in a complete checkpoint can mean the operator
+        // cleared a rally point inherited from the original MSAV.
+        world.building_commands.clear();
         world.tiles.clear();
     } else {
         let covered: Vec<_> = loaded

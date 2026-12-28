@@ -104,9 +104,8 @@ use crate::network::world::*;
 pub(crate) use crate::network::wire::bootstrap::{
     apply_game_mode_to_wave_rules, apply_wave_rules_overrides, assign_team_for_join,
     client_visible_rules_json, emit_game_over_packet, emit_game_over_packet_with_winner,
-    enforce_strict_spawn_groups, extend_attack_spawns, extend_attack_spawns_for_team,
-    fresh_world_from_template_for_mode, mode_transition_rules, network_building_tile,
-    parse_team_id,
+    enforce_strict_spawn_groups, fresh_world_from_template_for_mode, mode_transition_rules,
+    network_building_tile, parse_team_id,
 };
 pub use crate::network::wire::bootstrap::{
     fresh_world_from_template, host_map, resolve_host_map, HostMapResult, HostMapSource,

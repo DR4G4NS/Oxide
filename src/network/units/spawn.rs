@@ -18,21 +18,30 @@ pub(crate) fn parse_unit_type(name: &str) -> Option<i16> {
     crate::game::unit_types::unit_id_from_name(name).or_else(|| name.trim().parse::<i16>().ok())
 }
 
-/// Nearest enemy spawn overlay to the core; fallback for `spawn` without x/y.
-pub(crate) fn nearest_enemy_spawn(world: &DynamicWorld) -> (i16, i16) {
+/// The console command accepts attack cores as fallback coordinates.
+pub(crate) fn console_spawns(world: &DynamicWorld, rules: &WaveRules) -> Vec<(i16, i16)> {
+    let mut points = world.enemy_spawns.read().clone();
+    if rules.attack_mode && rules.waves_spawn_at_cores {
+        for core in team_core_snapshot(world, rules.wave_team) {
+            let pos = ((core.position >> 16) as i16, core.position as i16);
+            if !points.contains(&pos) {
+                points.push(pos);
+            }
+        }
+    }
+    points
+}
+
+pub(crate) fn nearest_enemy_spawn(world: &DynamicWorld) -> Option<(i16, i16)> {
     let (core_x, core_y) = core_world(world);
-    let spawns = world.enemy_spawns.read();
-    spawns
-        .iter()
-        .copied()
-        .min_by(|left, right| {
-            let dl = (f32::from(left.0) * 8.0 - core_x).powi(2)
-                + (f32::from(left.1) * 8.0 - core_y).powi(2);
-            let dr = (f32::from(right.0) * 8.0 - core_x).powi(2)
-                + (f32::from(right.1) * 8.0 - core_y).powi(2);
-            dl.total_cmp(&dr)
-        })
-        .unwrap_or_else(|| core_tile(world))
+    let spawns = console_spawns(world, &world.wave_rules.read());
+    spawns.iter().copied().min_by(|left, right| {
+        let dl =
+            (f32::from(left.0) * 8.0 - core_x).powi(2) + (f32::from(left.1) * 8.0 - core_y).powi(2);
+        let dr = (f32::from(right.0) * 8.0 - core_x).powi(2)
+            + (f32::from(right.1) * 8.0 - core_y).powi(2);
+        dl.total_cmp(&dr)
+    })
 }
 
 /// Console `spawn` implementation: inserts `count` enemy (team 2) units built
@@ -60,10 +69,9 @@ pub(crate) fn spawn_enemy_units(
     let (base_x, base_y) = match (x, y) {
         (Some(tile_x), Some(tile_y)) => (f32::from(tile_x) * 8.0, f32::from(tile_y) * 8.0),
         _ => {
-            if world.enemy_spawns.read().is_empty() {
+            let Some((tile_x, tile_y)) = nearest_enemy_spawn(world) else {
                 return 0;
-            }
-            let (tile_x, tile_y) = nearest_enemy_spawn(world);
+            };
             (f32::from(tile_x) * 8.0, f32::from(tile_y) * 8.0)
         }
     };

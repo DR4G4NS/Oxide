@@ -29,6 +29,8 @@ impl FrameEmit for Effects {
     fn for_each_connection(&self, _: &mut dyn FnMut(i32)) {}
 }
 
+mod hosting;
+
 const HOME: i32 = (17 << 16) | 34;
 const RED: i32 = (92 << 16) | 83;
 const FIRST: i32 = (8 << 16) | 11;
@@ -43,6 +45,8 @@ fn scenario(mode: u8, wave: u32) -> DynamicWorld {
     w.base_blocks = vec![0; 128 * 112];
     w.base_centers = vec![false; 128 * 112];
     w.core_position = HOME;
+    w.overlays[8 + 11 * 128] = 1;
+    w.overlays[106 + 65 * 128] = 1;
     *w.enemy_spawns.write() = vec![(8, 11), (106, 65)];
     *w.game_state.simulation_time.write() = 240.25;
     *w.game_state.wave_time.write() = 345.;
@@ -68,6 +72,9 @@ fn scenario(mode: u8, wave: u32) -> DynamicWorld {
         let mut rules = w.wave_rules.write();
         rules.waves_enabled = mode != 7;
         rules.wave_spacing = 602.5;
+        // The explicit third team has no core. Match CheckDeployment so
+        // Unit.add does not schedule its maces for cap death.
+        rules.unit_cap = 5000;
         rules.wave_team = 2;
         rules.default_team = 1;
         rules.drop_zone_radius = 8.;
@@ -124,6 +131,27 @@ fn scenario(mode: u8, wave: u32) -> DynamicWorld {
                 });
             }
         }
+    }
+    if (2..=4).contains(&mode) {
+        // Include the real host path. An extra marker at the red core
+        // adds another origin for both unfiltered and core-targeted groups.
+        use crate::engine::msav_roundtrip::{export_msav_world, load_msav_world};
+        let bytes = export_msav_world(&w).unwrap();
+        if let Some(dir) = std::env::var_os("OXIDE_WAVE_FIXTURES") {
+            std::fs::write(
+                std::path::Path::new(&dir).join(format!("attack-{mode}.msav")),
+                &bytes,
+            )
+            .unwrap();
+        }
+        w = std::sync::Arc::into_inner(load_msav_world(&bytes, "attack-deployment").unwrap())
+            .unwrap();
+        let rules = w.wave_rules.read();
+        assert!(rules.attack_mode);
+        assert_eq!(rules.unit_cap, 5000);
+        assert_eq!(rules.waves_spawn_at_cores, mode != 4);
+        assert_eq!(rules.spawn_groups.len(), 9);
+        assert_eq!(w.building_commands.contains_key(&RED), mode == 3);
     }
     if mode >= 8 {
         use crate::state::campaign::settings::{Difficulty::*, Settings};

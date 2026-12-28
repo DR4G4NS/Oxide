@@ -20,6 +20,18 @@ pub(crate) struct UnitBlockLinks {
 }
 
 impl UnitBlockLinks {
+    pub(crate) fn from_core(t: &DynamicTile, revision: u8, data: &[u8]) -> Option<Self> {
+        if revision == 0 {
+            return None;
+        }
+        let mut input = Cursor::new(data);
+        let command = read_rally(&mut input, t.position).ok()??;
+        Some(Self {
+            command: Some(command),
+            drones: Vec::new(),
+        })
+    }
+
     pub(crate) fn from_source(t: &DynamicTile) -> Option<Self> {
         let (target_x, target_y) = super::payload::Motion::get(t).command?;
         Some(Self {
@@ -31,6 +43,18 @@ impl UnitBlockLinks {
             drones: Vec::new(),
         })
     }
+}
+
+fn read_rally(input: &mut Cursor<&[u8]>, position: i32) -> Result<Option<BuildingCommand>> {
+    let target_x = input.read_f()?;
+    let target_y = input.read_f()?;
+    Ok(
+        (target_x.is_finite() && target_y.is_finite()).then_some(BuildingCommand {
+            position,
+            target_x,
+            target_y,
+        }),
+    )
 }
 
 fn invalid(message: &'static str) -> Error {
@@ -223,15 +247,7 @@ fn read(
     if revision.map_or(input.position() < end, |v| {
         v >= if assembler { 1 } else { 2 }
     }) {
-        let target_x = input.read_f()?;
-        let target_y = input.read_f()?;
-        if target_x.is_finite() && target_y.is_finite() {
-            links.command = Some(BuildingCommand {
-                position: tile.position,
-                target_x,
-                target_y,
-            });
-        }
+        links.command = read_rally(input, tile.position)?;
     }
     if !assembler && revision.map_or(input.position() < end, |v| v >= 3) {
         let id = input.read_b()?;

@@ -62,11 +62,7 @@ pub(crate) fn core_size(w: &DynamicWorld, team: u8) -> u8 {
 }
 
 pub(crate) fn has_spawns(w: &DynamicWorld) -> bool {
-    // Attack maps also keep cores in enemy_spawns. An invasion requires a real marker.
-    w.enemy_spawns
-        .read()
-        .iter()
-        .any(|&(x, y)| crate::network::combat::overlay_at_tile(w, x.into(), y.into()) == 1)
+    !w.enemy_spawns.read().is_empty()
 }
 
 /// Update the departing sector from the final frame, including the shared

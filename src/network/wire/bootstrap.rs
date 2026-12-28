@@ -8,14 +8,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
-/// Builds a fresh `DynamicWorld` from a validated network-world template
-/// (either the embedded 158.1 template or one produced by
-/// `replace_map_from_msav`). The world starts empty: no dynamic tiles,
-/// enemies, players or build progress; team build plans and the base-map
-/// layout (blocks, floors, overlays, spawns, core, base buildings) come from
-/// the template. `map_name` becomes the identity persisted in saves.
-/// Official WaveSpawner (Attack): the enemy (waveTeam) cores are ground
-/// spawn points. Merges their positions into the overlay spawn list.
 use crate::network::buildings::snapshot::*;
 use crate::network::codec::Writes;
 use crate::network::economy::*;
@@ -32,35 +24,6 @@ use crate::network::wire::encode::frame_generated_packet;
 use crate::network::wire::persistence::persist_tiles;
 
 use crate::network::buildings::construction::{block_footprint_in, project_world};
-pub(crate) fn extend_attack_spawns(
-    spawns: &mut Vec<(i16, i16)>,
-    buildings: &[crate::engine::world_stream::NetworkBuilding],
-) {
-    for building in buildings {
-        if building.team == 2 && (339..=344).contains(&building.block) {
-            let spawn = ((building.position >> 16) as i16, building.position as i16);
-            if !spawns.contains(&spawn) {
-                spawns.push(spawn);
-            }
-        }
-    }
-}
-
-pub(crate) fn extend_attack_spawns_for_team(
-    spawns: &mut Vec<(i16, i16)>,
-    buildings: &[crate::engine::world_stream::NetworkBuilding],
-    wave_team: u8,
-) {
-    for building in buildings {
-        if building.team == wave_team && (339..=344).contains(&building.block) {
-            let spawn = ((building.position >> 16) as i16, building.position as i16);
-            if !spawns.contains(&spawn) {
-                spawns.push(spawn);
-            }
-        }
-    }
-}
-
 pub(crate) fn network_building_tile(
     building: &crate::engine::world_stream::NetworkBuilding,
     occupied: Vec<i32>,
@@ -152,6 +115,16 @@ fn network_building_state(
         generation: 0,
     };
     crate::network::buildings::base::read_battery(&mut tile, building.power_status);
+    if is_core_block(tile.block) {
+        // The tail is a nullable pair of coordinates, never a TypeIO config.
+        tile.config = vec![0];
+        let links = crate::network::buildings::unit_block::UnitBlockLinks::from_core(
+            &tile,
+            building.revision,
+            &building.extra_data,
+        );
+        return (tile, links);
+    }
     if matches!(tile.block, 377..=383 | 386..=396) {
         let mut decoded = tile.clone();
         match crate::network::buildings::unit_block::read_tail(
@@ -412,15 +385,14 @@ fn prepare_selected_round(
     // waveTeam are map configuration, not fixed sharded/crux IDs.
     // P0-7: unsupported spawn groups warn in normal mode but reject the map
     // in strict mode with the full diagnostic list.
-    let (mut wave_rules, spawn_diagnostics, mode, saved) = match mode {
+    let (mut wave_rules, spawn_diagnostics, saved) = match mode {
         Some(_) if launch.is_some() => {
             let (rules, warnings) = campaign::rules(&metadata.rules, &map_name);
-            let mode = rules.effective_mode();
-            (rules, warnings, mode, None)
+            (rules, warnings, None)
         }
         Some(mode) => {
             let (rules, warnings) = hosted_map_rules(&metadata, mode);
-            (rules, warnings, mode, None)
+            (rules, warnings, None)
         }
         None => {
             let (mut rules, warnings) =
@@ -432,7 +404,7 @@ fn prepare_selected_round(
             // with the default waves before sending the map to a client.
             rules.apply_map_spawns();
             let round = crate::engine::msav_roundtrip::resume::Round::read(&metadata, &rules)?;
-            (rules, warnings, round.mode, Some(round))
+            (rules, warnings, Some(round))
         }
     };
     enforce_strict_spawn_groups(
@@ -581,14 +553,8 @@ fn prepare_selected_round(
         }
     }
     let team_build_plans = crate::engine::world_stream::inspect_team_plans(&network_template)?;
-    // Official WaveSpawner: in Attack mode the enemy (waveTeam) cores are
-    // additional ground spawn points — the crux base in a map like frontier
-    // emits waves from its own core instead of the map's spawn overlays.
-    // Combine overlay spawns with enemy-core positions when the map has them.
-    let mut enemy_spawns = base_map.enemy_spawns();
-    if mode == GameMode::Attack && wave_rules.waves_spawn_at_cores {
-        extend_attack_spawns_for_team(&mut enemy_spawns, &base_map.buildings, wave_rules.wave_team);
-    }
+    // WaveSpawner counts markers and visits active attack cores separately.
+    let enemy_spawns = base_map.enemy_spawns();
     // Wave generation comes from the loaded map's Rules, with the wave/team
     // contract retained above for every authoritative runtime consumer.
     info!(

@@ -14211,68 +14211,6 @@ fn constructions_advance_only_while_builder_active() {
 }
 
 #[test]
-fn attack_mode_adds_enemy_cores_as_spawn_points() {
-    // SOL-006: in Attack the crux (team 2) cores are additional wave
-    // spawn points (official WaveSpawner).
-    let mut spawns = vec![(10, 10), (11, 10)];
-    let buildings = [
-        crate::engine::world_stream::NetworkBuilding {
-            modifiers: Default::default(),
-            revision: 0,
-            position: (40 << 16) | 100,
-            block: 341,
-            health: 6000.0,
-            rotation: 0,
-            team: 1,
-            inventory: Vec::new(),
-            power_links: Vec::new(),
-            power_status: 0.0,
-            liquids: Vec::new(),
-            enabled: true,
-            extra_data: Vec::new(),
-        },
-        crate::engine::world_stream::NetworkBuilding {
-            modifiers: Default::default(),
-            revision: 0,
-            position: (160 << 16) | 100,
-            block: 341,
-            health: 6000.0,
-            rotation: 0,
-            team: 2,
-            inventory: Vec::new(),
-            power_links: Vec::new(),
-            power_status: 0.0,
-            liquids: Vec::new(),
-            enabled: true,
-            extra_data: Vec::new(),
-        },
-        crate::engine::world_stream::NetworkBuilding {
-            modifiers: Default::default(),
-            revision: 0,
-            position: (90 << 16) | 100,
-            block: 350, // not a core
-            health: 500.0,
-            rotation: 0,
-            team: 2,
-            inventory: Vec::new(),
-            power_links: Vec::new(),
-            power_status: 0.0,
-            liquids: Vec::new(),
-            enabled: true,
-            extra_data: Vec::new(),
-        },
-    ];
-    extend_attack_spawns(&mut spawns, &buildings);
-    assert!(spawns.contains(&(160, 100)), "enemy core added");
-    assert!(!spawns.contains(&(40, 100)), "player core not added");
-    assert!(!spawns.contains(&(90, 100)), "non-core not added");
-    assert_eq!(spawns.len(), 3);
-    // Idempotent.
-    extend_attack_spawns(&mut spawns, &buildings);
-    assert_eq!(spawns.len(), 3);
-}
-
-#[test]
 fn attack_mode_suppresses_wave_count_victory_and_uses_last_team_standing() {
     let (world, connections, core_x, core_y) = legacy_weapons_test_world();
     world
