@@ -16,6 +16,9 @@ pub struct BuildingModifiers {
     pub time_scale: f32,
     pub remaining_ticks: f32,
     pub disabled_by: Option<i32>,
+    /// Tile.changeBuild omits this instance from Groups.build even after
+    /// leaving the editor. It can still accept input and join a power graph.
+    pub editor_placed: bool,
     pub visible_flags: u64,
     /// A stationary storage block has no update loop. Its base module
     /// retains the last efficiency sampled while inside a transporter.
@@ -31,6 +34,7 @@ impl Default for BuildingModifiers {
             time_scale: 1.0,
             remaining_ticks: 0.0,
             disabled_by: None,
+            editor_placed: false,
             visible_flags: 0,
             storage_efficiency: [0; 2],
             carried: None,

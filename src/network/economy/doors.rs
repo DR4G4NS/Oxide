@@ -49,6 +49,7 @@ pub(crate) fn advance(world: &DynamicWorld, out: &dyn FrameEmit) -> bool {
     let mut doors: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|t| t.block == AUTO_DOOR.block)
         .map(|t| (t.generation, t.position))
         .collect();

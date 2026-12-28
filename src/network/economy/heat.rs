@@ -321,7 +321,7 @@ pub(crate) fn advance(
         let Some(t) = w
             .tiles
             .get(&k)
-            .filter(|t| t.identity() == net.nodes[&k].identity())
+            .filter(|t| !t.modifiers.editor_placed && t.identity() == net.nodes[&k].identity())
             .map(|q| q.clone())
         else {
             continue;

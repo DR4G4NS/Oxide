@@ -392,6 +392,7 @@ pub(crate) fn advance(world: &DynamicWorld, dt: f32, power: &HashMap<i32, f32>) 
     let mut order: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|q| q.block == 271)
         .map(|q| (q.generation, q.position, q.mass_driver_incoming.len()))
         .collect();

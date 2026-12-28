@@ -20,6 +20,7 @@ pub(crate) fn simulate_radars(
     let keys: Vec<i32> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|tile| tile.block == 251)
         .map(|tile| *tile.key())
         .collect();
@@ -89,6 +90,7 @@ pub(crate) fn simulate_shock_mines(
     let keys: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|tile| tile.block == SHOCK_MINE_BLOCK)
         .map(|tile| *tile.key())
         .collect();
@@ -194,6 +196,7 @@ pub(crate) fn simulate_shield_walls(
     let keys: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|t| t.block == 244)
         .map(|t| t.position)
         .collect();

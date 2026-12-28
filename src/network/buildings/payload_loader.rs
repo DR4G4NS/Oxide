@@ -223,6 +223,7 @@ pub(crate) fn advance(
     let mut keys: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|b| matches!(b.block, 408 | 409))
         .map(|t| t.identity())
         .collect();

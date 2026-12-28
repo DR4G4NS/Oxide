@@ -66,6 +66,7 @@ pub(crate) fn advance(world: &DynamicWorld, out: &dyn FrameEmit, dt: f32) -> boo
     let mut keys: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|t| matches!(t.block, 416 | 417))
         .map(|t| t.identity())
         .collect();

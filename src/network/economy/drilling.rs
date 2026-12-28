@@ -415,6 +415,7 @@ pub(super) fn run(w: &DynamicWorld, delta: f32, power: &HashMap<i32, f32>, groun
     let mut order: Vec<_> = w
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|t| handles(t.block) && floor(t.block) == ground)
         .map(|t| (t.generation, t.position))
         .collect();

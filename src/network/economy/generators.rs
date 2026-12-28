@@ -427,6 +427,7 @@ pub(crate) fn run(w: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
     let mut keys: Vec<_> = w
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|t| matches!(t.block,308..=314|320..=322))
         .map(|t| (t.generation, t.position))
         .collect();

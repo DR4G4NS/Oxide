@@ -262,6 +262,7 @@ fn ordered(world: &DynamicWorld, id: i16) -> Vec<DynamicTile> {
     let mut nodes: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|t| t.block == id)
         .map(|t| t.clone())
         .collect();

@@ -23,7 +23,11 @@ pub fn after_placement(
     position: i32,
     initial_config: &[u8],
 ) -> PlacementChanges {
-    let block = world.tiles.get(&position).map(|t| t.block);
+    let editing = world.wave_rules.read_recursive().editor;
+    let block = world.tiles.get_mut(&position).map(|mut t| {
+        t.modifiers.editor_placed = editing;
+        t.block
+    });
     if let Some(block) = block {
         create_controller(world, block);
         if block == super::dummy::BLOCK {
@@ -65,10 +69,16 @@ pub(crate) fn create_controller(world: &DynamicWorld, block: i16) {
 // Team changes and payload drops retain the existing controller.
 pub(crate) fn register(world: &DynamicWorld, position: i32, initial_config: &[u8]) {
     super::area::placed(world, position);
-    if let Some((cells, block, generation, team)) = world
-        .tiles
-        .get(&position)
-        .map(|t| (occupied_cells(position, &t), t.block, t.generation, t.team))
+    if let Some((cells, block, generation, team, registered)) =
+        world.tiles.get(&position).map(|t| {
+            (
+                occupied_cells(position, &t),
+                t.block,
+                t.generation,
+                t.team,
+                !t.modifiers.editor_placed,
+            )
+        })
     {
         if block != 0 {
             for &cell in &cells {
@@ -77,7 +87,7 @@ pub(crate) fn register(world: &DynamicWorld, position: i32, initial_config: &[u8
         }
         super::router::proximity::changed(world, position, block, Some(team));
         refresh_neighbors(world, position, &cells, false);
-        if crate::game::content::block_stats(block).update {
+        if registered && crate::game::content::block_stats(block).update {
             world
                 .game_state
                 .extras
@@ -454,6 +464,7 @@ pub fn attach_building_to_world(
     // Commit only after the entire destination has passed the checks.
     super::construction::replacement::clear_covered(world, &occupied);
     tile = tile.into_world_tile();
+    tile.modifiers.editor_placed = world.wave_rules.read_recursive().editor;
     tile.position = position;
     if matches!(tile.block, 193 | 194) {
         crate::network::economy::separation::placed(&mut tile);

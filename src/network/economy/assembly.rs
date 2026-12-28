@@ -266,6 +266,7 @@ pub(crate) fn simulate_erekir_assemblers(
     let mut keys: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|t| matches!(t.block, 393..=395))
         .map(|t| (t.generation, t.position))
         .collect();

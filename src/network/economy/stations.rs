@@ -281,6 +281,7 @@ pub(crate) fn advance(world: &DynamicWorld, dt: f32, power: &HashMap<i32, f32>) 
     let mut keys: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter_map(|t| repair_station(t.block).map(|s| (t.generation, t.position, s)))
         .collect();
     if keys.is_empty() {

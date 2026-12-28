@@ -325,6 +325,7 @@ pub(crate) fn advance(w: &DynamicWorld, out: &dyn FrameEmit, dt: f32) -> bool {
     let mut pads = w
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|t| t.block == BLOCK)
         .map(|t| t.clone())
         .collect::<Vec<_>>();

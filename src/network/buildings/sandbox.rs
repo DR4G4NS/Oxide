@@ -28,6 +28,7 @@ impl SandboxSystem {
         let mut sources: Vec<DynamicTile> = world
             .tiles
             .iter()
+            .filter(|t| !t.modifiers.editor_placed)
             .filter(|tile| tile.block == ITEM_SOURCE_BLOCK && tile.enabled)
             .map(|tile| tile.value().clone())
             .collect();

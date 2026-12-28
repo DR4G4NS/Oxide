@@ -21,7 +21,8 @@ final class SmokePilot {
     private final String me,peer,pilot;
     private final boolean owner,builder,loss,returning,dock,editor,select;
     private int forwarded,selections;
-    private int frozen,copper;
+    private static final int BELT=(49<<16)|100;
+    private int frozen,copper,lateVault,belt=-1;
     private float resumedAt=-1;
     private final Environment environment;
 
@@ -236,6 +237,16 @@ final class SmokePilot {
                         var block=Vars.content.block(in.readShort());
                         var build=block.newBuilding().create(block,mindustry.game.Team.sharded);
                         build.readSync(Reads.get(in),build.version());
+                        if(editor && site==BELT && resumedAt>=0 && elapsed-resumedAt>360){
+                            if(block!=Blocks.conveyor || build.items.get(mindustry.content.Items.copper)!=3)
+                                throw new AssertionError("conveyor did not retain its three incoming items");
+                            if(!owner)belt=build.items.total();
+                        }
+                        if(editor && site==((51<<16)|100)){
+                            if(block!=Blocks.vault || build.items.total()!=0)
+                                throw new AssertionError("editor conveyor moved items "+build.items.total());
+                            if(resumedAt>=0)lateVault++;
+                        }
                         if(editor && site==((71<<16)|100)){
                             int count=build.items.get(mindustry.content.Items.copper);
                             if(block!=Blocks.vault || count!=build.items.total() || count<copper)
@@ -317,6 +328,15 @@ final class SmokePilot {
         notifyAll();
     }
     synchronized void rebuilt(ConstructFinishCallPacket packet){
+        if(editor && packet.tile!=null && packet.tile.pos()==BELT){
+            try{
+                if(packet.block!=Blocks.conveyor || ++placed!=1 || !Vars.state.rules.editor)
+                    throw new AssertionError("unexpected editor build");
+                packet.handleClient();
+                if(packet.tile.build==null || packet.tile.build.isAdded())
+                    throw new AssertionError("editor placement entered the building group");
+            }catch(Throwable e){problem=e;}
+        }
         if(builder && packet.tile!=null && packet.tile.pos()==WORK && packet.block==Blocks.copperWall){
             checkAuthor(packet.builder);
             placed++;
@@ -543,16 +563,30 @@ final class SmokePilot {
                 action.team=mindustry.game.Team.get(5);
                 client.sendTCP(action);
             }
+            if(!owner){
+                var create=SmokeJoin1597.snapshot(client,1,1);
+                create.selectedBlock=Blocks.conveyor;
+                create.plans.clear();
+                create.plans.add(new BuildPlan(49,100,0,Blocks.conveyor,null));
+                client.sendUDP(create);
+            }
+            until("editor conveyor",()->placed==1);
             until("editor team across a normal block sync",
                 ()->post>=10 && elapsed>361 && blocks>0 && frozen>0 && forwarded==(owner?0:1));
             System.out.println("EDITOR_FROZEN "+Version.buildString());
-            until("production resumed",()->resumedAt>=0 && elapsed-resumedAt>361 && blocks>=2 && copper>0);
+            until("production resumed",()->resumedAt>=0 && elapsed-resumedAt>361 && blocks>=2 && copper>0 && lateVault>0);
+            if(!owner){
+                var request=new RequestBlockSnapshotCallPacket();
+                request.pos=BELT;
+                client.sendTCP(request);
+                until("editor belt storage",()->belt==3);
+            }
             meet("checked");
             if(!client.isConnected()||spawns!=0||waiting!=0||problem!=null)
                 throw new AssertionError("editor team lost its controller",problem);
             System.out.println("SMOKE_OK editor client="+Version.buildString()+" pilot="+watch+
                 " team=5 forwards="+forwarded+" ticks="+(int)elapsed+" blocks="+blocks+" spawns="+spawns+
-                " frozen="+frozen+" copper="+copper+" resumed="+(int)(elapsed-resumedAt));
+                " frozen="+frozen+" copper="+copper+" resumed="+(int)(elapsed-resumedAt)+" late=0 belt="+belt);
             return;
         }
         if(rounds){

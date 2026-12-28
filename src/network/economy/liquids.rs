@@ -340,6 +340,7 @@ pub(crate) fn update_liquid_network(
     let mut keys: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|tile| liquid_capacity(tile.block).is_some())
         .map(|tile| *tile.key())
         .collect();

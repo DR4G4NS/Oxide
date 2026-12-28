@@ -99,8 +99,11 @@ The scheduler delegates each active step to [simulation/frame.rs](src/network/si
 The editor keeps the wave clock, fog and player updates running. Only
 player-controlled units and core avatars receive a unit turn. Autonomous
 units remain visible to queries. Power graphs, buildings, projectiles and
-weather resume when editing ends. Network delivery and periodic saves stay
-in the scheduler.
+weather resume when editing ends. A building placed in the editor can
+receive items, but remains outside the building update group. JSON keeps
+this per-instance flag. MSAV loads rebuild membership under the file's
+rules, before applying host overrides. Network delivery and periodic
+saves stay in the scheduler.
 
 The world loop advances [SimulationClock](src/state/clock.rs) only for active simulation frames. It records gameplay ticks separately from the timer clock. The wall-clock scheduler and the dashboard's counters do not supply either gameplay value. Pauses reset the frame baseline so the next update excludes time spent waiting. The one-second headless frame count also runs while paused. The TPS byte in `StateSnapshot` reports the last completed window, capped at 255.
 

@@ -53,6 +53,10 @@ public final class CheckCampaign {
     // between worlds. Finish the worker before resetting the next map.
     static void loadWorld() throws Exception {
         Events.fire(new WorldLoadEvent());
+        stopPathfinder();
+    }
+
+    static void stopPathfinder() throws Exception {
         var slot=mindustry.ai.Pathfinder.class.getDeclaredField("thread");
         slot.setAccessible(true);
         var worker=(Thread)slot.get(Vars.pathfinder);

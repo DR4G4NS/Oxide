@@ -1390,7 +1390,7 @@ public final class SmokeJoin1597 {
         mindustry.gen.Groups.init();
         Vars.indexer = new mindustry.ai.BlockIndexer();
         if(campaign!=null || resume!=null || pilot!=null && pilot.rounds)Vars.logic=new mindustry.core.Logic();
-        if(cargo!=null||campaign!=null){
+        if(cargo!=null||campaign!=null||pilot!=null){
             Vars.fogControl=new mindustry.game.FogControl();
             arc.Core.audio=new arc.mock.MockAudio();
             arc.Core.camera=new arc.graphics.Camera();

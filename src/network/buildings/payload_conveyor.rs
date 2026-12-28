@@ -595,6 +595,7 @@ pub(crate) fn advance(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> 
     let mut ids: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|b| conveyor(b.block))
         .map(|b| b.identity())
         .collect();

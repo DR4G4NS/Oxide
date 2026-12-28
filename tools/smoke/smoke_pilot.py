@@ -49,9 +49,12 @@ def main():
         world["falls"] = [dict(id=3005205, drag=.01, controller_active=True),
                           dict(id=3005207, drag=.01)]
     if args.editor:
-        world["rules_json"] = json.dumps(dict(editor=True, canGameOver=False, waveTimer=True, waves=True))
+        world["rules_json"] = json.dumps(dict(editor=True, canGameOver=False, waveTimer=True, waves=True,
+                                              infiniteResources=True, instantBuild=True))
         # Existing buildings were active before editor was enabled.
-        for x, block, radius in ((69, 412, 0), (71, 346, 1)):
+        # The second line lacks its conveyor. A real peer will build it
+        # inside the editor. It should accept input, then stay still.
+        for x, block, radius in ((69, 412, 0), (71, 346, 1), (48, 412, 0), (51, 346, 1)):
             cells = [(i << 16) | j for i in range(x-radius, x+radius+1)
                      for j in range(100-radius, 101+radius)]
             world["tiles"].append(dict(tower, position=(x << 16) | 100, block=block, health=10.,
@@ -212,9 +215,10 @@ stop"""
                 if args.editor:
                     m = re.search(rf"SMOKE_OK editor client={re.escape(build)} pilot=(-?\d+) "
                                   r"team=5 forwards=(\d+) ticks=(\d+) blocks=(\d+) spawns=0 "
-                                  r"frozen=(\d+) copper=(\d+) resumed=(\d+)", text)
+                                  r"frozen=(\d+) copper=(\d+) resumed=(\d+) late=0 belt=(-?\d+)", text)
                     if (not m or int(m[2]) != int(log.stem != pilot) or int(m[3]) <= 360 or int(m[4]) < 2
-                            or not int(m[5]) or not int(m[6]) or int(m[7]) <= 360):
+                            or not int(m[5]) or not int(m[6]) or int(m[7]) <= 360
+                            or int(m[8]) != (-1 if log.stem == pilot else 3)):
                         raise RuntimeError(f"incomplete editor trace for {build}")
                     evidence.add(m[1])
                     print(text.strip(), flush=True)

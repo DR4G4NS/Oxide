@@ -49,6 +49,7 @@ pub(super) fn advance(
     let mut loaders = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|t| t.block == LOADER)
         .map(|t| t.clone())
         .collect::<Vec<_>>();
@@ -130,6 +131,7 @@ pub(super) fn unload_points(w: &DynamicWorld, delta: f32) -> bool {
     let mut pads = w
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|t| t.block == 282)
         .map(|t| t.clone())
         .collect::<Vec<_>>();

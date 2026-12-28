@@ -139,6 +139,7 @@ pub(crate) fn advance(
     let mut towers: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|t| t.block == SPEC.block)
         .map(|t| (t.generation, t.position))
         .collect();

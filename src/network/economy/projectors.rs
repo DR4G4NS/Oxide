@@ -175,6 +175,7 @@ pub(crate) fn simulate_menders(
     let mut keys: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter_map(|t| mender_spec(t.block).map(|s| (t.position, s)))
         .collect();
     keys.sort_unstable_by_key(|(key, _)| *key);
@@ -201,6 +202,9 @@ pub(crate) fn simulate_overdrives(
     let mut changed = false;
     let mut keys = Vec::new();
     for mut tile in world.tiles.iter_mut() {
+        if tile.modifiers.editor_placed {
+            continue;
+        }
         if tile.modifiers.time_scale != 1. || tile.modifiers.remaining_ticks > 0. {
             tile.modifiers.update(delta);
             changed = true;

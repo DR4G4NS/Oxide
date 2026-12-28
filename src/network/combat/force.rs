@@ -249,6 +249,7 @@ fn projectors(w: &DynamicWorld) -> Vec<Shield> {
     let mut list: Vec<_> = w
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|t| t.block == FORCE.block)
         .map(|t| Shield::of(&t))
         .collect();

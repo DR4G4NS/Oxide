@@ -77,7 +77,7 @@ pub(crate) fn loaded(world: &DynamicWorld) {
     // WorldLoadEvent checks Groups.build. Passive buildings can have an
     // enabled bit from readBase even when they belong to the derelict team.
     for mut tile in world.tiles.iter_mut() {
-        if block_stats(tile.block).update {
+        if !tile.modifiers.editor_placed && block_stats(tile.block).update {
             area.check(&mut tile, None);
         }
     }

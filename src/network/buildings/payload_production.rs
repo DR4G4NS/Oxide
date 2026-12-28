@@ -194,6 +194,7 @@ fn keys(world: &DynamicWorld, first: i16) -> Vec<BuildingIdentity> {
     let mut order: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|v| v.block == first || v.block == first + 1)
         .map(|v| v.identity())
         .collect();

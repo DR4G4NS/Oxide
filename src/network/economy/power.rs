@@ -397,6 +397,7 @@ pub(crate) fn apply_power_diode_transfers(world: &DynamicWorld) {
     let mut diodes: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|tile| tile.block == 305 && tile.enabled)
         .map(|tile| {
             let back = offset_position(tile.position, (tile.rotation + 2) % 4);
@@ -741,6 +742,7 @@ pub(crate) fn refresh_beam_power_links(world: &DynamicWorld) {
     let mut beams: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|t| beam_node_spec(t.block).is_some())
         .map(|t| t.clone())
         .collect();

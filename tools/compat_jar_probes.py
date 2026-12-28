@@ -664,7 +664,8 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckTeamCores", f"OK team rules build={target.build} cases=84 ticks=72072 units=157467 stocks=192192 packets=150 joins=1728 reloads=1440")
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
             "live_editor_freezes_autonomous_entities_while_pilots_and_clock_advance",
-        ], "CheckEditorTick", f"OK editor clock build={target.build} ticks=480 editing=312 readings=3840 live=451")
+            "editor_map_load_registers_buildings_under_the_saved_rules_before_the_host_preset",
+        ], "CheckEditorTick", f"OK editor clock build={target.build} ticks=480 editing=312 readings=5760 live=451 maps=2")
         fixture_probe(jar_path, tmp_path, "OXIDE_SQUAD_FIXTURES", [
             "squad_controller_priorities_defense_mobilization_and_core_clocks",
         ], "CheckSquads", f"OK squads build={target.build} cases=224 ticks=49536 decisions=416 orders=672 weights=624")

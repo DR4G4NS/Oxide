@@ -195,6 +195,7 @@ pub fn simulate_logic(world: &DynamicWorld, out: &dyn FrameEmit, delta_ticks: f3
     let mut tiles: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         // ConstructBuild clears @breaking in its own update. Processors
         // before that building can still see the most recent work turn.
         .filter(|t| {

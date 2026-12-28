@@ -562,12 +562,19 @@ fn prepare_selected_round(
     // Map entities are live buildings too. Seed both compatibility base_buildings
     // and the authoritative tiles registry from the same decoded NetworkBuilding;
     // this is also what makes hot-host worlds retain inventories/modules.
+    // Native loads install the map's own rules before Tile.setBlock. A
+    // host preset and runtime overrides take effect after map creation.
+    let loaded_in_editor = serde_json::from_str::<serde_json::Value>(&metadata.rules)
+        .ok()
+        .and_then(|rules| rules.get("editor").and_then(serde_json::Value::as_bool))
+        .unwrap_or_default();
     let initial_tiles = DashMap::new();
     let mut unit_links = Vec::new();
     for building in &base_map.buildings {
         let occupied = block_footprint_in(width, height, building.position, building.block)
             .unwrap_or_else(|| vec![building.position]);
-        let (tile, links) = network_building_state(building, occupied, &content_ids);
+        let (mut tile, links) = network_building_state(building, occupied, &content_ids);
+        tile.modifiers.editor_placed = loaded_in_editor;
         initial_tiles.insert(building.position, tile);
         if let Some(links) = links {
             unit_links.push((building.position, links));

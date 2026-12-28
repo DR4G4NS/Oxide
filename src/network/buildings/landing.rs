@@ -325,6 +325,7 @@ pub(crate) fn advance(
     let mut pads: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|t| matches!(t.block, 426..=428))
         .map(|t| (t.generation, t.position, t.block))
         .collect();

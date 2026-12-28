@@ -69,6 +69,38 @@ public final class CheckEditorTick {
         for(int y=0;y<40;y++)for(int x=0;x<40;x++)Vars.world.tiles.set(x,y,new Tile(x,y,33,0,0));
     }
 
+    static void saved(Path dir)throws Exception{
+        // CheckPathfinder.init leaves its synthetic arena in generation mode.
+        // Let SaveIO rebuild proximity and send WorldLoadEvent on both loads.
+        Vars.world.setGenerating(false);
+        Vars.player=Player.create();
+        Vars.customMapDirectory=new arc.files.Fi(dir.toFile());
+        Vars.maps=new mindustry.maps.Maps();
+        Vars.waves=new Waves();
+        for(boolean editing: new boolean[]{false,true}){
+            String name="editor-"+editing;
+            CheckWorldSave.load(dir.resolve(name+".msav"));
+            CheckCampaign.stopPathfinder();
+            var source=Vars.world.build(9,15);
+            var belt=Vars.world.build(5,15);
+            var second=(LogicBuild)Vars.world.build(4,25);
+            var stock=Vars.world.build(10,15);
+            if(Vars.state.rules.editor!=editing || source.isAdded()==editing ||
+               belt.isAdded()==editing || second.isAdded()==editing)
+                throw new AssertionError("membership after "+name);
+            Vars.state.rules.editor=false;
+            for(tick=1;tick<=32;tick++){
+                Time.update();
+                Groups.build.update();
+            }
+            try(var input=new DataInputStream(Files.newInputStream(dir.resolve(name+".bin")))){
+                check(name+" copper",input.readInt(),stock.items.get(Items.copper));
+                check(name+" counter",input.readInt(),second.executor.optionalVar("counter").numi());
+                if(input.read()!=-1 || errors>0)throw new AssertionError(name+" resume failures="+errors);
+            }
+        }
+    }
+
     public static void main(String[] args)throws Exception{
         init();
         var core=place(20,20,339);
@@ -80,6 +112,12 @@ public final class CheckEditorTick {
         for(var b:List.of(core,source,container,power,battery,logic))b.updateProximity();
         source.outputItem=Items.copper;
         logic.updateCode("op add counter counter 1\nend");
+        var feeder=(ItemSourceBuild)place(4,15,412);
+        feeder.outputItem=Items.copper;
+        var west=place(6,15,345);
+        var east=place(10,15,345);
+        LogicBuild second=null;
+        Building belt=null;
         CheckPathfinder.pack();
 
         var bot=UnitTypes.dagger.spawn(Team.sharded,64,240);
@@ -97,6 +135,18 @@ public final class CheckEditorTick {
                 boolean editor=in.readBoolean();
                 Vars.state.rules.editor=editor;
                 if(editor)editing++;
+                if(tick==12 || tick==405){
+                    if(tick==405){
+                        for(int[] point:List.of(new int[]{9,15},new int[]{5,15},new int[]{4,25}))
+                            Vars.world.tile(point[0],point[1]).setAir();
+                    }
+                    var late=(ItemSourceBuild)place(9,15,412);
+                    late.outputItem=Items.copper;
+                    belt=place(5,15,257);
+                    second=(LogicBuild)place(4,25,443);
+                    second.updateCode("op add counter counter 1\nend");
+                    for(var b:List.of(feeder,late,west,east,belt,second))b.updateProximity();
+                }
                 if(tick==1 || tick==120 || tick==384)
                     shot=Vars.content.bullet(113).create(null,Team.sharded,40,32,0,9,1,1,null);
                 if(tick==3){
@@ -115,10 +165,15 @@ public final class CheckEditorTick {
                 check("instructions",in.readInt(),logic.executor.optionalVar("counter").numi());
                 check("lifetime",in.readFloat(),shot.isAdded()?shot.lifetime-shot.time:-1);
                 if(shot.isAdded())live++;
+                check("late source",in.readInt(),east.items.get(Items.copper));
+                check("late instructions",in.readInt(),second==null?0:second.executor.optionalVar("counter").numi());
+                check("late belt",in.readInt(),belt==null?-1:belt.items.total());
+                check("late delivery",in.readInt(),west.items.get(Items.copper));
             }
             if(in.read()!=-1 || errors!=0 || editing!=312 || live<360 || !piloted.isPlayer() || bot.isPlayer())
                 throw new AssertionError("editor mismatch="+errors+" active="+(480-editing)+" live="+live);
         }
-        System.out.println("OK editor clock build="+Version.buildString()+" ticks=480 editing="+editing+" readings=3840 live="+live);
+        saved(Path.of(args[0]));
+        System.out.println("OK editor clock build="+Version.buildString()+" ticks=480 editing="+editing+" readings=5760 live="+live+" maps=2");
     }
 }

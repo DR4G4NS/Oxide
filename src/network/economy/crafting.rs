@@ -504,6 +504,7 @@ pub(super) fn run(
     let mut tiles: Vec<_> = w
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|t| select(t.block))
         .map(|t| (t.generation, t.position))
         .collect();

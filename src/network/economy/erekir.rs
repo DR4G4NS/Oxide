@@ -70,6 +70,7 @@ pub(crate) fn simulate_erekir_ducts(
     let mut order: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|t| is_erekir_duct_block(t.block) || stack::is_stack(t.block))
         .map(|t| (t.generation, *t.key()))
         .collect();
@@ -286,6 +287,7 @@ pub(super) fn simulate_assembler_module_payloads(
     let modules: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|tile| tile.block == 396 && tile.payload.is_some())
         .map(|tile| tile.clone())
         .collect();

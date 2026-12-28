@@ -542,6 +542,7 @@ pub(crate) fn simulate_unit_factories(
     let keys: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|tile| matches!(tile.block, 377..=379 | 386..=388))
         .map(|tile| *tile.key())
         .collect();
@@ -1237,6 +1238,7 @@ pub(crate) fn simulate_reconstructors(
     let keys: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|tile| reconstructor_recipe(tile.block).is_some())
         .map(|tile| *tile.key())
         .collect();

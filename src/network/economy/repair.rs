@@ -193,7 +193,7 @@ fn tick_assembler_drones(
         changed |= fly_assembler_drone(world, out, id, delta_ticks);
         true
     });
-    let efficiency = if assembler.enabled {
+    let efficiency = if assembler.enabled && !assembler.modifiers.editor_placed {
         efficiency_at(power, assembler.position)
     } else {
         0.

@@ -195,6 +195,7 @@ pub(crate) fn advance(
     let mut order: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|q| matches!(q.block, 402 | 403))
         .map(|q| (q.generation, q.position))
         .collect();

@@ -4,6 +4,7 @@ use super::*;
 use crate::{
     logic::LogicContainer,
     network::{
+        buildings::placement,
         combat::spawn_projectile,
         outbound::NOOP,
         simulation::frame,
@@ -38,9 +39,13 @@ fn setup() -> DynamicWorld {
         (24, 8, 410),
         (25, 8, 306),
         (26, 25, 443),
+        (4, 15, 412),
+        (6, 15, 345),
+        (10, 15, 345),
     ] {
         place(&world, at(x, y), block, 1);
     }
+    world.tiles.get_mut(&at(4, 15)).unwrap().config = vec![5, 0, 0, 0];
     world.tiles.get_mut(&at(9, 10)).unwrap().config = vec![5, 0, 0, 0];
     world.tiles.get_mut(&at(26, 25)).unwrap().config = LogicContainer {
         source: "op add counter counter 1\nend".into(),
@@ -77,6 +82,46 @@ fn setup() -> DynamicWorld {
     world
 }
 
+const LATE: [(i32, i16); 3] = [(at(9, 15), 412), (at(5, 15), 257), (at(4, 25), 443)];
+
+fn install(world: &DynamicWorld, replace: bool) {
+    for (position, block) in LATE {
+        if replace {
+            placement::remove_building_from_world(world, position).unwrap();
+        }
+        place(world, position, block, 1);
+        let config = match block {
+            412 => vec![5, 0, 0, 0],
+            443 => world.tiles.get(&at(26, 25)).unwrap().config.clone(),
+            _ => vec![0],
+        };
+        let id = crate::network::world::assign_new_building_generation(world, position);
+        {
+            let mut t = world.tiles.get_mut(&position).unwrap();
+            t.generation = id;
+            t.config = config.clone();
+        }
+        placement::after_placement(world, position, &config);
+    }
+}
+
+fn counter(world: &DynamicWorld, position: i32) -> i32 {
+    world.logic_executors.get(&position).map_or(0, |s| {
+        s.vars[s.program.var_index("counter").unwrap()].num() as i32
+    })
+}
+
+fn stock(world: &DynamicWorld, position: i32) -> i32 {
+    world
+        .tiles
+        .get(&position)
+        .unwrap()
+        .inventory
+        .iter()
+        .find(|r| r.0 == 0)
+        .map_or(0, |r| r.1)
+}
+
 #[test]
 fn live_editor_freezes_autonomous_entities_while_pilots_and_clock_advance() {
     let world = setup();
@@ -97,6 +142,18 @@ fn live_editor_freezes_autonomous_entities_while_pilots_and_clock_advance() {
         }
         if !editor {
             active += 1;
+        }
+        if matches!(tick, 12 | 405) {
+            install(&world, tick == 405);
+        }
+        if tick == 248 {
+            // The membership of this instance is part of a JSON checkpoint.
+            for (key, _) in LATE {
+                let data = serde_json::to_vec(world.tiles.get(&key).unwrap().value()).unwrap();
+                world
+                    .tiles
+                    .insert(key, serde_json::from_slice(&data).unwrap());
+            }
         }
         if matches!(tick, 1 | 120 | 384) {
             shot = spawn_projectile(
@@ -124,29 +181,34 @@ fn live_editor_freezes_autonomous_entities_while_pilots_and_clock_advance() {
                 .unwrap();
         }
         trace.write_bool(world.enemies.contains_key(&73)).unwrap();
-        let stock = world
-            .tiles
-            .get(&at(10, 10))
-            .unwrap()
-            .inventory
-            .iter()
-            .find(|r| r.0 == 0)
-            .map_or(0, |r| r.1);
-        trace.write_i(stock).unwrap();
+        trace.write_i(stock(&world, at(10, 10))).unwrap();
         trace
             .write_f(world.tiles.get(&at(25, 8)).unwrap().power_stored)
             .unwrap();
-        let count = world.logic_executors.get(&at(26, 25)).map_or(0., |s| {
-            s.vars[s.program.var_index("counter").unwrap()].num()
-        });
-        trace.write_i(count as i32).unwrap();
+        trace.write_i(counter(&world, at(26, 25))).unwrap();
         let life = world
             .projectiles
             .get(&shot)
             .map_or(-1., |p| p.remaining_ticks);
         trace.write_f(life).unwrap();
         bullets += usize::from(life >= 0.);
+        trace.write_i(stock(&world, at(10, 15))).unwrap();
+        trace.write_i(counter(&world, at(4, 25))).unwrap();
+        let belt = world.tiles.get(&at(5, 15)).map_or(-1, |t| {
+            crate::network::economy::normalized_conveyor_items(&t).len() as i32
+        });
+        trace.write_i(belt).unwrap();
+        trace.write_i(stock(&world, at(6, 15))).unwrap();
+        if tick == 404 {
+            assert_eq!(stock(&world, at(10, 15)), 0);
+            assert_eq!(counter(&world, at(4, 25)), 0);
+            assert_eq!(belt, 3);
+            assert_eq!(stock(&world, at(6, 15)), 0);
+        }
     }
+    assert!(stock(&world, at(10, 15)) > 0);
+    assert!(counter(&world, at(4, 25)) > 0);
+    assert!(stock(&world, at(6, 15)) > 0);
     if let Some(path) = std::env::var_os("OXIDE_CORE_FIXTURES") {
         std::fs::write(std::path::Path::new(&path).join("editor.bin"), trace).unwrap();
     }
@@ -158,4 +220,51 @@ fn live_editor_freezes_autonomous_entities_while_pilots_and_clock_advance() {
         900. - active as f32
     );
     assert_eq!(world.enemies.get(&72).unwrap().status_duration, 420.);
+}
+
+#[test]
+fn editor_map_load_registers_buildings_under_the_saved_rules_before_the_host_preset() {
+    use crate::engine::msav_roundtrip::{load_msav_world, save_msav_world};
+    let mut world = authority_world();
+    world.floors.fill(33);
+    place(&world, at(20, 20), 339, 1);
+    place(&world, at(10, 15), 345, 1);
+    place(&world, at(26, 25), 443, 1);
+    world.tiles.get_mut(&at(26, 25)).unwrap().config = LogicContainer {
+        source: "op add counter counter 1\nend".into(),
+        ..Default::default()
+    }
+    .compress()
+    .unwrap();
+    for editor in [false, true] {
+        // Deliberately place the source under the opposite setting.
+        world.wave_rules.write().editor = !editor;
+        install(&world, editor);
+        world.wave_rules.write().editor = editor;
+        let bytes = save_msav_world(&world).unwrap();
+        let loaded = load_msav_world(&bytes, "editor").unwrap();
+        assert_eq!(loaded.wave_rules.read().editor, editor);
+        for (position, _) in LATE {
+            assert_eq!(
+                loaded.tiles.get(&position).unwrap().modifiers.editor_placed,
+                editor
+            );
+        }
+        loaded.wave_rules.write().editor = false;
+        let mut hp = Default::default();
+        for _ in 0..32 {
+            let dt = loaded.game_state.simulation_time.advance(1.);
+            frame::update(&loaded, &NOOP, dt, &mut hp);
+        }
+        if let Some(dir) = std::env::var_os("OXIDE_CORE_FIXTURES") {
+            let path = std::path::Path::new(&dir);
+            std::fs::write(path.join(format!("editor-{editor}.msav")), bytes).unwrap();
+            let mut readings = Vec::new();
+            readings.write_i(stock(&loaded, at(10, 15))).unwrap();
+            readings.write_i(counter(&loaded, at(4, 25))).unwrap();
+            std::fs::write(path.join(format!("editor-{editor}.bin")), readings).unwrap();
+        }
+        assert_eq!(stock(&loaded, at(10, 15)) > 0, !editor);
+        assert_eq!(counter(&loaded, at(4, 25)) > 0, !editor);
+    }
 }

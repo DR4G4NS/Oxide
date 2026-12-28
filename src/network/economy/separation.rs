@@ -233,6 +233,7 @@ pub(super) fn run(w: &DynamicWorld, delta: f32, power: &HashMap<i32, f32>) -> bo
     let mut keys: Vec<_> = w
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|t| matches!(t.block, 193 | 194))
         .map(|t| (t.generation, t.position))
         .collect();

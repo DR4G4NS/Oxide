@@ -65,6 +65,7 @@ pub(crate) fn advance(
     let live: HashMap<_, _> = w
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|t| block_stats(t.block).update)
         .map(|t| {
             if let Some(inactive) = idle(&t) {
