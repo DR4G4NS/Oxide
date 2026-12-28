@@ -140,6 +140,20 @@ pub(super) fn drop_passenger(
     }
 }
 
+/// The default AI backs away only while the aircraft still counts as
+/// flying. During the last part of a descent it coasts inside the radius.
+fn move_to(
+    world: &DynamicWorld,
+    u: &mut EnemyUnit,
+    goal: Point,
+    radius: f32,
+    smooth: f32,
+    dt: f32,
+) {
+    let keep = crate::network::units::unit_is_flying(u.elevation);
+    steering::approach(world, u, goal, radius, smooth, keep, dt);
+}
+
 pub(super) fn fly(
     world: &DynamicWorld,
     lanes: &Lanes,
@@ -154,12 +168,12 @@ pub(super) fn fly(
             attack_circle(world, u, t.target, away, dt);
         } else {
             let (x, y) = t.target.point;
-            steering::approach(world, u, (x, y), s.range * 0.8, 100., true, dt);
+            move_to(world, u, (x, y), s.range * 0.8, 100., dt);
             steering::look(u, arc_angle(x - u.x, y - u.y), dt);
         }
     } else if lanes.waves && u.team == lanes.default_team {
         if let Some(p) = lanes.spawn(u) {
-            steering::approach(world, u, p, lanes.exclusion + 130., 100., true, dt);
+            move_to(world, u, p, lanes.exclusion + 130., 100., dt);
         }
     }
 }
@@ -222,7 +236,7 @@ fn choose_ally(world: &DynamicWorld, u: &EnemyUnit, defender: bool) -> Option<i3
 
 fn escort(world: &DynamicWorld, u: &mut EnemyUnit, goal: Target, dt: f32) {
     let distance = goal.radius * 1.1 + u.hit_size() * 0.5 + 15.;
-    steering::approach(world, u, goal.point, distance, 50., true, dt);
+    move_to(world, u, goal.point, distance, 50., dt);
 }
 
 pub(super) fn should_face(
@@ -286,7 +300,7 @@ pub(super) fn follow(
     if let Some(t) = leader {
         escort(world, u, t, dt);
     } else if let Some(t) = main {
-        steering::approach(world, u, t.target.point, 80., 100., true, dt);
+        move_to(world, u, t.target.point, 80., 100., dt);
     }
     let facing = main
         .filter(|t| {

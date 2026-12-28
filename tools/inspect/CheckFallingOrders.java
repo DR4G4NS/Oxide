@@ -109,9 +109,14 @@ public final class CheckFallingOrders {
         fallback=AIController.class.getDeclaredField("fallback");
         target.setAccessible(true);
         fallback.setAccessible(true);
+        var failures=new java.util.ArrayList<String>();
         for(int kind:new int[]{15,16,17,18,19,20,21,22,23,24,35,36,37,50,51,52,54,58,59,60}){
-            for(int path=7;path<10;path++)run(dir,kind,path);
+            for(int path=7;path<10;path++){
+                try{run(dir,kind,path);}
+                catch(AssertionError error){failures.add(error.getMessage());}
+            }
         }
+        if(!failures.isEmpty())throw new AssertionError(String.join("\n",failures));
         System.out.println("OK falling orders build="+Version.buildString()+" cases="+cases+
             " ticks="+ticks+" attacks="+attacks+" queued="+queued+
             " missiles="+missiles+" bodies="+CheckFallingSave.bodies+" syncs="+CheckFallingSave.replicated+
