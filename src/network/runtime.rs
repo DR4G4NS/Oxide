@@ -257,7 +257,7 @@ pub fn spawn_runtime_commands(
                             })
                         }
                         CampaignCommand::Launch { sector, selection } => {
-                            crate::network::wire::bootstrap::campaign::launch(
+                            crate::network::wire::bootstrap::campaign::launch_sector(
                                 &store,
                                 &connections,
                                 &sector,

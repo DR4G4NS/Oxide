@@ -1,4 +1,4 @@
-use super::super::{launch, play, tests::initial};
+use super::super::{launch_sector, play, tests::initial};
 use super::*;
 use crate::{
     compat_target::SimulationVersion,
@@ -185,7 +185,8 @@ fn launch_rejects_bad_designs_and_spends_once_even_with_failed_map_commit() {
             items: vec![("copper".into(), 126), ("lead".into(), 45)],
         };
         fs::write(&file, blueprint(5, 55)).unwrap();
-        let attempt = |s: &LaunchSelection| launch(&store, &clients, "frozenForest", s.clone());
+        let attempt =
+            |s: &LaunchSelection| launch_sector(&store, &clients, "frozenForest", s.clone());
         assert!(attempt(&selection).is_err());
         w.game_state.wave.store(10, Ordering::Relaxed);
         outcome::check(&w, &NOOP, Some(0));
@@ -278,7 +279,7 @@ fn attacked_live_sector_can_launch_from_an_archived_neighbor_without_spending_li
             items: vec![("copper".into(), 21)],
             ..Default::default()
         };
-        launch(&store, &peers, "frozenForest", options).unwrap();
+        launch_sector(&store, &peers, "frozenForest", options).unwrap();
         let live = store.load();
         let c = campaign::snapshot(&live);
         assert_eq!(

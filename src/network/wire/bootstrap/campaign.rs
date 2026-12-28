@@ -133,19 +133,19 @@ pub(crate) fn play(
     name: &str,
     map: Option<&str>,
 ) -> Result<HostMapResult> {
-    select(store, peers, name, map, None)
+    select_sector(store, peers, name, map, None)
 }
 
-pub(crate) fn launch(
+pub(crate) fn launch_sector(
     store: &WorldStore,
     peers: &DashMap<i32, PendingConnection>,
     name: &str,
     selection: crate::state::LaunchSelection,
 ) -> Result<HostMapResult> {
-    select(store, peers, name, None, Some(selection))
+    select_sector(store, peers, name, None, Some(selection))
 }
 
-fn select(
+fn select_sector(
     store: &WorldStore,
     peers: &DashMap<i32, PendingConnection>,
     name: &str,
