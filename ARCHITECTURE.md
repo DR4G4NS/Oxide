@@ -51,8 +51,10 @@ retain their inventory and payloads. An ordered snapshot combines them
 with the active group before native serialization and entity sync. Only
 the live table supplies controllers and targets. Native loads reconstruct
 drag from the type and retire a former core avatar on its first update.
-The optional JSON `falls` entries preserve transient drag and pending
-orphan removal. The payload step runs at the carrier's current pose, even
+They also reset the transient death flag, so a newly read aircraft gets
+its idle heading and flight oscillation after the descent step. The
+optional JSON `falls` entries preserve transient drag, this movement
+state and pending orphan removal. The payload step runs at the carrier's current pose, even
 during a fall. Building cargo is evaluated at impact.
 
 [Unit limits](src/network/combat/limits.rs) apply once in native insertion

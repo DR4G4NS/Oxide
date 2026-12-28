@@ -182,6 +182,7 @@ fn fall(
         let mut body = Box::new(unit.clone());
         body.spawned_by_core = spawned_by_core;
         let wreck = Wreck {
+            controller_active: false,
             orphan: false,
             field_active: unit.ability_runtime.as_deref().is_some_and(|a| a.active),
             field_scale: unit

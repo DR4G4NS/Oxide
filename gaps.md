@@ -20,9 +20,10 @@ Keep the remaining case if a test covers only part of a divergence.
 A native load restores a falling aircraft's nonpositive health but resets
 its transient death flag. An official controller can steer during the
 remaining fall. [CheckFallingSave](tools/inspect/CheckFallingSave.java)
-measures the unsteered trajectory and impact. Oxide resumes the falling
-body outside its active command table. AI thrust after such a native
-reload can change the JAR's impact position.
+checks the native controllers' idle movement and heading through impact.
+A controller given a target or explicit movement orders during this window
+has yet to be compared. Oxide keeps the falling unit outside its active
+command table.
 
 ### Unknown packet IDs
 

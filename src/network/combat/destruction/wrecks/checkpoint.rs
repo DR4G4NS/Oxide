@@ -29,6 +29,7 @@ impl Wreck {
             id: self.unit.id,
             drag: self.drag,
             orphan: self.orphan,
+            controller_active: self.controller_active,
         }
     }
 }
@@ -121,6 +122,7 @@ pub(crate) fn restore_falls(w: &DynamicWorld, checkpoint: Option<Vec<Fall>>) {
                     id,
                     drag: unit_stats(u.unit_type)?.drag,
                     orphan: u.spawned_by_core,
+                    controller_active: true,
                 })
             })
             .collect(),
@@ -135,6 +137,7 @@ pub(crate) fn restore_falls(w: &DynamicWorld, checkpoint: Option<Vec<Fall>>) {
             debug_assert_eq!(wreck.unit.id, id);
             wreck.drag = flight.drag;
             wreck.orphan = flight.orphan;
+            wreck.controller_active = flight.controller_active;
         }
     }
 }

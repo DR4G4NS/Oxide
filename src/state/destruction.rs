@@ -52,10 +52,13 @@ pub(crate) struct Fall {
     pub drag: f32,
     #[serde(default)]
     pub orphan: bool,
+    #[serde(default)]
+    pub controller_active: bool,
 }
 
 #[derive(Debug)]
 pub(crate) struct Wreck {
+    pub controller_active: bool,
     pub orphan: bool,
     pub field_active: bool,
     pub field_scale: f32,

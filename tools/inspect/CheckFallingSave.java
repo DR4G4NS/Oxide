@@ -6,13 +6,12 @@ import java.util.*;
 import mindustry.Vars;
 import mindustry.core.Version;
 import mindustry.entities.EntityCollisions;
-import mindustry.entities.units.AIController;
 import mindustry.gen.*;
 import mindustry.io.*;
 import mindustry.world.blocks.payloads.UnitPayload;
 
-/** Check the world reader and per-unit flight update separately from
- * navigation. A loaded controller cannot steer in this movement fixture. */
+/** Compare flight before and after a world read, including the newly
+ * restored controllers and passengers that update before their carrier. */
 public final class CheckFallingSave {
     static int samples, bodies, packets, replicated, holds;
     static String context;
@@ -48,6 +47,7 @@ public final class CheckFallingSave {
         close("y",in.readFloat(),unit.y);
         close("vx",in.readFloat(),unit.vel.x);
         close("vy",in.readFloat(),unit.vel.y);
+        close("rotation",in.readFloat(),unit.rotation);
         close("health",in.readFloat(),unit.health);
         close("elevation",in.readFloat(),unit.elevation);
         close("shield",in.readFloat(),unit.shield);
@@ -83,6 +83,7 @@ public final class CheckFallingSave {
                 close("sync y",copy.y,u.y);
                 close("sync vx",copy.vel.x,u.vel.x);
                 close("sync vy",copy.vel.y,u.vel.y);
+                close("sync rotation",copy.rotation,u.rotation);
                 check("sync hold",copy instanceof Payloadc a?a.payloads().size:0,
                                   u instanceof Payloadc b?b.payloads().size:0);
                 replicated++;
@@ -112,9 +113,6 @@ public final class CheckFallingSave {
             }
         }else CheckWorldSave.load(dir.resolve(label+".msav"));
         for(var u:Groups.unit.copy()){
-            // Leave native controllers intact in the cross-written save.
-            // A newly read unit has lost its transient dead flag.
-            if(!live)u.controller(new AIController(){public void updateUnit(){}});
             if(live && u.type.flying){
                 u.health=-11.5f;
                 u.killed();
@@ -127,6 +125,7 @@ public final class CheckFallingSave {
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(
                 dir.resolve(live?"live.bin":"native.bin"))))){
             for(int step=0;step<=60;step++){
+                Time.time=step;
                 if(step>0)step();
                 context=label+" t="+step;
                 check("population",in.readUnsignedShort(),Groups.unit.size());

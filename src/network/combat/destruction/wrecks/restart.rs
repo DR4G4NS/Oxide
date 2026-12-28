@@ -26,6 +26,7 @@ fn body(out: &mut Vec<u8>, u: &EnemyUnit) {
         u.y,
         u.velocity_x,
         u.velocity_y,
+        u.rotation,
         u.health,
         u.elevation,
         u.shield,
@@ -73,6 +74,7 @@ fn continue_fall(w: &DynamicWorld) -> Vec<u8> {
     assert_eq!(w.game_state.extras.destruction.lock().wrecks.len(), 4);
     for step in 0..=60 {
         if step > 0 {
+            *w.game_state.simulation_time.write() = step as f32;
             advance_destruction(w, &NOOP, 1.);
         }
         sample(w, &mut data);
@@ -150,7 +152,9 @@ fn falling_aircraft_restore_their_hold_and_group_slot_on_every_world_stream() {
         );
     }
     assert_eq!(from_json.len(), run.len());
+    let after_native = restarted(&via_native, "recovered flight", &native);
     let from_native = continue_fall(&via_native);
+    assert!(continue_fall(&after_native) == from_native);
     assert_ne!(
         run.len(),
         from_native.len(),
@@ -180,4 +184,43 @@ fn falling_aircraft_restore_their_hold_and_group_slot_on_every_world_stream() {
             fs::write(dir.join(name), bytes).unwrap();
         }
     }
+}
+
+#[test]
+fn fall_records_require_one_matching_aircraft_and_an_exclusive_lifecycle() {
+    use crate::network::wire::persistence::{load_tiles, tile_tests::checkpoint};
+    use serde_json::{json, Value};
+    let (w, _) = test_world();
+    let id = spawn_unit_world(&w, 15, 2, 80., 80., 90.).unwrap();
+    w.enemies.get_mut(&id).unwrap().health = -1.;
+    kill_enemy(&w, &NOOP, id);
+    let path = checkpoint(&w);
+    let source: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let read = || load_tiles(&path, Some((w.width, w.height)));
+    let loaded = read().unwrap();
+    assert_eq!(loaded.falls.len(), 1);
+    assert_eq!(loaded.enemies[0].id, id);
+    for case in 0..9 {
+        let mut changed = source.clone();
+        match case {
+            0 => changed["falls"][0]["id"] = json!(id + 1),
+            1 => changed["falls"]
+                .as_array_mut()
+                .unwrap()
+                .push(source["falls"][0].clone()),
+            2 => changed["pending_cap_deaths"] = json!([id]),
+            3 => changed["falls"][0]["drag"] = json!(-1.),
+            4 => changed["falls"][0]["orphan"] = json!(true),
+            5 => changed["enemies"][0]["unit_type"] = json!(0),
+            6 => changed["enemies"][0]["health"] = json!(1.),
+            7 => changed["enemies"] = json!([]),
+            _ => changed["falls"][0]["drag"] = json!(1001.),
+        }
+        fs::write(&path, serde_json::to_vec(&changed).unwrap()).unwrap();
+        let error = read()
+            .err()
+            .unwrap_or_else(|| panic!("accepted case {case}"));
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    }
+    fs::remove_file(path).unwrap();
 }

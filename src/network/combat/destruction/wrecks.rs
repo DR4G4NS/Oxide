@@ -136,6 +136,15 @@ fn advance(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32, id: i32) -
             })
         });
     if !landed && !orphan {
+        // Native saves omit the transient death flag. A freshly read
+        // aircraft still receives the idle controller's visual movement
+        // after its payload, shield and descent steps.
+        if w.controller_active {
+            w.unit.elevation = w.elevation;
+            w.unit.velocity_x = w.vx;
+            w.unit.velocity_y = w.vy;
+            crate::network::units::steering::visuals(world, &mut w.unit, None, dt);
+        }
         queue.lock().wrecks.push(w);
         return false;
     }
@@ -214,6 +223,9 @@ fn apply(w: &mut Wreck, damage: f32, armor: f32, rule: f32) {
     let used = w.shield.max(0.).min(amount);
     w.shield -= used;
     w.health -= amount - used;
+    if amount > used {
+        w.controller_active = false;
+    }
 }
 
 pub(in crate::network::combat) fn damage(world: &DynamicWorld, id: i32, amount: f32, armor: f32) {

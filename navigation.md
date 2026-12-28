@@ -483,9 +483,10 @@ units. The probe checks the uninterrupted run, an MSAV from each writer,
 the native export after JSON recovery, and the entity stream for a new
 client. Across 305 frames it compares 1,174 body and sync records, 450
 passenger poses, shields, group order, cargo and destruction counts.
-Rust reopens the JAR's MSAV and compares the next 60 ticks. The initial
-flight is unsteered and the JAR uses an idle controller after native
-loads to isolate movement. Run `cargo test --locked --lib falling_aircraft_restore -- --test-threads=1`.
+Rust reopens the JAR's MSAV and compares the next 60 ticks. Native
+loads keep their official controllers. In the absence of targets, their
+flight oscillation and heading still change the point of impact.
+A second JSON restart preserves these effects. Run `cargo test --locked --lib falling_aircraft_restore -- --test-threads=1`.
 
 [CheckUnitResume](tools/inspect/CheckUnitResume.java) loads a native save and
 a second MSAV after a JSON restart. Four removals and reinsertions permute
