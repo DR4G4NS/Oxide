@@ -684,7 +684,11 @@ pub(super) fn append_player(
     // Player / Syncc.writeSync.
     entities.write_i(player.id)?;
     entities.write_b(PLAYER_CLASS_ID)?;
-    write_player_body(entities, player, team, health, (world_x, world_y), false)?;
+    let view_position = world
+        .filter(|_| combat.is_some_and(|c| !c.dead))
+        .and_then(|world| crate::network::units::interpolation::observed(world, player))
+        .unwrap_or((world_x, world_y));
+    write_player_body(entities, player, team, health, view_position, false)?;
 
     batch.complete()
 }

@@ -44,6 +44,14 @@ Valid handler: decode with limits → authenticate → delegate **without** hold
 
 Delayed unit rounds, turret salvos and laser arcs share `GameState.extras.rounds`. The simulation drains due shots in submission order before the next movement pass. A turret callback retains the position and generation of the building. Its current team, angle and aim determine the outgoing shot.
 
+[Remote control](src/network/units/interpolation.rs) keeps the player’s
+position after physics contacts separate from the controlled body’s
+interpolated position. The input handler applies the strict displacement
+limit before recording a target. The frame samples the player first and
+then interpolates the unit on its last packet interval. Possession and
+respawn reset that interval. A same-body `/sync` preserves it. A disconnect
+discards it, so JSON and MSAV never contain a socket clock.
+
 The physics pass records unit positions and displacements. Turrets use that displacement to predict interception. Projectile contact queries traverse the team trees in the order set by the positions at the start of the tick. The narrow phase uses both moving hitboxes. A beam performs its own line query. See [sweep.rs](src/network/combat/sweep.rs) and [projectiles.rs](src/network/combat/projectiles.rs).
 
 Falling aircraft leave target selection on death but retain a slot in the unit group until impact. [The unit pass](src/network/combat/destruction/wrecks.rs) visits wrecks alongside command and logic controllers. When a body lands, the last member takes its slot and acts immediately. [CheckWreckCombat](tools/inspect/CheckWreckCombat.java) checks the resulting damage, shields, projectile order and random state through overlapping descents.

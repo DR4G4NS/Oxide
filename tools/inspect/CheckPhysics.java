@@ -84,6 +84,58 @@ public final class CheckPhysics {
         Vars.mainExecutor.submit(()->{}).get(5,TimeUnit.SECONDS);
     }
 
+    static int displaced, observations;
+
+    /** Like the load client, send control input without claiming an avatar ID.
+     * Remote units at the same point take a real parallel contact step. */
+    static void overlap(DataInputStream in)throws Exception{
+        Vars.mainExecutor.submit(()->{}).get(5,TimeUnit.SECONDS);
+        Vars.state=new GameState();
+        Vars.state.rules.unitCap=1000;
+        Groups.init();
+        Groups.resize(-250,-250,820,820);
+        for(int y=0;y<40;y++)for(int x=0;x<40;x++)
+            Vars.world.tiles.set(x,y,new Tile(x,y,33,0,0));
+        Vars.unitPhysics=new PhysicsProcess();
+        Vars.unitPhysics.init();
+        seed();
+        var players=new Player[in.readInt()];
+        for(int i=0;i<players.length;i++){
+            var p=Player.create();
+            p.team(Team.sharded);
+            p.con=new CheckPlayerMotion.Local();
+            p.con.player=p;
+            p.add();
+            var u=mindustry.content.UnitTypes.gamma.create(p.team());
+            u.set(160,160);
+            u.spawnedByCore=true;
+            u.add();
+            p.unit(u);
+            players[i]=p;
+        }
+        for(int tick=0;tick<384;tick++){
+            if(tick%3==0){
+                for(var p:players){
+                    NetServer.clientSnapshot(p,tick+1,-1,false,0,0,0,0,0,0,0,0,null,
+                        false,false,false,true,null,0,null,0,0,0,0);
+                }
+            }
+            Vars.unitPhysics.begin();
+            Groups.player.update();
+            for(var p:players){
+                String key="ships="+players.length+" step="+tick+" id="+p.id;
+                CheckTerrain.equal(key+" player x",in.readFloat(),p.x);
+                CheckTerrain.equal(key+" player y",in.readFloat(),p.y);
+                var u=p.unit();
+                u.interpolate();
+                CheckTerrain.equal(key+" ship x",160f,u.x);
+                CheckTerrain.equal(key+" ship y",160f,u.y);
+                if(u.x!=p.x || u.y!=p.y)displaced++;
+                observations++;
+            }
+        }
+    }
+
     public static void main(String[] args)throws Exception{
         Version.init();
         CheckPathfinder.init(40,40);
@@ -95,9 +147,14 @@ public final class CheckPhysics {
         Time.delta=1f;
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"physics.bin"))))){
             while(in.available()>0)trace(in);
+            Vars.netServer=new NetServer();
+            try(var group=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"overlap.bin"))))){
+                while(group.available()>0)overlap(group);
+            }
         }finally{
             Vars.mainExecutor.shutdownNow();
         }
-        System.out.println("OK physics build="+Version.buildString()+" ticks="+ticks+" bodies="+bodies);
+        System.out.println("OK physics build="+Version.buildString()+" ticks="+ticks+" bodies="+bodies
+            +" remote="+observations+" displaced="+displaced);
     }
 }

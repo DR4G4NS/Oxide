@@ -192,7 +192,7 @@ fn building_while_firing_respects_trigger_and_plans_when_motion_is_ignored() {
                         counts[1] += 1;
                         counts[2] += usize::from(player.last_snapshot == sample.snapshot_id);
                         counts[3] += usize::from(sample.dead || sample.unit_id != UNIT);
-                        apply_controlled_client_snapshot(&mut player, &sample, &w, false, 50);
+                        apply_controlled_client_snapshot(&mut player, &sample, &w, false, 50, None);
                         w.player_sessions.insert(player.unit_id, player.clone());
                         apply_build_plans(
                             &mut player,
@@ -309,7 +309,7 @@ fn building_while_firing_respects_trigger_and_plans_when_motion_is_ignored() {
                 sample.mouse_x = player.x + dx;
                 sample.mouse_y = player.y + dy;
                 write_input(&mut data, &sample);
-                apply_controlled_client_snapshot(&mut player, &sample, &w, false, 50);
+                apply_controlled_client_snapshot(&mut player, &sample, &w, false, 50, None);
                 w.player_sessions.insert(player.unit_id, player.clone());
                 let view = WorldView {
                     world: &w,

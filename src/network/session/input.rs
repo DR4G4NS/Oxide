@@ -4,6 +4,13 @@
 use super::{DynamicWorld, SessionPlayer, WorldStore};
 use std::sync::Arc;
 
+/// Loading the world does not earn extra displacement for the first packet.
+pub(crate) fn motion_budget(last: &mut Option<std::time::Instant>, now: std::time::Instant) -> u64 {
+    last.replace(now).map_or(16, |prior| {
+        now.saturating_duration_since(prior).as_millis().min(1500) as u64
+    })
+}
+
 pub(crate) fn lock_for_packet<'a>(
     store: &'a WorldStore,
     expected: &Arc<DynamicWorld>,

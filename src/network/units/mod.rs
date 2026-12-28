@@ -35,6 +35,7 @@ pub(crate) mod formation;
 mod formation_tests;
 #[cfg(test)]
 mod growth_tests;
+pub(crate) mod interpolation;
 #[cfg(test)]
 mod logic_build_tests;
 pub(crate) mod mining;

@@ -207,6 +207,29 @@ test](src/network/listener/discovery.rs) also changes the source port per
 request and verifies two matches can bind the same LAN discovery port.
 Run `cargo test --locked --lib listener::discovery -- --test-threads=1`.
 
+### Player and unit movement
+
+[CheckPlayerMotion](tools/inspect/CheckPlayerMotion.java) compares 5,568
+motion targets, including 960 mech headings and 1,745 corrections.
+[CheckInterpolation](tools/inspect/CheckInterpolation.java) then drives
+384 accepted inputs through the JAR without snapping to the target.
+Among 1,920 steps, 916 have different player and body positions.
+The test includes 768 external displacements, 384 samples beyond the last
+packet interval and 88 packets claiming death or a different unit.
+
+[CheckPhysics](tools/inspect/CheckPhysics.java) starts 2, 8, 32 and 100
+remote ships on the same spot. It compares the positions after the
+asynchronous physics step, player update and unit interpolation. In 54,376
+of 54,528 observations the player moves and the ship returns to its prior
+position. This is the stationary control pattern in the load benchmark.
+
+Run `cargo test --locked --lib interpolation -- --test-threads=1` and
+`OXIDE_SMOKE_SCENARIO=mining bash tools/smoke/smoke_join_1597.sh 6597`.
+The client waits 600 ms before its first input. The server corrects a
+distant request within the first 16 ms of allowed travel. The client
+flies to each seam before sending one mining request. It verifies three
+core transfers, more than 360 ticks and a periodic vault snapshot.
+
 ### Administration and sessions
 
 [CheckJoinPolicy](tools/inspect/CheckJoinPolicy.java) runs the upstream

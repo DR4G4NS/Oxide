@@ -201,7 +201,7 @@ pub async fn handle_tcp(
     let mut login: Option<ClientLogin> = None;
     // P1 anticheat: wall-clock baseline of the last accepted ClientSnapshot
     // (official NetConnection.lastReceivedClientTime).
-    let mut last_client_snapshot_time = std::time::Instant::now();
+    let mut last_client_snapshot_time = None;
     let mut snapshots = store.snapshots.subscribe();
     // Arc TcpConnection.keepAliveMillis = 8000: if TCP has been quiet that
     // long, send a Framework Ping (the repo's RTT probe; KeepAlive also
@@ -895,11 +895,7 @@ pub async fn handle_tcp(
                     // check. Ignore displacement when the client reports a
                     // different body, and keep range checks on the live one.
                     let now = std::time::Instant::now();
-                    let elapsed_ms = now
-                        .duration_since(last_client_snapshot_time)
-                        .as_millis()
-                        .min(1500) as u64;
-                    last_client_snapshot_time = now;
+                    let elapsed_ms = input::motion_budget(&mut last_client_snapshot_time, now);
                     if alive {
                         if let Some(combat) = world.players.get(&player.unit_id) {
                             player.x = combat.x;
@@ -908,12 +904,19 @@ pub async fn handle_tcp(
                         let motion = crate::network::wire::client_snapshot::client_snapshot_applies(
                             player, &snapshot,
                         );
-                        let strict = world.game_state.strict_mode.load(Ordering::Relaxed);
+                        // Position checks use the same persisted setting as UUID admission.
+                        // The world's content validation flag can differ on restart.
+                        let strict = admin.strict_connections();
                         // M3: a correction beyond the official 112-unit
                         // threshold returns the authoritative position to
                         // push back to this client via SetPosition(110).
                         let correction = apply_controlled_client_snapshot(
-                            player, &snapshot, &world, strict, elapsed_ms,
+                            player,
+                            &snapshot,
+                            &world,
+                            strict,
+                            elapsed_ms,
+                            Some(now),
                         );
                         if let Some((x, y)) = correction {
                             let mut payload = Vec::new();

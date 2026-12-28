@@ -125,7 +125,9 @@ Legacy admin and whitelist grants may only contain a UUID. The first admitted co
 By default an unregistered packet ID closes TCP. An invalid UDP datagram
 leaves the connection open. `config strict false` retains the older warning
 and skip policy for well-formed unknown IDs. It also relaxes duplicate
-connection checks and content validation. Both supported clients use
+connection checks, movement verification and content validation. Position
+checks follow the saved connection policy after restart. The first movement
+packet has a 16 ms allowance. Both supported clients use
 registered IDs.
 
 ### Managed campaigns
@@ -290,7 +292,9 @@ Por defecto, un identificador de paquete sin registrar cierra la conexión
 TCP. Un datagrama UDP inválido se descarta y la conexión sigue abierta.
 `config strict false` conserva la política anterior de registrar el aviso y
 omitir paquetes desconocidos bien formados. También relaja los controles de
-conexiones duplicadas y la validación de contenido. Los dos clientes
+conexiones duplicadas, movimiento y validación de contenido. Al reiniciar,
+la verificación de posición respeta la política de conexión guardada.
+El primer paquete de movimiento dispone de 16 ms. Los dos clientes
 compatibles usan identificadores registrados.
 
 ### Campañas administradas por el servidor

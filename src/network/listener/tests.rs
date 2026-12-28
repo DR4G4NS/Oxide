@@ -5,6 +5,7 @@ mod client_chat;
 mod forwarding;
 mod input;
 mod interactions;
+mod interpolation;
 mod previews;
 mod registration;
 
@@ -22971,7 +22972,7 @@ fn core_miner_rejects_hard_ore_and_keeps_accepted_ore_when_the_core_is_full() {
     (snapshot.x, snapshot.y) = (x, y);
     let id = session.unit_id;
     world.player_sessions.insert(id, session.clone());
-    apply_controlled_client_snapshot(&mut session, &snapshot, &world, false, 250);
+    apply_controlled_client_snapshot(&mut session, &snapshot, &world, false, 250, None);
     publish_input(&world, &mut session);
     simulate(&world, &out, 15.);
     let mut session = world.player_sessions.get(&id).unwrap().clone();
@@ -22982,7 +22983,7 @@ fn core_miner_rejects_hard_ore_and_keeps_accepted_ore_when_the_core_is_full() {
     let max = crate::network::core_inventory::core_item_capacity(&world, 1);
     *world.game_state.core_items.write() = vec![max; 22];
     for _ in 0..128 {
-        apply_controlled_client_snapshot(&mut session, &snapshot, &world, false, 250);
+        apply_controlled_client_snapshot(&mut session, &snapshot, &world, false, 250, None);
         publish_input(&world, &mut session);
     }
     assert_eq!(session.mining_progress, 0.);

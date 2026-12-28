@@ -19,6 +19,7 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
     dirty |= crate::network::fog::update(world, delta);
     dirty |= campaign::advance(world, delta);
     dirty |= simulate_unit_collisions(world);
+    dirty |= crate::network::units::interpolation::advance(world, std::time::Instant::now());
     crate::network::units::collision::sample_motion(world, delta);
     dirty |= crate::network::combat::mounts::advance_scheduled(world, out, delta);
     // The cut-off for spatial bullet queries comes between delayed

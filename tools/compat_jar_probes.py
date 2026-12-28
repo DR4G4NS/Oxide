@@ -1085,7 +1085,8 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckCarriers", f"OK carrier routes build={target.build} ticks=24000 loaded=300 released=279 poses=34812")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "physics_frames_match_sorted_contacts_layer_changes_and_removal",
-        ], "CheckPhysics", f"OK physics build={target.build} ticks=500 bodies=53714")
+            "overlapping_remote_ships_keep_contact_offsets_on_players_only",
+        ], "CheckPhysics", f"OK physics build={target.build} ticks=500 bodies=53714 remote=54528 displaced=54376")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "formations_match_collision_layers_compression_and_obstacle_rays",
         ], "CheckFormation", f"OK command formations build={target.build} members=4938 clipped={1440 if args.previous else 1451} descending=169 stopped=4938")
@@ -1109,7 +1110,8 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckMechs", f"OK mech steps build={target.build} ticks=9600 turns=5535")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "controlled_snapshots_limit_velocity_slide_against_walls_and_keep_mech_headings",
-        ], "CheckPlayerMotion", f"OK player motion build={target.build} snapshots=5568 mechs=960 corrections=1745")
+            "remote_body_interpolation_follows_the_player_sample_and_resets_on_control",
+        ], "CheckPlayerMotion", f"OK player motion build={target.build} snapshots=5568 mechs=960 corrections=1745 remote=384 steps=1920 shifted=768 distinct=916 extrapolated=384 ignored=88")
         fixture_probe(jar_path, tmp_path, "OXIDE_INPUT_FIXTURES", [
             "building_while_firing_respects_trigger_and_plans_when_motion_is_ignored",
             "p110_send_message2_uses_player_name_not_ip",

@@ -657,6 +657,8 @@ public final class SmokeJoin1597 {
             connection.sendTCP(chat);
         }
         void check(Connection connection,AtomicInteger spawns)throws Exception{
+            connection.sendTCP(snapshot(connection,59,0));
+            Thread.sleep(80);
             request(connection,60);
             if(!traffic[0].await(10,TimeUnit.SECONDS))throw new AssertionError("first world did not resume");
             request(connection,61);
@@ -855,6 +857,46 @@ public final class SmokeJoin1597 {
     /** Hold each mining order without sending more movement snapshots. */
     private static final class Mining {
         final CountDownLatch cargo=new CountDownLatch(1), deposits=new CountDownLatch(3);
+        final CountDownLatch spawned=new CountDownLatch(1), corrected=new CountDownLatch(1);
+        final CountDownLatch continuous=new CountDownLatch(1);
+        volatile float first=Float.NaN, elapsed, correctionDistance;
+        volatile float originX, originY, speed, x, y;
+        volatile int blocks;
+        int sequence;
+
+        void correction(mindustry.gen.SetPositionCallPacket packet) {
+            packet.handled();
+            if(corrected.getCount()==0)return;
+            correctionDistance=arc.math.Mathf.dst(originX,originY,packet.x,packet.y);
+            corrected.countDown();
+        }
+
+        void block(mindustry.gen.BlockSnapshotCallPacket packet) {
+            packet.handled();
+            var data=java.nio.ByteBuffer.wrap(packet.data);
+            if(packet.amount!=1 || data.getInt()!=((71<<16)|102) || data.getShort()!=346)
+                throw new AssertionError("missing periodic vault");
+            blocks++;
+        }
+
+        void state(StateSnapshotCallPacket packet) {
+            packet.handled();
+            if(Float.isNaN(first))first=packet.waveTime;
+            elapsed=first-packet.waveTime;
+            if(elapsed>360 && blocks>0)continuous.countDown();
+        }
+
+        void travel(Client client,Tile goal)throws Exception {
+            for(int step=0; step<120; step++){
+                if(arc.math.Mathf.within(x,y,goal.worldx(),goal.worldy(),0.01f))return;
+                var move=snapshot(client,++sequence,0);
+                move.x=move.viewX=goal.worldx();
+                move.y=move.viewY=goal.worldy();
+                client.sendTCP(move);
+                Thread.sleep(65);
+            }
+            throw new AssertionError("unreached ore "+goal+" from "+x+","+y);
+        }
         volatile Tile far, near;
         volatile int unitId, high;
         volatile Throwable failure;
@@ -862,13 +904,21 @@ public final class SmokeJoin1597 {
         volatile mindustry.world.blocks.storage.CoreBlock.CoreBuild core;
 
         void entity(Entities entities) {
-            if(far==null || cargo.getCount()==0)return;
             try{
-                var u=entities.units.get(unitId);
+                var u=entities.units.get(initialShip);
                 if (u == null) {
                     last = "looking for " + unitId + " in " + entities.units.keySet();
                     return;
                 }
+                x=u.x;
+                y=u.y;
+                if(spawned.getCount()!=0){
+                    originX=x;
+                    originY=y;
+                    speed=u.type.speed;
+                    spawned.countDown();
+                }
+                if(far==null || cargo.getCount()==0)return;
                 last=u.type+" pos="+u.x+","+u.y+" tile="+u.mineTile+" stack="+u.stack;
                 if(u.mineTile==far && u.stack.item==far.drop()){
                     high=Math.max(high,u.stack.amount);
@@ -903,21 +953,36 @@ public final class SmokeJoin1597 {
                 if(d>265f && d<470f && distant==null)distant=t;
             }
             if(closest==null || distant==null)throw new AssertionError("ore pair "+closest+"/"+distant);
+            if(!spawned.await(3,TimeUnit.SECONDS))throw new AssertionError("missing ship");
+            // Even after loading and waiting, the first request has just 16 ms of movement.
+            Thread.sleep(600);
+            var jump=snapshot(client,++sequence,0);
+            jump.x=jump.viewX=distant.worldx();
+            jump.y=jump.viewY=distant.worldy();
+            client.sendTCP(jump);
+            if(!corrected.await(3,TimeUnit.SECONDS) || !(correctionDistance>0f
+                && correctionDistance<=speed*0.016f*60f*1.1f+0.001f))
+                throw new AssertionError("first position correction="+correctionDistance+" speed="+speed);
+            travel(client,distant);
             far=distant;
-            var order=snapshot(client,1,0);
+            var order=snapshot(client,++sequence,0);
             order.mining=far;
             order.x=order.viewX=far.worldx();
             order.y=order.viewY=far.worldy();
             client.sendUDP(order);
             if(!cargo.await(12,TimeUnit.SECONDS) || failure!=null)
                 throw new AssertionError("missing ore in transit: "+last,failure);
+            travel(client,closest);
             near=closest;
-            var offload=snapshot(client,2,0);
+            var offload=snapshot(client,++sequence,0);
             offload.mining=near;
             offload.x=offload.viewX=near.worldx();
             offload.y=offload.viewY=near.worldy();
             client.sendUDP(offload);
             if(!deposits.await(12,TimeUnit.SECONDS))throw new AssertionError("missing core transfers="+deposits.getCount());
+            if(!continuous.await(10,TimeUnit.SECONDS))throw new AssertionError("motion ticks="+elapsed+" blocks="+blocks);
+            System.out.println("SMOKE_OK motion client="+Version.buildString()+" correction="+correctionDistance
+                +" ticks="+elapsed+" blocks="+blocks+" packets="+sequence);
             System.out.println("SMOKE_OK mining client="+Version.buildString()+" orders=2 cargo="+high
                 +" coreTransfers=3 far="+far.drop()+" near="+near.drop());
         }
@@ -1780,7 +1845,12 @@ public final class SmokeJoin1597 {
                 } else if (cargo!=null && object instanceof mindustry.gen.BlockSnapshotCallPacket packet) {
                     try{cargo.snapshotBlocks(packet);}
                     catch(Throwable e){cargo.failed=e;cargo.continuous.countDown();}
+                } else if (mining!=null && object instanceof mindustry.gen.SetPositionCallPacket moved) {
+                    mining.correction(moved);
+                } else if (mining!=null && confirmed.get() && object instanceof mindustry.gen.BlockSnapshotCallPacket blocks) {
+                    mining.block(blocks);
                 } else if (object instanceof StateSnapshotCallPacket state) {
+                    if(mining!=null && confirmed.get())mining.state(state);
                     if(cargo!=null)cargo.state(state);
                     if(campaign!=null && confirmed.get())campaign.state(state);
                     if (router != null && confirmed.get()) router.state(connection, state);

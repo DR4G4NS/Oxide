@@ -184,6 +184,7 @@ pub(crate) fn apply_unit_control(
     player.weapon_aim = None;
     player.boosting = false;
 
+    crate::network::units::interpolation::reset(world, player, std::time::Instant::now());
     world.player_sessions.insert(player.unit_id, player.clone());
     Some(previous)
 }

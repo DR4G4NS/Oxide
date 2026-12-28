@@ -226,7 +226,7 @@ fn mining_replay(managed: bool) -> Vec<u8> {
                     data.write_i(input.plans.first().map_or(-1, |p| p.position))
                         .unwrap();
                     data.write_bool(input.building).unwrap();
-                    apply_controlled_client_snapshot(&mut actor, &input, &w, false, 100);
+                    apply_controlled_client_snapshot(&mut actor, &input, &w, false, 100, None);
                     publish_input(&w, &mut actor);
                     if stats.build_speed > 0. {
                         apply_build_plans(

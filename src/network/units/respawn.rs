@@ -215,6 +215,8 @@ pub(crate) fn confirm_join(world: &DynamicWorld, player: &SessionPlayer) {
             (state.x, state.y),
             DELAY,
         );
+    } else if state.player_id == player.id && !state.dead {
+        super::interpolation::reset(world, player, std::time::Instant::now());
     }
 }
 
@@ -327,6 +329,7 @@ fn install(
     world.game_state.extras.weapons.insert(id, guns);
     world.players.insert(id, state.clone());
     if let Some(p) = player {
+        super::interpolation::reset(world, p, std::time::Instant::now());
         world.player_sessions.insert(id, p.clone());
     }
     world.player_profiles.insert(state.uuid.clone(), state);

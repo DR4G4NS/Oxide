@@ -37,9 +37,25 @@ elif [[ "${OXIDE_SMOKE_SCENARIO:-}" == sync || "${OXIDE_SMOKE_SCENARIO:-}" == mi
     client_args+=("$OXIDE_SMOKE_SCENARIO")
     if [[ "$OXIDE_SMOKE_SCENARIO" == sync ]]; then
         printf '%s\n' '{"hosting":{"motd":"Piloto Ω\nListo 🌋"}}' >"$run_dir/admin-data.json"
+        server_args+=(--mode sandbox)
+        cp "$project_dir/tools/smoke/smoke-sandbox-build-world-1597.json" "$save_file"
+    else
+        server_args+=(--mode survival)
+        # An isolated vault supplies normal BlockSnapshot traffic during the flight.
+        python3 - "$save_file" <<'PYTHON'
+import json
+from pathlib import Path
+from sys import argv
+seed = Path("tools/smoke")
+world = json.loads((seed / "smoke-sandbox-build-world-1597.json").read_text())
+tile = json.loads((seed / "smoke-unit-payload-world-1597.json").read_text())["tiles"][0]
+world["rules_json"] = json.dumps(dict(waves=True, waveTimer=True))
+cells = [(x << 16) | y for x in range(70, 73) for y in range(101, 104)]
+world["tiles"].append(dict(tile, position=(71 << 16) | 102, block=346, occupied=cells,
+                           inventory=[], power_links=[], enabled=True, health=10.0, config=[0]))
+Path(argv[1]).write_text(json.dumps(world))
+PYTHON
     fi
-    server_args+=(--mode sandbox)
-    cp "$project_dir/tools/smoke/smoke-sandbox-build-world-1597.json" "$save_file"
 elif [[ "${OXIDE_SMOKE_SCENARIO:-}" == possession || "${OXIDE_SMOKE_SCENARIO:-}" == handoff ]]; then
     client_args+=("$OXIDE_SMOKE_SCENARIO")
     PYTHONPATH=tools/smoke python3 - "$save_file" <<'PYTHON'
