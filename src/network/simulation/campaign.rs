@@ -26,6 +26,15 @@ fn invalid(msg: &str) -> Error {
     Error::new(ErrorKind::InvalidInput, msg.to_owned())
 }
 
+pub(crate) fn core_size(w: &DynamicWorld, team: u8) -> u8 {
+    crate::network::world::team_core_snapshot(w, team)
+        .iter()
+        .filter(|c| c.health > 0.)
+        .map(|c| crate::game::content::block_size(c.block))
+        .max()
+        .unwrap_or(0)
+}
+
 /// Update the departing sector from the final frame, including the shared
 /// item module. This copy can be discarded if the next map fails to load.
 pub(crate) fn snapshot(w: &DynamicWorld) -> Campaign {
@@ -48,6 +57,7 @@ pub(crate) fn snapshot(w: &DynamicWorld) -> Campaign {
             base.lose();
         } else {
             base.has_core = true;
+            base.core_size = core_size(w, team);
             base.update_storage(core_item_capacity(w, team), &items_for_team(w, team));
         }
     }
@@ -201,9 +211,9 @@ pub(crate) fn command(
         for (key, base) in &campaign.bases {
             let _ = write!(
                 text,
-                "\n{key} core={} captured={} captures={} losses={} wave={} destination={} from={} attempts={} items={:?}",
+                "\n{key} core={} captured={} captures={} losses={} wave={} destination={} from={} attempts={} core_size={} hostile_neighbors={} items={:?}",
                 base.has_core, base.captured(), base.captures, base.losses, base.wave,
-                base.destination.as_deref().unwrap_or("none"), base.launched_from.as_deref().unwrap_or("none"), base.attempts, base.items
+                base.destination.as_deref().unwrap_or("none"), base.launched_from.as_deref().unwrap_or("none"), base.attempts, base.core_size, campaign.enemy_neighbors(key),base.items
             );
             if base.destination.is_some() {
                 let _ = write!(text, " per_second={:?}", base.freight.exports());

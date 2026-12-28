@@ -124,7 +124,7 @@ pub(crate) fn restart(save: &Path) -> Result<Option<(String, PathBuf)>> {
 pub(super) struct Launch {
     id: String,
     resume: bool,
-    deployment: Option<loadout::Deployment>,
+    selection: Option<crate::state::LaunchSelection>,
 }
 
 pub(crate) fn play(
@@ -157,11 +157,10 @@ fn select(
     let id = resolve_sector(name).ok_or_else(|| invalid("unknown campaign sector"))?;
     let progress = progress::snapshot(&old);
     progress.can_enter(&id)?;
-    let deployment = selection
-        .as_ref()
-        .map(|s| loadout::Deployment::plan(&old, &progress, &id, s))
-        .transpose()?;
     let saved = progress.bases.get(&id).filter(|base| base.has_core);
+    if selection.is_some() && saved.is_some() {
+        return Err(invalid("use campaign play to visit an existing base"));
+    }
     let source = if let Some(base) = saved {
         if progress.active.as_ref() == Some(&id) {
             return Err(invalid("sector is already active"));
@@ -199,7 +198,7 @@ fn select(
         Some(Launch {
             id,
             resume,
-            deployment,
+            selection,
         }),
     )
 }
@@ -285,6 +284,16 @@ pub(super) fn transition(
     pending: &mut PendingArchives,
 ) -> Result<Option<GameMode>> {
     let mut campaign = progress::snapshot(old);
+    // Fixed launch resources come from the destination's map rules.
+    // Select the paying sector before leaving the current one.
+    let deployment = launch
+        .as_ref()
+        .and_then(|next| {
+            next.selection
+                .as_ref()
+                .map(|s| loadout::Deployment::plan(world, &campaign, &next.id, s))
+        })
+        .transpose()?;
     let previous = campaign.active.take();
     if let Some(id) = previous.as_deref() {
         let base = campaign.bases.get_mut(id).unwrap();
@@ -304,12 +313,7 @@ pub(super) fn transition(
             base.archive = Some(pending.archive(old, id)?);
         }
     }
-    let Some(Launch {
-        id,
-        resume,
-        deployment,
-    }) = launch
-    else {
+    let Some(Launch { id, resume, .. }) = launch else {
         *world.game_state.extras.campaign.lock() = campaign;
         return Ok(None);
     };
@@ -347,6 +351,7 @@ pub(super) fn transition(
         && base.losses > 0
         && base.origin.as_ref() == Some(&location);
     base.has_core = true;
+    base.core_size = progress::core_size(world, team);
     base.attack = rules.attack_mode;
     base.waves = rules.waves_enabled;
     base.wave = if resume {

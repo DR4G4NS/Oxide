@@ -77,32 +77,31 @@ fn compatible(planet: &str, item: i16) -> bool {
 
 impl Deployment {
     pub(super) fn plan(
-        old: &DynamicWorld,
+        world: &DynamicWorld,
         progress: &Campaign,
         to: &str,
         options: &LaunchSelection,
     ) -> Result<Self> {
-        let from = progress
-            .active
-            .as_deref()
-            .ok_or_else(|| invalid("start a campaign sector first"))?;
         let planet = playable(to).unwrap().0;
-        if playable(from).unwrap().0 != planet || !progress.bases[from].captured() {
-            return Err(invalid("launch from a captured base on the same planet"));
-        }
         if progress.bases.get(to).is_some_and(|b| b.has_core) {
             return Err(invalid("use campaign play to visit an existing base"));
         }
         let target =
             preset(to).ok_or_else(|| invalid("launch requires an installed sector map"))?;
         let default = if planet == "erekir" { 342 } else { 339 };
-        let team = old.wave_rules.read().default_team;
-        let max_size = team_core_snapshot(old, team)
-            .iter()
-            .filter(|c| c.health > 0.)
-            .map(|c| block_size(c.block))
-            .max()
-            .ok_or_else(|| invalid("no launch core"))?;
+        let mut cargo: Stock = [0; ITEMS];
+        if !target.loadout {
+            for &(item, n) in &world.wave_rules.read().loadout {
+                if compatible(planet, item) {
+                    let amount = &mut cargo[item as usize];
+                    *amount = amount.saturating_add(n.max(0));
+                }
+            }
+        }
+        let from = progress
+            .launch_candidate(to, (!target.loadout).then_some(&cargo))
+            .ok_or_else(|| invalid("no eligible base with the required launch resources"))?;
+        let max_size = progress.bases[from].core_size.max(block_size(default));
         let custom = options.schematic.is_some();
         let mut design = if let Some(path) = &options.schematic {
             if !target.designs || options.core.is_some() {
@@ -172,7 +171,6 @@ impl Deployment {
             return Err(invalid("this sector requires its fixed cargo"));
         }
         let mut selected = HashSet::new();
-        let mut cargo = [0; ITEMS];
         for (name, amount) in &options.items {
             let item = crate::logic::try_item_id_from_name(name)
                 .ok_or_else(|| invalid("unknown launch item"))?;
@@ -197,16 +195,7 @@ impl Deployment {
         })
     }
 
-    fn debit(&mut self, progress: &mut Campaign, id: &str, world: &DynamicWorld) -> Result<()> {
-        if !preset(id).unwrap().loadout {
-            let planet = playable(id).unwrap().0;
-            for &(item, n) in &world.wave_rules.read().loadout {
-                if compatible(planet, item) {
-                    let amount = &mut self.cargo[item as usize];
-                    *amount = amount.saturating_add(n.max(0));
-                }
-            }
-        }
+    fn debit(&self, progress: &mut Campaign) -> Result<()> {
         let account = progress.bases.get_mut(&self.from).unwrap();
         let mut remaining = account.items;
         for (i, amount) in remaining.iter_mut().enumerate() {
@@ -228,7 +217,16 @@ impl Deployment {
         owner: u8,
         origin: i32,
     ) -> Result<Stock> {
-        self.debit(progress, id, w)?;
+        self.debit(progress)?;
+        // FileMapGenerator keeps a map's original core on sectors with
+        // fixed loadouts, even if it is larger than the launch core.
+        if !preset(id).unwrap().loadout
+            && team_core_snapshot(w, owner)
+                .iter()
+                .any(|core| core.position == origin)
+        {
+            self.tiles.clear();
+        }
         let delta = (
             (origin >> 16) - i32::from(self.center.0),
             i32::from(origin as i16) - i32::from(self.center.1),

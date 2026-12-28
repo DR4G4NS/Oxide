@@ -363,7 +363,12 @@ compare 447 placement priorities, 894 block and planet combinations,
 16 shield states and five launches. They check 39,405 construction items,
 1,418 cargo items, each remaining balance, rotation and sorter content.
 A failed checkpoint leaves both sectors intact on both profiles. Retry
-charges once. Run the campaign tests above or the four-JAR comparison.
+charges once. [CheckRoutes](tools/inspect/CheckRoutes.java) asks the
+planet generators to choose a source and counts hostile neighbours for eight
+situations at each of the 364 grid positions. Checks include equal distances,
+inadequate core sizes, one missing silicon, frozen bases and archived donors.
+Regenerate the [grid](src/game/sector_grid.tsv) with `InspectCampaign grid`.
+Run the campaign tests above or the four-JAR comparison.
 
 The current and previous client groups run
 [smoke_campaign.py](tools/smoke/smoke_campaign.py). Each group connects

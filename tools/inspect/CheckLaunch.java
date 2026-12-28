@@ -79,6 +79,7 @@ public final class CheckLaunch {
         CheckRoundState.init(dir);
         Core.settings.setJson(JsonIO.json);
         Loadouts.load();
+        int routes=CheckRoutes.verify(dir);
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(dir.resolve("loadout.bin"))))){
             for(var block:Vars.content.blocks()){
                 eq(block.name,in.readInt(),block.schematicPriority);
@@ -103,6 +104,6 @@ public final class CheckLaunch {
             if(in.read()!=-1)throw new AssertionError("trailing loadout data");
         }
         System.out.println("OK launch build="+Version.buildString()+" deployments="+sample+
-            " blocks="+placed+" requirements="+charge+" cargo="+cargoTotal+" environments=894 shields=16");
+            " blocks="+placed+" requirements="+charge+" cargo="+cargoTotal+" environments=894 shields=16 routes="+routes);
     }
 }

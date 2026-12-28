@@ -23,6 +23,23 @@ public final class InspectCampaign {
         return rows.toString();
     }
 
+    static String grid(){
+        var rows = new StringBuilder("# sector\tx\ty\tz\tattackBase\tneighbors\n");
+        for(var planet:Vars.content.planets()){
+            if(!planet.name.equals("serpulo") && !planet.name.equals("erekir"))continue;
+            for(var sector:planet.sectors){
+                var nearby=new StringJoiner(",");
+                for(var neighbor:sector.near())nearby.add(Integer.toString(neighbor.id));
+                var position=sector.tile.v;
+                rows.append(planet.name).append('-').append(sector.id)
+                    .append('\t').append(position.x).append('\t').append(position.y).append('\t').append(position.z)
+                    .append('\t').append(sector.hasEnemyBase())
+                    .append('\t').append(nearby).append('\n');
+            }
+        }
+        return rows.toString();
+    }
+
     static String research(){
         var rows = new StringBuilder("# planet\tname\ttype\tid\tparent\tcosts(item=amount)\tobjectives\n");
         for(var node : TechTree.all){
@@ -50,6 +67,6 @@ public final class InspectCampaign {
     public static void main(String[] args) throws Exception {
         arc.Core.files = new arc.mock.MockFiles();
         CheckPathfinder.init(8,8);
-        System.out.print(args.length == 0 ? sectors() : research());
+        System.out.print(args.length == 0 ? sectors() : args[0].equals("grid") ? grid() : research());
     }
 }

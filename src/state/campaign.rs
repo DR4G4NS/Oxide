@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Error, ErrorKind, Result};
 mod research;
+mod routes;
 pub(crate) mod shipping;
 #[cfg(test)]
 mod tests;
@@ -28,6 +29,8 @@ pub(crate) struct Base {
     pub launched_from: Option<String>,
     pub attempts: u32,
     pub has_core: bool,
+    /// Largest living core footprint at the last visit (zero on legacy checkpoints).
+    pub core_size: u8,
     pub was_captured: bool,
     pub captures: u32,
     pub losses: u32,
@@ -59,6 +62,7 @@ impl Base {
             self.losses = self.losses.saturating_add(1);
         }
         self.has_core = false;
+        self.core_size = 0;
         self.items.fill(0);
         self.capacity = 0;
         self.freight = shipping::Freight::default();
@@ -123,6 +127,9 @@ impl Campaign {
             base.freight.validate()?;
             let (planet, _) =
                 playable(key).ok_or_else(|| invalid("unknown sector in campaign progress"))?;
+            if base.core_size > 6 {
+                return Err(invalid("invalid launch core size"));
+            }
             if base.capacity < 0 || base.items.iter().any(|&n| n < 0 || n > base.capacity) {
                 return Err(invalid("invalid sector inventory"));
             }

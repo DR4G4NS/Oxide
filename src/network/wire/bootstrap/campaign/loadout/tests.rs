@@ -8,7 +8,7 @@ use crate::{
         economy::{items_for_team, items_for_team_mut},
         outbound::NOOP,
         simulation::{campaign, outcome},
-        world::{register_team_core, TeamCore},
+        world::team_core_snapshot,
     },
     state::campaign::Base,
 };
@@ -92,17 +92,6 @@ fn launch_debits_vanilla_cargo_core_and_schematic_and_maps_content_ids() {
             3 => ("erekir-10", "erekir-88", "bastion", 342),
             _ => ("serpulo-170", "serpulo-64", "custom", 341),
         };
-        let old = initial(dir.join("old.json"), SimulationVersion::Current).load();
-        register_team_core(
-            &old,
-            1,
-            TeamCore {
-                position: (6 << 16) | 6,
-                block: maximum,
-                health: 1000.,
-                max_health: 1000.,
-            },
-        );
         let mut progress = Campaign {
             active: Some(from.into()),
             ..Default::default()
@@ -111,6 +100,7 @@ fn launch_debits_vanilla_cargo_core_and_schematic_and_maps_content_ids() {
             from.into(),
             Base {
                 has_core: true,
+                core_size: block_size(maximum),
                 capacity: 20000,
                 items: [20000; ITEMS],
                 ..Default::default()
@@ -128,9 +118,9 @@ fn launch_debits_vanilla_cargo_core_and_schematic_and_maps_content_ids() {
         if sample != 3 {
             selection.items = vec![("copper".into(), 137), ("lead".into(), 45)];
         }
-        let plan = Deployment::plan(&old, &progress, to, &selection).unwrap();
         let target = initial(dir.join("next.json"), SimulationVersion::Current).load();
         target.wave_rules.write().loadout = vec![(0, 100), (16, 555), (9, 135)];
+        let plan = Deployment::plan(&target, &progress, to, &selection).unwrap();
         let center = (12 << 16) | 12;
         data.write_utf(from).unwrap();
         data.write_utf(to).unwrap();
@@ -252,6 +242,57 @@ fn launch_rejects_bad_designs_and_spends_once_even_with_failed_map_commit() {
         assert_eq!(items_for_team(&store.load(), 1), balance);
         play(&store, &clients, "frozenForest", None).unwrap();
         assert_eq!(&items_for_team(&store.load(), 1)[..2], &[126, 45]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn attacked_live_sector_can_launch_from_an_archived_neighbor_without_spending_live_items() {
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        let dir = PathBuf::from(format!(
+            "target/launch-origin-{}-{}",
+            std::process::id(),
+            version.name()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let save = dir.join("world.json");
+        let store = initial(save.clone(), version);
+        let peers = DashMap::new();
+        play(&store, &peers, "groundZero", None).unwrap();
+        let initial = store.load();
+        initial.game_state.wave.store(10, Ordering::Relaxed);
+        outcome::check(&initial, &NOOP, Some(0));
+        initial
+            .game_state
+            .extras
+            .campaign
+            .lock()
+            .unlocked
+            .insert("frozenForest".into());
+        *items_for_team_mut(&initial, 1) = vec![4000; ITEMS];
+        play(&store, &peers, "serpulo-1", Some("maze")).unwrap();
+        let wave = store.load();
+        wave.wave_rules.write().waves_enabled = true;
+        *items_for_team_mut(&wave, 1) = vec![55; ITEMS];
+        let options = LaunchSelection {
+            items: vec![("copper".into(), 21)],
+            ..Default::default()
+        };
+        launch(&store, &peers, "frozenForest", options).unwrap();
+        let live = store.load();
+        let c = campaign::snapshot(&live);
+        assert_eq!(
+            c.bases["serpulo-64"].launched_from.as_deref(),
+            Some("serpulo-170")
+        );
+        assert_eq!(c.bases["serpulo-1"].items, [55; ITEMS]);
+        assert_eq!(&c.bases["serpulo-170"].items[..2], &[2979, 3200]);
+        assert_eq!(items_for_team(&live, 1)[0], 21);
+        play(&store, &peers, "groundZero", None).unwrap();
+        assert_eq!(
+            items_for_team(&store.load(), 1),
+            c.bases["serpulo-170"].items
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 }
