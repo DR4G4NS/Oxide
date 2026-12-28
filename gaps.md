@@ -33,7 +33,7 @@ Procedural terrain generation remains open. [Launch routes](tools/inspect/CheckR
 grid for eligibility. Only presets with a supplied map can receive a paid
 launch. An administrator may supply a map to `campaign play` directly. [Custom launch tests](tools/inspect/CheckLaunch.java)
 cover MSCH v1 with remapped item IDs, a sorter and a conveyor. Processor
-links, payload configurations and older schematic versions remain open. [Sector recovery](src/network/simulation/campaign/ruins.rs)
+links and payload configurations still need end-to-end placement checks. [Sector recovery](src/network/simulation/campaign/ruins.rs)
 covers fixed spawn positions on Serpulo. Moving a launch point to another
 core, partial construct recovery and cross-map power links need more cases.
 [Freight](tools/inspect/CheckShipping.java) covers two-minute turns and both

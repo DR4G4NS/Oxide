@@ -498,6 +498,10 @@ and [progress validation](src/state/campaign/tests.rs). The
 map transition. The [campaign state](src/state/campaign.rs) owns off-map
 balances while the active team's item module owns live inventory.
 
+[CheckSchematic](tools/inspect/CheckSchematic.java) exercises MSCH v0 for
+447 registered names and 19 legacy or fallback spellings. It checks the
+5,460 surviving tiles against the official reader, including 100 typed
+configurations and their relative bridge or driver coordinates.
 [CheckLaunch](tools/inspect/CheckLaunch.java) reads an MSCH v1 design using
 the game's own reader, writes and reloads its Arc content map, then uses
 the same placement and stock operations as the four built-in core designs.

@@ -1097,7 +1097,7 @@ fn content_id_remap(saved: &[String], current: &[String]) -> std::io::Result<Vec
         .collect()
 }
 
-fn block_name_fallback(name: &str) -> &str {
+pub(super) fn block_name_fallback(name: &str) -> &str {
     match name {
         "dart-mech-pad" | "dart-ship-pad" | "javelin-ship-pad" | "trident-ship-pad"
         | "glaive-ship-pad" | "alpha-mech-pad" | "tau-mech-pad" | "omega-mech-pad"
