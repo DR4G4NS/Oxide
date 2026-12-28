@@ -1028,6 +1028,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckRespawn", f"OK respawn build={target.build} cases=120 ticks=50400 buildings=72 "
             "spawns=120 waiting=13948 second=24 syncs=8592 rejoins=24 docks=240 arrivals=300 inputs=600 ships=240 "
             "packets=900 mounts=1452")
+        fixture_probe(jar_path, tmp_path, "OXIDE_RESPAWN_FIXTURES", [
+            "a_reloaded_player_waits_for_confirmation_and_the_remaining_death_timer",
+        ], "CheckWorldReload", f"OK reload build={target.build} streams=288 inputs=288 "
+            "ticks=15480 spawns=216 waiting=72 packets=504 mounts=432")
         fixture_probe(jar_path, tmp_path, "OXIDE_DUEL_FIXTURES", [
             "autonomous_pursuit_under_falling_cargo_retains_movement_and_weapon_targets",
         ], "CheckWreckCombat", f"OK wreck combat build={target.build} ticks=9216 falling=2336 moving=27360 "

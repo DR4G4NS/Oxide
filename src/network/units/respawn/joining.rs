@@ -1,17 +1,71 @@
 //! A downloading player has a selected team and a camera. Their body
 //! first joins simulation on the successful confirmation of that stream.
 use super::{DynamicWorld, SessionPlayer};
-use crate::network::decoders::ClientSnapshot;
+use crate::network::{
+    decoders::ClientSnapshot,
+    world::{ControlledUnit, PlayerCombatState},
+};
+use crate::state::strategy::{Joining, Reload};
 
 pub(crate) fn reserve_stream(world: &DynamicWorld, player: &SessionPlayer, team: u8) {
+    reserve(world, player, team, None);
+}
+
+fn reserve(world: &DynamicWorld, player: &SessionPlayer, team: u8, reload: Option<Box<Reload>>) {
     world.strategy.joining.lock().insert(
         player.unit_id,
-        crate::state::strategy::Joining {
+        Joining {
             player_id: player.id,
             uuid: player.uuid.clone(),
             team,
+            reload,
         },
     );
+}
+
+/// WorldReloader removes the player and its unit before sending a new
+/// stream. Only the camera, client identity and control sequence survive.
+pub(crate) fn reserve_round(
+    previous: &DynamicWorld,
+    world: &DynamicWorld,
+    player: &mut SessionPlayer,
+    team: u8,
+) {
+    let remaining = previous
+        .players
+        .get(&player.unit_id)
+        .filter(|p| p.player_id == player.id && p.dead)
+        .map_or(super::DELAY, |p| p.respawn_timer);
+    player.unit_id = loop {
+        let next = super::next_id(world);
+        if !previous.players.contains_key(&next) && !previous.enemies.contains_key(&next) {
+            break next;
+        }
+    };
+    let cursor = (player.shooting, player.boosting);
+    super::clear_input(player);
+    (player.shooting, player.boosting) = cursor;
+    player.controlled_unit = ControlledUnit::Core;
+    (player.x, player.y) = (0., 0.);
+    player.rotation = 90.;
+    player.preview_plan_group = -1;
+    player.preview_plans.clear();
+    player.selection.typing = false;
+    reserve(
+        world,
+        player,
+        team,
+        Some(Box::new(Reload {
+            player: player.clone(),
+            remaining,
+        })),
+    );
+}
+
+pub(crate) fn traveling(world: &DynamicWorld, id: i32) -> Option<SessionPlayer> {
+    let joining = world.strategy.joining.lock();
+    let current = joining.values().find(|stream| stream.player_id == id)?;
+    Some(current.reload.as_ref()?.player.clone())
 }
 
 pub(crate) fn cancel_stream(world: &DynamicWorld, player: i32, unit: i32) {
@@ -61,24 +115,23 @@ pub(crate) fn activate_profile(
     world: &DynamicWorld,
     player: &mut SessionPlayer,
 ) -> std::io::Result<()> {
-    let team = {
+    let stream = {
         let mut pending = world.strategy.joining.lock();
-        let team = pending
+        pending
             .get(&player.unit_id)
             .filter(|p| p.player_id == player.id && p.uuid == player.uuid)
             .ok_or_else(|| {
                 std::io::Error::new(std::io::ErrorKind::Interrupted, "retired world stream")
-            })?
-            .team;
-        pending.remove(&player.unit_id);
-        team
+            })?;
+        pending.remove(&player.unit_id).expect("locked reservation")
     };
+    let team = stream.team;
     let origin = if player.last_snapshot < 0 {
         (0., 0.)
     } else {
         (player.x, player.y)
     };
-    let fresh = super::fresh_profile_at(
+    let mut fresh = super::fresh_profile_at(
         world,
         team,
         player.id,
@@ -86,6 +139,15 @@ pub(crate) fn activate_profile(
         player.uuid.clone(),
         origin,
     );
+    if let Some(reload) = stream.reload {
+        // A second ConnectConfirm adds the player but bypasses the
+        // instant spawn reserved for a new connection.
+        (fresh.x, fresh.y) = origin;
+        fresh.core_kind = None;
+        super::retire_avatar(&mut fresh, reload.remaining);
+        publish(world, player, fresh);
+        return Ok(());
+    }
     let no_spawn = fresh.dead;
     let existing = world
         .player_profiles
@@ -93,6 +155,13 @@ pub(crate) fn activate_profile(
         .filter(|p| p.team == team)
         .map(|profile| profile.clone());
     let launching = existing.is_none() && !no_spawn;
+    if existing.is_none()
+        && no_spawn
+        && super::best_team_core(world, team, origin.0, origin.1).is_none()
+    {
+        // The initial spawn is already due if no core exists yet.
+        fresh.respawn_timer = 0.;
+    }
     let mut profile = existing.unwrap_or(fresh);
     profile.player_id = player.id;
     profile.unit_id = player.unit_id;
@@ -114,6 +183,11 @@ pub(crate) fn activate_profile(
     if launching {
         super::launch(world, profile.unit_id, Some(player), kind);
     }
+    publish(world, player, profile);
+    Ok(())
+}
+
+fn publish(world: &DynamicWorld, player: &mut SessionPlayer, profile: PlayerCombatState) {
     player.x = profile.x;
     player.y = profile.y;
     world
@@ -123,5 +197,4 @@ pub(crate) fn activate_profile(
     world
         .persistence_dirty
         .store(true, std::sync::atomic::Ordering::Relaxed);
-    Ok(())
 }

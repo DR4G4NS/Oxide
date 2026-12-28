@@ -165,7 +165,11 @@ stop"""
                                              "rules remove pvp\nhost maze survival")):
                     for client, output, build in peers:
                         wait_ready(client, output, f"ROUND_READY {step} {build}")
-                    server.stdin.write((line+"\n").encode())
+                    server.stdin.write(("pause on\n"+line+"\n").encode())
+                    server.stdin.flush()
+                    for client, output, _ in peers:
+                        wait_ready(client, output, f"ROUND_WAITING {step+1} ")
+                    server.stdin.write(b"pause off\n")
                     server.stdin.flush()
             if args.editor:
                 for client, output, _ in peers:
@@ -208,9 +212,10 @@ stop"""
                     print(text.strip(), flush=True)
                     continue
                 if args.rounds:
-                    m = re.search(rf"SMOKE_OK rounds client={re.escape(build)} pvp=(1|5) survival=1 resets=2", text)
+                    m = re.search(rf"SMOKE_OK rounds client={re.escape(build)} pvp=(1|5) survival=1 resets=2 waiting=2", text)
                     queues = re.findall(r"ROUND_PLANS (\d+) (\d+)", text)
                     if (not m or text.count("SMOKE_OK load-world ") != 3
+                            or (log.stem == pilot and text.count("phase=round-stream-") != 2)
                             or queues != [("0", "1301"), ("1", "1301"), ("2", "0")]):
                         raise RuntimeError(f"missing round trace for {build}")
                     evidence.add(int(m[1]))

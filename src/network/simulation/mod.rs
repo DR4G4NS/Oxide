@@ -432,8 +432,8 @@ pub fn update_pvp_auto_pause(world: &DynamicWorld) {
         // Disabling auto-pause leaves the current pause and its owner intact.
         return;
     }
-    // A login awaiting ConnectConfirm has a combat state but is not yet
-    // in Groups.player. Only active teams count towards the minimum.
+    // A stream awaiting ConnectConfirm reserves a team without adding a
+    // player. Only active teams count towards the minimum.
     let ids: Vec<i32> = world
         .player_sessions
         .iter()

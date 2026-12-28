@@ -11,6 +11,15 @@ pub(crate) struct Joining {
     pub player_id: i32,
     pub uuid: String,
     pub team: u8,
+    pub reload: Option<Box<Reload>>,
+}
+
+/// A new world resets the pilot's body but retains the connection,
+/// input sequence and elapsed respawn delay.
+#[derive(Debug)]
+pub(crate) struct Reload {
+    pub player: crate::network::world::SessionPlayer,
+    pub remaining: f32,
 }
 
 #[derive(Debug, Default)]

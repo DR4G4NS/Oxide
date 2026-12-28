@@ -168,7 +168,8 @@ final class SmokePilot {
         }
     }
     final boolean rounds;
-    private int round,seen,pvpTeam,expected,previousHull,liveHull;
+    private int round,seen,pvpTeam,expected,previousHull,liveHull,emptyRounds;
+    private boolean observedEmpty;
     private int blocks;
     private float first=Float.NaN,elapsed;
     private boolean lost,restored,rejoining;
@@ -378,6 +379,12 @@ final class SmokePilot {
         if(!ready||!claimed)return;
         try{
             packet.handled();
+            if(rounds && round>0){
+                // The regular delayed spawn is sent to both players.
+                if(packet.player==null || packet.player.id!=watch)return;
+                if(!observedEmpty || spawns!=round-1)
+                    throw new AssertionError("early or duplicate reload spawn");
+            }
             int spawnSite=select?SHARD:rounds && expected==5?(75<<16)|100:CORE;
             if(packet.player==null||packet.player.id!=watch||packet.tile==null||packet.tile.pos()!=spawnSite)
                 throw new AssertionError("wrong core or player in respawn packet at "+packet.tile+" for "+packet.player);
@@ -418,9 +425,22 @@ final class SmokePilot {
     synchronized void reset(){
         ready=false;
         seen=0;
+        observedEmpty=false;
         previousHull=liveHull;
         liveHull=0;
         round++;
+    }
+    void beforeRoundConfirm(int port){
+        if(round==0)return;
+        if(Vars.player.unit()!=null || Vars.player.x!=0 || Vars.player.y!=0)
+            throw new AssertionError("replacement map included a body or old position");
+        try{
+            meet("stream-"+round);
+            if(owner)SmokeJoin1597.checkPlayers(port,0,"round-stream-"+round);
+            meet("pending-"+round);
+        }catch(Exception problem){
+            throw new AssertionError("round stream barrier",problem);
+        }
     }
     synchronized void worldLoaded(){
         if(environment!=null)environment.world();
@@ -456,6 +476,24 @@ final class SmokePilot {
             var ship=entities.ship(player);
             var current=player.unit();
             if(rounds && round>0){
+                if(ship==null && current==null && seen==0){
+                    if(player.team().id!=expected)throw new AssertionError("wrong team before spawn");
+                    // Groups.sync writes the player before its newly added unit.
+                    // The first reference can resolve on the next snapshot only.
+                    for(var candidate:entities.units.values()){
+                        if(!candidate.spawnedByCore || entities.controllers.get(candidate.id)!=Vars.player)continue;
+                        if(!observedEmpty || liveHull!=0 || candidate.team.id!=expected)
+                            throw new AssertionError("unexpected unlinked avatar "+candidate);
+                        liveHull=candidate.id;
+                        System.out.println("ROUND_BODY "+round+" id="+liveHull);
+                    }
+                    if(!observedEmpty && spawns==round-1){
+                        observedEmpty=true;
+                        emptyRounds++;
+                        System.out.println("ROUND_WAITING "+round+" team="+expected);
+                    }
+                    return;
+                }
                 var core=Vars.world.tile(expected==5?75:40,100).build;
                 if(ship==null||current==null||current.id!=ship.id||!ship.spawnedByCore||
                    ship.id==previousHull||ship.id==original||liveHull!=0 && ship.id!=liveHull||
@@ -687,7 +725,7 @@ final class SmokePilot {
                 meet("after-"+step);
             }
             if(problem!=null||!client.isConnected())throw new AssertionError("failed to reload",problem);
-            System.out.println("SMOKE_OK rounds client="+Version.buildString()+" pvp="+pvpTeam+" survival="+expected+" resets="+round);
+            System.out.println("SMOKE_OK rounds client="+Version.buildString()+" pvp="+pvpTeam+" survival="+expected+" resets="+round+" waiting="+emptyRounds);
             return;
         }
         if(select){

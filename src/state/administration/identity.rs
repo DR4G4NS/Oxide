@@ -78,6 +78,7 @@ pub(crate) struct ClientLogin {
     id: i32,
     uuid: String,
     key: ClientKey,
+    joined: bool,
     confirmed: Option<Arc<AtomicU32>>,
 }
 
@@ -91,8 +92,9 @@ impl ClientLogin {
         ip: &str,
         unit_id: i32,
     ) -> bool {
-        let first = self.confirmed.is_none();
-        if first {
+        let first = !self.joined;
+        self.joined = true;
+        if self.confirmed.is_none() {
             count.fetch_add(1, Ordering::Relaxed);
             self.confirmed = Some(count.clone());
         }
@@ -104,6 +106,15 @@ impl ClientLogin {
             unit_id,
         });
         first
+    }
+
+    /// Leave the old roster while retaining the same authenticated socket.
+    /// Confirming a new map must not repeat the login announcement.
+    pub(crate) fn begin_reload(&mut self) {
+        if let Some(count) = self.confirmed.take() {
+            count.fetch_sub(1, Ordering::Relaxed);
+            self.admin.unregister_session(&self.uuid, self.id);
+        }
     }
 
     pub(crate) fn is_admin(&self) -> bool {
@@ -228,6 +239,7 @@ impl Administration {
             id,
             uuid: uuid.to_string(),
             key,
+            joined: false,
             confirmed: None,
         })
     }
@@ -270,6 +282,12 @@ mod tests {
         assert!(!a.confirm(&count, "Alpha", "127.0.0.1", 3));
         assert_eq!(count.load(Ordering::Relaxed), 1);
         assert_eq!(admin.find_connected_by_uuid("A").unwrap().unit_id, 3);
+        a.begin_reload();
+        a.begin_reload();
+        assert_eq!(count.load(Ordering::Relaxed), 0);
+        assert!(admin.connected_players_list().is_empty());
+        assert!(!a.confirm(&count, "Alpha", "127.0.0.1", 4));
+        assert_eq!(admin.find_connected_by_uuid("A").unwrap().unit_id, 4);
         b.confirm(&count, "Beta", "127.0.0.2", 2);
         assert_eq!(count.load(Ordering::Relaxed), 2);
         drop(b);

@@ -128,6 +128,7 @@ public final class CheckRespawn {
                 // IDs in this isolated process also count temporary tile entities.
                 // Match the ID assigned to the new body by the Rust server.
                 ship.id=in.readInt();
+                if(ship.updateBuilding!=in.readBoolean())throw new AssertionError(context+" build control");
                 if(!ship.spawnedByCore || ship.team!=team || ship.getPlayer()!=actor)
                     throw new AssertionError(context+" missing pilot");
                 check("kind",in.readShort(),ship.type.id);

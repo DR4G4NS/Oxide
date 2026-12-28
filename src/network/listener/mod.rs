@@ -609,6 +609,13 @@ impl NetworkListener {
                         .player_sessions
                         .iter()
                         .find_map(|session| (session.id == player_id).then_some(*session.key()))
+                        .or_else(|| {
+                            crate::network::units::respawn::joining::traveling(
+                                &task_world,
+                                player_id,
+                            )
+                            .map(|p| p.unit_id)
+                        })
                         .unwrap_or(initial_unit_for_connection(id));
                     crate::network::session::release_player(
                         &task_world,

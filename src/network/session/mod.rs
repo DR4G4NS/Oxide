@@ -273,12 +273,18 @@ pub async fn handle_tcp(
             awaiting_confirm = joined;
             transferred = world.strategy.host_map.get().cloned();
             if let Some(player) = session_player.as_mut() {
-                if let Some(fresh) = world.player_sessions.iter().find(|p| p.id == player.id) {
-                    *player = fresh.clone();
+                if let Some(fresh) = joining::traveling(&world, player.id) {
+                    if let Some(active) = login.as_mut() {
+                        active.begin_reload();
+                    }
+                    *player = fresh;
                 }
             }
         }
-        if let Some(player) = session_player.as_mut().filter(|_| joined) {
+        if let Some(player) = session_player
+            .as_mut()
+            .filter(|_| joined && !awaiting_confirm)
+        {
             if let Some(profile) = world.player_profiles.get(&player.uuid) {
                 if player.unit_id != profile.unit_id {
                     player.unit_id = profile.unit_id;
@@ -492,7 +498,11 @@ pub async fn handle_tcp(
         if !ingress::may_dispatch_packet(packet_data[0], joined) {
             continue;
         }
-        if (joined && awaiting_confirm && packet_data[0] != CONNECT_CONFIRM_PACKET_ID)
+        let new_round = joined && awaiting_confirm && !refreshing;
+        if (joined
+            && awaiting_confirm
+            && packet_data[0] != CONNECT_CONFIRM_PACKET_ID
+            && !(new_round && packet_data[0] == CLIENT_SNAPSHOT_PACKET_ID))
             || (session_player.is_some()
                 && host_maps != world.game_state.host_map_events.load(Ordering::Acquire))
         {
@@ -518,8 +528,12 @@ pub async fn handle_tcp(
             .map_err(|err| Error::new(err.kind(), format!("packet {id}: {err}")));
         // Commit synchronous actions and queue their effects before another
         // frame or map can run. Release the turn before every socket write.
-        let Some(turn) = input::lock_for_packet(&store, &world, session_player.as_mut(), joined)
-        else {
+        let Some(turn) = input::lock_for_packet(
+            &store,
+            &world,
+            session_player.as_mut(),
+            joined && !new_round,
+        ) else {
             if !joined && session_player.is_none() {
                 return Err(Error::new(
                     ErrorKind::Interrupted,
@@ -749,33 +763,15 @@ pub async fn handle_tcp(
                 let active = login.as_mut().ok_or_else(|| {
                     Error::new(ErrorKind::InvalidData, "ConnectConfirm before admission")
                 })?;
-                let first_join = !joined;
                 joined = true;
                 awaiting_confirm = false;
                 let refreshed = std::mem::take(&mut refreshing);
-                // A pending connection can submit high-priority snapshots.
-                // Its sequence survives confirmation, but it has no builder,
-                // collision body or attackable unit while the map loads.
-                if let Some(player) = session_player.as_mut().filter(|_| first_join) {
+                // A direct /sync keeps its body. Both a new connection and
+                // a world change have a camera until this confirmation.
+                if let Some(player) = session_player.as_mut().filter(|_| !refreshed) {
                     joining::activate_profile(&world, player)?;
                 }
                 info!("Client {} finished loading the world", peer);
-                // A /sync clears the client's world without resetting its
-                // outgoing sequence, possession, unit or active builder.
-                if let Some(player) = session_player
-                    .as_mut()
-                    .filter(|_| !refreshed && !first_join)
-                {
-                    // WorldDataBegin (host hot-swap) reloads the client. Accept
-                    // the next ClientSnapshot even if lastSent restarted at 0.
-                    player.last_snapshot = -1;
-                    player.active_plans.clear();
-                    if let Some(profile) = world.player_profiles.get(&player.uuid) {
-                        player.unit_id = profile.unit_id;
-                        player.x = profile.x;
-                        player.y = profile.y;
-                    }
-                }
                 let player = session_player.as_ref().ok_or_else(|| {
                     Error::new(
                         ErrorKind::InvalidData,
@@ -894,7 +890,7 @@ pub async fn handle_tcp(
                     // different body, and keep range checks on the live one.
                     let now = std::time::Instant::now();
                     let elapsed_ms = input::motion_budget(&mut last_client_snapshot_time, now);
-                    if !joined {
+                    if !joined || new_round {
                         joining::sample_camera(player, &snapshot);
                         continue;
                     }

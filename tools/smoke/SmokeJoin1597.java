@@ -88,7 +88,7 @@ public final class SmokeJoin1597 {
         }
     }
 
-    private static void checkPlayers(int port, int expected, String phase) {
+    static void checkPlayers(int port, int expected, String phase) {
         try {
             Host host = discover(port, null);
             if (host.players!=expected)
@@ -1764,6 +1764,7 @@ public final class SmokeJoin1597 {
                             connection.sendTCP(request);
                             connection.sendTCP(new mindustry.gen.RequestWorldCallPacket());
                         }
+                        if(pilot!=null && pilot.rounds)pilot.beforeRoundConfirm(port);
                         connection.sendTCP(new ConnectConfirmCallPacket());
                         if (mixed) {
                             var choose = new mindustry.gen.MenuBuilderChooseCallPacket();

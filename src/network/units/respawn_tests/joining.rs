@@ -172,7 +172,11 @@ fn the_first_ship_uses_the_camera_and_live_cores_at_confirmation() {
     }
 }
 
-fn first_sync(world: &DynamicWorld, p: &crate::network::world::SessionPlayer, rows: &mut Vec<u8>) {
+pub(super) fn first_sync(
+    world: &DynamicWorld,
+    p: &crate::network::world::SessionPlayer,
+    rows: &mut Vec<u8>,
+) {
     let id = p.unit_id;
     let ship = world.players.get(&id).unwrap().clone();
     let raw = encode_initial_entity_snapshot_in(p, Some(&ship), Some(world)).unwrap();

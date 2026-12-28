@@ -293,7 +293,8 @@ fn run(data: &mut Vec<u8>, counts: &mut [usize; 6], team: u8, block: i16, mode: 
         let pilot = world.player_sessions.get(&id).unwrap().clone();
         assert_eq!(pilot.controlled_unit, ControlledUnit::Core);
         assert_eq!((pilot.carried_item, pilot.carried_amount), (-1, 0));
-        assert!(!pilot.shooting && !pilot.building && pilot.weapon_aim.is_none());
+        assert!(!pilot.shooting && pilot.weapon_aim.is_none());
+        assert_eq!(pilot.building, !new.dead);
         assert_eq!(new.dead, !replaced);
         assert_eq!(new.team, team);
         data.write_bool(spawned).unwrap();
@@ -309,6 +310,7 @@ fn run(data: &mut Vec<u8>, counts: &mut [usize; 6], team: u8, block: i16, mode: 
         }
         if spawned {
             data.write_i(id).unwrap();
+            data.write_bool(pilot.building).unwrap();
             data.write_s(new.core_kind.unwrap()).unwrap();
             for value in [
                 new.x,
@@ -350,3 +352,4 @@ fn run(data: &mut Vec<u8>, counts: &mut [usize; 6], team: u8, block: i16, mode: 
 mod joining;
 mod limits;
 mod origins;
+mod reload;

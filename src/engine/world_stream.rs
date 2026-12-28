@@ -445,6 +445,9 @@ fn personalize_impl(
         w.player_sessions
             .iter()
             .find_map(|s| (s.id == player_id).then(|| (w, s.value().clone())))
+            .or_else(|| {
+                crate::network::units::respawn::joining::traveling(w, player_id).map(|s| (w, s))
+            })
     });
     if let Some((w, mut session)) = session {
         session.name = name.to_owned();

@@ -196,22 +196,6 @@ fn fresh_profile_at(
     profile
 }
 
-pub(crate) fn reset_for_round(player: &mut SessionPlayer, profile: &PlayerCombatState) {
-    clear_input(player);
-    player.controlled_unit = ControlledUnit::Core;
-    player.x = profile.x;
-    player.y = profile.y;
-    player.mouse_x = profile.x;
-    player.mouse_y = profile.y;
-    player.rotation = 90.;
-    player.building = true;
-    player.last_snapshot = -1;
-    player.last_command = None;
-    player.preview_plan_group = -1;
-    player.preview_plans.clear();
-    player.selection = Default::default();
-}
-
 pub(crate) fn confirm_join(world: &DynamicWorld, player: &SessionPlayer) {
     let Some(state) = world.players.get(&player.unit_id).map(|s| s.clone()) else {
         return;
@@ -279,6 +263,7 @@ pub(crate) fn next_id(world: &DynamicWorld) -> i32 {
         if !world.players.contains_key(&id)
             && !world.enemies.contains_key(&id)
             && !world.player_sessions.contains_key(&id)
+            && !world.strategy.joining.lock().contains_key(&id)
         {
             return id;
         }
@@ -325,7 +310,13 @@ fn install(
     };
     if let Some(p) = player.as_deref_mut() {
         switch_player_unit(world, p, None);
+        let cursor = (p.shooting, p.boosting);
         clear_input(p);
+        if state.dead {
+            // A live cursor can precede the new body's first control packet.
+            (p.shooting, p.boosting) = cursor;
+            p.building = true;
+        }
         p.unit_id = id;
         p.x = x;
         p.y = y;

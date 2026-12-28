@@ -990,41 +990,19 @@ fn switch_match(
     let rules = world.wave_rules.read().clone();
     let teams = assignment::reload(&old_world, &world, &rules, &sessions);
     let restreamed = sessions.len();
-    // The old world's control target, preview queue and hull no longer
-    // exist. Publish a single replacement to both the stream and the TCP task.
+    // WorldReloader only reserves the next stream. Even players present
+    // on the previous map must confirm before re-entering the groups.
     world.next_player_unit_id.fetch_max(
         old_world.next_player_unit_id.load(Ordering::Relaxed),
         Ordering::Relaxed,
     );
-    for (session, team) in sessions.iter_mut().zip(teams) {
-        // UDP packets from the previous map can still be in flight. They
-        // must not refer to any of the replacement bodies.
-        session.unit_id = loop {
-            let next = respawn::next_id(&world);
-            if !old_world.players.contains_key(&next) && !old_world.enemies.contains_key(&next) {
-                break next;
-            }
-        };
-        let combat = respawn::fresh_profile(
-            &world,
-            team,
-            session.id,
-            session.unit_id,
-            session.uuid.clone(),
-        );
-        respawn::reset_for_round(session, &combat);
-        assignment::confirmed(&world, session.id);
-        if !combat.dead {
-            world.register_unit_group(session.unit_id);
-        }
-        world.players.insert(session.unit_id, combat.clone());
-        world.player_profiles.insert(session.uuid.clone(), combat);
-        world
-            .player_sessions
-            .insert(session.unit_id, session.clone());
+    let mut online = HashSet::new();
+    for (session, &team) in sessions.iter_mut().zip(&teams) {
+        online.insert(session.uuid.clone());
+        respawn::joining::reserve_round(&old_world, &world, session, team);
     }
     for profile in profiles {
-        if world.player_profiles.contains_key(&profile.uuid) {
+        if online.contains(&profile.uuid) || world.player_profiles.contains_key(&profile.uuid) {
             continue;
         }
         let team = if rules.pvp {
@@ -1075,10 +1053,13 @@ fn switch_match(
     let begin_frame = frame_generated_packet(WORLD_DATA_BEGIN_PACKET_ID, &[], false)?;
     for connection in connections.iter() {
         let player_id = player_id_for_connection(*connection.key());
-        let Some(session) = sessions.iter().find(|session| session.id == player_id) else {
+        let Some((session, &team)) = sessions
+            .iter()
+            .zip(&teams)
+            .find(|(session, _)| session.id == player_id)
+        else {
             continue;
         };
-        let team = crate::network::wire::auth::player_team(&world, session);
         let stream = crate::engine::world_stream::personalize_for_session(
             &projection.template,
             crate::engine::world_stream::StreamPlayer {

@@ -291,6 +291,17 @@ The reconnect smoke sends a plan before confirmation, then waits for
 a reliable ping reply before saving. It checks the discovery count,
 the absence of a new profile and the untouched building site.
 
+[CheckWorldReload](tools/inspect/CheckWorldReload.java) drives 288 real
+`WorldReloader` transitions with living and dead pilots. It checks the
+player body in the world stream, two confirmations, elapsed death time,
+the next core, 504 sync packets and 432 mount timers. In 15,480 player
+updates, 216 ships appear and 72 players keep waiting for a core.
+Run `cargo test --locked --lib respawn_tests::reload -- --test-threads=1`.
+The two `--rounds` clients hold confirmation until the owner sees an
+empty roster on discovery. After confirmation both clients check their
+team and the absence of a ship while the game is paused. Each sees a
+new ship after play resumes, first in PvP and then in survival.
+
 Use `cargo test --locked --lib registration -- --test-threads=1` to check
 the UDP handshake on loopback, including late registrations after TCP exit.
 ArcNet connection IDs are opaque. Clients should read the controlled entity
