@@ -346,6 +346,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, catalog, "OXIDE_FILTER_FIXTURES", [
             "fresh_maps_apply_filters_in_registration_order_and_keep_packed_tile_data",
         ], "CheckFilters", f"OK filters build={target.build} cases=118 stock=19586152")
+        fixture_probe(jar_path, tmp_path, "OXIDE_GENERATION_FIXTURES", [
+            "map_logic_interleaves_terrain_filters_and_runs_without_a_processor",
+        ], "CheckMapScripts", f"OK map scripts build={target.build} cases=6 cells=6144")
         fixture_probe(jar_path, tmp_path, "OXIDE_CANYON_FIXTURES", [
             "legacy_canyon_reconstructs_an_entire_nucleus_and_survives_a_current_save",
         ], "CheckCanyonSave", f"OK canyon build={target.build} tiles=62500 footprint=25 items=20000 versions=2,13")

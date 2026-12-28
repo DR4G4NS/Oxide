@@ -2088,7 +2088,7 @@ impl ExecutorState {
     }
 
     fn run_steps(&mut self, view: Option<&WorldView>, effective_budget: usize) -> usize {
-        self.execute(view, effective_budget, false)
+        self.execute(view, effective_budget, None)
     }
 
     /// Map objectives use a single privileged run without a backing building.
@@ -2115,14 +2115,14 @@ impl ExecutorState {
         };
         let mut state = Self::new(program, vec![]);
         state.privileged = true;
-        state.execute(Some(view), budget, !repeat);
+        state.execute(Some(view), budget, Some(repeat));
     }
 
     fn execute(
         &mut self,
         view: Option<&WorldView>,
         effective_budget: usize,
-        script: bool,
+        script_loop: Option<bool>,
     ) -> usize {
         if self.rejected {
             return 0;
@@ -2139,7 +2139,7 @@ impl ExecutorState {
         if let Some(v) = self.vars.get_mut(self.program.this_var) {
             v.isobj = true;
             v.objval = view
-                .filter(|_| !script)
+                .filter(|_| script_loop.is_none())
                 .map(|w| LObject::Building(w.processor_pos))
                 .unwrap_or(LObject::Null);
         }
@@ -2184,7 +2184,7 @@ impl ExecutorState {
             }
             let index = self.program.counter_var;
             let saved = self.vars[index].numval;
-            if script && (self.counter >= len || saved < 0.) {
+            if script_loop.is_some_and(|repeat| (!repeat && self.counter >= len) || saved < 0.) {
                 break;
             }
             let next = if self.counter >= len || saved < 0. {

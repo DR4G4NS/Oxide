@@ -430,7 +430,7 @@ fn prepare_selected_round(
         &spawn_diagnostics,
         state.strict_mode.load(Ordering::Relaxed),
     )?;
-    let mut scripts = Vec::new();
+    let mut scripts = None;
     let seed = match generation {
         Generation::Raw => None,
         Generation::Fresh => Some(rand::random()),
@@ -448,7 +448,13 @@ fn prepare_selected_round(
                 *state.extras.terrain_seed.lock() = Some(seed);
             }
             if matches!(generation, Generation::Fresh) {
-                scripts = generated.scripts;
+                if !generated.scripts.is_empty() {
+                    scripts = Some(generated);
+                }
+            } else {
+                for stage in generated.scripts {
+                    stage.restore_packed_data(&mut base_map);
+                }
             }
         }
     }
@@ -569,7 +575,7 @@ fn prepare_selected_round(
     // First wave uses the map's initial spacing (official Logic.play()).
     *state.wave_time.write() = wave_rules.initial_wave_spacing;
     wave_rules.publish_settings(state);
-    let world = DynamicWorld {
+    let mut world = DynamicWorld {
         game_state: state.clone(),
         width,
         height,
@@ -652,13 +658,8 @@ fn prepare_selected_round(
     crate::network::simulation::objectives::restore_flags(&world, &[]);
     // No connection can observe a partially generated world. Its script
     // mutations will travel in the ordinary projection and checkpoint.
-    for (source, repeat) in scripts {
-        let view = crate::logic::WorldView {
-            world: &world,
-            processor_pos: -1,
-            out: &crate::network::outbound::NOOP,
-        };
-        crate::logic::ExecutorState::run_map_filter(&view, &source, repeat);
+    if let Some(scripts) = scripts {
+        generation::run_scripts(&mut world, scripts)?;
     }
     Ok(world)
 }
@@ -830,6 +831,7 @@ fn publish_round(world: &mut DynamicWorld, previous: &GameState) {
 
 pub(crate) mod campaign;
 pub(crate) mod checkpoint;
+pub(crate) mod generation;
 
 fn staged_state(previous: &GameState) -> GameState {
     GameState {

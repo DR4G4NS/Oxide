@@ -326,10 +326,44 @@ fn scatter(map: &mut NetworkMap, filters: &[Filter], rng: &mut ArcRand) {
     clean_ores(map);
 }
 
+pub(crate) struct Stage {
+    pub code: String,
+    pub repeat: bool,
+    following: Vec<Filter>,
+}
+
+impl Stage {
+    pub(crate) fn has_filters(&self) -> bool {
+        !self.following.is_empty()
+    }
+
+    pub(crate) fn advance(&self, map: &mut NetworkMap, teams: [u8; 2], rng: &mut ArcRand) {
+        // Like ordinary filters a script receives a seed, even when its
+        // source performs no random operations.
+        rng.below(1_000_000_000);
+        ordinary(map, &self.following, teams, rng);
+    }
+
+    pub(crate) fn restore_packed_data(&self, map: &mut NetworkMap) {
+        // Scripts cannot write the packed tile data. Only mirrors move
+        // it. The three mutable layers resume via checkpoint overrides.
+        for filter in &self.following {
+            if let Filter::Mirror {
+                angle,
+                rotate,
+                axes,
+            } = *filter
+            {
+                area::mirror(map, angle, rotate, axes, false);
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Generated {
     pub filters: usize,
-    pub scripts: Vec<(String, bool)>,
+    pub scripts: Vec<Stage>,
     pub random: (u64, u64),
 }
 
@@ -345,34 +379,52 @@ pub(crate) fn apply(
         filters: filters.len(),
         ..Default::default()
     };
-    let mut remaining = filters.as_slice();
+    let mut first = Vec::new();
+    for filter in filters {
+        match filter {
+            Filter::Logic { code, repeat } => result.scripts.push(Stage {
+                code,
+                repeat,
+                following: Vec::new(),
+            }),
+            filter => result
+                .scripts
+                .last_mut()
+                .map_or(&mut first, |s| &mut s.following)
+                .push(filter),
+        }
+    }
+    ordinary(map, &first, teams, &mut rng);
+    result.random = rng.state();
+    result
+}
+
+fn ordinary(map: &mut NetworkMap, mut remaining: &[Filter], teams: [u8; 2], rng: &mut ArcRand) {
     while let Some((f, rest)) = remaining.split_first() {
         if matches!(f, Filter::Scatter { .. }) {
             let n = remaining
                 .iter()
                 .take_while(|f| matches!(f, Filter::Scatter { .. }))
                 .count();
-            scatter(map, &remaining[..n], &mut rng);
+            scatter(map, &remaining[..n], rng);
             remaining = &remaining[n..];
             continue;
         }
         let seed = rng.below(1_000_000_000) as i32;
         match *f {
-            Filter::Limit { cores, count } => limit(map, &mut rng, teams[0], cores, count),
+            Filter::Limit { cores, count } => limit(map, rng, teams[0], cores, count),
             Filter::Mirror {
                 angle,
                 rotate,
                 axes,
-            } => area::mirror(map, angle, rotate, axes),
+            } => area::mirror(map, angle, rotate, axes, true),
             Filter::Distort { .. } | Filter::Blend { .. } | Filter::Median { .. } => {
                 area::buffered(map, f, seed)
             }
             Filter::Path { radius, block } => area::paths(map, teams[1], radius, block),
-            Filter::Logic { ref code, repeat } => result.scripts.push((code.clone(), repeat)),
+            Filter::Logic { .. } => unreachable!(),
             _ => paint(map, f, seed),
         }
         remaining = rest;
     }
-    result.random = rng.state();
-    result
 }

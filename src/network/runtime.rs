@@ -60,25 +60,6 @@ pub(crate) fn reconcile_mode_transition_actions(
     result
 }
 
-/// Mode-specific wave spawn set. Official WaveSpawner emits Attack-mode
-/// waves from the wave team's cores in addition to the map's `Blocks.spawn`
-/// overlays (the fresh-host path in `wire/bootstrap.rs` does the same).
-/// Re-deriving this on every runtime mode switch keeps `world.enemy_spawns`
-/// consistent with the new mode instead of leaking Attack spawn points into
-/// Survival waves or losing them when entering Attack.
-pub(crate) fn mode_enemy_spawns(
-    base_spawns: Vec<(i16, i16)>,
-    buildings: &[crate::engine::world_stream::NetworkBuilding],
-    mode: GameMode,
-    wave_team: u8,
-) -> Vec<(i16, i16)> {
-    let mut spawns = base_spawns;
-    if mode == GameMode::Attack {
-        extend_attack_spawns_for_team(&mut spawns, buildings, wave_team);
-    }
-    spawns
-}
-
 /// Commits the world-state half of a runtime `SetMode` switch. The caller
 /// holds `persistence_lock`. Pending ConstructBlocks are left in place so
 /// `ConstructBlock.construct` can re-read the new `infiniteResources` flag.
@@ -689,26 +670,10 @@ pub fn spawn_runtime_commands(
                         }
                     };
                     crate::network::wire::bootstrap::apply_global_rules(&mut next_rules, &admin);
-                    // Mode-specific spawn set, decoded from the same map
-                    // template as the rules so an unreadable template aborts
-                    // before any mutation.
-                    let next_enemy_spawns = match crate::engine::world_stream::inspect_map(
-                        &world.network_template,
-                    ) {
-                        Ok(base_map) => mode_enemy_spawns(
-                            base_map.enemy_spawns(),
-                            &base_map.buildings,
-                            game_mode,
-                            next_rules.wave_team,
-                        ),
-                        Err(err) => {
-                            warn!(
-                                "SetMode: cannot decode map spawns from template ({}); leaving mode unchanged",
-                                err
-                            );
-                            continue;
-                        }
-                    };
+                    // Include the selected spawns and surviving cores, even
+                    // when their original editor template contained more.
+                    let next_enemy_spawns =
+                        crate::network::wire::bootstrap::generation::spawns(&world, &next_rules);
                     // Vanilla `Call.setRules` (id 119). WorldDataBegin plus a
                     // full world restream is the host-map path. ConstructBlock
                     // re-reads `infiniteResources` every update, so pending
@@ -839,6 +804,68 @@ mod tests {
     use dashmap::DashMap;
     use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64};
     use std::sync::Arc;
+
+    fn mode_enemy_spawns(
+        base: Vec<(i16, i16)>,
+        buildings: &[crate::engine::world_stream::NetworkBuilding],
+        mode: GameMode,
+        team: u8,
+    ) -> Vec<(i16, i16)> {
+        let mut world = test_world();
+        for (x, y) in base {
+            world.overlays[y as usize * 40 + x as usize] = 1;
+        }
+        for b in buildings {
+            crate::network::world::register_team_core(
+                &world,
+                b.team,
+                crate::network::world::TeamCore {
+                    position: b.position,
+                    block: b.block,
+                    health: b.health,
+                    max_health: b.health,
+                },
+            );
+        }
+        let mut rules = world.wave_rules.read().clone();
+        rules.attack_mode = mode == GameMode::Attack;
+        rules.wave_team = team;
+        crate::network::wire::bootstrap::generation::spawns(&world, &rules)
+    }
+
+    #[test]
+    fn mode_switch_keeps_selected_spawns_when_the_template_had_more() {
+        let mut world = test_world();
+        world.overlays[45] = 1;
+        world.overlays[42] = 1;
+        world
+            .game_state
+            .extras
+            .overlay_overrides
+            .insert((2 << 16) | 1, 0);
+        world
+            .game_state
+            .extras
+            .overlay_overrides
+            .insert((9 << 16) | 3, 1);
+        crate::network::world::register_team_core(
+            &world,
+            2,
+            crate::network::world::TeamCore {
+                position: (2 << 16) | 1,
+                block: 339,
+                health: 4000.,
+                max_health: 4000.,
+            },
+        );
+        let mut rules = world.wave_rules.read().clone();
+        rules.attack_mode = true;
+        rules.waves_spawn_at_cores = false;
+        let spawns = crate::network::wire::bootstrap::generation::spawns;
+        assert_eq!(spawns(&world, &rules), [(5, 1), (9, 3)]);
+        rules.waves_spawn_at_cores = true;
+        assert_eq!(spawns(&world, &rules), [(5, 1), (9, 3), (2, 1)]);
+    }
 
     fn test_world() -> DynamicWorld {
         let state = crate::state::game_state::GameState::new();

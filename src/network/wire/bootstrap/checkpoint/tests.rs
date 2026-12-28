@@ -134,3 +134,60 @@ fn generated_terrain_rejoins_restarts_and_restores_slots_without_rerolling() {
     assert_eq!(legacy.0[27 * 32 + 4], 74);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn map_logic_interleaves_terrain_filters_and_runs_without_a_processor() {
+    use serde_json::json;
+    let dir = std::path::PathBuf::from(format!(
+        "target/filter-logic-{}-{}",
+        std::process::id(),
+        rand::random::<u32>()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let cases = [
+        json!([{"class":"logic","code":"setblock floor @ice 5 7 0 0\nsetblock ore @ore-copper 5 7 0 0\nsetblock block @copper-wall 8 8 @sharded 0"}]),
+        json!([{"class":"logic","code":"op sub x @mapw 1\nop sub y @maph 1\nsetblock floor @snow x y 0 0\nsetblock ore @ore-lead x y 0 0"}]),
+        json!([{"class":"logic","code":"op add n n 1\njump 4 greaterThan n 8\nsetblock ore @ore-copper n 2 0 0\nend\nstop","loop":true}]),
+        json!([{"class":"logic","code":"setblock floor @ice 6 6 0 0"},{"class":"scatter","chance":1,"flooronto":"ice","block":"boulder"}]),
+        json!([{"class":"scatter","chance":1,"floor":"ice"},{"class":"logic","code":"setblock floor @snow 3 3 0 0"},{"class":"clear","target":"ice","replace":"sand-floor"},{"class":"logic","code":"getblock floor f 2 2\nsetblock floor f 3 3 0 0"}]),
+        json!([{"class":"logic","code":"setblock ore @spawn 7 2 0 0\nsetblock block @stone-wall 3 3 0 0"},{"class":"mirror","angle":90}]),
+    ];
+    for (i, recipe) in cases.iter().enumerate() {
+        let raw = source(&recipe.to_string());
+        let save = dir.join(format!("slot-{i}.json"));
+        let store = WorldStore::new(boot(&save, &raw));
+        let w = store.load();
+        let expected = layers(&w);
+        match i {
+            0 => assert_eq!((expected.0[7 * 32 + 5], expected.1[7 * 32 + 5]), (74, 167)),
+            1 => assert_eq!(expected.1[1023], 168),
+            2 => assert_eq!(expected.1.iter().filter(|&&n| n == 167).count(), 8),
+            3 => assert_eq!(expected.2[6 * 32 + 6], 111),
+            4 => assert!(expected.0.iter().all(|&f| f == 39)),
+            _ => assert_eq!(*w.enemy_spawns.read(), [(7, 2), (7, 29)]),
+        }
+        if let Some(root) = std::env::var_os("OXIDE_GENERATION_FIXTURES") {
+            let root = std::path::Path::new(&root);
+            fs::write(root.join(format!("script-{i}.msav")), &raw).unwrap();
+            fs::write(
+                root.join(format!("script-{i}.save")),
+                msav_roundtrip::save_msav_world(&w).unwrap(),
+            )
+            .unwrap();
+        }
+        switch_match(
+            &store,
+            &DashMap::new(),
+            HostMapSource::Msav(raw.clone()),
+            "springs".into(),
+            Some(GameMode::Survival),
+            None,
+            None,
+        )
+        .unwrap();
+        let rejoined = boot(&save, &raw);
+        assert_eq!(layers(&rejoined), expected, "{recipe}");
+        assert_eq!(*rejoined.enemy_spawns.read(), *w.enemy_spawns.read());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

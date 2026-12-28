@@ -76,6 +76,13 @@ with no arguments and the numerical noise gradients with `gradients`. The
 search and queue tie breaking as sector recovery. Run the paired comparisons
 with `--shard terrain` and the normal gate for `CheckSectorDamage`.
 
+[CheckMapScripts](tools/inspect/CheckMapScripts.java) runs six more maps
+with privileged logic at generation time, including a loop with a stop,
+a mirror after a spawn edit and a scatter pass over script-created ice.
+It compares 6,144 tile triples and building identities from the native
+loader with new Oxide saves. The Rust test also restores those worlds from
+JSON without repeating the script.
+
 ### Unit inventory evidence
 
 [The inventory](src/game/unit_inventory.tsv) classifies the movement,

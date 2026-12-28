@@ -2,7 +2,7 @@
 //! paths, which observe earlier changes in tile iteration order.
 use super::{block_pathing, clamp_index, is_core, kind, noise::Noise, Filter, Layers, NetworkMap};
 
-pub(super) fn mirror(map: &mut NetworkMap, angle: i32, rotate: bool, axes: [f32; 2]) {
+pub(super) fn mirror(map: &mut NetworkMap, angle: i32, rotate: bool, axes: [f32; 2], layers: bool) {
     let w = usize::from(map.width);
     let width = f32::from(map.width) - 1.;
     let height = f32::from(map.height) - 1.;
@@ -40,7 +40,9 @@ pub(super) fn mirror(map: &mut NetworkMap, angle: i32, rotate: bool, axes: [f32;
             map.tile_data[i] = map.tile_data[j];
             extra[i] = extra[j];
         }
-        cell.write(map, i);
+        if layers {
+            cell.write(map, i);
+        }
     }
     map.tile_extras = extra
         .into_iter()
