@@ -4,6 +4,7 @@ import zlib
 from types import SimpleNamespace
 
 from bench import distribution, fixed_map, parse_clients, resources
+from report import rows
 
 
 DATA = """MAP 500 500 126 93 true
@@ -68,3 +69,24 @@ class BenchTest(unittest.TestCase):
         idle = SimpleNamespace(workload="idle", duration=8, hz=10)
         raw = DATA.replace("80 20", "80 0").replace("4 4 300000", "0 0 300000").replace("SITES", "IDLE")
         self.assertEqual(parse_clients(raw, idle, 2)["places"], 0)
+
+    def test_export_preserves_details_and_rejects_incomplete_pairs(self):
+        stats = parse_clients(DATA, BUILD, 2)
+        stats.update(resources([(0, 5, 16.), (8, 9, 24.)]))
+        stats.update(players=2, profile="160.9")
+        records = [dict(stats, case=name, server=name) for name in ("oxide", "java")]
+        options = dict(vars(BUILD), players=[2], trials=1, map="maze", warmup=10, interval=50)
+        report = dict(options=options, revision="rev", binary_sha256="sha", map_sha256="map", runs=records)
+        first, second = rows(report)
+        self.assertEqual((first["server"], second["server"]), ("oxide", "java"))
+        self.assertEqual(first["cpu_pct"], 50)
+        self.assertEqual(first["rss_mean_mib"], 20)
+        self.assertEqual(first["rss_peak_mib"], 24)
+        self.assertEqual(first["states_s_client"], 0.312)
+        self.assertEqual(first["pings"] - first["replies"], 12)
+        for change in [dict(MAP=[]), dict(SITES=[]), dict(profile="160.5"), dict(server="oxide"),
+                       dict(players=20), dict(replies=17), dict(pings=0)]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                list(rows(dict(report, runs=[records[0], dict(records[1], **change)])))
+        with self.assertRaises(ValueError):
+            list(rows(dict(report, runs=[records[0]])))

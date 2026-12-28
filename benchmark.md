@@ -5,6 +5,47 @@ workload and snapshot setting against the two servers, one process at a
 time. The 159.7 results in earlier revisions used different waves, UUID
 widths and build sites. They are unsuitable as a performance baseline.
 
+## Scaling on Archipelago
+
+These are single 60-second samples of the 0.5.0 development build
+[`749b693`](https://github.com/DR4G4NS/Oxide/commit/749b6935059714e1df45f144c7d2d02236a40cd6)
+on the same 500 × 500 terrain. The [CSV](tools/bench/scaling.csv) includes the
+binary and map digests, RSS peaks, joins, reply counts, packet counts, maximum
+state gaps and the slowest client update batch. The server ran on CPUs 0–1 and
+clients on 3–4 of a Linux x86-64 VM with a four-CPU quota, Xeon Platinum 8573C,
+Rust 1.101.0 and Temurin 17.0.17+10. Each sample followed a ten-second warm-up.
+
+CPU and resident memory are server means. RTT is the 95th percentile in
+milliseconds. Traffic is the aggregate KiB/s sent and received by clients.
+The last column reports actual state updates per second per player at the
+same configured interval of 50 ms.
+
+| Build | Players | Server | CPU % | RSS MiB | TPS | RTT p95 | Up | Down | States/s |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 160.9 | 8 | Oxide | 6.2 | 16.2 | 60.4 | 1.93 | 4.5 | 91.9 | 20.0 |
+| 160.9 | 8 | Java | 6.0 | 187.2 | 60.4 | 18.89 | 4.5 | 78.3 | 18.9 |
+| 160.9 | 32 | Oxide | 10.8 | 19.9 | 60.2 | 2.45 | 18.1 | 1,198.7 | 20.0 |
+| 160.9 | 32 | Java | 11.2 | 198.2 | 59.9 | 19.67 | 18.0 | 969.5 | 18.4 |
+| 160.9 | 100 | Oxide | 34.7 | 18.6 | 59.7 | 6.97 | 56.4 | 11,187.3 | 19.9 |
+| 160.9 | 100 | Java | 44.3 | 186.9 | 50.6 | 110.32 | 56.3 | 8,102.6 | 16.3 |
+| 160.5 | 8 | Oxide | 5.0 | 16.5 | 60.4 | 1.54 | 4.5 | 91.4 | 20.0 |
+| 160.5 | 8 | Java | 7.0 | 176.1 | 60.4 | 16.38 | 4.5 | 74.5 | 18.8 |
+| 160.5 | 32 | Oxide | 11.4 | 19.7 | 60.4 | 3.73 | 18.1 | 1,189.0 | 19.9 |
+| 160.5 | 32 | Java | 11.2 | 186.8 | 60.0 | 16.97 | 18.0 | 958.7 | 18.3 |
+| 160.5 | 100 | Oxide | 35.2 | 18.9 | 60.0 | 11.91 | 56.4 | 11,175.6 | 20.0 |
+| 160.5 | 100 | Java | 46.1 | 188.7 | 49.8 | 106.10 | 56.3 | 8,075.2 | 16.3 |
+
+All 33,600 pings received replies. Every client saw 15 complete
+build-and-break cycles for every player. Across the 12 runs the two
+servers completed 8,400 placements and 8,400 removals. The longest gap
+between state packets reached 294 ms on Oxide and 466 ms on Java.
+
+With 100 players Oxide delivered more frequent state updates and used more
+downstream bandwidth. The update rate alone does not account for the entire
+difference in bytes. CPU results at 8 and 32 players were close, and the
+order varied by profile. These are loopback samples of a build workload.
+They do not predict WAN latency, active-wave costs or a safe player cap.
+
 ## Reproduction
 
 Use Linux with procfs, taskset, JDK 17, Python 3.11+ and the Rust toolchain.
@@ -17,8 +58,8 @@ python3 tools/fetch_current_mindustry.py --server
 python3 tools/fetch_current_mindustry.py --previous
 python3 tools/fetch_current_mindustry.py --server --previous
 python3 -m unittest discover -s tools/bench
-python3 tools/bench/bench.py --players 8 32 --map archipelago --duration 60
-python3 tools/bench/bench.py --previous --players 8 32 --map archipelago --duration 60
+python3 tools/bench/bench.py --players 8 32 100 --map archipelago --duration 60 --out target/scalescurrent
+python3 tools/bench/bench.py --previous --players 8 32 100 --map archipelago --duration 60 --out target/scalesprevious
 ```
 
 Use `--workload idle` for stationary input, `--map maze` for 256 × 256,
@@ -34,6 +75,17 @@ The original shell entry points still accept `DURATION_SEC`, `WARMUP_SEC`,
 `tools/bench/bench_e2e_compare.sh`. Both start their own isolated servers.
 Use an isolated machine. Both servers listen on a temporary game port and
 the clients connect to loopback.
+
+To combine paired reports into a CSV, pass each output directory or
+`comparison.json` to [report.py](tools/bench/report.py). It checks the
+number of trials, the profiles, the terrain, each work site and the
+population before printing any rows. It reports missed ping replies
+through separate request and reply totals. A TPS sample below the nominal
+rate is measured and retained.
+
+```bash
+python3 tools/bench/report.py target/scalescurrent target/scalesprevious > target/scale-results.csv
+```
 
 ## Workload and measurements
 

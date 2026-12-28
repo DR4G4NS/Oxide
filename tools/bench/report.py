@@ -1,0 +1,67 @@
+"""Print an aggregate CSV from complete, paired bench.py runs."""
+import argparse
+import csv
+import json
+from pathlib import Path
+import sys
+
+
+def rows(report):
+    """Check pairing even when a measurement process exited partway through."""
+    config = report["options"]
+    inputs = config["players"] * config["trials"]
+    trials = report["runs"]
+    if len(trials) != len(inputs) * 2 or not inputs:
+        raise ValueError("incomplete benchmark")
+    for index, count in enumerate(inputs):
+        pair = trials[2*index:2*index+2]
+        first, second = pair
+        if {entry["server"] for entry in pair} != {"java", "oxide"}:
+            raise ValueError("missing server")
+        if (first["profile"] != second["profile"] or first["MAP"] != second["MAP"]
+                or first.get("SITES") != second.get("SITES")):
+            raise ValueError("different profile, loaded map or work sites")
+        for entry in pair:
+            if (entry["clients"] != count or entry["players"] != count
+                    or entry["pings"] != config["duration"] * count
+                    or not 0 < entry["replies"] <= entry["pings"]
+                    or entry["replies"] != entry["rtt_ms"]["n"]):
+                raise ValueError("inconsistent population or latency samples")
+            yield {
+                "revision": report["revision"], "binary_sha256": report["binary_sha256"],
+                "profile": entry["profile"], "map": config["map"], "map_sha256": report["map_sha256"],
+                "trial": index // len(config["players"]) + 1, "case": entry["case"],
+                "server": entry["server"], "clients": count, "workload": config["workload"],
+                "warmup_s": config["warmup"], "duration_s": config["duration"], "input_hz": config["hz"],
+                "interval_ms": config["interval"], "wall_s": round(entry["measured_sec"], 3),
+                "cpu_pct": round(entry["cpu_pct"], 3), "rss_mean_mib": round(entry["rss_mib"]["mean"], 3),
+                "rss_peak_mib": round(entry["rss_mib"]["max"], 3),
+                "rss_first_mib": round(entry["first_mib"], 3), "rss_final_mib": round(entry["last_mib"], 3),
+                "tps_mean": round(entry["tps"]["mean"], 3), "tps_min": entry["tps"]["min"],
+                "tps_p05": entry["tps"]["p5"], "rtt_p50_ms": entry["rtt_ms"]["p50"],
+                "rtt_p95_ms": entry["rtt_ms"]["p95"], "rtt_p99_ms": entry["rtt_ms"]["p99"],
+                "join_p95_ms": entry["join_ms"]["p95"],
+                "up_kib_s": round(entry["upload_kib_s"], 3), "down_kib_s": round(entry["download_kib_s"], 3),
+                "states_s_client": round(entry["state_packets"] / count / config["duration"], 3),
+                **{key: entry[key] for key in ("pings", "replies", "min_states", "min_blocks", "max_state_gap_ms",
+                                               "places", "breaks", "min_places", "min_breaks", "worst_batch_ms",
+                                               "state_packets", "entity_packets", "block_packets")},
+            }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("reports", type=Path, nargs="+", help="comparison.json or its directory")
+    args = parser.parse_args()
+    results = []
+    for path in args.reports:
+        if path.is_dir():
+            path = path / "comparison.json"
+        results.extend(rows(json.loads(path.read_text(encoding="utf-8"))))
+    writer = csv.DictWriter(sys.stdout, fieldnames=results[0].keys(), lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(results)
+
+
+if __name__ == "__main__":
+    main()
