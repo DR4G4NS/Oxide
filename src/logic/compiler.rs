@@ -9,6 +9,7 @@ use super::ops::{
     liquid_id_from_name, team_id_from_token, try_item_id_from_name, Cond, FetchKind, LAccess,
     LookupKind, Op, TileLayer,
 };
+use crate::compat_target::SimulationVersion;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -129,7 +130,22 @@ pub(crate) fn compile_processor(
     privileged: bool,
     allow_logic_data: bool,
 ) -> (Option<Arc<Program>>, Vec<String>) {
+    compile_for(
+        source,
+        privileged,
+        allow_logic_data,
+        SimulationVersion::Current,
+    )
+}
+
+pub(crate) fn compile_for(
+    source: &str,
+    privileged: bool,
+    allow_logic_data: bool,
+    version: SimulationVersion,
+) -> (Option<Arc<Program>>, Vec<String>) {
     let mut asm = Assembler::new();
+    asm.version = version;
     if asm.compile(source, privileged, allow_logic_data).is_none() {
         return (None, asm.diagnostics);
     }
@@ -174,6 +190,8 @@ pub struct Assembler {
     /// faithfully (unsupported names or malformed arity). Populated in
     /// strict mode so callers can reject silently-degraded programs.
     pub(crate) diagnostics: Vec<String>,
+    privileged: bool,
+    version: SimulationVersion,
 }
 
 impl Assembler {
@@ -191,6 +209,8 @@ impl Assembler {
             runtime_globals: Vec::new(),
             warned: std::collections::HashSet::new(),
             diagnostics: Vec::new(),
+            privileged: true,
+            version: SimulationVersion::Current,
         };
         // Standard constants (LAssembler constructor).
         asm.counter_var = Some(asm.put_var("@counter", false));
@@ -236,6 +256,38 @@ impl Assembler {
     /// `asm.var(symbol)`: constants, strings, numbers or named variables.
     fn var(&mut self, symbol: &str) -> usize {
         let symbol = symbol.trim();
+        if matches!(
+            symbol,
+            "@clientMusicPlaying"
+                | "@clientTeam"
+                | "@clientMobile"
+                | "@clientLocale"
+                | "@clientUnit"
+                | "@clientName"
+                | "@clientCurrentMusic"
+                | "@server"
+                | "@client"
+                | "@wait"
+        ) {
+            if !self.privileged
+                || matches!(
+                    symbol,
+                    "@clientLocale"
+                        | "@clientUnit"
+                        | "@clientName"
+                        | "@clientCurrentMusic"
+                        | "@wait"
+                )
+            {
+                return self.put_const_obj(symbol, LObject::Null);
+            }
+            if matches!(
+                symbol,
+                "@clientMusicPlaying" | "@clientTeam" | "@clientMobile"
+            ) {
+                return self.put_const_num(symbol, 0.);
+            }
+        }
         if symbol == "@queries" {
             return self.put_const_obj(symbol, LObject::Null);
         }
@@ -329,6 +381,7 @@ impl Assembler {
     }
 
     fn compile(&mut self, source: &str, privileged: bool, allow_logic_data: bool) -> Option<()> {
+        self.privileged = privileged;
         // Pass 1: collect labels.
         for (line_index, raw) in source.lines().enumerate() {
             let line = raw.trim();
@@ -450,34 +503,46 @@ impl Assembler {
             .clamp(0, self.instructions.len() as i32 - 1)
     }
 
+    /// Bind all fixed fields, including ignored operands. Building the
+    /// typed instruction then reuses these variable indices.
+    fn reserve_operands(&mut self, args: &[String], n: usize) {
+        for arg in args.iter().take(n) {
+            self.expr(std::slice::from_ref(arg));
+        }
+    }
+
     fn build_statement(&mut self, tokens: &[String]) -> Instr {
         let name = tokens[0].as_str();
         let args = &tokens[1..];
         match name {
             "set" => {
                 if args.len() >= 2 {
-                    let dest = self.var(&args[0]);
                     // 159.7 JAR: LogicIO.read assigns SetStatement.to =
                     // tokens[1] and SetStatement.from = tokens[2] only;
                     // extra tokens are ignored. `set a b + c` therefore
                     // stores the literal value token `b`, never an
                     // expression.
                     let expr = self.expr(&args[1..2]);
-                    return Instr::Set(dest, expr);
+                    return Instr::Set(self.var(&args[0]), expr);
                 }
                 Instr::NoOp
             }
             "op" => {
                 if args.len() >= 3 {
                     if let Some(op) = parse_op(&args[0]) {
-                        let dest = self.var(&args[1]);
-                        let a = self.expr(&args[2..]);
-                        if op.unary() && args.len() >= 3 {
-                            return Instr::Op(dest, op, a, None);
-                        }
-                        if args.len() >= 4 {
-                            let b = self.expr(&args[3..]);
-                            return Instr::Op(dest, op, a, Some(b));
+                        let a = self.expr(&args[2..3]);
+                        let b = args
+                            .get(3)
+                            .map(|token| self.expr(std::slice::from_ref(token)));
+                        // Both operand fields are bound before the destination,
+                        // even if this operation ignores its second argument.
+                        if op.unary() || b.is_some() {
+                            return Instr::Op(
+                                self.var(&args[1]),
+                                op,
+                                a,
+                                if op.unary() { None } else { b },
+                            );
                         }
                     }
                 }
@@ -503,18 +568,18 @@ impl Assembler {
             }
             "read" => {
                 if args.len() >= 3 {
-                    let dest = self.var(&args[0]);
                     let cell = self.expr(&args[1..2]);
                     let addr = self.expr(&args[2..]);
+                    let dest = self.var(&args[0]);
                     return Instr::Read(dest, cell, addr);
                 }
                 Instr::NoOp
             }
             "write" => {
                 if args.len() >= 3 {
-                    let value = self.expr(&args[0..1]);
                     let cell = self.expr(&args[1..2]);
                     let addr = self.expr(&args[2..]);
+                    let value = self.expr(&args[0..1]);
                     return Instr::Write(cell, addr, value);
                 }
                 Instr::NoOp
@@ -561,8 +626,8 @@ impl Assembler {
             }
             "sensor" => {
                 if args.len() >= 3 {
-                    let dest = self.var(&args[0]);
                     let target = self.expr(&args[1..2]);
+                    let dest = self.var(&args[0]);
                     if let Some(item) = LAccess::parse(&args[2]) {
                         return Instr::Sensor(dest, target, item);
                     }
@@ -660,6 +725,7 @@ impl Assembler {
             "control" => {
                 if args.len() >= 2 {
                     let ctrl = args[0].as_str();
+                    self.reserve_operands(&args[1..], 5);
                     let target = self.expr(&args[1..2]);
                     match ctrl {
                         "enabled" => {
@@ -729,6 +795,7 @@ impl Assembler {
                 }
                 let sub = args[0].as_str();
                 let rest = &args[1..];
+                self.reserve_operands(rest, 5);
                 match sub {
                     "move" if rest.len() >= 2 => {
                         let x = self.expr(&rest[0..1]);
@@ -896,7 +963,7 @@ impl Assembler {
                         // real-world code writes `0` for spawn/core.
                         let group = UlocGroup::parse(&args[1]).unwrap_or(UlocGroup::All);
                         let enemy = self.expr(&args[2..3]);
-                        let ore = (kind == UlocKind::Ore).then(|| self.expr(&args[3..4]));
+                        let ore = (kind == UlocKind::Ore).then_some(self.expr(&args[3..4]));
                         // The public grammar always carries an ore operand,
                         // even when its value is ignored by the search.
                         let (x, y, found, building) = if args.len() >= 8 {
@@ -1076,12 +1143,8 @@ impl Assembler {
                             .get(2)
                             .map(|token| self.team_expr(token))
                             .unwrap_or(Expr::Num(1.0)); // @sharded default
-                        let index = args
-                            .get(3)
-                            .map(|token| self.expr(std::slice::from_ref(token)))
-                            .unwrap_or(Expr::Num(0.0));
-                        // FetchStatement defaults its final operand to the
-                        // conveyor block. Quoted names are ordinary strings.
+                                                        // FetchStatement defaults its final operand to the
+                                                        // conveyor block. Quoted names are ordinary strings.
                         let extra = args.get(4).map_or_else(
                             || {
                                 Expr::Content(LObject::Block(
@@ -1091,6 +1154,10 @@ impl Assembler {
                             },
                             |t| self.expr(std::slice::from_ref(t)),
                         );
+                        let index = args
+                            .get(3)
+                            .map(|token| self.expr(std::slice::from_ref(token)))
+                            .unwrap_or(Expr::Num(0.0));
                         return Instr::Fetch(kind, result, team, index, extra);
                     }
                 }
@@ -1113,9 +1180,9 @@ impl Assembler {
                 // <x> <y>` — tile coordinates, privileged-only.
                 if args.len() >= 4 {
                     if let Some(layer) = TileLayer::parse(&args[0]) {
-                        let result = self.var(&args[1]);
                         let x = self.expr(&args[2..3]);
                         let y = self.expr(&args[3..4]);
+                        let result = self.var(&args[1]);
                         return Instr::GetBlock(layer, result, x, y);
                     }
                 }
@@ -1128,9 +1195,9 @@ impl Assembler {
                 // privileged-only.
                 if args.len() >= 6 {
                     if let Some(layer) = TileLayer::parse(&args[0]) {
-                        let block = self.expr(&args[1..2]);
                         let x = self.expr(&args[2..3]);
                         let y = self.expr(&args[3..4]);
+                        let block = self.expr(&args[1..2]);
                         let team = self.expr(&args[4..5]);
                         let rotation = self.expr(&args[5..6]);
                         return Instr::SetBlock(layer, block, x, y, team, rotation);
@@ -1261,10 +1328,15 @@ impl Assembler {
                 // status <clear> <effect> <unit> <duration>
                 if args.len() >= 3 {
                     if let Some(clear) = parse_status_clear(&args[0]) {
-                        let effect = args[1]
-                            .trim_start_matches('@')
-                            .trim_matches('"')
-                            .to_string();
+                        // Only 160.9 rewrites a legacy bare effect name.
+                        // In 160.5 it is still an ordinary variable.
+                        let legacy = (self.version == SimulationVersion::Current)
+                            .then(|| status_content(&format!("status-{}", args[1])))
+                            .flatten();
+                        let effect = legacy.map_or_else(
+                            || self.expr(&args[1..2]),
+                            |id| Expr::Content(LObject::Status(id)),
+                        );
                         let unit = self.expr(&args[2..3]);
                         let duration = if args.len() >= 4 {
                             self.expr(&args[3..4])
@@ -1285,9 +1357,9 @@ impl Assembler {
             "spawnwave" => {
                 // Official LogicIO SpawnWaveStatement: x y natural
                 if args.len() >= 3 {
+                    let natural = self.expr(&args[2..3]);
                     let x = self.expr(&args[0..1]);
                     let y = self.expr(&args[1..2]);
-                    let natural = self.expr(&args[2..3]);
                     return Instr::SpawnWave(natural, x, y);
                 }
                 self.warn_unsupported("spawnwave");
@@ -1374,8 +1446,8 @@ impl Assembler {
             "weathersense" => {
                 // Official LogicIO WeatherSenseStatement field order: result, weather.
                 if args.len() >= 2 {
-                    let dest = self.var(&args[0]);
                     let weather = self.expr(&args[1..2]);
+                    let dest = self.var(&args[0]);
                     return Instr::WeatherSense(dest, weather);
                 }
                 self.warn_unsupported("weathersense");
@@ -1393,9 +1465,21 @@ impl Assembler {
             }
             "end" => Instr::End,
             "label" | "noop" => Instr::NoOp,
-            // Official LStatements that are client-visual or processor-local
-            // no-ops on a dedicated server (vanilla headless skips the FX).
-            "cutscene" | "effect" | "playsound" | "playmusic" => Instr::NoOp,
+            // Headless skips presentation. Operand IDs still participate
+            // in SyncVariable, processor reads and the native save body.
+            "cutscene" | "effect" | "playsound" | "playmusic" => {
+                let (offset, count) = match name {
+                    "cutscene" => (1, 4),
+                    "effect" => (1, 5),
+                    "playsound" => (1, 7),
+                    _ => (0, 2),
+                };
+                self.reserve_operands(args.get(offset..).unwrap_or_default(), count);
+                if name == "effect" && args.len() < 6 {
+                    self.var("");
+                }
+                Instr::NoOp
+            }
             _ => {
                 self.warn_unsupported(name);
                 Instr::NoOp
@@ -1508,15 +1592,13 @@ impl Assembler {
                     return Expr::Content(LObject::Block(id));
                 }
             }
-            let name = token.trim().trim_start_matches('@').trim_matches('"');
-            if let Some(id) = crate::network::units::parse_unit_type(name) {
-                return Expr::UnitType(id);
-            }
-            if let Some(team) = crate::logic::ops::team_id_from_token(&token) {
-                return Expr::Team(team as u8);
-            }
-            if let Some(block_id) = crate::game::block_names::block_id_from_name(name) {
-                return Expr::Num(f64::from(block_id));
+            if let Some(name) = token.strip_prefix('@') {
+                if let Some(id) = crate::network::units::parse_unit_type(name) {
+                    return Expr::UnitType(id);
+                }
+                if let Some(team) = crate::logic::ops::team_id_from_token(&token) {
+                    return Expr::Team(team as u8);
+                }
             }
         }
         let idx = self.var(&token);
@@ -1613,36 +1695,36 @@ fn parse_cond(token: &str) -> Option<Cond> {
 }
 
 fn parse_number(token: &str) -> Option<f64> {
-    if token.is_empty() {
+    if let Some(hex) = token.strip_prefix('%') {
+        if !matches!(hex.len(), 6 | 8) || !hex.is_ascii() {
+            return None;
+        }
+        let mut color = [255; 4];
+        for (channel, pair) in color.iter_mut().zip(hex.as_bytes().as_chunks::<2>().0) {
+            *channel = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).unwrap_or(0);
+        }
+        return Some(f64::from_bits(u64::from(u32::from_be_bytes(color))));
+    }
+    let unsigned = token.strip_prefix(['+', '-']).unwrap_or(token);
+    for (prefix, radix) in [("0b", 2), ("0x", 16)] {
+        if let Some(body) = unsigned.strip_prefix(prefix) {
+            if body.starts_with(['+', '-']) {
+                return None;
+            }
+            let value = u64::from_str_radix(body, radix).ok()? as i64;
+            return Some(if token.starts_with('-') {
+                value.wrapping_neg()
+            } else {
+                value
+            } as f64);
+        }
+    }
+    let first = token.as_bytes().first()?;
+    if !matches!(first, b'0'..=b'9' | b'+' | b'-' | b'.') {
         return None;
     }
-    if let Some(rest) = token
-        .strip_prefix("0x")
-        .or_else(|| token.strip_prefix("+0x"))
-    {
-        if let Ok(v) = i64::from_str_radix(rest, 16) {
-            return Some(v as f64);
-        }
-    }
-    if let Some(rest) = token.strip_prefix("-0x") {
-        if let Ok(v) = i64::from_str_radix(rest, 16) {
-            return Some(-(v as f64));
-        }
-    }
-    if let Some(rest) = token
-        .strip_prefix("0b")
-        .or_else(|| token.strip_prefix("+0b"))
-    {
-        if let Ok(v) = i64::from_str_radix(rest, 2) {
-            return Some(v as f64);
-        }
-    }
-    if let Some(rest) = token.strip_prefix("-0b") {
-        if let Ok(v) = i64::from_str_radix(rest, 2) {
-            return Some(-(v as f64));
-        }
-    }
-    token.parse::<f64>().ok()
+    let value = token.parse::<f64>().ok()?;
+    (!value.is_nan()).then_some(if value.is_finite() { value } else { 0. })
 }
 
 fn parse_i32(token: &str) -> Option<i32> {

@@ -296,7 +296,7 @@ pub struct SpawnSpec {
 #[derive(Clone, Debug)]
 pub struct ApplyStatusSpec {
     pub clear: bool,
-    pub effect: String,
+    pub effect: Expr,
     pub unit: Expr,
     pub duration: Expr,
 }
@@ -1736,9 +1736,11 @@ pub fn run_instruction(
                 return !state.yield_flag;
             }
             if let Some(w) = world {
-                let unit = state.eval(&spec.unit);
-                let duration = state.eval(&spec.duration).num();
-                w.apply_effect(spec.clear, &spec.effect, &unit, duration);
+                if let LObject::Status(effect) = state.eval(&spec.effect).objval {
+                    let unit = state.eval(&spec.unit);
+                    let duration = state.eval(&spec.duration).num();
+                    w.apply_effect(spec.clear, effect, &unit, duration);
+                }
             }
         }
         Instr::SpawnWave(natural, x, y) => {
@@ -2102,7 +2104,14 @@ impl ExecutorState {
     /// A jump inside the program may loop, but falling off the end stops it.
     pub(crate) fn run_script(view: &WorldView, source: &str) {
         let allow = view.world.wave_rules.read().details.allow_logic_data;
-        let Some(program) = super::compile_processor(source, true, allow).0 else {
+        let Some(program) = super::compile_for(
+            source,
+            true,
+            allow,
+            view.world.game_state.simulation_version,
+        )
+        .0
+        else {
             return;
         };
         let mut state = Self::new(program, vec![]);

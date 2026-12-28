@@ -978,14 +978,13 @@ impl<'a> WorldView<'a> {
         Some(id)
     }
 
-    /// Official ApplyEffectI: apply or unapply a named status on a unit object.
+    /// Official ApplyEffectI: apply or unapply a status object on a unit object.
     /// Duration is seconds (`* 60` ticks). Unknown effects no-op.
-    pub fn apply_effect(&self, clear: bool, effect: &str, unit: &LVar, duration_seconds: f64) {
+    pub fn apply_effect(&self, clear: bool, status: i16, unit: &LVar, duration_seconds: f64) {
         let LObject::Unit(id) = unit.objval else {
             return;
         };
-        let status = crate::network::units::status_effect_id_by_name(effect);
-        if status < 0 {
+        if status <= 0 {
             return;
         }
         let apply_to = |target: &mut dyn crate::network::units::StatusContainer| {

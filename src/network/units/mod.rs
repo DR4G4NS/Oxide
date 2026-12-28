@@ -109,9 +109,8 @@ pub(crate) mod rules;
 pub(crate) use rules::{
     arc_json_to_strict, initial_official_wave_groups, map_spawn_group_amount, map_wave_spawns,
     parse_loadout, parse_spawn_group, parse_wave_rules, parse_wave_rules_report,
-    serialize_live_rules_json, spawn_group_amount, status_effect_id_by_name, MapSpawnGroup,
-    SpawnGroupParse, TeamRule, WaveRules, WaveSpawn, DEFAULT_INITIAL_WAVE_SPACING,
-    DEFAULT_WAVE_SPACING,
+    serialize_live_rules_json, spawn_group_amount, MapSpawnGroup, SpawnGroupParse, TeamRule,
+    WaveRules, WaveSpawn, DEFAULT_INITIAL_WAVE_SPACING, DEFAULT_WAVE_SPACING,
 };
 
 /// Official `CommandAI.hasCommand()` (158.1: `targetPos != null`) evaluated

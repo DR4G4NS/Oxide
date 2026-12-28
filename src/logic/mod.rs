@@ -25,6 +25,8 @@ mod radar;
 mod sensing;
 mod view;
 
+pub(crate) use compiler::compile_for;
+#[cfg(test)]
 pub(crate) use compiler::compile_processor;
 
 // Re-export the whole `logic` API under `crate::logic::*` exactly as it was

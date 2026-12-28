@@ -141,6 +141,18 @@ Balance/content inputs live in `src/game/*.tsv`. Find the table's Rust consumer
 and any exporter in `tools/inspect/`; not every table uses the same generation
 path. Preserve the JAR-derived input as the source of numeric facts.
 
+### Logic variable IDs and versioned status operands
+
+[CheckProcessors](tools/inspect/CheckProcessors.java) compares the order
+of all writable variables for 222 programs, eight typed sync packets
+handled by the official client decoder and 96 status changes. Both builds
+accept `@status-wet` and a variable holding that object. Only 160.9
+rewrites the bare name `wet` in the status instruction. Headless visual
+instructions reserve their operands even when execution has no effect.
+The [processor fixtures](src/logic/tests/processor.rs) also check
+`@thisx` and `@thisy` on four processor sizes through native reloads.
+Run `cargo test --locked --lib logic::tests::processor -- --test-threads=1`.
+
 ### Editor shields
 
 [Base shields](src/network/combat/force/base.rs) shrink after loss of

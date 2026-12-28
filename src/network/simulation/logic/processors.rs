@@ -30,10 +30,11 @@ fn load(world: &DynamicWorld, tile: &ProgramTile, strict: bool) -> ExecutorState
     let raw = config::byte_array_payload(&config).unwrap_or(&config);
     let code = crate::logic::parse_logic_container(raw);
     let (compiled, diagnostics) = match &code {
-        Some(code) => crate::logic::compile_processor(
+        Some(code) => crate::logic::compile_for(
             &code.source,
             tile.block == 443,
             world.wave_rules.read().details.allow_logic_data,
+            world.game_state.simulation_version,
         ),
         None => (None, vec!["invalid processor config".to_owned()]),
     };
@@ -57,6 +58,13 @@ fn load(world: &DynamicWorld, tile: &ProgramTile, strict: bool) -> ExecutorState
     state.privileged = tile.block == 443;
     state.ipt_cap = processor::limit(tile.block) as u32;
     state.vars[state.program.counter_var].isobj = false;
+    let (x, y) =
+        crate::network::buildings::construction::building_world_center(tile.position, tile.block);
+    for (name, value) in [("@thisx", x), ("@thisy", y)] {
+        if let Some(index) = state.program.var_index(name) {
+            state.vars[index] = LVar::new_num(name, f64::from(value / 8.));
+        }
+    }
     if let Some(code) = code {
         for (name, (x, y)) in code.names.into_iter().zip(code.links) {
             let Some(x) = ((tile.position >> 16) as i16).checked_add(x) else {
