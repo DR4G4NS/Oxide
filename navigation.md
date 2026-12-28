@@ -217,6 +217,14 @@ The chat and vote handlers consult live permissions for recipients and
 targets. Run `python3 tools/smoke/smoke_reconnect.py` and repeat with
 `--simulation-version 160.5` to exercise both directions of the handoff.
 
+[CheckPresence](tools/inspect/CheckPresence.java) compares the recipients,
+order and serialized calls in 32 combinations of first confirmation,
+repeated confirmations, pre-join exits, connection notices and private
+welcome text. Set `config showConnectMessages false` to suppress public
+notices. The private `config motd` accepts `\n` and defaults to `off`.
+The [join smoke](tools/smoke/smoke_join_1597.sh) checks a Unicode greeting
+and one announcement across three loads on the same connection.
+
 [CheckAdminRequests](tools/inspect/CheckAdminRequests.java) sends 256 generated
 calls to the official handler and compares the results with the
 [session handler](src/network/session/operator.rs). It covers grants,

@@ -35,6 +35,9 @@ PYTHON
     server_args+=(--mode sandbox --map-file "$run_dir/onset.msav")
 elif [[ "${OXIDE_SMOKE_SCENARIO:-}" == sync || "${OXIDE_SMOKE_SCENARIO:-}" == mining ]]; then
     client_args+=("$OXIDE_SMOKE_SCENARIO")
+    if [[ "$OXIDE_SMOKE_SCENARIO" == sync ]]; then
+        printf '%s\n' '{"hosting":{"motd":"Piloto Ω\nListo 🌋"}}' >"$run_dir/admin-data.json"
+    fi
     server_args+=(--mode sandbox)
     cp "$project_dir/tools/smoke/smoke-sandbox-build-world-1597.json" "$save_file"
 elif [[ "${OXIDE_SMOKE_SCENARIO:-}" == possession || "${OXIDE_SMOKE_SCENARIO:-}" == handoff ]]; then

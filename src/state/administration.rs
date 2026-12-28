@@ -2,6 +2,8 @@
 
 pub(crate) mod display;
 mod history;
+mod hosting;
+use hosting::Hosting;
 mod identity;
 use identity::Identities;
 pub(crate) use identity::{ClientKey, ClientLogin};
@@ -57,6 +59,7 @@ struct PersistedAdminData {
     #[serde(default = "default_votekick_enabled")]
     votekick_enabled: bool,
     limits: Limits,
+    hosting: Hosting,
     admins: Vec<String>,
     identities: Identities,
     player_limit: Option<u32>,
@@ -133,6 +136,7 @@ pub struct Administration {
     pub whitelist_enabled: Arc<AtomicBool>,
     votekick_enabled: Arc<AtomicBool>,
     limits: Arc<RwLock<Limits>>,
+    hosting: Arc<RwLock<Hosting>>,
     address_windows: Arc<parking_lot::Mutex<AddressWindows>>,
     flood_ips: Arc<DashSet<String>>,
     last_messages: Arc<RwLock<HashMap<String, LastMessage>>>,
@@ -235,6 +239,7 @@ impl Administration {
             whitelist_enabled: Arc::new(AtomicBool::new(false)),
             votekick_enabled: Arc::new(AtomicBool::new(true)),
             limits: Arc::default(),
+            hosting: Arc::default(),
             address_windows: Arc::default(),
             flood_ips: Arc::default(),
             last_messages: Arc::default(),
@@ -1043,6 +1048,7 @@ impl Administration {
         self.votekick_enabled
             .store(data.votekick_enabled, Ordering::Relaxed);
         *self.limits.write() = data.limits;
+        *self.hosting.write() = data.hosting;
         {
             let mut identities = self.identities.write();
             identities.restore(data.identities);
@@ -1116,6 +1122,7 @@ impl Administration {
             whitelist_enabled: self.is_whitelist_enabled(),
             votekick_enabled: self.votekick_enabled(),
             limits: self.limits(),
+            hosting: self.hosting(),
             admins: self.admins_list(),
             identities: self.identities.read().clone(),
             player_limit: Some(self.get_player_limit()),

@@ -871,7 +871,13 @@ impl ConsoleHandler {
             println!("| enableVotekick: {}", self.admin.votekick_enabled());
             println!("| snapshotInterval: {}", self.admin.snapshot_interval());
             println!("| roundExtraTime: {}", self.admin.round_wait_ticks() / 60);
-            for (key, value) in self.admin.limits().entries() {
+            for (key, value) in self
+                .admin
+                .limits()
+                .entries()
+                .into_iter()
+                .chain(self.admin.hosting().entries())
+            {
                 println!("| {key}: {value}");
             }
         };
@@ -879,6 +885,23 @@ impl ConsoleHandler {
             show_all();
             return;
         };
+        if let Some((name, current)) = self
+            .admin
+            .hosting()
+            .entries()
+            .into_iter()
+            .find(|(name, _)| key.eq_ignore_ascii_case(name))
+        {
+            if let Some(value) = value {
+                match self.admin.set_hosting(name, value) {
+                    Ok(assigned) => println!("{name} set to {assigned}."),
+                    Err(message) => warn!("Invalid value for {name}, {message}"),
+                }
+            } else {
+                println!("'{name}' is currently {current}.");
+            }
+            return;
+        }
         if key.eq_ignore_ascii_case("snapshotInterval") {
             if let Some(value) = value {
                 if let Ok(millis) = value.parse::<i32>() {

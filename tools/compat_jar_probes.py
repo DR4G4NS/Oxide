@@ -702,6 +702,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "private_vote_reply_uses_null_chat_metadata_and_reaches_only_the_sender",
         ], "CheckVotes", f"OK votes build={target.build} scenarios=61 commands=149 replies=27 "
             "broadcasts=243 kicks=12 timeouts=49")
+        fixture_probe(jar_path, tmp_path, "OXIDE_CLIENT_FIXTURES", [
+            "welcome_is_private_and_connection_messages_follow_first_confirm_and_final_leave",
+        ], "CheckPresence", f"OK presence build={target.build} cases=32 public=16 private=8")
         fixture_probe(jar_path, tmp_path, "OXIDE_ADMIN_FIXTURES", [
             "admin_actions_use_live_rights_and_wave_skips_survive_pause_and_disabled_waves",
         ], "CheckAdminRequests", f"OK admin actions build={target.build} cases=256 skips=64 kicks=4 traces=4 transfers=16")

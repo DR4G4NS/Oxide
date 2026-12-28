@@ -621,7 +621,7 @@ public final class SmokeJoin1597 {
      * between them. The server must keep the existing unit and sequence. */
     private static final class Refresh {
         int playerID=-1,starts;
-        volatile int loads;
+        volatile int loads, notices, welcomes;
         final CountDownLatch cooldown=new CountDownLatch(1);
         final CountDownLatch[] traffic={new CountDownLatch(1),new CountDownLatch(1)};
         void begin(){
@@ -654,6 +654,9 @@ public final class SmokeJoin1597 {
             request(connection,62);
             if(!traffic[1].await(10,TimeUnit.SECONDS)||!connection.isConnected()||loads!=3||spawns.get()!=1)
                 throw new AssertionError("second world did not resume, loads="+loads+" spawns="+spawns);
+            if(notices!=1 || welcomes!=1)
+                throw new AssertionError("sync notices="+notices+" private welcomes="+welcomes);
+            System.out.println("SMOKE_OK presence client="+Version.buildString()+" public=1 private=1");
             System.out.println("SMOKE_OK sync client="+Version.buildString()+" worlds="+loads+
                 " cooldown=true reconnect=false spawns="+spawns);
         }
@@ -1770,13 +1773,17 @@ public final class SmokeJoin1597 {
                     notice.handled();
                     if (notice.playersender == null && notice.unformatted == null
                             && notice.message.contains("only /sync every 5 seconds")) refresh.cooldown.countDown();
-                } else if (object instanceof SendMessageCallPacket
-                        || object instanceof SendMessageCallPacket2) {
-                    if (consoleMode) {
+                    if(notice.playersender==null && notice.unformatted==null
+                            && "Piloto Ω\nListo 🌋".equals(notice.message))refresh.welcomes++;
+                } else if (object instanceof SendMessageCallPacket system) {
+                    system.handled();
+                    if(refresh!=null && ("[accent]"+name+"[accent] has connected.").equals(system.message))
+                        refresh.notices++;
+                    if(consoleMode && system.message.startsWith("[accent][Server][] "))
                         consolePackets.countDown();
-                    } else {
-                        interactionResponses.countDown();
-                    }
+                } else if (object instanceof SendMessageCallPacket2 reply) {
+                    reply.handled();
+                    if("smoke-chat-158".equals(reply.unformatted))interactionResponses.countDown();
                 } else if (object instanceof UpdateGameOverCallPacket) {
                     consolePackets.countDown();
                 } else if (object instanceof KickCallPacket) {

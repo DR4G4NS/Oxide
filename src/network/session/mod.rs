@@ -46,6 +46,7 @@ use tokio::net::{TcpStream, UdpSocket};
 use tracing::{debug, info, warn};
 
 mod operator;
+mod presence;
 pub(crate) use operator::admin_request;
 #[cfg(test)]
 mod diagnostics;
@@ -79,6 +80,7 @@ pub(crate) fn release_player(
         crate::network::wire::snapshots::retire(world);
         crate::network::simulation::teams::assignment::disconnected(world, session.id);
         crate::network::units::formation::disconnected(world, session.id);
+        presence::announce(connections, admin, session.id, &session.name, false);
         if let Ok(frames) = encode_player_disconnect_frames(&session, world) {
             for frame in frames {
                 broadcast(connections, frame);
@@ -831,12 +833,15 @@ pub async fn handle_tcp(
                         "ConnectConfirm before ConnectPacket",
                     )
                 })?;
-                active.confirm(
+                let first = active.confirm(
                     &world.game_state.players_count,
                     &player.name,
                     &peer.ip().to_string(),
                     player.unit_id,
                 );
+                if first {
+                    presence::announce(&connections, &admin, player.id, &player.name, true);
+                }
                 // A world transfer can outlive its spawn point. Never clear
                 // an existing pilot when a /sync refreshes the same session.
                 if !refreshed {

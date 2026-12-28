@@ -84,8 +84,15 @@ pub(crate) struct ClientLogin {
 impl ClientLogin {
     /// Discovery, the console and the dashboard count players after
     /// ConnectConfirm. A world refresh may confirm the same player again.
-    pub(crate) fn confirm(&mut self, count: &Arc<AtomicU32>, name: &str, ip: &str, unit_id: i32) {
-        if self.confirmed.is_none() {
+    pub(crate) fn confirm(
+        &mut self,
+        count: &Arc<AtomicU32>,
+        name: &str,
+        ip: &str,
+        unit_id: i32,
+    ) -> bool {
+        let first = self.confirmed.is_none();
+        if first {
             count.fetch_add(1, Ordering::Relaxed);
             self.confirmed = Some(count.clone());
         }
@@ -96,6 +103,7 @@ impl ClientLogin {
             player_id: self.id,
             unit_id,
         });
+        first
     }
 
     pub(crate) fn is_admin(&self) -> bool {
@@ -248,8 +256,8 @@ mod tests {
         let mut a = admin.begin_login(2, "A", key).unwrap();
         let mut b = admin.begin_login(3, "B", ClientKey::new("second")).unwrap();
         assert!(admin.connected_players_list().is_empty());
-        a.confirm(&count, "Alpha", "127.0.0.1", 1);
-        a.confirm(&count, "Alpha", "127.0.0.1", 3);
+        assert!(a.confirm(&count, "Alpha", "127.0.0.1", 1));
+        assert!(!a.confirm(&count, "Alpha", "127.0.0.1", 3));
         assert_eq!(count.load(Ordering::Relaxed), 1);
         assert_eq!(admin.find_connected_by_uuid("A").unwrap().unit_id, 3);
         b.confirm(&count, "Beta", "127.0.0.2", 2);
