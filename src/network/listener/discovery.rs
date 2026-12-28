@@ -48,10 +48,10 @@ pub(super) async fn serve(
         }
     };
     info!("Multicast LAN discovery listening on {GROUP}:{PORT}");
-    receive(socket, state, admin, port, quota).await;
+    serve_lan_discovery(socket, state, admin, port, quota).await;
 }
 
-async fn receive(
+async fn serve_lan_discovery(
     socket: UdpSocket,
     state: GameState,
     admin: Administration,
@@ -245,7 +245,13 @@ mod tests {
         let expected =
             encode_server_info(&listener.server_info, &state, &admin, multiplayer.port());
         listener.spawn_udp(game, Default::default(), quota.clone());
-        let lan_task = tokio::spawn(receive(lan, state, admin, multiplayer.port(), quota));
+        let lan_task = tokio::spawn(serve_lan_discovery(
+            lan,
+            state,
+            admin,
+            multiplayer.port(),
+            quota,
+        ));
         let mut buf = [0u8; 1024];
         for step in 0..6 {
             let client = UdpSocket::bind(local).await.unwrap();
