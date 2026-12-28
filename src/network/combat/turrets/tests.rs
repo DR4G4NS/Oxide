@@ -206,18 +206,38 @@ fn trace(version: SimulationVersion) {
 #[test]
 fn autonomous_turrets_match_damage_coolant_and_power_across_live_hits() {
     for version in [SimulationVersion::Current, SimulationVersion::Previous] {
-        hits(version);
+        let large = hits(version, 128);
+        let small = hits(version, 40);
+        for (inside, outside) in large.into_iter().zip(small) {
+            assert!(
+                inside > outside,
+                "a queued Swarmer shot should turn towards the indexed target"
+            );
+        }
     }
 }
 
-fn hits(version: SimulationVersion) {
+fn hits(version: SimulationVersion, side: i32) -> Vec<f32> {
     let (mut world, _) = test_world();
+    // At tick 351 the target moves to x=772, outside the padded team
+    // index on the small map but reachable by a new shot on the large one.
+    world.width = side;
+    world.height = side;
+    let area = (side * side) as usize;
+    world.base_blocks.resize(area, 0);
+    world.base_centers.resize(area, false);
+    world.floors.resize(area, 0);
+    world.overlays.resize(area, 0);
+    let mut queued = Vec::new();
     world.game_state.simulation_version = version;
     world.core_position = (3 << 16) | 3;
     let position = (16 << 16) | 16;
     let mut data = Vec::new();
     let mut cases = 0;
-    for a in ORDNANCE.iter().filter(|a| a.block != 374) {
+    for a in ORDNANCE
+        .iter()
+        .filter(|a| a.block != 374 && (side == 128 || a.block == 357))
+    {
         let bullet = a.bullet;
         let s = turret(a.block).unwrap();
         let (x, y) = building_world_center(position, s.block);
@@ -336,6 +356,10 @@ fn hits(version: SimulationVersion) {
             for id in order {
                 let body = world.projectiles.get(&id).unwrap();
                 let m = body.motion.unwrap();
+                if s.block == 357 && tick == 353 && m.age == 1. && body.bullet_id == bullet {
+                    assert_eq!(body.aim_x, tx);
+                    queued.push(m.vy);
+                }
                 data.write_s(body.bullet_id).unwrap();
                 for value in [m.x, m.y, m.age, m.vx, m.vy] {
                     data.write_f(value).unwrap();
@@ -377,6 +401,8 @@ fn hits(version: SimulationVersion) {
         );
         cases += 1;
     }
-    assert_eq!(cases, 64);
-    save(&format!("turret-hits-{}.bin", version.name()), data);
+    assert_eq!(cases, if side == 128 { 64 } else { 3 });
+    assert_eq!(queued.len(), 3);
+    save(&format!("turret-hits-{side}-{}.bin", version.name()), data);
+    queued
 }

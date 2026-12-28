@@ -850,7 +850,12 @@ result of a collision. The JAR gate also runs these comparisons.
   checks 14,110 positions and guidance updates.
   [CheckSecondary](tools/inspect/CheckSecondary.java) compares fragments,
   periodic shots and lightning. [CheckTurretHits](tools/inspect/CheckTurretHits.java)
-  checks 5,203 launches over 34,560 ticks. The [unit comparisons](#compatibility-evidence)
+  checks 5,203 launches over 34,560 ticks on a 128×128 map, then the three
+  Swarmer ammunition types for 1,620 ticks at 40×40. A target moves beyond
+  the small map's team index during a burst. The airborne rounds and the next
+  queued round can have different aim points. Across both maps the probe
+  compares 5,374 shots and 192,770 projectile observations.
+  The [unit comparisons](#compatibility-evidence)
   also cover missile carriers, terminal weapons and split missiles.
 
 ### Mass drivers

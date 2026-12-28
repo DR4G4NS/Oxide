@@ -113,14 +113,25 @@ public final class CheckTurretHits {
     }
     public static void main(String[] args) throws Exception{
         Version.init();CheckTerrain.init();
-        Vars.world.resize(128,128).fill();
-        var path=Path.of(args[0],"turret-hits-"+Version.buildString()+".bin");
-        try(var stream=new DataInputStream(new BufferedInputStream(Files.newInputStream(path)))){
-            in=stream;
-            for(int i=0;i<64;i++)run();
-            if(in.read()!=-1)throw new AssertionError("trailing hit data");
+        String full = null;
+        for (int side : new int[]{128,40}) {
+            // A team owns its own quadtree. Discard the cached bounds
+            // before moving the same target beyond the smaller world.
+            Vars.state = new mindustry.core.GameState();
+            Vars.state.rules.unitCap = 1000;
+            Vars.world.resize(side, side).fill();
+            var path=Path.of(args[0],"turret-hits-"+side+"-"+Version.buildString()+".bin");
+            try(var stream=new DataInputStream(new BufferedInputStream(Files.newInputStream(path)))){
+                in=stream;
+                for(int i=0;i<(side==128?64:3);i++){
+                    run();
+                    if (side==40 && block!=357) throw new AssertionError("missing Swarmer");
+                }
+                if(in.read()!=-1)throw new AssertionError("trailing hit data");
+            }
+            if(side==128)full="ticks="+(64*540)+" shots="+shots+" hits="+hits+" bodies="+bodies;
         }
         if(failed!=0)throw new AssertionError("turret hits differences "+failed);
-        System.out.println("OK turret hits build="+Version.buildString()+" ticks="+(64*540)+" shots="+shots+" hits="+hits+" bodies="+bodies);
+        System.out.println("OK turret hits build="+Version.buildString()+" "+full+" smallTicks="+(3*540)+" totalShots="+shots+" totalBodies="+bodies);
     }
 }
