@@ -222,7 +222,6 @@ pub(crate) fn simulate_base_menders(world: &DynamicWorld, delta_ticks: f32) -> b
 /// Older checkpoints can have only the base map entry. Materialize
 /// these once, then share the same firing and persistence path.
 fn load_base_turrets(world: &DynamicWorld) {
-    use crate::network::buildings::turret::insert;
     let entries: Vec<_> = world
         .base_buildings
         .iter()
@@ -244,23 +243,7 @@ fn load_base_turrets(world: &DynamicWorld) {
             occupied: b.occupied,
             ..Default::default()
         };
-        for &(item, n) in &b.inventory {
-            for _ in 0..n {
-                if !insert(&mut t, item) {
-                    break;
-                }
-            }
-        }
-        if b.inventory.is_empty() {
-            // The legacy format lacks the subclass tail. Preserve its single
-            // default ammunition delivery without inventing an infinite supply.
-            if let Some(a) = crate::game::turrets::ammunition(b.block)
-                .first()
-                .filter(|a| a.item >= 0)
-            {
-                insert(&mut t, a.item);
-            }
-        }
+        crate::network::buildings::turret::restore_base_ammo(&mut t, &b.inventory);
         let occupied = world.tiles.entry(key).or_insert(t).occupied.clone();
         for cell in occupied {
             world.tile_footprint.insert(cell, key);

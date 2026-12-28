@@ -769,10 +769,13 @@ pub fn decode_request_unit_payload(payload: &[u8]) -> std::io::Result<(u8, i32)>
 /// P0-3: decodes `SetPlayerTeamEditorCallPacket.handled`: `TypeIO.readTeam`
 /// = b team id.
 pub fn decode_set_player_team_editor(payload: &[u8]) -> std::io::Result<u8> {
-    use crate::network::codec::Reads;
-    let mut input = std::io::Cursor::new(payload);
-    let team = input.read_b()?;
-    Ok(team)
+    match payload {
+        [team] => Ok(*team),
+        _ => Err(Error::new(
+            ErrorKind::InvalidData,
+            "expected one editor team",
+        )),
+    }
 }
 
 /// P0-3: decodes `ServerPacket*CallPacket.handled`: two TypeIO strings

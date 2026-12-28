@@ -103,6 +103,67 @@ pub(super) fn fits(
     true
 }
 
+// A map-only building needs a persistent tile to retain ownership or
+// rotation across checkpoints. Keep its inventory and health intact.
+fn materialize(world: &DynamicWorld, pos: i32, block: i16, owner: u8, rotation: u8) -> bool {
+    if !world.tiles.contains_key(&pos) {
+        let Some(cells) = block_footprint(world, pos, block) else {
+            return false;
+        };
+        let base = world.base_buildings.remove(&pos).map(|(_, b)| b);
+        let generation = crate::network::world::assign_new_building_generation(world, pos);
+        let mut t = DynamicTile {
+            position: pos,
+            block,
+            rotation,
+            team: owner,
+            enabled: true,
+            occupied: cells.clone(),
+            generation,
+            health: block_health(block),
+            shield: block_stats(block).shield_health,
+            ..Default::default()
+        };
+        if let Some(b) = base {
+            t.health = b.health;
+            if crate::game::turrets::combat_turret(block) {
+                crate::network::buildings::turret::restore_base_ammo(&mut t, &b.inventory);
+            } else {
+                t.inventory = b.inventory;
+            }
+        }
+        world.tiles.insert(pos, t);
+        for cell in cells {
+            world.tile_footprint.insert(cell, pos);
+        }
+    }
+    true
+}
+
+pub(crate) fn change_controlled_team(world: &DynamicWorld, pos: i32, owner: u8, team: u8) {
+    if owner == team {
+        return;
+    }
+    let Some(block) = world
+        .tiles
+        .get(&pos)
+        .map(|t| (t.block, t.team, t.health))
+        .or_else(|| {
+            world
+                .base_buildings
+                .get(&pos)
+                .map(|b| (b.block, b.team, b.health))
+        })
+        .filter(|&(_, t, health)| t == owner && health > 0.)
+        .map(|(block, _, _)| block)
+    else {
+        return;
+    };
+    if materialize(world, pos, block, owner, base_rotation(world, pos)) {
+        building_placement::change_building_team(world, pos, team);
+    }
+}
+
 /// Rotate or restore the existing instance before charging construction
 /// materials. Cache the old inventory and health when promoting a map block.
 pub(super) fn reuse(
@@ -129,32 +190,8 @@ pub(super) fn reuse(
     if !(reclaim || owner == team && block_placement(block).quick_rotate) {
         return Ok(false);
     }
-    if !world.tiles.contains_key(&pos) {
-        let Some(cells) = block_footprint(world, pos, block) else {
-            return Ok(false);
-        };
-        let base = world.base_buildings.remove(&pos).map(|(_, b)| b);
-        let generation = crate::network::world::assign_new_building_generation(world, pos);
-        let mut t = DynamicTile {
-            position: pos,
-            block,
-            rotation,
-            team: owner,
-            enabled: true,
-            occupied: cells.clone(),
-            generation,
-            health: block_health(block),
-            shield: block_stats(block).shield_health,
-            ..Default::default()
-        };
-        if let Some(b) = base {
-            t.health = b.health;
-            t.inventory = b.inventory;
-        }
-        world.tiles.insert(pos, t);
-        for cell in cells {
-            world.tile_footprint.insert(cell, pos);
-        }
+    if !materialize(world, pos, block, owner, rotation) {
+        return Ok(false);
     }
     let Some(mut t) = world
         .tiles

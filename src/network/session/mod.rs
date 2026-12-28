@@ -1887,29 +1887,14 @@ pub async fn handle_tcp(
                         else {
                             unreachable!("decoder validated the Team param");
                         };
-                        if let Some(mut combat) = world.players.get_mut(&target_session.unit_id) {
-                            combat.team = team;
-                            let profile = combat.clone();
-                            drop(combat);
-                            world
-                                .player_profiles
-                                .insert(target_session.uuid.clone(), profile.clone());
-                        }
-                        // P0-05: a team change propagates to the unit the
-                        // player possesses — `PlayerComp.team(Team)` sets
-                        // `unit.team(team)` (PlayerComp.java:266-271) and
-                        // `PlayerComp.update` re-asserts it every tick while
-                        // possessed (PlayerComp.java:224-225). Possession
-                        // itself survives the change.
-                        if let crate::network::world::ControlledUnit::Standard(controlled_id) =
-                            target_session.controlled_unit
-                        {
-                            if let Some(mut unit) = world.enemies.get_mut(&controlled_id) {
-                                unit.team = team;
-                            }
+                        if !crate::network::wire::auth::assign_player_team(
+                            &world,
+                            &target_session,
+                            team,
+                        ) {
+                            continue;
                         }
                         broadcast_player_snapshot(&target_session, &world, &connections)?;
-                        world.persistence_dirty.store(true, Ordering::Relaxed);
                         info!(
                             "Admin {} switched {} to team {}",
                             player.name, target_session.name, team
@@ -1928,10 +1913,10 @@ pub async fn handle_tcp(
                         "SetPlayerTeamEditor before ConnectPacket",
                     )
                 })?;
-                // Official handleServer: HudFragment.setPlayerTeamEditor +
-                // `setPlayerTeamEditor__forward(con, player, team)` — the
-                // editor team visualization is broadcast to other clients.
                 let team = decode_set_player_team_editor(&payload)?;
+                if crate::network::wire::auth::editor_team(&world, player, team) {
+                    broadcast_player_snapshot(player, &world, &connections)?;
+                }
                 let frame = player_call(SET_PLAYER_TEAM_EDITOR_PACKET_ID, player.id, &[team])?;
                 forward_call(&connections, connection_id, frame);
             }

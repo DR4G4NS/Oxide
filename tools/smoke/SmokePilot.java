@@ -17,7 +17,8 @@ final class SmokePilot {
     private static final int SITE=(45<<16)|100, CORE=(40<<16)|100;
     private final Path folder;
     private final String me,peer,pilot;
-    private final boolean owner,builder,loss,returning,dock;
+    private final boolean owner,builder,loss,returning,dock,editor;
+    private int forwarded;
     final boolean rounds;
     private int round,seen,pvpTeam,expected,previousHull,liveHull;
     private int blocks;
@@ -40,6 +41,7 @@ final class SmokePilot {
         returning=args.length>4 && args[4].equals("return");
         rounds=args.length>4 && args[4].equals("rounds");
         dock=args.length>4 && args[4].equals("dock");
+        editor=args.length>4 && args[4].equals("editor");
         loss=returning || args.length>4 && args[4].equals("loss");
         builder=args.length>4 && args[4].equals("builder");
     }
@@ -55,7 +57,16 @@ final class SmokePilot {
             " waiting="+waiting+" spawns="+spawns+" replacement="+replacement,problem);
     }
     synchronized boolean lifecycle(Object packet) {
-        if(dock && replacement!=0){
+        if(editor && packet instanceof SetPlayerTeamEditorCallPacket change){
+            try{
+                change.handled();
+                if(owner || ++forwarded!=1 || change.player==null || change.player.id!=watch || change.team.id!=5)
+                    throw new AssertionError("editor action reached the wrong recipient");
+            }catch(Throwable e){problem=e;}
+            notifyAll();
+            return true;
+        }
+        if((dock && replacement!=0) || (editor && post>0)){
             try{
                 if(packet instanceof StateSnapshotCallPacket state){
                     state.handled();
@@ -70,8 +81,9 @@ final class SmokePilot {
                         var build=block.newBuilding().create(block,mindustry.game.Team.sharded);
                         build.readSync(Reads.get(in),build.version());
                         if(site==SITE){
-                            if(block!=Blocks.duo||build.health!=250||build.team!=mindustry.game.Team.sharded)
-                                throw new AssertionError("wrong tower after undocking");
+                            int target=editor?5:mindustry.game.Team.sharded.id;
+                            if(block!=Blocks.duo||build.health!=250||build.team.id!=target)
+                                throw new AssertionError("wrong tower team after control change "+build.team.id);
                             blocks++;
                         }
                     }
@@ -187,6 +199,10 @@ final class SmokePilot {
             }else if(current instanceof BlockUnitc block){
                 if(block.tile()==null||block.tile().pos()!=SITE||ship!=null)throw new AssertionError("unexpected control");
                 if(lost)afterLoss++;
+                if(editor){
+                    if(player.team().id==5)post++;
+                    else if(post>0)throw new AssertionError("editor owner reverted");
+                }
                 if(rejoining || waiting>0)throw new AssertionError("retained control of replacement");
                 last=builder?"build-tower":"duo";
                 claimed=true;
@@ -290,6 +306,22 @@ final class SmokePilot {
         }
         until("control",()->claimed);
         meet("control");
+        if(editor){
+            if(!Vars.state.rules.editor)throw new AssertionError("world is not in editor mode");
+            if(owner){
+                var action=new SetPlayerTeamEditorCallPacket();
+                action.team=mindustry.game.Team.get(5);
+                client.sendTCP(action);
+            }
+            until("editor team across a normal block sync",
+                ()->post>=10 && elapsed>361 && blocks>0 && forwarded==(owner?0:1));
+            meet("checked");
+            if(!client.isConnected()||spawns!=0||waiting!=0||problem!=null)
+                throw new AssertionError("editor team lost its controller",problem);
+            System.out.println("SMOKE_OK editor client="+Version.buildString()+" pilot="+watch+
+                " team=5 forwards="+forwarded+" ticks="+(int)elapsed+" blocks="+blocks+" spawns="+spawns);
+            return;
+        }
         if(rounds){
             for(int step=0;step<2;step++){
                 final int next=step+1;

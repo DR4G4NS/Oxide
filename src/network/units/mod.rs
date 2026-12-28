@@ -2267,12 +2267,9 @@ mod possession_tests {
         world.unit_orders.insert(id, mining_order(id));
         apply_unit_control(&world, &mut player, 2, id).unwrap();
 
-        // The switchTeam admin path (session.rs): combat team update plus
-        // the PlayerComp.team propagation to the possessed unit.
-        world.players.get_mut(&player.unit_id).unwrap().team = 5;
-        if let ControlledUnit::Standard(controlled_id) = player.controlled_unit {
-            world.enemies.get_mut(&controlled_id).unwrap().team = 5;
-        }
+        assert!(crate::network::wire::auth::assign_player_team(
+            &world, &player, 5
+        ));
         // Possession survives the team change.
         assert_eq!(
             authority_of(&world, id),

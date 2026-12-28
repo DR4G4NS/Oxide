@@ -19241,6 +19241,8 @@ fn p03_admin_request_decoders_match_desktop_158_layouts() {
     assert_eq!(decode_request_unit_payload(&unit).unwrap(), (2, 3_000_042));
     // SetPlayerTeamEditor: b team.
     assert_eq!(decode_set_player_team_editor(&[7]).unwrap(), 7);
+    assert!(decode_set_player_team_editor(&[7, 0]).is_err());
+    assert!(decode_set_player_team_editor(&[]).is_err());
     // ServerPacket: two strings; ServerBinary: string + bytes.
     let mut sp = Vec::new();
     sp.write_typeio_string(Some("type")).unwrap();

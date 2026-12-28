@@ -1113,6 +1113,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_RPC_FIXTURES", [
             "generated_forwarders_preserve_arguments_and_select_connections_not_players",
         ], "CheckForwarding", f"OK forwarding build={target.build} classes=13 recipients=35")
+        fixture_probe(jar_path, tmp_path, "OXIDE_RESPAWN_FIXTURES", [
+            "team_changes_retain_possession_and_require_editor_or_operator",
+        ], "CheckEditorTeams", f"OK editor teams build={target.build} syncs=144 transferred=48 saves=2")
     if not selected:
         fail(f"no probes selected for {args.shard}")
     print(f"OK {selected} Rust fixture probes")

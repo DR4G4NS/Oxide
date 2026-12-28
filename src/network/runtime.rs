@@ -521,22 +521,15 @@ pub fn spawn_runtime_commands(
                         warn!("No connected player matched '{}'", player);
                         continue;
                     };
-                    let Some(mut combat) = world.players.get_mut(&session.unit_id) else {
+                    if !crate::network::wire::auth::assign_player_team(&world, session, team_id) {
                         warn!("Player '{}' has no live combat state", session.name);
                         continue;
-                    };
-                    combat.team = team_id;
-                    let profile = combat.clone();
-                    drop(combat);
-                    world
-                        .player_profiles
-                        .insert(session.uuid.clone(), profile.clone());
+                    }
                     let _ = crate::network::wire::transfer::broadcast_player_snapshot(
                         session,
                         &world,
                         &connections,
                     );
-                    world.persistence_dirty.store(true, Ordering::Relaxed);
                     info!("Assigned player '{}' to team {}", session.name, team_id);
                 }
                 RuntimeCommand::NextMap => {

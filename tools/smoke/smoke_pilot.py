@@ -19,6 +19,7 @@ def main():
     mode.add_argument("--builder", action="store_true")
     mode.add_argument("--core-loss", action="store_true")
     mode.add_argument("--dock", action="store_true")
+    mode.add_argument("--editor", action="store_true")
     mode.add_argument("--rounds", action="store_true")
     args = parser.parse_args()
     binary, trial, clients = prepare_clients("pilot", args.port)
@@ -30,6 +31,8 @@ def main():
     tower.update(position=pos, occupied=[pos], block=349, health=250.0, team=1,
                  inventory=[], power_links=[], config=[0], enabled=True)
     world.update(tiles=[tower], version=15, wave_time=10000)
+    if args.editor:
+        world["rules_json"] = json.dumps(dict(editor=True, canGameOver=False, waveTimer=True, waves=True))
     if args.rounds:
         cores = []
         for team, x, block, health in [(1, 40, 341, 6000.0), (5, 75, 343, 16000.0)]:
@@ -76,7 +79,7 @@ stop"""
             dict(tower, block=431, position=switch, occupied=[switch], health=10.0, config=[10, 1]),
         ])
     save.write_text(json.dumps(world))
-    command = [binary, "--port", str(args.port), "--no-tui", "--mode", "survival" if args.dock else "sandbox", "--save-file", save]
+    command = [binary, "--port", str(args.port), "--no-tui", "--mode", "survival" if (args.dock or args.editor) else "sandbox", "--save-file", save]
     pilot = "previous" if args.simulation_version else "target"
     if args.simulation_version:
         command += ["--simulation-version", args.simulation_version]
@@ -94,6 +97,8 @@ stop"""
                 cmd.extend([f"pilot-{side}", str(trial), pilot])
                 if args.rounds:
                     cmd.append("rounds")
+                if args.editor:
+                    cmd.append("editor")
                 if args.dock:
                     cmd.append("dock")
                 if args.builder:
@@ -137,6 +142,14 @@ stop"""
                     if not m or text.count("SMOKE_OK load-world ") != 3:
                         raise RuntimeError(f"missing round trace for {build}")
                     evidence.add(int(m[1]))
+                    print(text.strip(), flush=True)
+                    continue
+                if args.editor:
+                    m = re.search(rf"SMOKE_OK editor client={re.escape(build)} pilot=(-?\d+) "
+                                  r"team=5 forwards=(\d+) ticks=(\d+) blocks=(\d+) spawns=0", text)
+                    if not m or int(m[2]) != int(log.stem != pilot) or int(m[3]) <= 360 or not int(m[4]):
+                        raise RuntimeError(f"incomplete editor trace for {build}")
+                    evidence.add(m[1])
                     print(text.strip(), flush=True)
                     continue
                 if args.dock:

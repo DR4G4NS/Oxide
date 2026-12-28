@@ -258,6 +258,28 @@ fn mirror(tile: &mut DynamicTile) {
         .unwrap_or((-1, 0));
 }
 
+/// The compact base-map record stores items, not an ItemTurret magazine.
+/// Convert once, whether the first update is firing or a team switch.
+pub(crate) fn restore_base_ammo(tile: &mut DynamicTile, inventory: &[(i16, i32)]) {
+    for &(item, n) in inventory {
+        for _ in 0..n {
+            if !insert(tile, item) {
+                break;
+            }
+        }
+    }
+    if inventory.is_empty() {
+        // The legacy format lacks the subclass tail. Preserve its single
+        // default ammunition delivery without inventing an infinite supply.
+        if let Some(a) = crate::game::turrets::ammunition(tile.block)
+            .first()
+            .filter(|a| a.item >= 0)
+        {
+            insert(tile, a.item);
+        }
+    }
+}
+
 pub(crate) fn insert(tile: &mut DynamicTile, item: i16) -> bool {
     let Some(stats) = turret(tile.block) else {
         return false;
