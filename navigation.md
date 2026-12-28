@@ -166,6 +166,33 @@ The [processor fixtures](src/logic/tests/processor.rs) also check
 `@thisx` and `@thisy` on four processor sizes through native reloads.
 Run `cargo test --locked --lib logic::tests::processor -- --test-threads=1`.
 
+### Logic properties and live measurements
+
+[CheckLogicAccess](tools/inspect/CheckLogicAccess.java) sends all 77
+`LAccess` properties through the client's `SyncVariable` handler and compares
+their use as variables, printed names and saved processor values.
+[CheckSensors](tools/inspect/CheckSensors.java) compares 91,116 values per
+JAR across 70 unit types, 447 blocks, 282 initialized buildings, items,
+liquids and teams. `@config` on unit assemblers returns the selected unit
+in 160.9 and null in 160.5. Initial readings alone do not cover every
+consumer or production phase.
+
+* [CheckInputs](tools/inspect/CheckInputs.java) compares 57,600 camera
+  values across dropped, stale and duplicate client updates. The four
+  viewport fields are available only to privileged processors.
+* [CheckGrid](tools/inspect/CheckGrid.java) checks 403,200 power readings
+  including partial demand, disabled batteries and changes of diode
+  direction. The [meter](src/state/power.rs) reports the last completed
+  graph update. Charge and capacity are sampled before distribution.
+* [CheckLogicIO](tools/inspect/CheckLogicIO.java) follows three displays for
+  480 ticks each. Headless drawing leaves the print buffer intact. A flush
+  still increments the display operation count, including at capacity.
+  Each live display is compared with a block snapshot on tick 360.
+
+Run `cargo test --locked --lib logic:: -- --test-threads=1` and
+`cargo test --locked --lib power_trace -- --test-threads=1`, followed by
+the two JAR gates described above.
+
 ### Editor shields
 
 [Base shields](src/network/combat/force/base.rs) shrink after loss of

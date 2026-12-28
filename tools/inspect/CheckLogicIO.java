@@ -45,6 +45,9 @@ public final class CheckLogicIO {
     public static void main(String[] args) throws Exception {
         Version.init();
         CheckLogicControl.init();
+        arc.Core.files = new arc.mock.MockFiles();
+        Vars.logicVars=new GlobalVars();
+        Vars.logicVars.init();
         Vars.state.rules.allowEditWorldProcessors=true;
         var exec=CheckLogicControl.executor(null);
         try (var data=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"logic-io.bin"))))) {
@@ -86,9 +89,33 @@ public final class CheckLogicIO {
                 byte[] transform=bytes(data);
                 restore(display,transform,false);
                 compare(display,transform);
-                var commands=new LongSeq();
-                commands.add(1,2,3);
-                display.draw(commands);
+                var asm=LAssembler.assemble(data.readUTF(),false);
+                asm.putConst("screen",display);
+                var processor=new LExecutor();
+                processor.team=Team.sharded;
+                processor.load(asm);
+                for(int tick=1;tick<=480;tick++){
+                    display.update();
+                    for(int j=0;j<4;j++)processor.runOnce();
+                    equal(data,(int)display.sense(LAccess.operations),"flush count");
+                    equal(data,processor.textBuffer.length(),"retained text");
+                    equal(data,(int)display.sense(LAccess.bufferSize),"headless display");
+                    if(tick==360){
+                        var frame=bytes(data);
+                        var out=new ByteArrayOutputStream();
+                        display.writeSync(Writes.get(new DataOutputStream(out)));
+                        if(!Arrays.equals(frame,out.toByteArray()))
+                            throw new AssertionError(id+" sync "+java.util.HexFormat.of().formatHex(frame)+" vs "+java.util.HexFormat.of().formatHex(out.toByteArray()));
+                        restore(display,frame,true);
+                    }
+                }
+                for(int n:new int[]{3,256,256,256,256,3,0}){
+                    var commands=new LongSeq();
+                    for(int j=0;j<n;j++)commands.add(1);
+                    display.draw(commands);
+                    equal(data,(int)display.sense(LAccess.operations),"full display");
+                    equal(data,(int)display.sense(LAccess.bufferSize),"capped buffer");
+                }
                 for (var access : new LAccess[]{LAccess.displayWidth,LAccess.displayHeight,LAccess.bufferSize}) {
                     equal(data,(int)display.sense(access),id+" "+access);
                 }
@@ -100,6 +127,6 @@ public final class CheckLogicIO {
             }
             if (data.read()!=-1) throw new AssertionError("trailing I/O data");
         }
-        System.out.println("OK logic I/O build="+Version.buildString()+" pixels=960 text=228 displays=3 switches=2");
+        System.out.println("OK logic I/O build="+Version.buildString()+" pixels=960 text=228 displays=3 switches=2 ticks=1440 snapshots=3");
     }
 }

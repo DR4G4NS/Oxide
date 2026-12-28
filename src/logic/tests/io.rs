@@ -109,6 +109,7 @@ fn logic_io_matches_packed_canvases_messages_and_displays_after_reload() {
         let mut tile = DynamicTile {
             position: POS,
             block,
+            health: crate::game::content::block_health(block),
             team: 1,
             ..Default::default()
         };
@@ -123,7 +124,37 @@ fn logic_io_matches_packed_canvases_messages_and_displays_after_reload() {
         sized(&mut data, &bytes);
         world.logic_display_commands.clear();
         world.tiles.insert(POS, tile);
-        view.draw_flush(&target, &[1, 2, 3], false);
+        let code =
+            r#"print "a";draw print 2 3 @center 0 0 0;draw line 1 2 3 4 0 0;drawflush screen"#;
+        data.write_utf(code).unwrap();
+        let mut exec = ExecutorState::new(compile(code).unwrap(), vec![]);
+        let slot = exec.program.var_index("screen").unwrap();
+        exec.vars[slot].objval = LObject::Building(POS);
+        exec.vars[slot].isobj = true;
+        for tick in 1..=480 {
+            exec.run_tick(Some(&view), 4);
+            let operations = sensor(LAccess::Operations);
+            assert_eq!(operations, tick);
+            assert_eq!(sensor(LAccess::BufferSize), 0);
+            data.write_i(operations).unwrap();
+            data.write_i(exec.text_buffer.len() as i32).unwrap();
+            data.write_i(sensor(LAccess::BufferSize)).unwrap();
+            if tick == 360 {
+                let tile = world.tiles.get(&POS).unwrap().clone();
+                let frame =
+                    crate::network::wire::encode_block_snapshot(&world, &tile, &Default::default())
+                        .unwrap()
+                        .unwrap();
+                let packet = crate::network::codec::read_tcp_packet(frame.as_slice()).unwrap();
+                sized(&mut data, &packet[11..]);
+            }
+        }
+        for added in [3, 256, 256, 256, 256, 3, 0] {
+            view.draw_flush(&target, &vec![1; added], false);
+            data.write_i(sensor(LAccess::Operations)).unwrap();
+            data.write_i(sensor(LAccess::BufferSize)).unwrap();
+        }
+        assert_eq!(sensor(LAccess::BufferSize), 1024);
         for key in [
             LAccess::DisplayWidth,
             LAccess::DisplayHeight,
@@ -131,6 +162,9 @@ fn logic_io_matches_packed_canvases_messages_and_displays_after_reload() {
         ] {
             data.write_i(sensor(key)).unwrap();
         }
+        world.tiles.get_mut(&POS).unwrap().generation += 1;
+        assert_eq!(sensor(LAccess::Operations), 0);
+        assert_eq!(sensor(LAccess::BufferSize), 0);
     }
     for block in [431, 446] {
         let mut tile = DynamicTile {

@@ -23,6 +23,8 @@ pub struct Processor {
     pub(crate) variables: Vec<(String, Object)>,
     pub(crate) waits: Vec<(u16, f32)>,
     pub(crate) accumulator: f32,
+    #[serde(skip)]
+    pub(crate) efficiency: f32,
     pub(crate) rate: i16,
     pub(crate) tag: Option<String>,
     pub(crate) icon: u16,

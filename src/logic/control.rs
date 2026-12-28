@@ -70,6 +70,12 @@ impl WorldView<'_> {
                 Some(CarriedPayload::Unit(u)) => reconstructor_upgrade(t.block, u.unit_type),
                 _ => None,
             },
+            393..=395
+                if self.world.game_state.simulation_version
+                    == crate::compat_target::SimulationVersion::Previous =>
+            {
+                None
+            }
             393..=395 => assembler_plan(t.block, assembler_tier(self.world, t)).map(|(u, ..)| u),
             _ => return content_config(t),
         };

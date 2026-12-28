@@ -275,7 +275,7 @@ impl Cond {
     }
 }
 
-/// LAccess sensor items (phase 1 subset).
+/// Properties, controls and legacy Oxide sensor aliases.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LAccess {
     Health,
@@ -329,6 +329,8 @@ pub enum LAccess {
     Timescale,
     VelocityX,
     VelocityY,
+    Shoot,
+    Shootp,
     ShootX,
     ShootY,
     CameraX,
@@ -370,6 +372,50 @@ pub enum LAccess {
 }
 
 impl LAccess {
+    // TypeIO indexes the official enumeration, independent of our private
+    // order and extra aliases accepted in old Oxide source.
+    fn fields() -> &'static [(Self, &'static str)] {
+        static TABLE: std::sync::LazyLock<Vec<(LAccess, &str)>> = std::sync::LazyLock::new(|| {
+            include_str!("../game/logic_access.tsv")
+                .lines()
+                .skip(1)
+                .enumerate()
+                .map(|(i, line)| {
+                    let (id, name) = line.split_once('\t').expect("logic access row");
+                    assert_eq!(id.parse::<usize>().unwrap(), i);
+                    (LAccess::parse(name).expect("logic access field"), name)
+                })
+                .collect()
+        });
+        &TABLE
+    }
+
+    pub(crate) fn from_id(id: i16) -> Option<Self> {
+        Self::fields()
+            .get(usize::try_from(id).ok()?)
+            .map(|row| row.0)
+    }
+
+    pub(crate) fn id(self) -> Option<i16> {
+        Self::fields()
+            .iter()
+            .position(|row| row.0 == self)
+            .map(|i| i as i16)
+    }
+
+    pub(crate) fn name(self) -> Option<&'static str> {
+        Self::fields()
+            .iter()
+            .find(|row| row.0 == self)
+            .map(|row| row.1)
+    }
+
+    pub(crate) fn global(symbol: &str) -> Option<Self> {
+        let name = symbol.strip_prefix('@')?;
+        let field = Self::parse(name)?;
+        (field.name() == Some(name)).then_some(field)
+    }
+
     pub fn parse(token: &str) -> Option<LAccess> {
         Some(match token.trim_start_matches('@') {
             "health" => LAccess::Health,
@@ -420,6 +466,8 @@ impl LAccess {
             "timescale" => LAccess::Timescale,
             "velocityX" => LAccess::VelocityX,
             "velocityY" => LAccess::VelocityY,
+            "shoot" => LAccess::Shoot,
+            "shootp" => LAccess::Shootp,
             "shootX" => LAccess::ShootX,
             "shootY" => LAccess::ShootY,
             "cameraX" => LAccess::CameraX,

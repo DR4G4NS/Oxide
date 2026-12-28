@@ -1,6 +1,7 @@
 //! MLog senses tiles, seconds, and typed objects. The simulation stores
 //! distances in world units (eight per tile) and velocities per tick.
 
+mod buildings;
 use super::executor::{LObject, LVar};
 use super::ops::{LAccess, LookupKind};
 use super::view::{SensorValue, WorldView};
@@ -443,6 +444,9 @@ impl WorldView<'_> {
         use LAccess::*;
         let block = tile.block;
         let stats = content::block_stats(block);
+        if let Some(value) = buildings::weapon(tile, item) {
+            return value;
+        }
         let size = content::block_size(block);
         let offset = if size % 2 == 0 { 0.5 } else { 0.0 };
         match item {
@@ -533,7 +537,7 @@ impl WorldView<'_> {
             Efficiency if economy::generators::handles(block) => {
                 num(economy::generators::Run::get(tile).map_or(0., |g| g.efficiency))
             }
-            Progress if economy::generators::handles(block) => num(0.),
+
             Heat if block == 316 || economy::heat::handles(block) => {
                 num(economy::heat::sense(tile))
             }
@@ -549,8 +553,9 @@ impl WorldView<'_> {
             Progress if matches!(block, 393..=395) => {
                 num(economy::assembly::progress(self.world, tile))
             }
-            Progress => num(tile.production_progress),
-            Ammo => num(tile.ammo_units),
+            Building | Breaking if matches!(block, 5..=20) => buildings::constructing(tile, item),
+            Progress => buildings::progress(tile),
+            Efficiency => num(buildings::efficiency(tile)),
             FirstItem if economy::drill_parameters(block).is_some() => {
                 economy::drill_parameters(block)
                     .and_then(|(tier, _, _)| economy::dominant_drill_ore(self.world, tile, tier))
@@ -590,17 +595,8 @@ impl WorldView<'_> {
                 .unwrap_or_default()
                 .encode_utf16()
                 .count() as f64),
-            BufferSize if matches!(block, 437..=439) => {
-                let (root, _, _) = crate::network::buildings::logic_io::display_layout(
-                    self.world,
-                    tile.position,
-                    block,
-                );
-                num(self
-                    .world
-                    .logic_display_commands
-                    .get(&root)
-                    .map_or(0, |commands| commands.len()) as f64)
+            BufferSize | Operations if matches!(block, 437..=439) => {
+                buildings::display(self, tile, item)
             }
             MemoryCapacity => economy::memory_capacity(block).map_or(NULL, |n| num(n as f64)),
             PowerNetIn | PowerNetOut | PowerNetStored | PowerNetCapacity | TotalPower => {
@@ -625,6 +621,11 @@ impl WorldView<'_> {
                     _ => num(0.),
                 }
             }
+            CameraX | CameraY | CameraWidth | CameraHeight => viewport(
+                item,
+                units::controlling_session_for_building(self.world, tile.position).as_ref(),
+            ),
+
             PayloadCount => num(tile.payload_inventory.iter().map(|&(_, n)| n).sum::<i32>()
                 + i32::from(tile.payload.is_some())),
             PayloadType => tile

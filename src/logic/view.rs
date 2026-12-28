@@ -230,14 +230,27 @@ impl<'a> WorldView<'a> {
         let block = tile.block;
         let owned = matches!(tile.block, 437..=439) && (privileged || tile.team == team);
         drop(tile);
-        if !owned || commands.is_empty() {
+        if !owned {
             return;
         }
         let (root, _, _) =
             crate::network::buildings::logic_io::display_layout(self.world, pos, block);
-        let mut queue = self.world.logic_display_commands.entry(root).or_default();
-        let room = MAX_DISPLAY_BUFFER.saturating_sub(queue.len());
-        queue.extend_from_slice(&commands[..commands.len().min(room)]);
+        let Some(generation) = self.world.tiles.get(&root).map(|t| t.generation) else {
+            return;
+        };
+        let mut display = self.world.logic_display_commands.entry(root).or_default();
+        if display.generation != generation {
+            *display = crate::network::buildings::logic_io::Display {
+                generation,
+                ..Default::default()
+            };
+        }
+        // Each flush counts, even if the headless command buffer is full.
+        display.operations = display.operations.wrapping_add(1);
+        let room = MAX_DISPLAY_BUFFER.saturating_sub(display.commands.len());
+        display
+            .commands
+            .extend_from_slice(&commands[..commands.len().min(room)]);
     }
 
     /// Official `ControlI.run` gate (desktop 158.1 offsets 20-42): the

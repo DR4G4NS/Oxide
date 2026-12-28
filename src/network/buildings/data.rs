@@ -2,7 +2,7 @@
 //! cell keeps its numeric array for old JSON saves. An entry in the sparse
 //! map overrides the number at the same address, including an explicit null.
 
-use crate::logic::{LObject, LVar, SensorValue};
+use crate::logic::{LAccess, LObject, LVar, SensorValue};
 use crate::network::{
     codec::{Reads, Writes},
     decoders::{read_typeio_object_raw, skip_typeio_object},
@@ -162,6 +162,13 @@ impl Object {
                 })?;
                 raw.write_s(*id)?;
             }
+            LObject::Access(field) => {
+                let id = field
+                    .id()
+                    .ok_or_else(|| invalid("unknown sensor property"))?;
+                raw.write_b(13)?;
+                raw.write_s(id)?;
+            }
             LObject::Building(position) => {
                 raw.write_b(12)?;
                 raw.write_i(*position)?;
@@ -202,6 +209,10 @@ impl Object {
                 }
             }
             12 => LObject::Building(input.read_i()?),
+            13 => LObject::Access(
+                LAccess::from_id(input.read_s()?)
+                    .ok_or_else(|| invalid("invalid sensor property"))?,
+            ),
             17 => LObject::Unit(input.read_i()?),
             20 => LObject::Team(input.read_b()?),
             _ => LObject::Null,

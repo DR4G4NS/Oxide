@@ -850,7 +850,7 @@ pub struct DynamicWorld {
     /// Pending packed DisplayCmd values for logic displays. This mirrors
     /// LogicDisplayBuild.commands; it is transient rendering state and is not
     /// persisted in the world delta.
-    pub(crate) logic_display_commands: DashMap<i32, Vec<u64>>,
+    pub(crate) logic_display_commands: DashMap<i32, crate::network::buildings::logic_io::Display>,
     pub(crate) network_template: Arc<Vec<u8>>,
     pub(crate) persistence_dirty: AtomicBool,
     pub(crate) persistence_lock: parking_lot::Mutex<()>,

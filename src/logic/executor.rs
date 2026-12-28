@@ -36,6 +36,7 @@ pub enum LObject {
     Liquid(i16),
     Weather(i16),
     Status(i16),
+    Access(LAccess),
     /// Team content reference (`LVar.team()` instanceof Team).
     Team(u8),
     /// String value (print/printflush and set).
@@ -1025,9 +1026,18 @@ pub fn run_instruction(
         Instr::SensorContent(dest, target, content) => {
             let target = state.eval(target);
             let content = state.eval(content);
-            let value = world.map_or(SensorValue::Obj(LObject::Null), |w| {
-                w.content_sensor(&target.objval, &content.objval)
-            });
+            let value = match content.objval {
+                LObject::Access(field) => state.read_sensor(world, &target, field),
+                LObject::Item(_)
+                | LObject::Block(_)
+                | LObject::UnitType(_)
+                | LObject::Liquid(_)
+                | LObject::Status(_)
+                | LObject::Weather(_) => world.map_or(SensorValue::Obj(LObject::Null), |w| {
+                    w.content_sensor(&target.objval, &content.objval)
+                }),
+                _ => SensorValue::Obj(LObject::Null),
+            };
             state.write_sensor(*dest, value);
         }
         Instr::Print(exprs) => {
@@ -1054,9 +1064,9 @@ pub fn run_instruction(
             }
         }
         Instr::Draw(spec) => {
-            // Java's DrawI checks the command bound before doing any work,
-            // including the virtual color-pack and print expansion.
-            if state.graphics_buffer.len() >= MAX_GRAPHICS_BUFFER {
+            // Server processors leave both graphics and text untouched.
+            // Standalone execution retains the display command codec.
+            if world.is_some() || state.graphics_buffer.len() >= MAX_GRAPHICS_BUFFER {
                 return !state.yield_flag;
             }
             let x = state.eval(&spec.x);
@@ -1781,6 +1791,7 @@ pub fn run_instruction(
                     let key = match state.eval(key).objval {
                         LObject::Item(id) => SetPropKey::Item(id),
                         LObject::Liquid(id) => SetPropKey::Liquid(id),
+                        LObject::Access(field) => SetPropKey::Access(field),
                         LObject::Status(id) => SetPropKey::Status(id),
                         _ => return !state.yield_flag,
                     };
@@ -1881,6 +1892,7 @@ pub fn java_double_to_string(value: f64) -> String {
 pub fn printi_to_string(value: &LVar, world: Option<&WorldView>) -> String {
     match &value.objval {
         LObject::Item(id) => item_name_from_id(*id).unwrap_or("[object]").to_string(),
+        LObject::Access(field) => field.name().unwrap_or("[object]").to_owned(),
         LObject::Status(id) => crate::game::status::status_name(*id)
             .unwrap_or("[object]")
             .to_string(),

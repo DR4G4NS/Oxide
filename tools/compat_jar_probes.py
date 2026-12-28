@@ -456,8 +456,11 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "assembler_source_limits_literal_bits_and_control_flow_follow_each_step",
         ], "CheckLogicSource", f"OK logic source build={target.build} programs=1546 rejected=18 steps=2733")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "access_constants_survive_variable_sync_sensing_and_native_reload",
+        ], "CheckLogicAccess", f"OK logic properties build={target.build} access=77 sync=77 sensors=385")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "logic_io_matches_packed_canvases_messages_and_displays_after_reload",
-        ], "CheckLogicIO", f"OK logic I/O build={target.build} pixels=960 text=228 displays=3 switches=2")
+        ], "CheckLogicIO", f"OK logic I/O build={target.build} pixels=960 text=228 displays=3 switches=2 ticks=1440 snapshots=3")
         fixture_probe(jar_path, tmp_path, "OXIDE_CLIENT_FIXTURES", [
             "all_unit_classes_preserve_complete_save_and_sync_bodies",
         ], "CheckUnitBodies", "OK unit bodies types=70 complete save and sync",
@@ -473,7 +476,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckLogicControl", "OK LExecutor transfers=648")
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "logic_sensor_values_match_initialized_entities_and_content",
-        ], "CheckSensors", "OK LExecutor sensors=15574")
+        ], "CheckSensors", "OK LExecutor sensors=91116")
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "building_properties_use_live_stacks_fluids_shields_and_batteries",
             "shared_setprop_reads_one_inventory_through_cores_and_linked_storage",

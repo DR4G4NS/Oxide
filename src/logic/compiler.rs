@@ -297,6 +297,9 @@ impl Assembler {
         if let Some(idx) = self.name_map.get(symbol) {
             return *idx;
         }
+        if let Some(field) = LAccess::global(symbol) {
+            return self.put_const_obj(symbol, LObject::Access(field));
+        }
         // string case
         if symbol.len() >= 2 && symbol.starts_with('"') && symbol.ends_with('"') {
             let value = symbol[1..symbol.len() - 1].to_string();
@@ -608,7 +611,7 @@ impl Assembler {
                 if args.len() >= 3 {
                     let target = self.expr(&args[1..2]);
                     let dest = self.var(&args[0]);
-                    if let Some(item) = LAccess::parse(&args[2]) {
+                    if let Some(item) = args[2].strip_prefix('@').and_then(LAccess::parse) {
                         return Instr::Sensor(dest, target, item);
                     }
                     return Instr::SensorContent(dest, target, self.expr(&args[2..3]));
@@ -1732,7 +1735,7 @@ fn parse_setprop_key(token: &str) -> Option<SetPropKey> {
     if let Some(status) = token.strip_prefix('@').and_then(status_content) {
         return Some(SetPropKey::Status(status));
     }
-    let name = token.trim().trim_start_matches('@').trim_matches('"');
+    let name = token.strip_prefix('@')?;
     if let Some(access) = LAccess::parse(name) {
         return Some(SetPropKey::Access(access));
     }

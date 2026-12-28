@@ -11,6 +11,13 @@ fn invalid() -> Error {
     Error::new(ErrorKind::InvalidData, "invalid logic building data")
 }
 
+#[derive(Default)]
+pub(crate) struct Display {
+    pub generation: u64,
+    pub commands: Vec<u64>,
+    pub operations: i64,
+}
+
 pub(crate) fn message_config(block: i16, raw: &[u8]) -> Option<String> {
     let (4, bytes) = raw.split_first()? else {
         return None;

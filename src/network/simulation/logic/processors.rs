@@ -134,6 +134,7 @@ fn process(world: &DynamicWorld, tile: &ProgramTile, out: &dyn FrameEmit, delta:
     };
     let enabled = world.tiles.get(&tile.position).is_some_and(|t| t.enabled);
     let changed = enabled && !disabled;
+    let mut last_efficiency = 0.;
     if changed {
         let efficiency = if tile.block == 434 {
             let Some(mut t) = world.tiles.get_mut(&tile.position) else {
@@ -149,6 +150,7 @@ fn process(world: &DynamicWorld, tile: &ProgramTile, out: &dyn FrameEmit, delta:
         } else {
             1.
         };
+        last_efficiency = efficiency;
         let view = WorldView {
             world,
             processor_pos: tile.position,
@@ -165,6 +167,11 @@ fn process(world: &DynamicWorld, tile: &ProgramTile, out: &dyn FrameEmit, delta:
         let keep = active.block == tile.block && active.generation == tile.generation;
         if keep {
             active.record_processor(&state);
+            if let Some(crate::network::buildings::data::BuildingData::Processor(p)) =
+                active.building_data.as_deref_mut()
+            {
+                p.efficiency = last_efficiency;
+            }
         }
         keep
     } else {

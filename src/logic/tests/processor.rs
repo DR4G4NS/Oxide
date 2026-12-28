@@ -488,3 +488,60 @@ fn status_operands_resolve_at_execution_time_and_respect_the_selected_revision()
         }
     }
 }
+
+#[test]
+fn access_constants_survive_variable_sync_sensing_and_native_reload() {
+    use crate::network::buildings::data::Object;
+    let mut data = Vec::new();
+    assert!(Object::try_from(vec![13, 0, 77]).is_err());
+    assert!(Object::try_from(vec![13, 255, 255]).is_err());
+    for index in 0..77 {
+        let field = LAccess::from_id(index).unwrap();
+        assert_eq!(field.id(), Some(index));
+        let name = field.name().unwrap();
+        let (world, pos) = ubind_world(1);
+        let source=format!("set health @{name}\nset key @health\nsetprop key @this 37\nsensor first @this health\nsensor second @this @{name}\nsensor absent null health\nsensor content @copper health\nsensor text \"A😀\" health\nprint health\nsync health\nstop");
+        data.write_utf(&source).unwrap();
+        {
+            let mut tile = world.tiles.get_mut(&pos).unwrap();
+            tile.block = 443;
+            tile.config = config(&source, &[]);
+        }
+        let out = Capture::default();
+        simulate_logic(&world, &out, 120.);
+        let frames = out.0.take();
+        assert_eq!(frames.len(), 1, "{name}");
+        let packet = crate::network::codec::read_tcp_packet(frames[0].as_slice()).unwrap();
+        assert_eq!(packet[0], crate::network::protocol::SYNC_VARIABLE_PACKET_ID);
+        assert_eq!(&packet[9..], &[13, 0, index as u8]);
+        data.write_i((packet.len() - 1) as i32).unwrap();
+        data.extend_from_slice(&packet[1..]);
+        let mut tile = world.tiles.get(&pos).unwrap().clone();
+        assert_eq!(tile.health, 37.);
+        let mut bytes = Vec::new();
+        processor::write_tail(&mut bytes, &tile).unwrap();
+        data.write_i(bytes.len() as i32).unwrap();
+        data.extend_from_slice(&bytes);
+        tile.config.clear();
+        tile.building_data = None;
+        processor::read_tail(&mut tile, &bytes, 5).unwrap();
+        let tile: DynamicTile =
+            serde_json::from_slice(&serde_json::to_vec(&tile).unwrap()).unwrap();
+        let read = |key: &str| {
+            tile.processor()
+                .unwrap()
+                .variables
+                .iter()
+                .find(|(s, _)| s == key)
+                .map(|(_, value)| value.bytes())
+        };
+        assert_eq!(read("health"), Some(&packet[9..]));
+        assert_eq!(read("first"), read("second"), "{name}");
+        let e = world.logic_executors.get(&pos).unwrap();
+        assert_eq!(e.text_buffer, name);
+        data.write_utf(&e.text_buffer).unwrap();
+    }
+    if let Some(dir) = std::env::var_os("OXIDE_BUILDING_FIXTURES") {
+        std::fs::write(std::path::Path::new(&dir).join("access.bin"), data).unwrap();
+    }
+}
