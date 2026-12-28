@@ -72,7 +72,7 @@ def main():
                                        inventory=[], power_links=[], enabled=True, health=10.,
                                        config=[5, 4, 0, int(x == 96)]))
             world["tiles"].append(dict(tile, position=inlet, block=209 if x == 96 else 198,
-                                       occupied=[inlet], inventory=[], enabled=True,
+                                       occupied=[inlet], inventory=[], enabled=True, health=10.,
                                        power_links=[power] if x == 84 else [], config=[0]))
             if x == 84:
                 world["tiles"].append(dict(tile, position=power, block=410, occupied=[power],

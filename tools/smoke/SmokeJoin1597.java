@@ -952,8 +952,14 @@ public final class SmokeJoin1597 {
                 }
                 if (in.available() != 0) throw new AssertionError("trailing BlockSnapshot bytes");
                 if (upper || lower) {
-                    if (!upper || !lower || north + south <= prior || Math.abs(north - south) > 1)
-                        throw new AssertionError("uneven or stalled distribution " + north + "/" + south);
+                    if (!upper || !lower || Math.abs(north - south) > 1)
+                        throw new AssertionError("uneven distribution " + north + "/" + south);
+                    // ConnectConfirm replays one snapshot. It can coincide
+                    // with the global six-second broadcast on the same tick.
+                    // Count that tick once, then require strictly more cargo.
+                    if (elapsed == 0 && samples == 1 && north + south == prior) return;
+                    if (north + south <= prior)
+                        throw new AssertionError("stalled distribution " + north + "/" + south);
                     prior = north + south;
                     samples++;
                     if (elapsed - correctedAt > 360) periodic = true;
