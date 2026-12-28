@@ -549,7 +549,7 @@ fn center(u: &EnemyUnit, s: &FieldStats) -> (f32, f32) {
 fn activations(world: &DynamicWorld, kind: u8, dt: f32) -> Vec<(EnemyUnit, &'static FieldStats)> {
     use crate::game::abilities::{field, SUPPRESSION};
     let mut result = vec![];
-    for id in world.active_unit_ids() {
+    for id in world.updating_unit_ids() {
         let Some(s) = world
             .enemies
             .get(&id)

@@ -270,6 +270,25 @@ fn sample_role(
 pub(crate) fn compute_power_efficiency(
     world: &DynamicWorld,
 ) -> std::collections::HashMap<i32, f32> {
+    if world.wave_rules.read_recursive().editor {
+        // No PowerGraph updates in the editor. Keep the last reading even
+        // if a source has just been removed. A replacement starts from its
+        // own PowerModule, identified by the building's generation.
+        let values = world.game_state.extras.power_meter.read().values.clone();
+        return world
+            .tiles
+            .iter()
+            .filter(|t| crate::game::content::block_stats(t.block).has_power)
+            .map(|t| {
+                (
+                    t.position,
+                    values
+                        .get(&(t.position, t.generation))
+                        .map_or(t.power_stored, |reading| reading.status),
+                )
+            })
+            .collect();
+    }
     calculate_power_network(world, None)
 }
 

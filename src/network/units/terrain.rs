@@ -610,7 +610,7 @@ pub(crate) fn simulate_drowning(world: &DynamicWorld, out: &dyn FrameEmit, delta
     }
     // Footfalls can kill a later walker, so resolve the bodies in group
     // order and release each enemy reference before dealing damage.
-    let bodies = world.active_unit_ids();
+    let bodies = world.updating_unit_ids();
     let mut changed = false;
     let mut killed = Vec::new();
     for id in bodies {

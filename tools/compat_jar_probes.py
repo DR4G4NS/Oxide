@@ -662,6 +662,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "team_core_rules_refill_respawn_and_respect_pvp_and_editor",
             "assign_players_in_confirmation_order_and_rebalance_for_the_new_world",
         ], "CheckTeamCores", f"OK team rules build={target.build} cases=84 ticks=72072 units=157467 stocks=192192 packets=150 joins=1728 reloads=1440")
+        fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
+            "live_editor_freezes_autonomous_entities_while_pilots_and_clock_advance",
+        ], "CheckEditorTick", f"OK editor clock build={target.build} ticks=480 editing=312 readings=3840 live=451")
         fixture_probe(jar_path, tmp_path, "OXIDE_SQUAD_FIXTURES", [
             "squad_controller_priorities_defense_mobilization_and_core_clocks",
         ], "CheckSquads", f"OK squads build={target.build} cases=224 ticks=49536 decisions=416 orders=672 weights=624")

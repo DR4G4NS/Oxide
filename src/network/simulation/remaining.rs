@@ -16,8 +16,14 @@ pub(crate) fn simulate_remaining(
 ) -> bool {
     let mut changed = false;
     changed |= super::weather::advance(world, delta);
-    changed |= crate::network::fog::update(world, delta);
     changed |= crate::network::buildings::landing::advance(world, out, delta, power);
+    changed |= emit_calls(world, out);
+    changed |= tick_ground_items(world, delta);
+    changed
+}
+
+pub(super) fn emit_calls(world: &DynamicWorld, out: &dyn FrameEmit) -> bool {
+    let mut changed = false;
     for id in world.game_state.extras.take_unit_kills() {
         crate::network::combat::kill_enemy(world, out, id);
         changed = true;
@@ -26,7 +32,6 @@ pub(crate) fn simulate_remaining(
         out.broadcast(frame);
         changed = true;
     }
-    changed |= tick_ground_items(world, delta);
     changed
 }
 

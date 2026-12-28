@@ -50,6 +50,12 @@ def main():
                           dict(id=3005207, drag=.01)]
     if args.editor:
         world["rules_json"] = json.dumps(dict(editor=True, canGameOver=False, waveTimer=True, waves=True))
+        # Existing buildings were active before editor was enabled.
+        for x, block, radius in ((69, 412, 0), (71, 346, 1)):
+            cells = [(i << 16) | j for i in range(x-radius, x+radius+1)
+                     for j in range(100-radius, 101+radius)]
+            world["tiles"].append(dict(tower, position=(x << 16) | 100, block=block, health=10.,
+                                       occupied=cells, config=[5, 0, 0, 0] if block == 412 else [0]))
     if args.rounds:
         # The Java queue's initial capacity is smaller than this save.
         plans = [dict(x=80 + i % 131, y=40 + i // 131, rotation=i % 8, block=264,
@@ -112,7 +118,7 @@ stop"""
     try:
         with ExitStack() as stack:
             log = trial / "server.log"
-            server = stack.enter_context(running(command, log, console=args.rounds or args.environment))
+            server = stack.enter_context(running(command, log, console=args.rounds or args.environment or args.editor))
             if args.environment:
                 wait_ready(server, log, "Game paused at startup.")
             wait_ready(server, log, "Headless Console Ready")
@@ -154,6 +160,11 @@ stop"""
                         wait_ready(client, output, f"ROUND_READY {step} {build}")
                     server.stdin.write((line+"\n").encode())
                     server.stdin.flush()
+            if args.editor:
+                for client, output, _ in peers:
+                    wait_ready(client, output, "EDITOR_FROZEN")
+                server.stdin.write(b"rules add editor false\n")
+                server.stdin.flush()
             if args.environment:
                 for client, output, _ in peers:
                     wait_ready(client, output, "FALL_INITIAL")
@@ -200,8 +211,10 @@ stop"""
                     continue
                 if args.editor:
                     m = re.search(rf"SMOKE_OK editor client={re.escape(build)} pilot=(-?\d+) "
-                                  r"team=5 forwards=(\d+) ticks=(\d+) blocks=(\d+) spawns=0", text)
-                    if not m or int(m[2]) != int(log.stem != pilot) or int(m[3]) <= 360 or not int(m[4]):
+                                  r"team=5 forwards=(\d+) ticks=(\d+) blocks=(\d+) spawns=0 "
+                                  r"frozen=(\d+) copper=(\d+) resumed=(\d+)", text)
+                    if (not m or int(m[2]) != int(log.stem != pilot) or int(m[3]) <= 360 or int(m[4]) < 2
+                            or not int(m[5]) or not int(m[6]) or int(m[7]) <= 360):
                         raise RuntimeError(f"incomplete editor trace for {build}")
                     evidence.add(m[1])
                     print(text.strip(), flush=True)

@@ -21,6 +21,8 @@ final class SmokePilot {
     private final String me,peer,pilot;
     private final boolean owner,builder,loss,returning,dock,editor,select;
     private int forwarded,selections;
+    private int frozen,copper;
+    private float resumedAt=-1;
     private final Environment environment;
 
     private static final class Environment {
@@ -189,6 +191,16 @@ final class SmokePilot {
                 if(environment.message(packet)){notifyAll();return true;}
             }catch(Throwable e){problem=e;notifyAll();return true;}
         }
+        if(editor && ready && packet instanceof SetRulesCallPacket mode){
+            try{
+                mode.handled();
+                if(mode.rules.editor || resumedAt>=0 || frozen==0)
+                    throw new AssertionError("unexpected editor rules");
+                resumedAt=elapsed;
+            }catch(Throwable e){problem=e;}
+            notifyAll();
+            return true;
+        }
         if(editor && packet instanceof SetPlayerTeamEditorCallPacket change){
             try{
                 change.handled();
@@ -224,6 +236,15 @@ final class SmokePilot {
                         var block=Vars.content.block(in.readShort());
                         var build=block.newBuilding().create(block,mindustry.game.Team.sharded);
                         build.readSync(Reads.get(in),build.version());
+                        if(editor && site==((71<<16)|100)){
+                            int count=build.items.get(mindustry.content.Items.copper);
+                            if(block!=Blocks.vault || count!=build.items.total() || count<copper)
+                                throw new AssertionError("invalid editor vault "+count);
+                            if(resumedAt<0){
+                                if(count!=0)throw new AssertionError("source ran in editor "+count);
+                                frozen++;
+                            }else copper=count;
+                        }
                         if(site==SITE){
                             int target=editor?5:mindustry.game.Team.sharded.id;
                             if(block!=Blocks.duo||build.health!=250||build.team.id!=target)
@@ -523,12 +544,15 @@ final class SmokePilot {
                 client.sendTCP(action);
             }
             until("editor team across a normal block sync",
-                ()->post>=10 && elapsed>361 && blocks>0 && forwarded==(owner?0:1));
+                ()->post>=10 && elapsed>361 && blocks>0 && frozen>0 && forwarded==(owner?0:1));
+            System.out.println("EDITOR_FROZEN "+Version.buildString());
+            until("production resumed",()->resumedAt>=0 && elapsed-resumedAt>361 && blocks>=2 && copper>0);
             meet("checked");
             if(!client.isConnected()||spawns!=0||waiting!=0||problem!=null)
                 throw new AssertionError("editor team lost its controller",problem);
             System.out.println("SMOKE_OK editor client="+Version.buildString()+" pilot="+watch+
-                " team=5 forwards="+forwarded+" ticks="+(int)elapsed+" blocks="+blocks+" spawns="+spawns);
+                " team=5 forwards="+forwarded+" ticks="+(int)elapsed+" blocks="+blocks+" spawns="+spawns+
+                " frozen="+frozen+" copper="+copper+" resumed="+(int)(elapsed-resumedAt));
             return;
         }
         if(rounds){

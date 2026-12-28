@@ -9,7 +9,7 @@ use crate::network::{
 
 pub(crate) fn tick(w: &DynamicWorld, dt: f32) -> bool {
     let mut changed = false;
-    for id in w.active_unit_ids() {
+    for id in w.updating_unit_ids() {
         let carrier = w
             .enemies
             .get(&id)

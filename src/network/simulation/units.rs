@@ -309,7 +309,7 @@ pub fn simulate_controlled_unit_weapons(
 
 pub fn simulate_unit_elevation(world: &DynamicWorld, delta_ticks: f32) -> bool {
     use crate::network::units::terrain::{solid_under, Landings};
-    let ids = world.active_unit_ids();
+    let ids = world.updating_unit_ids();
     let mut landings = None;
     let mut changed = false;
     for id in ids {

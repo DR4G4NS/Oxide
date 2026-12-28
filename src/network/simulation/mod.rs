@@ -498,6 +498,7 @@ pub fn update_pvp_auto_pause(world: &DynamicWorld) {
 }
 
 pub(crate) mod campaign;
+pub(crate) mod frame;
 pub(crate) mod logic;
 pub(crate) mod objectives;
 pub(crate) mod outcome;
@@ -643,152 +644,9 @@ pub fn spawn_world_simulation(
                 simulation_delta_from_elapsed(now.duration_since(last_step).as_secs_f64());
             last_step = now;
             let iteration = std::time::Instant::now();
-            let initial_hostiles = hostile_unit_count(&world);
-            *world.strategy.frame_hostiles.lock() = Some(initial_hostiles);
-            // Do not hold `persistence_lock` for the whole tick. The connection
-            // task takes the same lock in `apply_build_plans`; waiting here
-            // made client ping equal world_tick_us (debug + a busy map =
-            // hundreds of ms). Tile DashMaps are already concurrent. Serialize
-            // only against player place/break (below) and the 1 s save clone.
-            // Map publication indexes the initial footprint. Placement,
-            // destruction and removal maintain the affected cells in place.
-            dirty |= world.persistence_dirty.swap(false, Ordering::Relaxed);
             let delta = world.game_state.simulation_time.advance(elapsed);
-            dirty |= campaign::advance(&world, delta);
-            dirty |= simulate_unit_collisions(&world);
-            crate::network::units::collision::sample_motion(&world, delta);
-            dirty |= crate::network::combat::mounts::advance_scheduled(&world, &connections, delta);
-            // The cut-off for spatial bullet queries comes between delayed
-            // damage and the first shield update on a falling aircraft.
-            dirty |= crate::network::combat::begin_unit_frame(&world, &connections, delta);
-            dirty |= crate::network::units::mining::advance_mining_transfers(&world, delta);
-            dirty |= weather::schedule(&world, delta);
-            dirty |= objectives::advance(&world, &connections, delta);
-            dirty |= teams::update(&world, &connections);
-            dirty |= SandboxSystem::tick(&world, delta, |world, position, item, source| {
-                accept_logistics_item_from(world, position, item, source, 0)
-            });
-            dirty |= crate::network::economy::generators::run(&world, &connections, delta);
-            dirty |= simulate_reactors_with_network(&world, &connections, delta);
-            let power = update_power_network(&world, delta);
-            // P0-03 / P1-B1: LogicAI lease + processor validity — the Rust
-            // counterpart of the timeout block at the top of
-            // `LogicAI.updateMovement` (LogicAI.java:59-64). Runs before the
-            // unit movement pass so an invalid/ expired lease never moves.
-            dirty |= simulate_logic_control_leases(&world, delta);
-            dirty |= simulate_all_unit_statuses(&world, &connections, delta);
-            // P1-06: Java `Logic.updateEntities` runs `Groups.unit.update()`
-            // before `Groups.build.update()`. Allied movement therefore uses
-            // last tick's `ucontrol` / CommandAI orders; this tick's logic
-            // processors assign the next tick's destination.
-            dirty |= crate::network::economy::payload::flight::tick(&world, delta);
-            dirty |= simulate_payload_carriers(&world, &connections, delta);
-            dirty |= simulate_allied_units(&world, &connections, delta);
-            // Only the bullets present at the start of physics can be
-            // intercepted. Unit fields and weapon mounts precede buildings.
-            dirty |= crate::network::units::mining::player::simulate(&world, &connections, delta);
-            dirty |= simulate_controlled_unit_weapons(&world, &connections, delta);
-            let (enemy_dirty, destroyed_buildings, health_updates) =
-                simulate_waves_and_enemies(&world, &connections, delta);
-            dirty |= enemy_dirty;
-            dirty |= simulate_logic(&world, &connections, delta);
-            if world.game_state.rules_dirty.swap(false, Ordering::Relaxed) {
-                let json = crate::engine::msav_roundtrip::rules_json_from_world(&world);
-                if let Ok(frame) = crate::network::wire::encode::encode_set_rules_frame(&json) {
-                    broadcast(&connections, frame);
-                }
-            }
-            dirty |= simulate_overdrives(&world, delta, &power);
-            dirty |= crate::network::economy::simulate_shield_walls(&world, delta, &power);
-            dirty |=
-                update_liquid_network(&world, &connections, delta, &power, &mut pending_health);
-            // P1: authoritative puddles (evaporation/spread/reactions) —
-            // classId 13 writeSync is emitted separately; this tick is the
-            // amount/spread pass. P1-14 then applies status/fire.
-            dirty |= crate::network::buildings::spills::tick(
-                &world,
-                &connections,
-                delta,
-                &mut pending_health,
-            );
-            dirty |= crate::network::economy::simulate_puddle_tile_effects(&world, delta);
-            let (fire_changed, puddle_health, puddle_destroyed) =
-                crate::network::economy::simulate_fires(&world, &connections, delta);
-            dirty |= fire_changed;
-            for (position, health) in puddle_health {
-                coalesce_build_health(&mut pending_health, position, health);
-            }
-            for position in puddle_destroyed {
-                pending_health.remove(&position);
-                if let Ok(frame) = encode_build_destroyed_frame(position) {
-                    broadcast(&connections, frame);
-                }
-            }
-            dirty |= begin_logistics(&world, delta, &power);
-            dirty |= simulate_base_drills(&world, delta);
-            dirty |= simulate_base_factories(&world, delta);
-            dirty |= simulate_base_menders(&world, delta);
-            dirty |=
-                crate::network::buildings::payload_source::advance(&world, &connections, delta);
-            dirty |= simulate_payload_conveyors(&world, &connections, delta);
-            dirty |= simulate_payload_mass_drivers(&world, &connections, delta, &power);
-            dirty |= simulate_payload_loaders(&world, &connections, delta, &power);
-            dirty |= simulate_payload_deconstructors(&world, &connections, delta, &power);
-            dirty |= simulate_payload_constructors(&world, &connections, delta, &power);
-            dirty |= simulate_mass_drivers(&world, delta, &power);
-            dirty |= simulate_factories(&world, delta, &power);
-            dirty |= simulate_separators(&world, delta, &power);
-            dirty |= simulate_liquid_factories(&world, delta, &power);
-            // Erekir simulation (round 26): ducts, heat network, beam drills
-            // and Erekir turrets.
-            dirty |= simulate_erekir_ducts(&world, delta, &power);
-            dirty |= crate::network::economy::heat::advance(&world, &connections, delta, &power);
-            dirty |= simulate_erekir_drills(&world, delta, &power);
-            dirty |= simulate_erekir_crafters(&world, delta, &power);
-            dirty |= simulate_unit_factories(&world, &connections, delta, &power);
-            dirty |= simulate_reconstructors(&world, &connections, delta, &power);
-            dirty |= simulate_menders(&world, &connections, delta, &power);
-            dirty |= simulate_repair_and_cargo(&world, &connections, delta, &power);
-            // Production samples the newly assigned formation after the drone update.
-            dirty |= simulate_erekir_assemblers(&world, &connections, delta, &power);
-            dirty |= simulate_radars(&world, delta, &power);
-            dirty |= simulate_regen_projectors(&world, &connections, delta, &power);
-            dirty |= crate::network::buildings::activity::simulate_active_buildings(
-                &world,
-                &connections,
-                delta,
-                &power,
-            );
-            dirty |= crate::network::simulation::remaining::simulate_remaining(
-                &world,
-                &connections,
-                delta,
-                &power,
-            );
-            dirty |= simulate_shockwave_towers(&world, &connections, delta, &power);
-            // P1-B2: Java runs `Groups.bullet.update/collide` after all unit
-            // updates; bullet-applied statuses must not affect movement/weapons
-            // until the following tick's StatusComp pass.
-            dirty |= simulate_shock_mines(&world, &connections, delta);
-            dirty |= simulate_projectiles(&world, &connections, delta);
-            dirty |= simulate_drowning(&world, &connections, delta);
-            dirty |= simulate_player_combat(&world, &connections, delta);
-            dirty |= simulate_auto_doors(&world, &connections);
-            {
-                let _construction = world.persistence_lock.lock();
-                dirty |= simulate_constructions(&world, &connections, delta);
-                dirty |= simulate_breaks(&world, &connections, delta);
-            }
-            dirty |= simulate_support_units(&world, &connections, delta);
-            dirty |= simulate_unit_elevation(&world, delta);
-            campaign::discoveries(&world, &connections);
-            *world.strategy.frame_hostiles.lock() = None;
-            outcome::check(&world, &connections, Some(initial_hostiles));
-            if !health_updates.is_empty() {
-                for (position, health) in health_updates {
-                    coalesce_build_health(&mut pending_health, position, health);
-                }
-            }
+            let step = frame::update(&world, &connections, delta, &mut pending_health);
+            dirty |= step.changed;
             if last_health_sync.elapsed() >= HEALTH_SYNC_INTERVAL {
                 let updates = take_coalesced_build_health(&mut pending_health);
                 if !updates.is_empty() {
@@ -798,12 +656,15 @@ pub fn spawn_world_simulation(
                 }
                 last_health_sync = std::time::Instant::now();
             }
-            for position in destroyed_buildings {
+            for position in step.destroyed {
                 if let Ok(frame) = encode_build_destroyed_frame(position) {
                     broadcast(&connections, frame);
                 }
             }
             if last_block_snapshot.elapsed() >= BLOCK_SNAPSHOT_INTERVAL {
+                let power = step
+                    .power
+                    .unwrap_or_else(|| compute_power_efficiency(&world));
                 if let Ok(frames) = encode_block_snapshots(&world, &power) {
                     for frame in frames {
                         broadcast(&connections, frame);

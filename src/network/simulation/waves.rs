@@ -24,7 +24,7 @@ pub fn simulate_enemy_statuses(
     let mut unsupported = Vec::new();
     let env = world.wave_rules.read().env;
     let mut changed = false;
-    let mut active = world.active_unit_ids();
+    let mut active = world.updating_unit_ids();
     let mut index = 0;
     while index < active.len() {
         let id = active[index];
@@ -142,7 +142,7 @@ pub fn simulate_waves_and_enemies(
     let mut lanes = aim::command::wave::Lanes::new(world);
     // A beam may destroy another unit immediately. Re-read each body
     // when its turn arrives so an earlier kill is never undone by a stale copy.
-    for id in world.active_unit_ids() {
+    for id in world.updating_unit_ids() {
         let Some(mut enemy) = world.enemies.get(&id).map(|u| u.clone()) else {
             continue;
         };
@@ -173,7 +173,9 @@ pub fn simulate_waves_and_enemies(
     simulate_enemy_point_defense(world, out, delta_ticks);
     // A missile created by a weapon joins the tail of the current
     // entity group. Both immediate and delayed shots move in this tick.
-    crate::network::combat::unit_combat::simulate_missile_units(world, out, delta_ticks);
+    if !world.wave_rules.read().editor {
+        crate::network::combat::unit_combat::simulate_missile_units(world, out, delta_ticks);
+    }
     for id in exploded {
         kill_enemy(world, out, id);
     }

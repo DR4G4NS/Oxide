@@ -40,7 +40,14 @@ pub(crate) fn update_unit_group(
     mut live: impl FnMut(i32),
 ) -> bool {
     let queue = &world.game_state.extras.destruction;
-    let falling: Vec<_> = queue.lock().wrecks.iter().map(|b| b.unit.id).collect();
+    let editor = world.wave_rules.read_recursive().editor;
+    let falling: Vec<_> = queue
+        .lock()
+        .wrecks
+        .iter()
+        .filter(|b| !editor || b.unit.spawned_by_core)
+        .map(|b| b.unit.id)
+        .collect();
     if falling.is_empty() {
         for id in world.active_unit_ids() {
             live(id);
@@ -48,6 +55,14 @@ pub(crate) fn update_unit_group(
         return false;
     }
     let mut order = world.unit_group_order.lock().clone();
+    // Keep every slot. Removing a core ship can swap a frozen aircraft
+    // into this slot without also advancing its descent.
+    let in_editor = editor.then(|| {
+        falling
+            .iter()
+            .copied()
+            .collect::<std::collections::HashSet<_>>()
+    });
     let known: std::collections::HashSet<_> = order.iter().copied().collect();
     // Old saves, core ships and test worlds can lack a registered slot.
     let detached = falling.into_iter().filter(|id| !known.contains(id));
@@ -64,7 +79,9 @@ pub(crate) fn update_unit_group(
         let id = order[index];
         if world.enemies.contains_key(&id) {
             live(id);
-        } else if advance(world, out, dt, id) {
+        } else if in_editor.as_ref().is_none_or(|allow| allow.contains(&id))
+            && advance(world, out, dt, id)
+        {
             changed = true;
             order.swap_remove(index);
             continue;
