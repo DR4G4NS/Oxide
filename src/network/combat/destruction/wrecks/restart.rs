@@ -16,6 +16,7 @@ use crate::{
 };
 use std::{fs, path::PathBuf};
 
+mod loader;
 mod orders;
 
 fn body(out: &mut Vec<u8>, u: &EnemyUnit) {

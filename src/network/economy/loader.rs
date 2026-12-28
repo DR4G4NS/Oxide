@@ -57,7 +57,9 @@ pub(super) fn advance(
     for loader in loaders {
         let key = loader.position;
         let had_unit = loader.stored_amount > 0;
-        let linked = had_unit && tether::claim(world, &loader, loader.stored_amount, MANIFOLD);
+        let linked = had_unit
+            && (tether::claim(world, &loader, loader.stored_amount, MANIFOLD)
+                || tether::returning(world, &loader));
         let available = !linked && can_create_unit(world, loader.team, MANIFOLD);
         let cheat = world.wave_rules.read().team_rule(loader.team).cheat;
         let status = power.get(&key).copied().unwrap_or(0.).clamp(0., 1.);

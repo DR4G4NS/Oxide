@@ -128,7 +128,7 @@ fn advance(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32, id: i32) -
             world.tiles.get(&pos).is_none_or(|t| {
                 t.generation != generation
                     || t.team != w.unit.team
-                    || !matches!(t.block, 393..=395)
+                    || t.block == 0
                     || t.health <= 0.
             })
         });

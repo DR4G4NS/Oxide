@@ -150,6 +150,9 @@ pub(super) fn descending(world: &DynamicWorld, out: &dyn FrameEmit, u: &mut Enem
         update(world, out, &mut Lanes::new(world), u, dt, true);
     } else {
         steering::visuals(world, u, None, dt);
+        if unit_stats(u.unit_type).is_some_and(|s| s.wave_ai == WaveAI::Cargo) {
+            crate::network::units::cargo::descending(world, out, u, dt);
+        }
     }
 }
 

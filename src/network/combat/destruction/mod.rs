@@ -189,10 +189,8 @@ fn fall(
                 .ability_runtime
                 .as_deref()
                 .map_or(0., |a| a.radius_scale),
-            tether: (unit.unit_type == 62).then(|| {
-                let pos = crate::network::units::tether::position(Some(world), unit);
-                (pos, world.tiles.get(&pos).map_or(0, |t| t.generation))
-            }),
+            tether: (unit.unit_type == 62)
+                .then(|| crate::network::units::tether::falling_home(world, &mut body)),
             unit: body,
             previous: (unit.x, unit.y),
             health: unit.health.min(0.),
