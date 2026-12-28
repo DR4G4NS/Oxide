@@ -4,6 +4,8 @@ import java.io.*;
 import java.nio.file.*;
 import mindustry.Vars;
 import mindustry.ai.types.CommandAI;
+import mindustry.ai.types.FlyingFollowAI;
+import mindustry.entities.units.AIController;
 import mindustry.core.Version;
 import mindustry.entities.EntityCollisions;
 import mindustry.game.Team;
@@ -13,7 +15,18 @@ import mindustry.input.InputHandler;
 /** Exercise saved and newly submitted orders during a native descent.
  * Compare the controller and network-visible body on every tick. */
 public final class CheckFallingOrders {
-    static int cases,ticks,attacks,queued,missiles;
+    static int cases,ticks,attacks,queued,missiles,tracking,leaders;
+    static java.lang.reflect.Field target,fallback;
+    static void locks(DataInputStream in, Unit u)throws Exception {
+        var ai=(AIController)u.controller();
+        if(fallback.get(ai) instanceof AIController delegate)ai=delegate;
+        int main=CheckWaveAI.key((Teamc)target.get(ai));
+        int escort=ai instanceof FlyingFollowAI follow?CheckWaveAI.key(follow.following):-1;
+        CheckFallingSave.check("main target",in.readInt(),main);
+        CheckFallingSave.check("leader",in.readInt(),escort);
+        if(main!=-1)tracking++;
+        if(escort!=-1)leaders++;
+    }
     static void run(Path dir,int kind,int path)throws Exception{
         String name="orders-"+kind+"-"+path;
         Time.clear();
@@ -24,6 +37,7 @@ public final class CheckFallingOrders {
         var ally=path==9?Groups.unit.index(2):null;
         var expectedController=path<7?"CommandAI":switch(kind){
             case 24 -> "DefenderAI";
+            case 35,36,37,58,59,60 -> "BuilderAI";
             case 52,54 -> "FlyingFollowAI";
             default -> "FlyingAI";
         };
@@ -47,6 +61,7 @@ public final class CheckFallingOrders {
                     Vars.state.updateId++;
                     Time.time=1000f+t;
                     Vars.state.teams.updateTeamStats();
+                    if(t==1)arc.math.Mathf.rand.setSeed(854);
                     CheckFallingSave.step();
                     ticks++;
                 }
@@ -66,6 +81,7 @@ public final class CheckFallingOrders {
                 for(var unit:Groups.unit.copy())CheckFallingSave.body(in,unit);
                 CheckFallingSave.sync(in,true);
                 if(!u.isAdded())break;
+                if(path>=7)locks(in,u);
                 CheckFallingSave.check("queued",in.readUnsignedShort(),ai==null?0:ai.commandQueue.size);
                 CheckFallingSave.check("attack",in.readInt(),ai==null||ai.attackTarget==null?-1:ai.attackTarget.id());
                 if(ai!=null && ai.attackTarget!=null)attacks++;
@@ -89,12 +105,17 @@ public final class CheckFallingOrders {
             CheckFallingSave.bodies!=4158||CheckFallingSave.replicated!=4158||
             CheckFallingSave.mounts!=4459||CheckFallingSave.shooting!=2285)
             throw new AssertionError("incomplete command trace");
-        for(int kind:new int[]{15,16,17,18,19,20,21,22,23,24,50,51,52,54}){
+        target=AIController.class.getDeclaredField("target");
+        fallback=AIController.class.getDeclaredField("fallback");
+        target.setAccessible(true);
+        fallback.setAccessible(true);
+        for(int kind:new int[]{15,16,17,18,19,20,21,22,23,24,35,36,37,50,51,52,54,58,59,60}){
             for(int path=7;path<10;path++)run(dir,kind,path);
         }
         System.out.println("OK falling orders build="+Version.buildString()+" cases="+cases+
             " ticks="+ticks+" attacks="+attacks+" queued="+queued+
             " missiles="+missiles+" bodies="+CheckFallingSave.bodies+" syncs="+CheckFallingSave.replicated+
-            " mounts="+CheckFallingSave.mounts+" shooting="+CheckFallingSave.shooting);
+            " mounts="+CheckFallingSave.mounts+" shooting="+CheckFallingSave.shooting+
+            " targets="+tracking+" leaders="+leaders);
     }
 }

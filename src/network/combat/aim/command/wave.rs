@@ -144,7 +144,8 @@ pub(super) fn descending(world: &DynamicWorld, out: &dyn FrameEmit, u: &mut Enem
         matches!(
             s.wave_ai,
             WaveAI::Flying | WaveAI::FlyingFollow | WaveAI::Defender
-        )
+        ) || s.wave_ai == WaveAI::Builder
+            && crate::network::units::controller::builder_uses_wave_ai(world, u.team)
     }) {
         update(world, out, &mut Lanes::new(world), u, dt, true);
     } else {

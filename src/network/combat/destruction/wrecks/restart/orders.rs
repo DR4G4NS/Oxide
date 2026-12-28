@@ -131,6 +131,18 @@ fn trace(native: &[u8], id: i32, foe: i32, kind: i16, path: u8, resume: bool) ->
         if w.synced_units().len() == 1 + usize::from(ally.is_some()) {
             break;
         }
+        if path >= 7 {
+            let arms = w.game_state.extras.weapons.get(&id);
+            let target = arms.as_ref().and_then(|a| a.tracking.main).map(|l| {
+                let crate::state::weapons::ProjectileHit::Unit(id) = l.hit else {
+                    panic!("unexpected structure in flight")
+                };
+                id
+            });
+            data.write_i(target.unwrap_or(-1)).unwrap();
+            data.write_i(arms.as_ref().and_then(|a| a.guidance.leader).unwrap_or(-1))
+                .unwrap();
+        }
         let active = w.unit_orders.get(&id);
         data.write_s(active.as_ref().map_or(0, |a| a.queue.len() as i16))
             .unwrap();
@@ -160,10 +172,12 @@ fn native_falls_resume_position_and_attack_orders_until_impact() {
     }
     assert_eq!(ticks, 2058);
     let mut wave = 0;
-    for kind in [15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 50, 51, 52, 54] {
+    for kind in [
+        15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 35, 36, 37, 50, 51, 52, 54, 58, 59, 60,
+    ] {
         for path in 7..10 {
             wave += run(dir.as_deref(), kind, path);
         }
     }
-    assert_eq!(wave, 2058);
+    assert_eq!(wave, 2940);
 }

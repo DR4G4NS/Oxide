@@ -8,6 +8,17 @@ use crate::network::units::unit_orders::order_target_building_exists;
 
 pub(crate) use crate::game::unit_types::unit_player_controllable;
 
+/// A wave builder uses FlyingAI unless its team is working on an
+/// autonomous base or assigned to the RTS controller.
+pub(crate) fn builder_uses_wave_ai(world: &DynamicWorld, team: u8) -> bool {
+    let rules = world.wave_rules.read();
+    let own = rules.team_rule(team);
+    rules.waves_enabled
+        && team == rules.wave_team
+        && !own.rts_ai
+        && !(rules.is_ai_team(team) && own.prebuild_ai)
+}
+
 /// Whether vanilla `UnitType.controller` creates CommandAI for this unit.
 /// In PvP no team is an AI team; in wave/attack/sandbox modes only the rules'
 /// default team is player-commandable unless the AI team has `rtsAi` enabled

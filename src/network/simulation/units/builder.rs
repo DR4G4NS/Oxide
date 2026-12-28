@@ -346,12 +346,9 @@ pub(crate) fn autonomous(
         drive(world, out, u, BuilderMode::Prebuild, dt);
         return true;
     }
-    let rules = world.wave_rules.read();
-    let team = rules.team_rule(u.team);
-    if rules.waves_enabled && rules.wave_team == u.team && !team.rts_ai {
+    if crate::network::units::controller::builder_uses_wave_ai(world, u.team) {
         return false;
     }
-    drop(rules);
     drive(world, out, u, BuilderMode::Core, dt);
     true
 }
