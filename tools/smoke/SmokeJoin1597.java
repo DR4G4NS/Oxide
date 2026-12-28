@@ -122,7 +122,18 @@ public final class SmokeJoin1597 {
                 var read = arc.util.io.Reads.get(in);
                 for (int i = 0; i < packet.amount; i++) {
                     int id = in.readInt();
-                    var entity = (mindustry.gen.Syncc)mindustry.gen.EntityMapping.map(in.readUnsignedByte()).get();
+                    int kind = in.readUnsignedByte();
+                    var entity = (mindustry.gen.Syncc)mindustry.gen.EntityMapping.map(kind).get();
+                    if (entity instanceof Unit) {
+                        // Mounts are read before the type ID. Like NetClient, retain
+                        // the initialized unit across frames. Inspect local input as
+                        // an observer so prediction cannot suppress the wire fields.
+                        var prior = mindustry.gen.Groups.unit.getByID(id);
+                        if (prior != null) {
+                            if (prior.classId() != kind) throw new AssertionError("changed unit class " + id);
+                            entity = prior.isLocal() ? prior.type.create(prior.team) : prior;
+                        }
+                    }
                     entity.id(id);
                     entity.readSync(read);
                     entity.snapSync();
@@ -836,7 +847,6 @@ public final class SmokeJoin1597 {
         final CountDownLatch ready = new CountDownLatch(1), builderReleased = new CountDownLatch(1);
         int firingUnit;
         final boolean sandbox;
-        final java.util.Map<Integer,Integer> kinds=new java.util.HashMap<>();
         Mixed(boolean sandbox){this.sandbox=sandbox;}
         volatile Throwable failure;
         volatile String last = "no player snapshot";
@@ -853,9 +863,6 @@ public final class SmokeJoin1597 {
         void observe(Unit unit, Player player) {
             try {
                 int id=unit.id;
-                int kind=unit.classId();
-                if(kinds.getOrDefault(id,kind)!=kind)throw new AssertionError("changed unit class");
-                kinds.put(id,kind);
                 if(building.getCount()==0){
                     if(id==firingUnit && !player.shooting && !unit.updateBuilding && unit.plans.isEmpty()){
                         builderReleased.countDown();
