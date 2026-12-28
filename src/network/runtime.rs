@@ -472,7 +472,7 @@ pub fn spawn_runtime_commands(
                         );
                         continue;
                     };
-                    let spawned = spawn_enemy_units(&world, unit_type, count, x, y);
+                    let spawned = spawn_enemy_units(&world, &connections, unit_type, count, x, y);
                     if spawned == 0 {
                         // B13: strict mode rejects unit spawns without an
                         // enemy_spec instead of silently dropping them (same

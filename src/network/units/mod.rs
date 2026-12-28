@@ -563,7 +563,17 @@ mod authority_tests {
     fn new_unit_gets_default_authority() {
         let world = authority_world();
         // Fresh spawns (console/wave, team 2) start at DefaultAi.
-        assert_eq!(spawn_enemy_units(&world, 0, 2, Some(10), Some(10)), 2);
+        assert_eq!(
+            spawn_enemy_units(
+                &world,
+                &crate::network::outbound::NOOP,
+                0,
+                2,
+                Some(10),
+                Some(10)
+            ),
+            2
+        );
         for entry in world.enemies.iter() {
             assert_eq!(entry.value().authority, UnitAuthority::DefaultAi);
         }

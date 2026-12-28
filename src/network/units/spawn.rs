@@ -1,8 +1,11 @@
 //! Unit spawn / despawn and enemy-spec resolution. Units facade re-exports
 //! through crate::network::units::*.
 
-use crate::network::combat::enemy::hostile_unit_count;
 use crate::network::world::*;
+use crate::network::{
+    combat::{enemy::hostile_unit_count, limits::Additions},
+    outbound::FrameEmit,
+};
 use dashmap::DashMap;
 
 use super::*;
@@ -37,6 +40,7 @@ pub(crate) fn nearest_enemy_spawn(world: &DynamicWorld) -> (i16, i16) {
 /// enemy spawn overlay. Returns the number of units actually inserted.
 pub(crate) fn spawn_enemy_units(
     world: &DynamicWorld,
+    out: &dyn FrameEmit,
     unit_type: i16,
     count: u32,
     x: Option<i16>,
@@ -63,10 +67,12 @@ pub(crate) fn spawn_enemy_units(
             (f32::from(tile_x) * 8.0, f32::from(tile_y) * 8.0)
         }
     };
+    let mut additions = Additions::new(world, 2, unit_type);
     let mut spawned = 0usize;
     for index in 0..count {
         let spread = (index % 3) as f32 * 6.;
         let unit = new_body(world, spec, 2, (base_x + spread, base_y), -90., false);
+        additions.added(world, out, unit.id);
         world.register_unit_group(unit.id);
         world.enemies.insert(unit.id, unit);
         spawned += 1;
@@ -103,7 +109,12 @@ pub(crate) fn spawn_unit_world(
 
 /// Both autonomous commanders and base builders replenish the ship
 /// belonging to the first core, using different limits and timers.
-pub(crate) fn reinforce(world: &DynamicWorld, team: u8, multiplier: usize) -> bool {
+pub(crate) fn reinforce(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    team: u8,
+    multiplier: usize,
+) -> bool {
     use crate::{
         game::unit_types::core_block_unit_type,
         network::{
@@ -121,6 +132,7 @@ pub(crate) fn reinforce(world: &DynamicWorld, team: u8, multiplier: usize) -> bo
     if team_unit_count(world, team, kind) >= cores.len() * multiplier {
         return false;
     }
+    let mut additions = Additions::new(world, team, kind);
     // Unit creation initializes the controller timers before the core is drawn.
     let Some(id) = spawn_unit_world(world, kind, team, 0., 0., 0.) else {
         return false;
@@ -136,6 +148,7 @@ pub(crate) fn reinforce(world: &DynamicWorld, team: u8, multiplier: usize) -> bo
     if let Some(mut u) = world.enemies.get_mut(&id) {
         (u.x, u.y) = building_world_center(core.position, core.block);
     }
+    additions.added(world, out, id);
     true
 }
 

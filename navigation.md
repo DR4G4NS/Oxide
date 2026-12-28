@@ -540,6 +540,15 @@ Run
 `cargo test --locked --lib respawn_tests::limits -- --test-threads=1` and
 `cargo test --locked --lib native_add_enforces_caps_once -- --test-threads=1`.
 
+[CheckLiveCap](tools/inspect/CheckLiveCap.java) compares 280 groups of
+wave spawns, Latum offspring and core reinforcements. It checks the
+immediate count, the order of 352 rejections among 1,240 bodies, 1,000
+spawn effects, the corresponding destruction notices and the surviving
+group order after the application callback. Run
+`cargo test --locked --lib live_additions_ -- --test-threads=1` for these
+fixtures and a PvP checkpoint between two console batches. Raising the
+cap admits a new unit without reversing a previous rejection.
+
 [CheckCoreOrigins](tools/inspect/CheckCoreOrigins.java) restores six
 player avatars alongside ordinary AI units of the same six types. It
 compares the 12 despawns across two saves and 576 clearance checks on

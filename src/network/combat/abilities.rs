@@ -78,6 +78,7 @@ pub(super) fn spawn_on_death(world: &DynamicWorld, out: &dyn FrameEmit, parent: 
     if stats.death_spawn < 0 {
         return;
     }
+    let mut additions = super::limits::Additions::new(world, parent.team, stats.death_spawn);
     let count = stats.death_count
         + world
             .game_state
@@ -103,6 +104,7 @@ pub(super) fn spawn_on_death(world: &DynamicWorld, out: &dyn FrameEmit, parent: 
         ) else {
             continue;
         };
+        additions.added(world, out, id);
         let heading = if stats.death_facing {
             crate::game::arc_angle(dx, dy)
         } else {

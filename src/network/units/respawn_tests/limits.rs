@@ -242,7 +242,12 @@ fn environment_deaths_retire_units_and_core_avatars_without_delayed_wrecks() {
                 for env in [0, 1, 2, 16, 17, 32, 64, 128, 233, -1] {
                     let mut w = authority_world();
                     w.floors.fill(if matches!(kind, 25 | 30) { 21 } else { 33 });
-                    w.wave_rules.write().env = env;
+                    {
+                        let mut r = w.wave_rules.write();
+                        r.env = env;
+                        // Match CheckUnitLimits. Killing a Latum creates five Renales.
+                        r.unit_cap = 100;
+                    }
                     let id = if pilot {
                         let mut p = session(1);
                         p.x = 160.;
@@ -457,3 +462,5 @@ fn team_caps_follow_avatars_and_nested_passengers_until_impact() {
         fs::write(dir.join("crew.bin"), data).unwrap();
     }
 }
+
+mod live;

@@ -881,10 +881,21 @@ pub(crate) fn team_unit_count(world: &DynamicWorld, team: u8, kind: i16) -> usiz
         .iter()
         .map(|wreck| count_unit_type_with_payloads(&wreck.unit, team, kind))
         .sum();
+    // Unit.add undoes its count immediately even though destruction is
+    // posted. Copy the short queue before looking at individual bodies.
+    let pending: std::collections::HashSet<_> = world
+        .game_state
+        .extras
+        .pending_cap_deaths
+        .lock()
+        .iter()
+        .copied()
+        .collect();
     let ordinary = falling
         + world
             .enemies
             .iter()
+            .filter(|u| pending.is_empty() || !pending.contains(u.key()))
             .map(|u| count_unit_type_with_payloads(&u, team, kind))
             .sum::<usize>();
     if world.players.is_empty() {

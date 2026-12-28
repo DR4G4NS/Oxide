@@ -1177,6 +1177,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "broken_unit_fields_survive_json_native_and_embarked_restarts",
         ], "CheckFieldResume", f"OK field resume build={target.build} ticks=1120 readings=3366 "
            "passengers=1122 recovered=4", readback_key="OXIDE_FIELD_READBACK")
+        fixture_probe(jar_path, tmp_path, "OXIDE_LIVE_CAP_FIXTURES", [
+            "live_additions_post_rejections_for_waves_children_and_reinforcements",
+        ], "CheckLiveCap", f"OK live caps build={target.build} cases=280 bodies=1240 "
+           "rejected=352 destroyed=352 effects=1000")
     if not selected:
         fail(f"no probes selected for {args.shard}")
     print(f"OK {selected} Rust fixture probes")

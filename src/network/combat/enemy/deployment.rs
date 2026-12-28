@@ -223,6 +223,8 @@ fn spawn_at(world: &DynamicWorld, out: &dyn FrameEmit, group: &WaveSpawn, at: Po
     let Some(stats) = unit_stats(group.spec.unit_type) else {
         return;
     };
+    let mut additions =
+        crate::network::combat::limits::Additions::new(world, team, group.spec.unit_type);
     for _ in 0..group.amount {
         let point = {
             let mut effects = world.game_state.extras.destruction.lock();
@@ -240,6 +242,7 @@ fn spawn_at(world: &DynamicWorld, out: &dyn FrameEmit, group: &WaveSpawn, at: Po
             world.height as f32 * 4. - point.1,
         );
         let mut unit = new_body(world, group.spec, team, point, rotation, true);
+        additions.added(world, out, unit.id);
         spawn_effect(world, out, &mut unit);
         if group.status_effect > 0 {
             apply_status_in_world(&mut unit, world, group.status_effect, 999_999.);

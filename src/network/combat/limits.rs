@@ -5,7 +5,7 @@ use crate::game::unit_types::{
     core_block_unit_type, unit_stats, unit_supports_env, unit_type_use_unit_cap,
 };
 use crate::network::{
-    economy::team_unit_cap,
+    economy::{team_unit_cap, team_unit_count},
     outbound::FrameEmit,
     protocol::{UNIT_CAP_DEATH_PACKET_ID, UNIT_DESTROY_PACKET_ID, UNIT_ENV_DEATH_PACKET_ID},
     units::respawn,
@@ -13,6 +13,36 @@ use crate::network::{
     world::{ControlledUnit, DynamicWorld},
 };
 use std::collections::HashMap;
+
+/// A wave, a reinforcement and SpawnDeathAbility all call Unit.add
+/// directly. This check is separate from Units.canCreate (which checks
+/// bans even for a type whose supply is below the cap). Resolve available
+/// slots once for a batch of a single type before constructing its members.
+pub(crate) struct Additions {
+    remaining: usize,
+}
+
+impl Additions {
+    pub(crate) fn new(w: &DynamicWorld, team: u8, kind: i16) -> Self {
+        let cap = team_unit_cap(w, team);
+        let remaining =
+            if cap == i32::MAX || !unit_type_use_unit_cap(kind) || w.wave_rules.read().editor {
+                usize::MAX
+            } else {
+                (cap as usize).saturating_sub(team_unit_count(w, team, kind))
+            };
+        Self { remaining }
+    }
+
+    pub(crate) fn added(&mut self, w: &DynamicWorld, out: &dyn FrameEmit, id: i32) {
+        if self.remaining > 0 {
+            self.remaining -= 1;
+        } else {
+            notify(out, UNIT_CAP_DEATH_PACKET_ID, id);
+            w.game_state.extras.pending_cap_deaths.lock().push(id);
+        }
+    }
+}
 
 /// Rebuild the per-team counts in native insertion order. Unit.add counts
 /// each body once. Nested passengers are counted later by updateTeamStats.

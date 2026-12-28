@@ -40,7 +40,13 @@ pub(crate) fn attacked(world: &DynamicWorld, team: u8, pos: i32, block: i16) {
     }
 }
 
-pub(crate) fn update_team(world: &DynamicWorld, team: u8, rule: &TeamRule, now: f32) -> bool {
+pub(crate) fn update_team(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    team: u8,
+    rule: &TeamRule,
+    now: f32,
+) -> bool {
     let damage = {
         let mut commander = world.strategy.commanders.entry(team).or_insert_with(|| {
             let phase = world.game_state.extras.destruction.lock().rand.next_float() * 120.;
@@ -62,7 +68,7 @@ pub(crate) fn update_team(world: &DynamicWorld, team: u8, rule: &TeamRule, now: 
             .get_mut(&team)
             .is_some_and(|mut c| due(&mut c.last_spawn, now, 420.))
     {
-        changed |= reinforce(world, team, 1);
+        changed |= reinforce(world, out, team, 1);
     }
     changed
 }

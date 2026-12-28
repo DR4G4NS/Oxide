@@ -14659,7 +14659,17 @@ fn survival_keeps_sharded_vs_crux() {
     assert_eq!(assign_team_for_join(&world, "surv", 1), 1);
     assert_eq!(world.wave_rules.read().default_team, 1);
     assert_eq!(world.wave_rules.read().wave_team, 2);
-    assert_eq!(spawn_enemy_units(&world, 0, 1, Some(12), Some(12)), 1);
+    assert_eq!(
+        spawn_enemy_units(
+            &world,
+            &crate::network::outbound::NOOP,
+            0,
+            1,
+            Some(12),
+            Some(12)
+        ),
+        1
+    );
     let enemy = world.enemies.iter().next().unwrap();
     assert_eq!(enemy.team, 2);
     drop(enemy);

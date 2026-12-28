@@ -223,6 +223,10 @@ fn native_add_enforces_caps_once_but_checkpoint_restores_existing_units() {
     fs::remove_file(pending).unwrap();
     for w in [&hosted, &interrupted] {
         assert_eq!(w.active_unit_ids(), initial);
+        for kind in [0, 15] {
+            assert_eq!(crate::network::economy::team_unit_count(w, 1, kind), 2);
+        }
+        w.wave_rules.write().unit_cap = 12;
         assert!(drain(w));
         assert_eq!(w.active_unit_ids(), initial[..4]);
         assert!(!drain(w));
@@ -250,4 +254,48 @@ fn native_add_enforces_caps_once_but_checkpoint_restores_existing_units() {
     assert!(drain(&store.load()));
     assert_eq!(store.load().active_unit_ids(), initial[..4]);
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn live_additions_keep_rejected_ids_and_free_slots_across_a_checkpoint() {
+    use crate::network::{
+        combat::limits::drain_cap_deaths, economy::team_unit_count, outbound::NOOP,
+        units::spawn_enemy_units, wire::persistence::tile_tests::checkpoint,
+    };
+    let native = source("[]");
+    let w = boot(Path::new("target/no-live-caps.json"), &native);
+    {
+        let mut rules = w.wave_rules.write();
+        rules.unit_cap = 2;
+        rules.unit_cap_variable = false;
+        rules.pvp = true;
+    }
+    let spawn = |w: &DynamicWorld, n| {
+        assert_eq!(
+            spawn_enemy_units(w, &NOOP, 0, n, Some(12), Some(12)),
+            n as usize
+        );
+    };
+    spawn(&w, 4);
+    let first = w.active_unit_ids();
+    assert_eq!(team_unit_count(&w, 2, 0), 2);
+    assert_eq!(*w.game_state.extras.pending_cap_deaths.lock(), first[2..]);
+    let save = checkpoint(&w);
+    let restored = boot(&save, &native);
+    fs::remove_file(save).unwrap();
+    for world in [&w, &restored] {
+        assert_eq!(team_unit_count(world, 2, 0), 2);
+        world.wave_rules.write().unit_cap = 3;
+        spawn(world, 2);
+        let ids = world.active_unit_ids();
+        assert_eq!(team_unit_count(world, 2, 0), 3);
+        assert_eq!(
+            *world.game_state.extras.pending_cap_deaths.lock(),
+            [first[2], first[3], ids[5]]
+        );
+        assert!(drain_cap_deaths(world, &NOOP));
+        assert_eq!(world.active_unit_ids(), [first[0], first[1], ids[4]]);
+        assert!(!drain_cap_deaths(world, &NOOP));
+        assert_eq!(team_unit_count(world, 2, 0), 3);
+    }
 }

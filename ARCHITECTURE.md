@@ -58,7 +58,10 @@ state and pending orphan removal. The payload step runs at the carrier's current
 during a fall. Building cargo is evaluated at impact.
 
 [Unit limits](src/network/combat/limits.rs) apply once in native insertion
-order. An excess unit remains readable until the next application turn,
+order. Wave spawns, reinforcements, death abilities and console spawns
+check the available slots at insertion. The factory and logic paths
+also check bans before creation. Rejection frees a slot immediately.
+The body remains readable until the next application turn,
 even when play is paused. The first checkpoint can precede that turn.
 Revision 15 stores the pending IDs separately so a restart never reruns
 the cap check on a formation admitted under earlier rules. Team counts

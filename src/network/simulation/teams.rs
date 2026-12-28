@@ -64,9 +64,11 @@ fn prebuild(world: &DynamicWorld, out: &dyn FrameEmit, team: u8, cores: &[TeamCo
             continue;
         }
         let (x, y) = building_world_center(core.position, core.block);
+        let mut additions = crate::network::combat::limits::Additions::new(world, team, kind);
         let Some(id) = spawn_unit_world(world, kind, team, x, y, 0.) else {
             continue;
         };
+        additions.added(world, out, id);
         let unit = {
             let Some(mut u) = world.enemies.get_mut(&id) else {
                 continue;
@@ -126,12 +128,12 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit) -> bool {
                     )
             };
             if spawn {
-                changed |= reinforce(world, team, 2);
+                changed |= reinforce(world, out, team, 2);
             }
             changed |= growth::update(world, team, &cores, rule.build_ai_tier, now);
         }
         if rule.rts_ai {
-            changed |= rts::update_team(world, team, &rule, now);
+            changed |= rts::update_team(world, out, team, &rule, now);
         }
         if rule.prebuild_ai {
             changed |= prebuild(world, out, team, &cores);
