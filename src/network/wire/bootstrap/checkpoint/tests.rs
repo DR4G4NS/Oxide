@@ -191,3 +191,48 @@ fn map_logic_interleaves_terrain_filters_and_runs_without_a_processor() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn native_add_enforces_caps_once_but_checkpoint_restores_existing_units() {
+    use crate::network::{units::spawn_unit_world, wire::persistence::tile_tests::checkpoint};
+    let dir = std::path::PathBuf::from(format!(
+        "target/unit-limit-{}-{}",
+        std::process::id(),
+        rand::random::<u32>()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let save = dir.join("map.json");
+    let w = boot(&save, &source("[]"));
+    {
+        let mut rules = w.wave_rules.write();
+        rules.unit_cap = 2;
+        rules.unit_cap_variable = false;
+    }
+    for kind in [0, 15, 0, 15, 0, 15] {
+        spawn_unit_world(&w, kind, 1, 128., 128., 0.).unwrap();
+    }
+    let initial = w.active_unit_ids();
+    let native = msav_roundtrip::save_msav_world(&w).unwrap();
+    let hosted = boot(&save, &native);
+    assert_eq!(hosted.active_unit_ids(), initial[..4]);
+    hosted.wave_rules.write().unit_cap = 0;
+    let json = checkpoint(&hosted);
+    let restored = boot(&json, &native);
+    assert_eq!(restored.wave_rules.read().unit_cap, 0);
+    assert_eq!(restored.active_unit_ids(), initial[..4]);
+    fs::remove_file(json).unwrap();
+    let store = WorldStore::new(restored);
+    let admin = Administration::with_file(save.with_extension("admin"));
+    switch_match(
+        &store,
+        &DashMap::new(),
+        HostMapSource::Msav(native),
+        "springs".into(),
+        None,
+        Some(&admin),
+        None,
+    )
+    .unwrap();
+    assert_eq!(store.load().active_unit_ids(), initial[..4]);
+    fs::remove_dir_all(dir).unwrap();
+}

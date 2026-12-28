@@ -18,6 +18,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--builder", action="store_true")
     mode.add_argument("--core-loss", action="store_true")
+    mode.add_argument("--environment", action="store_true")
     mode.add_argument("--select", action="store_true")
     mode.add_argument("--dock", action="store_true")
     mode.add_argument("--editor", action="store_true")
@@ -32,6 +33,8 @@ def main():
     tower.update(position=pos, occupied=[pos], block=349, health=250.0, team=1,
                  inventory=[], power_links=[], config=[0], enabled=True)
     world.update(tiles=[tower], version=15, wave_time=10000)
+    if args.environment:
+        world["rules_json"] = json.dumps(dict(env=1, canGameOver=False, waves=True, waveTimer=True))
     if args.editor:
         world["rules_json"] = json.dumps(dict(editor=True, canGameOver=False, waveTimer=True, waves=True))
     if args.rounds or args.select:
@@ -82,14 +85,14 @@ stop"""
             dict(tower, block=431, position=switch, occupied=[switch], health=10.0, config=[10, 1]),
         ])
     save.write_text(json.dumps(world))
-    command = [binary, "--port", str(args.port), "--no-tui", "--mode", "survival" if (args.dock or args.editor or args.select or args.core_loss) else "sandbox", "--save-file", save]
+    command = [binary, "--port", str(args.port), "--no-tui", "--mode", "survival" if (args.dock or args.editor or args.select or args.core_loss or args.environment) else "sandbox", "--save-file", save]
     pilot = "previous" if args.simulation_version else "target"
     if args.simulation_version:
         command += ["--simulation-version", args.simulation_version]
     try:
         with ExitStack() as stack:
             log = trial / "server.log"
-            server = stack.enter_context(running(command, log, console=args.rounds))
+            server = stack.enter_context(running(command, log, console=args.rounds or args.environment))
             wait_ready(server, log, "Headless Console Ready")
             if args.rounds:
                 server.stdin.write(b"save-msav teams\n")
@@ -98,6 +101,8 @@ stop"""
             peers = []
             for side, (cmd, log, build) in clients.items():
                 cmd.extend([f"pilot-{side}", str(trial), pilot])
+                if args.environment:
+                    cmd.append("environment")
                 if args.rounds:
                     cmd.append("rounds")
                 if args.editor:
@@ -127,11 +132,25 @@ stop"""
                         wait_ready(client, output, f"ROUND_READY {step} {build}")
                     server.stdin.write((line+"\n").encode())
                     server.stdin.flush()
+            if args.environment:
+                for stage, env in (("ENV_INITIAL", 0), ("ENV_WAITING", 1)):
+                    for client, output, _ in peers:
+                        wait_ready(client, output, stage)
+                    server.stdin.write(f"rules add env {env}\n".encode())
+                    server.stdin.flush()
             evidence = set()
             for client, log, build in peers:
                 if client.wait(timeout=65):
                     raise RuntimeError(f"client {build} failed")
                 text = log.read_text()
+                if args.environment:
+                    m = re.search(rf"SMOKE_OK environment client={re.escape(build)} old=(\[-?\d+, -?\d+\]) "
+                                  r"new=(\[-?\d+, -?\d+\]) waiting=(\d+) ticks=(\d+) blocks=(\d+)", text)
+                    if not m or m[1] == m[2] or int(m[3]) < 10 or int(m[4]) <= 360 or not int(m[5]):
+                        raise RuntimeError(f"incomplete environment trace for {build}")
+                    evidence.add((m[1], m[2]))
+                    print(text.strip(), flush=True)
+                    continue
                 if args.core_loss:
                     m = re.search(rf"SMOKE_OK core-restored client={re.escape(build)} owner={pilot} "
                                   r"old=(-?\d+) new=(-?\d+) waiting=(\d+) spawn=1 "

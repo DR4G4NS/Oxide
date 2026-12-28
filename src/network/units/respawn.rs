@@ -109,6 +109,21 @@ pub(crate) fn take_control(world: &DynamicWorld, player: &SessionPlayer) {
     world.persistence_dirty.store(true, Ordering::Relaxed);
 }
 
+pub(crate) fn lose_avatar(world: &DynamicWorld, id: i32) {
+    let Some((player_id, pos)) = world
+        .player_sessions
+        .get_mut(&id)
+        .filter(|s| s.controlled_unit == ControlledUnit::Core)
+        .map(|mut session| {
+            clear_input(&mut session);
+            (session.id, (session.x, session.y))
+        })
+    else {
+        return;
+    };
+    await_core(world, id, player_id, pos, DELAY);
+}
+
 fn retire_avatar(state: &mut PlayerCombatState, delay: f32) {
     state.health = 0.;
     state.shield = 0.;

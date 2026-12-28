@@ -158,6 +158,10 @@ pub(super) fn sample_chassis(
             body.supporting_floor(world, out, delta, true);
         }
     }
+    sample_walk(world, unit);
+}
+
+pub(crate) fn sample_walk(world: &DynamicWorld, unit: &EnemyUnit) {
     if unit_is_grounded(unit.elevation)
         && unit_stats(unit.unit_type).is_some_and(|s| s.walk_sound && !s.hovering)
     {

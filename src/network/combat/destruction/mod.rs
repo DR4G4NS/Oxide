@@ -116,28 +116,23 @@ fn building_explosion(tile: &DynamicTile) -> CargoExplosion {
     }
 }
 
-/// True while a falling unit still owns its slot in Groups.unit.
-pub(super) fn unit_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUnit) -> bool {
-    fall(world, out, unit, false)
+/// Cap and environment removals invoke destroy() directly. An aircraft
+/// still applies impact damage, without entering the falling group.
+pub(super) fn forced(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUnit) {
+    let impact = unit_movement(unit.unit_type).flying
+        && unit_stats(unit.unit_type).is_some_and(|s| s.create_wreck);
+    destroy(world, out, remains(unit, unit.spawned_by_core), impact);
+    if !impact {
+        if let Ok(frame) =
+            frame_generated_packet(UNIT_DESTROY_PACKET_ID, &unit.id.to_be_bytes(), false)
+        {
+            out.broadcast(frame);
+        }
+    }
 }
 
-pub(super) fn avatar_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUnit) {
-    fall(world, out, unit, true);
-}
-
-/// Core aircraft still fall and destroy their cargo, but cause neither
-/// inventory explosions nor impact damage of their own.
-fn fall(
-    world: &DynamicWorld,
-    out: &dyn FrameEmit,
-    unit: &EnemyUnit,
-    spawned_by_core: bool,
-) -> bool {
-    let Some(stats) = unit_stats(unit.unit_type) else {
-        return false;
-    };
-    let movement = unit_movement(unit.unit_type);
-    let remains = Remains {
+fn remains(unit: &EnemyUnit, spawned_by_core: bool) -> Remains {
+    Remains {
         id: unit.id,
         kind: unit.unit_type,
         team: unit.team,
@@ -159,7 +154,31 @@ fn fall(
                 CarriedPayload::Build(build) => Some(building_explosion(&build.tile)),
             })
             .collect(),
+    }
+}
+
+/// True while a falling unit still owns its slot in Groups.unit.
+pub(super) fn unit_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUnit) -> bool {
+    fall(world, out, unit, false)
+}
+
+pub(super) fn avatar_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUnit) {
+    fall(world, out, unit, true);
+}
+
+/// Core aircraft still fall and destroy their cargo, but cause neither
+/// inventory explosions nor impact damage of their own.
+fn fall(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    unit: &EnemyUnit,
+    spawned_by_core: bool,
+) -> bool {
+    let Some(stats) = unit_stats(unit.unit_type) else {
+        return false;
     };
+    let movement = unit_movement(unit.unit_type);
+    let remains = remains(unit, spawned_by_core);
     if movement.flying && stats.create_wreck {
         let wreck = Wreck {
             field_active: unit.ability_runtime.as_deref().is_some_and(|a| a.active),

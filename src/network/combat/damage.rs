@@ -2108,6 +2108,15 @@ pub(super) fn safe_death(
 }
 
 fn detach(world: &DynamicWorld, target_id: i32) -> Option<EnemyUnit> {
+    let removed = remove_body(world, target_id)?;
+    world
+        .game_state
+        .enemies_count
+        .store(hostile_unit_count(world), Ordering::Relaxed);
+    Some(removed)
+}
+
+pub(super) fn remove_body(world: &DynamicWorld, target_id: i32) -> Option<EnemyUnit> {
     let (_, removed) = world.enemies.remove(&target_id)?;
     world.game_state.extras.destruction.lock().final_positions[0]
         .insert(target_id, (removed.x, removed.y));
@@ -2121,9 +2130,5 @@ fn detach(world: &DynamicWorld, target_id: i32) -> Option<EnemyUnit> {
     // P0-01: the order and any possession die with the unit; a session left
     // pointing at the dead unit returns to its core avatar.
     crate::network::units::detach_unit_control(world, target_id);
-    world
-        .game_state
-        .enemies_count
-        .store(hostile_unit_count(world), Ordering::Relaxed);
     Some(removed)
 }

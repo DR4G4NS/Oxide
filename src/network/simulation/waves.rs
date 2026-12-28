@@ -21,6 +21,8 @@ pub fn simulate_enemy_statuses(
     delta_ticks: f32,
 ) -> bool {
     let mut dead = Vec::new();
+    let mut unsupported = Vec::new();
+    let env = world.wave_rules.read().env;
     let mut changed = false;
     let mut active = world.active_unit_ids();
     let mut index = 0;
@@ -35,6 +37,26 @@ pub fn simulate_enemy_statuses(
             crate::network::units::tick_unit_statuses_with_floor(&mut unit, world, delta_ticks);
         if unit.health <= 0.0 {
             dead.push(id);
+            continue;
+        }
+        if crate::network::combat::limits::unsupported(unit.unit_type, env) {
+            // The walk sound precedes the environment check. Removed bodies
+            // will miss the normal chassis pass later in this update.
+            crate::network::units::terrain::sample_walk(world, &unit);
+            let landed = crate::game::unit_types::unit_stats(unit.unit_type)
+                .is_some_and(|s| unit.elevation - s.fall_speed * delta_ticks < 0.001);
+            drop(unit);
+            unsupported.push(crate::network::combat::limits::reject(
+                world,
+                out,
+                id,
+                landed,
+                delta_ticks,
+            ));
+            if landed {
+                index -= 1;
+                active.swap_remove(index);
+            }
             continue;
         }
         if unit.spawned_by_core
@@ -61,6 +83,8 @@ pub fn simulate_enemy_statuses(
         drop(unit);
         abilities::status_field(world, id, kind, delta_ticks);
     }
+    changed |=
+        crate::network::combat::limits::environment(world, out, env, unsupported, delta_ticks);
     for id in dead {
         kill_enemy(world, out, id);
     }

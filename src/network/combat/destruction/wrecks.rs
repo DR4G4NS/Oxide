@@ -67,6 +67,20 @@ pub(crate) fn update_unit_group(
     changed
 }
 
+pub(in crate::network::combat) fn sample_fall(world: &DynamicWorld, dt: f32) {
+    // Engine trails and smoke sample the same Arc generator as hazards.
+    let mut state = world.game_state.extras.destruction.lock();
+    if f64::from(state.rand.next_float()) < 0.1 * f64::from(dt) {
+        state.rand.next_float();
+        state.rand.next_float();
+    }
+    if f64::from(state.rand.next_float()) < 0.2 * f64::from(dt) {
+        for _ in 0..4 {
+            state.rand.next_float();
+        }
+    }
+}
+
 fn advance(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32, id: i32) -> bool {
     let queue = &world.game_state.extras.destruction;
     let mut w = {
@@ -87,19 +101,7 @@ fn advance(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32, id: i32) -
     w.vy *= friction;
     w.drag = 0.01;
     super::super::abilities::barriers::falling(world, out, &mut w, dt);
-    // Engine trails and smoke sample the same Arc generator as hazards.
-    {
-        let mut state = queue.lock();
-        if f64::from(state.rand.next_float()) < 0.1 * f64::from(dt) {
-            state.rand.next_float();
-            state.rand.next_float();
-        }
-        if f64::from(state.rand.next_float()) < 0.2 * f64::from(dt) {
-            for _ in 0..4 {
-                state.rand.next_float();
-            }
-        }
-    }
+    sample_fall(world, dt);
     w.elevation -= stats.fall_speed * dt;
     let landed = w.elevation < 0.001 || w.health <= -stats.health * stats.wreck_health_multiplier;
     let orphan = w.tether.is_some_and(|(pos, generation)| {

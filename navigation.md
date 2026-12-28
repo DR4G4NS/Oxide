@@ -485,6 +485,16 @@ first five distinct IDs and append three reassigned bodies in encounter
 order. The JAR reopens the recovered save and Rust checks the JAR's output.
 Use `cargo test --locked --lib duplicate_native_ids -- --test-threads=1`.
 
+[CheckUnitLimits](tools/inspect/CheckUnitLimits.java) loads 1,692 units in
+12 native saves. It compares team caps, the order of 828 cap removals,
+the surviving IDs, destruction counts and reliable packet bytes. A JSON
+checkpoint keeps existing formations when a rule changes. Another 620
+cases put stationary and moving bodies in ten environments, including
+120 player avatars. The check drains posted calls, compares death shots,
+secondary units, puddles and the next random value. Run
+`cargo test --locked --lib respawn_tests::limits -- --test-threads=1` and
+`cargo test --locked --lib native_add_enforces_caps_once -- --test-threads=1`.
+
 [CheckCoreOrigins](tools/inspect/CheckCoreOrigins.java) restores six
 player avatars alongside ordinary AI units of the same six types. It
 compares the 12 despawns across two saves and 576 clearance checks on
@@ -545,6 +555,7 @@ After [verifying the JAR](#compatibility-evidence), choose the scenario:
 | Paused shutdown, restart, signals and failed writes | `python3 tools/smoke/smoke_shutdown.py` | [Shutdown test](tools/smoke/smoke_shutdown.py) |
 | Control a turret or a builder | `python3 tools/smoke/smoke_pilot.py 6620 --builder` | [SmokePilot.java](tools/smoke/SmokePilot.java) |
 | Switch from a Duo to a chosen Shard with a Nucleus still alive, check the old ID and one new Alpha | `python3 tools/smoke/smoke_pilot.py 6627 --select` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java), [CheckControlSelect.java](tools/inspect/CheckControlSelect.java) |
+| Reject two live avatars after an environment change, observe both absent for over 360 ticks and a periodic block snapshot, then check both new IDs | `python3 tools/smoke/smoke_pilot.py 6628 --environment` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java), [CheckUnitLimits.java](tools/inspect/CheckUnitLimits.java) |
 | Lose the last core, exit while piloting, rejoin without an avatar, reclaim and release the turret, then restore the core | `python3 tools/smoke/smoke_pilot.py 6622 --core-loss` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java), [CheckRespawn.java](tools/inspect/CheckRespawn.java) |
 | Release a turret and observe one new Incite at the tower for over 360 ticks and a periodic tower snapshot | `python3 tools/smoke/smoke_pilot.py 6624 --dock` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java) |
 | Change team while controlling a Duo in the editor and observe the transfer through a periodic block snapshot | `python3 tools/smoke/smoke_pilot.py 6626 --editor` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java) and [CheckEditorTeams.java](tools/inspect/CheckEditorTeams.java) |

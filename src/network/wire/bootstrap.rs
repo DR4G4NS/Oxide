@@ -965,6 +965,7 @@ fn switch_match(
     let mut game_mode = mode.unwrap_or_else(|| *world.game_state.mode.read());
     if let HostMapSource::Msav(msav) = &source {
         crate::engine::msav_roundtrip::apply_msav_entities(&world, msav)?;
+        crate::network::combat::limits::native_caps(&world, &crate::network::outbound::NOOP);
         crate::network::simulation::remaining::restore_pending_from_construct(&world);
         crate::network::buildings::power::restore_saved_links(&world);
     }

@@ -2,6 +2,8 @@ import arc.net.Client;
 import arc.util.io.Reads;
 import java.io.*;
 import java.nio.file.*;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import mindustry.Vars;
@@ -19,6 +21,69 @@ final class SmokePilot {
     private final String me,peer,pilot;
     private final boolean owner,builder,loss,returning,dock,editor,select;
     private int forwarded,selections;
+    private final Environment environment;
+
+    private static final class Environment {
+        final Set<Integer> players=new TreeSet<>(), before=new TreeSet<>(), rejected=new TreeSet<>(),
+            removed=new TreeSet<>(), respawned=new TreeSet<>(), after=new TreeSet<>();
+        int changes, initial, waiting, returned;
+
+        boolean message(Object packet){
+            if(packet instanceof SetRulesCallPacket edit){
+                edit.handled();
+                if(++changes>2 || edit.rules.env!=(changes==1?0:1))
+                    throw new AssertionError("unexpected environment "+edit.rules.env);
+            }else if(packet instanceof UnitEnvDeathCallPacket death){
+                death.handled();
+                if(death.unit==null||!before.contains(death.unit.id)||!rejected.add(death.unit.id))
+                    throw new AssertionError("unexpected rejection "+death.unit);
+            }else if(packet instanceof UnitDestroyCallPacket death){
+                death.handled();
+                if(!rejected.contains(death.uid)||!removed.add(death.uid))
+                    throw new AssertionError("unexpected removal "+death.uid);
+            }else if(packet instanceof PlayerSpawnCallPacket spawn && changes>0){
+                spawn.handled();
+                if(changes!=2||spawn.tile==null||spawn.tile.pos()!=CORE||spawn.player==null||
+                   !players.contains(spawn.player.id)||!respawned.add(spawn.player.id))
+                    throw new AssertionError("unexpected respawn "+spawn.player);
+            }else return false;
+            return true;
+        }
+
+        void observe(SmokeJoin1597.Entities frame){
+            if(frame.players.size()!=2)return;
+            if(!players.isEmpty() && !frame.players.keySet().equals(players))
+                throw new AssertionError("players changed");
+            if(changes==1 && frame.units.isEmpty()){
+                for(var p:frame.players.values())if(p.unit()!=null)throw new AssertionError("dangling player unit");
+                waiting++;
+                return;
+            }
+            if(changes==1 && waiting>0)throw new AssertionError("ship in unsupported environment");
+            if(changes==1 || frame.units.size()!=2){
+                if(frame.units.size()>2)throw new AssertionError("duplicate ship");
+                return;
+            }
+            var seen=new TreeSet<Integer>();
+            for(var player:frame.players.values()){
+                var ship=frame.ship(player);
+                if(ship==null||!seen.add(ship.id)||!ship.spawnedByCore||
+                   ship.type!=((CoreBlock)Vars.world.tile(CORE).block()).unitType||ship.health!=ship.type.health)
+                    throw new AssertionError("unexpected ship "+ship);
+            }
+            if(changes==0){
+                players.addAll(frame.players.keySet());
+                before.addAll(seen);
+                if(before.size()!=2)throw new AssertionError("initial ship changed");
+                initial++;
+            }else{
+                after.addAll(seen);
+                if(after.size()!=2||!java.util.Collections.disjoint(after,before))
+                    throw new AssertionError("resurrected ID or repeated spawning "+after);
+                returned++;
+            }
+        }
+    }
     final boolean rounds;
     private int round,seen,pvpTeam,expected,previousHull,liveHull;
     private int blocks;
@@ -41,6 +106,7 @@ final class SmokePilot {
         pilot=args[3];
         owner=me.equals(pilot);
         returning=args.length>4 && args[4].equals("return");
+        environment=args.length>4 && args[4].equals("environment") ? new Environment() : null;
         rounds=args.length>4 && args[4].equals("rounds");
         dock=args.length>4 && args[4].equals("dock");
         select=args.length>4 && args[4].equals("select");
@@ -60,6 +126,11 @@ final class SmokePilot {
             " waiting="+waiting+" spawns="+spawns+" replacement="+replacement,problem);
     }
     synchronized boolean lifecycle(Object packet) {
+        if(environment!=null && ready){
+            try{
+                if(environment.message(packet)){notifyAll();return true;}
+            }catch(Throwable e){problem=e;notifyAll();return true;}
+        }
         if(editor && packet instanceof SetPlayerTeamEditorCallPacket change){
             try{
                 change.handled();
@@ -80,7 +151,7 @@ final class SmokePilot {
             notifyAll();
             return true;
         }
-        if(((dock || select) && replacement!=0) || (editor && post>0) ||
+        if((environment!=null && environment.waiting>0) || ((dock || select) && replacement!=0) || (editor && post>0) ||
            (rejoining && reclaimed>0 && !releasing)){
             try{
                 if(packet instanceof StateSnapshotCallPacket state){
@@ -195,6 +266,7 @@ final class SmokePilot {
     synchronized void entity(SmokeJoin1597.Entities entities){
         if(!ready||problem!=null)return;
         try{
+            if(environment!=null){environment.observe(entities);return;}
             if(rejoining && (entities.players.containsKey(departed) || entities.units.containsKey(original)))
                 throw new AssertionError("retired entity reappeared");
             var player=entities.players.get(watch);
@@ -332,6 +404,20 @@ final class SmokePilot {
             if(Groups.sync.getByID(Vars.player.id)==null)Groups.sync.add(Vars.player);
             watch=owner?Vars.player.id:other.id;
             ready=true;
+        }
+        if(environment!=null){
+            var env=environment;
+            until("two core avatars",()->env.initial>=5);
+            System.out.println("ENV_INITIAL "+env.before);
+            until("both removed across a normal block sync",()->env.removed.equals(env.before)
+                && env.waiting>=10 && elapsed>361 && blocks>0);
+            System.out.println("ENV_WAITING "+env.removed);
+            until("two respawns",()->env.respawned.equals(env.players)&&env.returned>=24);
+            meet("returned");
+            if(problem!=null||!client.isConnected())throw new AssertionError("environment change failed",problem);
+            System.out.println("SMOKE_OK environment client="+Version.buildString()+" old="+env.before+
+                " new="+env.after+" waiting="+env.waiting+" ticks="+(int)elapsed+" blocks="+blocks);
+            return;
         }
         until("first ship",()->started);
         meet("first");

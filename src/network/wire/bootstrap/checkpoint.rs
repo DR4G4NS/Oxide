@@ -69,6 +69,7 @@ pub(crate) fn startup(
     if !has_checkpoint {
         if let Some(msav) = source {
             crate::engine::msav_roundtrip::apply_msav_entities(&world, msav)?;
+            crate::network::combat::limits::native_caps(&world, &crate::network::outbound::NOOP);
         }
     }
     let restart = !loaded.campaign.bases.is_empty();
