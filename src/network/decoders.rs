@@ -638,7 +638,7 @@ pub(crate) fn write_trace_info(
     for field in [ip, uuid, &record.locale] {
         payload.write_typeio_string(Some(field))?;
     }
-    payload.write_b(0)?; // Modded clients are rejected before admission.
+    payload.write_b(u8::from(record.custom))?;
     payload.write_b(u8::from(record.mobile))?;
     payload.write_i(record.times_joined)?;
     payload.write_i(record.times_kicked)?;

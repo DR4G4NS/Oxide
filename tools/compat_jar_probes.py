@@ -702,6 +702,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "private_vote_reply_uses_null_chat_metadata_and_reaches_only_the_sender",
         ], "CheckVotes", f"OK votes build={target.build} scenarios=61 commands=149 replies=27 "
             "broadcasts=243 kicks=12 timeouts=49")
+        fixture_probe(jar_path, tmp_path, "OXIDE_JOIN_POLICY_FIXTURES", [
+            "allowlist_custom_build_decisions_and_history_follow_connect_packet_order",
+        ], "CheckJoinPolicy", f"OK admission build={target.build} cases=192 streams=14 notices=64 custom=6 joins=30")
         fixture_probe(jar_path, tmp_path, "OXIDE_SYNC_FIXTURES", [
             "paused_server_sends_current_health_in_chunks_and_observes_the_runtime_interval",
         ], "CheckSnapshotClock", f"OK snapshot clock build={target.build} updates=192 health=220 batches=[200, 200, 40]")

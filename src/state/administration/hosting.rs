@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 pub(crate) struct Hosting {
     pub show_connect_messages: bool,
     pub motd: String,
+    pub allow_custom_clients: bool,
     #[serde(flatten)]
     pub policy: Policy,
 }
@@ -16,6 +17,7 @@ impl Default for Hosting {
         Self {
             show_connect_messages: true,
             motd: "off".to_owned(),
+            allow_custom_clients: false,
             policy: Policy::default(),
         }
     }
@@ -78,13 +80,14 @@ impl Activity {
 }
 
 impl Hosting {
-    pub(crate) fn entries(&self) -> [(&'static str, String); 6] {
+    pub(crate) fn entries(&self) -> [(&'static str, String); 7] {
         [
             (
                 "showConnectMessages",
                 self.show_connect_messages.to_string(),
             ),
             ("motd", self.motd.clone()),
+            ("allowCustomClients", self.allow_custom_clients.to_string()),
             ("autoPause", self.policy.auto_pause.to_string()),
             ("autosave", self.policy.autosave.to_string()),
             ("autosaveAmount", self.policy.autosave_amount.to_string()),
@@ -96,6 +99,10 @@ impl Hosting {
 impl Administration {
     pub(crate) fn hosting(&self) -> Hosting {
         self.hosting.read().clone()
+    }
+
+    pub(crate) fn allow_custom_clients(&self) -> bool {
+        self.hosting.read().allow_custom_clients
     }
 
     pub(crate) fn policy(&self) -> Policy {
@@ -115,6 +122,10 @@ impl Administration {
             _ => value.parse::<i32>().map_err(|_| "expected an integer"),
         };
         let result = match key {
+            "allowCustomClients" => {
+                options.allow_custom_clients = boolean(defaults.allow_custom_clients);
+                options.allow_custom_clients.to_string()
+            }
             "autoPause" => {
                 options.policy.auto_pause = boolean(defaults.policy.auto_pause);
                 options.policy.auto_pause.to_string()

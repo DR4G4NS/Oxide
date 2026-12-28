@@ -16,7 +16,7 @@ pub(crate) mod votes;
 fn default_votekick_enabled() -> bool {
     true
 }
-pub(crate) use history::PlayerRecord;
+pub(crate) use history::{Platform, PlayerRecord};
 
 use dashmap::{DashMap, DashSet};
 use parking_lot::RwLock;

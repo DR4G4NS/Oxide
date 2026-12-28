@@ -17,6 +17,8 @@ pub(crate) struct PlayerRecord {
     pub locale: String,
     #[serde(skip)]
     pub mobile: bool,
+    #[serde(skip)]
+    pub custom: bool,
 }
 
 impl PlayerRecord {
@@ -58,7 +60,24 @@ impl PlayerRecord {
     }
 }
 
+pub(crate) struct Platform<'a> {
+    pub locale: &'a str,
+    pub mobile: bool,
+    pub custom: bool,
+}
+
 impl Administration {
+    pub(crate) fn remember_request(&self, uuid: &str, name: &str) {
+        let mut history = self.player_info.write();
+        let record = history.entry(uuid.to_owned()).or_default();
+        if record.last_name != name {
+            record.last_name = name.to_owned();
+            drop(history);
+            self.persist_quiet();
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn player_joined(
         &self,
         uuid: &str,
@@ -68,12 +87,36 @@ impl Administration {
         mobile: bool,
         version: SimulationVersion,
     ) {
+        self.record_handshake(
+            uuid,
+            ip,
+            name,
+            version,
+            Some(Platform {
+                locale,
+                mobile,
+                custom: false,
+            }),
+        );
+    }
+
+    pub(crate) fn record_handshake(
+        &self,
+        uuid: &str,
+        ip: &str,
+        name: &str,
+        version: SimulationVersion,
+        platform: Option<Platform<'_>>,
+    ) {
         {
             let mut history = self.player_info.write();
             let record = history.entry(uuid.to_owned()).or_default();
             record.joined(ip, name, version);
-            record.locale = locale.to_owned();
-            record.mobile = mobile;
+            if let Some(platform) = platform {
+                record.locale = platform.locale.to_owned();
+                record.mobile = platform.mobile;
+                record.custom = platform.custom;
+            }
         }
         self.persist_quiet();
     }

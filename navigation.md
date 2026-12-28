@@ -209,6 +209,15 @@ Run `cargo test --locked --lib listener::discovery -- --test-threads=1`.
 
 ### Administration and sessions
 
+[CheckJoinPolicy](tools/inspect/CheckJoinPolicy.java) runs the upstream
+connection handler for 192 combinations of admission list, name, protocol
+build and client type, including absent and empty type fields. It verifies
+14 world sends, 64 private whitelist notices before rejection, six custom
+clients in trace data and 30 recorded joins. Clients rejected on build
+number reach player history after name validation. List and type refusals
+come earlier. The reconnect smoke also exercises a custom type during a
+device handoff. The rules smoke checks the private message before the kick.
+
 [CheckMembership](tools/inspect/CheckMembership.java) compares 288 role
 and admission checks plus grants to a replacement device in either order of
 connection IDs. Oxide keeps the prior reconnect policy. With `strict` off,

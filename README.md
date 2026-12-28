@@ -114,6 +114,11 @@ With `--save-file world-delta.json`, the example slots are `world-delta-before.j
 
 Native rotation is off by default. When enabled, the first active frame after loading can save immediately. Choose an exact file from `saves` with `load-msav auto/<filename>.msav`. Both official builds select the **oldest** modification time for `loadautosave`, with ties possible after rounding. Oxide preserves that choice and uses the older JSON slot `autosave1` for managed campaigns or when no native autosave exists. See the [recovery checks](navigation.md#administration-and-sessions).
 
+Use `config whitelist true` to restrict admission to listed clients.
+`config allowCustomClients true` also accepts other version labels and the
+custom build number `-1`. It defaults to off. Clients still need to speak
+the supported protocol and use vanilla content.
+
 Legacy admin and whitelist grants may only contain a UUID. The first admitted connection binds an unbound grant to its server-specific client identifier. Oxide persists a fingerprint. Review existing grants before opening the port to other players. See [SECURITY.md](SECURITY.md).
 
 By default an unregistered packet ID closes TCP. An invalid UDP datagram
@@ -271,6 +276,11 @@ Usa `reloadmaps` para actualizar la rotación. `nextmap` sin argumentos cambia d
 Con `--save-file world-delta.json`, estos ejemplos crean `world-delta-antes.json` y `world-delta-antes.msav`. Oxide lee las revisiones JSON 1 a 15 y escribe la 15. La exportación nativa usa Save13. Usa `--map-file` para empezar desde el mapa y `load-msav` para recuperar una partida en marcha, con sus reglas y temporizadores.
 
 La rotación nativa viene desactivada. Al activarla, la primera actualización tras la carga ya puede guardar. Para elegir un archivo de `saves`, usa `load-msav auto/<archivo>.msav`. En ambas versiones oficiales, `loadautosave` selecciona la fecha de modificación **más antigua**, con posibles empates por redondeo. Oxide conserva esa selección. En campañas gestionadas o si faltan guardados automáticos nativos, recurre al archivo JSON `autosave1`. Consulta las [pruebas de recuperación](navigation.md#administration-and-sessions).
+
+Con `config whitelist true` solo entran los clientes de la lista blanca.
+`config allowCustomClients true` admite además otras etiquetas de versión
+y el número de compilación personalizado `-1`. Está desactivado por defecto.
+Sigue siendo necesario usar el protocolo compatible y contenido vanilla.
 
 Los permisos administrativos y las entradas de la lista blanca de instalaciones anteriores pueden contener solo un UUID. La primera conexión admitida asocia cada permiso pendiente a la huella del identificador que el cliente usa en ese servidor. Revisa los permisos antiguos antes de abrir el acceso a otros jugadores.
 

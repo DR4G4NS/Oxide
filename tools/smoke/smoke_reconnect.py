@@ -39,7 +39,13 @@ def exercise(binary, trial, port, clients, version, phase):
         wait_ready(server, log, "Admin added: AQIDBAUGBwg=")
         wait_ready(server, log, "Strict mode OFF")
         gate = folder / "old-closed"
-        new, after, _ = launch(second, "takeover", gate)
+        extra = []
+        if phase == "hold-session":
+            server.stdin.write(b"config allowCustomClients true\n")
+            server.stdin.flush()
+            wait_ready(server, log, "allowCustomClients set to true.")
+            extra.append("custom")
+        new, after, _ = launch(second, "takeover", gate, *extra)
         wait_ready(new, after, "REPLACEMENT id=")
         if old.wait(timeout=6) or f"SMOKE_OK displaced client={original}" not in before.read_text():
             raise RuntimeError("old TCP connection did not close after replacement")
@@ -55,7 +61,7 @@ def exercise(binary, trial, port, clients, version, phase):
             raise RuntimeError("expected one live player after reconnect")
         if server.poll() is not None:
             raise RuntimeError("server exited during reconnect")
-        print(f"SMOKE_OK reconnect phase={phase} clients={original}->{build} strict=idInUse players=1 rebound=true")
+        print(f"SMOKE_OK reconnect phase={phase} clients={original}->{build} strict=idInUse players=1 rebound=true custom={bool(extra)}")
 
 
 def main():

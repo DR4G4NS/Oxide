@@ -352,7 +352,6 @@ impl ConsoleHandler {
                     "| strictContent: {}",
                     self.state.strict_mode.load(Ordering::Relaxed)
                 );
-                println!("| whitelist: {}", self.admin.is_whitelist_enabled());
                 println!("| shuffle: {}", self.admin.shuffle_mode());
                 println!(
                     "| autosaveIntervalSeconds: {}",
@@ -864,6 +863,7 @@ impl ConsoleHandler {
             println!("| versionType: {}", self.admin.server_version_type());
             println!("| maxPlayers: {}", self.admin.get_player_limit());
             println!("| strict: {}", self.admin.strict_connections());
+            println!("| whitelist: {}", self.admin.is_whitelist_enabled());
             println!("| enableVotekick: {}", self.admin.votekick_enabled());
             println!("| snapshotInterval: {}", self.admin.snapshot_interval());
             println!("| roundExtraTime: {}", self.admin.round_wait_ticks() / 60);
@@ -895,6 +895,19 @@ impl ConsoleHandler {
                 }
             } else {
                 println!("'{name}' is currently {current}.");
+            }
+            return;
+        }
+        if key.eq_ignore_ascii_case("whitelist") {
+            if let Some(value) = value {
+                let enabled = matches!(value, "true" | "on");
+                self.admin.set_whitelist_enabled(enabled);
+                println!("whitelist set to {enabled}.");
+            } else {
+                println!(
+                    "'whitelist' is currently {}.",
+                    self.admin.is_whitelist_enabled()
+                );
             }
             return;
         }
@@ -1601,6 +1614,17 @@ mod tests {
     #[tokio::test]
     async fn config_command_reads_and_writes_runtime_values() {
         let (handler, _rx) = harness("config");
+        for (value, expected) in [
+            ("on", true),
+            ("off", false),
+            ("true", true),
+            ("default", false),
+        ] {
+            handler.manage_config(Some("WhiteList"), Some(value));
+            handler.manage_config(Some("allowCustomClients"), Some(value));
+            assert_eq!(handler.admin.is_whitelist_enabled(), expected);
+            assert_eq!(handler.admin.allow_custom_clients(), expected);
+        }
         assert_eq!(handler.admin.snapshot_interval(), 50);
         let mut active = handler.admin.snapshot_changes();
         for (input, expected) in [("200", 200), ("0", 0), ("50", 50), ("2147483648", 50)] {

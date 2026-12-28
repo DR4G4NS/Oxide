@@ -189,6 +189,16 @@ impl Administration {
         false
     }
 
+    /// Strict names and IDs are checked before validating the protocol
+    /// build. Repeat the reservation atomically when admitting the player.
+    pub(crate) fn login_reserved(&self, uuid: &str, key: ClientKey) -> bool {
+        self.identities
+            .read()
+            .online
+            .values()
+            .any(|(other, token)| other == uuid || *token == key)
+    }
+
     pub(crate) fn begin_login(&self, id: i32, uuid: &str, key: ClientKey) -> Option<ClientLogin> {
         let mut identities = self.identities.write();
         if identities.online.contains_key(&id)

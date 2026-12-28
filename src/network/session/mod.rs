@@ -45,6 +45,7 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpStream, UdpSocket};
 use tracing::{debug, info, warn};
 
+mod admission;
 mod operator;
 mod presence;
 pub(crate) use operator::admin_request;
@@ -492,7 +493,10 @@ pub async fn handle_tcp(
         {
             continue;
         }
-        let packet = Packet::read(std::io::Cursor::new(&packet_data[1..]), id)
+        let inbound = Packet::read_inbound(&packet_data[1..], id);
+        let has_version_type = matches!(inbound, Ok((_, true)));
+        let packet = inbound
+            .map(|(packet, _)| packet)
             .map_err(|err| Error::new(err.kind(), format!("packet {id}: {err}")));
         // Commit synchronous actions and queue their effects before another
         // frame or map can run. Release the turn before every socket write.
@@ -516,7 +520,7 @@ pub async fn handle_tcp(
             }
             Ok(Packet::ConnectPacket(mut connect)) => {
                 drop(turn);
-                use crate::state::administration::display::{display_name, raw_name, strip_colors};
+                use crate::state::administration::display::raw_name;
                 // P0-11: the 158.1 client does not send ConnectPacket until
                 // RegisterUDP completes. Reject an early ConnectPacket so a
                 // session is never promoted from TCP-only.
@@ -593,67 +597,18 @@ pub async fn handle_tcp(
                     );
                     return Ok(());
                 }
-                // 6. Whitelist admission is bound to both identity fields.
-                if !admin.allowed_client(&connect.uuid, client_key) {
-                    if let Ok(frame) = kick_reason_frame(&KickReason::Whitelist) {
-                        // whitelist (direct write, round-73 A1)
-                        writer.write_all(&frame).await?;
+                if let Err(reason) = admission::validate_login(
+                    &world,
+                    &admin,
+                    &ip,
+                    &mut connect,
+                    client_key,
+                    has_version_type,
+                ) {
+                    if let Some(notice) = admission::admission_notice(&reason)? {
+                        writer.write_all(&notice).await?;
                     }
-                    return Ok(());
-                }
-                // 7. Version type and custom-client policy precede strict duplicate checks.
-                const SERVER_BUILD: i32 = crate::compat_target::CURRENT_PROTOCOL_BUILD;
-                const SERVER_TYPE: &str = "official";
-                let mut kick_reason: Option<KickReason> = None;
-                if connect.version_type != SERVER_TYPE {
-                    kick_reason = Some(KickReason::TypeMismatch); // typeMismatch
-                } else if connect.version == -1 {
-                    kick_reason = Some(KickReason::CustomClient); // customClient
-                }
-                // 8. strict duplicates (official `preventDuplicates =
-                //    headless && admins.isStrict()`): duplicate names ->
-                //    nameInUse (6), duplicate uuid/usid -> idInUse (7).
-                let strict = admin.strict_connections();
-                if kick_reason.is_none() && strict {
-                    let wanted = strip_colors(&connect.name)
-                        .trim_matches(|ch| ch <= ' ')
-                        .to_lowercase();
-                    if world.player_sessions.iter().any(|session| {
-                        strip_colors(&session.name)
-                            .trim_matches(|ch| ch <= ' ')
-                            .to_lowercase()
-                            == wanted
-                    }) {
-                        kick_reason = Some(KickReason::NameInUse);
-                    }
-                }
-                if kick_reason.is_none() && strict {
-                    let duplicate_id = world
-                        .player_sessions
-                        .iter()
-                        .any(|session| session.value().uuid == connect.uuid);
-                    if duplicate_id {
-                        kick_reason = Some(KickReason::IdInUse); // idInUse
-                    }
-                }
-                if kick_reason.is_none() {
-                    connect.name = display_name(&connect.name);
-                    if connect.name.trim_matches(|ch| ch <= ' ').is_empty() {
-                        kick_reason = Some(KickReason::NameEmpty);
-                    } else if connect.version != SERVER_BUILD {
-                        kick_reason = Some(if connect.version > SERVER_BUILD {
-                            KickReason::ServerOutdated
-                        } else {
-                            KickReason::ClientOutdated
-                        });
-                    }
-                }
-                if let Some(reason) = kick_reason {
-                    if let Ok(frame) = kick_reason_frame(&reason) {
-                        // version/type/nameEmpty/nameInUse/idInUse
-                        // (direct write, round-73 A1)
-                        writer.write_all(&frame).await?;
-                    }
+                    writer.write_all(&kick_reason_frame(&reason)?).await?;
                     return Ok(());
                 }
                 let player_id = player_id_for_connection(connection_id);
@@ -678,14 +633,7 @@ pub async fn handle_tcp(
                 if let Some(connection) = connections.get(&connection_id) {
                     *connection.player_name.write() = Some(connect.name.clone());
                 }
-                admin.player_joined(
-                    &connect.uuid,
-                    &ip,
-                    &connect.name,
-                    &connect.locale,
-                    connect.mobile,
-                    world.game_state.simulation_version,
-                );
+                admission::record_admitted_player(&world, &admin, &ip, &connect);
                 let uuid = connect.uuid.clone();
                 replace_stale_uuid_session(&world, &connections, &admin, &uuid, connection_id);
                 let unit_id = initial_unit_for_connection(connection_id);

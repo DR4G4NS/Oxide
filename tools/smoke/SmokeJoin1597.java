@@ -1426,6 +1426,7 @@ public final class SmokeJoin1597 {
         boolean loading = role.equals("hold-stream");
         boolean replaced = loading || role.equals("hold-session");
         boolean takeover = role.equals("takeover");
+        boolean custom = takeover && args.length > 3 && args[3].equals("custom");
         boolean duplicate = role.equals("duplicate");
         CountDownLatch loaded = new CountDownLatch(1);
         boolean joinOnly = returning || role.equals("join-only") || cargoJoin || replaced || takeover;
@@ -1454,6 +1455,7 @@ public final class SmokeJoin1597 {
         CountDownLatch rejected = new CountDownLatch(1);
         CountDownLatch disconnected = new CountDownLatch(1);
         AtomicBoolean correctReason = new AtomicBoolean();
+        AtomicBoolean whitelistNotice = new AtomicBoolean();
         RuleTrace trace = args.length > 2 && role.startsWith("rules-")
             ? new RuleTrace(args) : null;
         Version.init();
@@ -1532,7 +1534,7 @@ public final class SmokeJoin1597 {
             @Override
             public void connected(Connection connection) {
                 Packets.ConnectPacket packet = new Packets.ConnectPacket();
-                packet.versionType = Version.type;
+                packet.versionType = custom ? "custom" : Version.type;
                 packet.mods = new Seq<>();
                 // The streamed Player must contain the display name after trimming
                 // whitespace and discarding transparent markup.
@@ -1561,6 +1563,13 @@ public final class SmokeJoin1597 {
                     diagnostics.incrementAndGet();
                     if (status.value == 14 && udpAck.compareAndSet(-1, status.lastClientSnapshot))
                         statusReplies.countDown();
+                    return;
+                }
+                if (foreign && object instanceof mindustry.gen.InfoMessageCallPacket info) {
+                    info.handled();
+                    if (!"You are not whitelisted here.".equals(info.message)
+                            || rejected.getCount() == 0 || !whitelistNotice.compareAndSet(false, true))
+                        throw new AssertionError("expected one whitelist notice before kick");
                     return;
                 }
                 if (object instanceof mindustry.gen.KickCallPacket2 kick) {
@@ -1930,7 +1939,8 @@ public final class SmokeJoin1597 {
             }
             if (blocked) {
                 if (!rejected.await(10, TimeUnit.SECONDS) || !disconnected.await(5, TimeUnit.SECONDS)
-                        || streamTotal.get() >= 0 || !correctReason.get()) {
+                        || streamTotal.get() >= 0 || !correctReason.get()
+                        || (foreign && !whitelistNotice.get())) {
                     throw new AssertionError("expected " + expectedKick + " before the world stream and disconnect");
                 }
                 System.out.println("SMOKE_OK rejected client=" + Version.buildString() + " reason=" + expectedKick.name());
