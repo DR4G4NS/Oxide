@@ -8,7 +8,7 @@ widths and build sites. They are unsuitable as a performance baseline.
 ## Scaling on Archipelago
 
 These are single 60-second samples of the 0.5.0 development build
-[`749b693`](https://github.com/DR4G4NS/Oxide/commit/749b6935059714e1df45f144c7d2d02236a40cd6)
+[`d095bcc`](https://github.com/DR4G4NS/Oxide/commit/d095bcc905fbb6449f0afbfcc7b173d43b8a5b3c)
 on the same 500 × 500 terrain. The [CSV](tools/bench/scaling.csv) includes the
 binary and map digests, RSS peaks, joins, reply counts, packet counts, maximum
 state gaps and the slowest client update batch. The server ran on CPUs 0–1 and
@@ -22,34 +22,48 @@ same configured interval of 50 ms.
 
 | Build | Players | Server | CPU % | RSS MiB | TPS | RTT p95 | Up | Down | States/s |
 |---|---:|---|---:|---:|---:|---:|---:|---:|---:|
-| 160.9 | 8 | Oxide | 6.2 | 16.2 | 60.4 | 1.93 | 4.5 | 91.9 | 20.0 |
-| 160.9 | 8 | Java | 6.0 | 187.2 | 60.4 | 18.89 | 4.5 | 78.3 | 18.9 |
-| 160.9 | 32 | Oxide | 10.8 | 19.9 | 60.2 | 2.45 | 18.1 | 1,198.7 | 20.0 |
-| 160.9 | 32 | Java | 11.2 | 198.2 | 59.9 | 19.67 | 18.0 | 969.5 | 18.4 |
-| 160.9 | 100 | Oxide | 34.7 | 18.6 | 59.7 | 6.97 | 56.4 | 11,187.3 | 19.9 |
-| 160.9 | 100 | Java | 44.3 | 186.9 | 50.6 | 110.32 | 56.3 | 8,102.6 | 16.3 |
-| 160.5 | 8 | Oxide | 5.0 | 16.5 | 60.4 | 1.54 | 4.5 | 91.4 | 20.0 |
-| 160.5 | 8 | Java | 7.0 | 176.1 | 60.4 | 16.38 | 4.5 | 74.5 | 18.8 |
-| 160.5 | 32 | Oxide | 11.4 | 19.7 | 60.4 | 3.73 | 18.1 | 1,189.0 | 19.9 |
-| 160.5 | 32 | Java | 11.2 | 186.8 | 60.0 | 16.97 | 18.0 | 958.7 | 18.3 |
-| 160.5 | 100 | Oxide | 35.2 | 18.9 | 60.0 | 11.91 | 56.4 | 11,175.6 | 20.0 |
-| 160.5 | 100 | Java | 46.1 | 188.7 | 49.8 | 106.10 | 56.3 | 8,075.2 | 16.3 |
+| 160.9 | 8 | Oxide | 5.2 | 16.6 | 60.3 | 4.65 | 4.5 | 81.0 | 18.2 |
+| 160.9 | 8 | Java | 6.4 | 184.3 | 60.4 | 9.97 | 4.5 | 77.5 | 18.7 |
+| 160.9 | 32 | Oxide | 11.2 | 19.8 | 60.4 | 4.00 | 18.1 | 1,108.3 | 18.3 |
+| 160.9 | 32 | Java | 10.6 | 187.0 | 60.0 | 17.08 | 18.0 | 1,028.7 | 18.5 |
+| 160.9 | 100 | Oxide | 38.4 | 19.4 | 58.8 | 24.42 | 56.4 | 10,040.9 | 17.5 |
+| 160.9 | 100 | Java | 41.7 | 208.8 | 52.1 | 76.92 | 56.3 | 8,266.1 | 16.7 |
+| 160.5 | 8 | Oxide | 6.5 | 16.5 | 59.8 | 3.35 | 4.5 | 82.3 | 18.4 |
+| 160.5 | 8 | Java | 7.0 | 189.3 | 60.1 | 17.08 | 4.5 | 73.3 | 18.6 |
+| 160.5 | 32 | Oxide | 11.0 | 20.3 | 60.1 | 3.61 | 18.1 | 1,108.8 | 18.4 |
+| 160.5 | 32 | Java | 10.7 | 192.9 | 59.8 | 17.37 | 18.0 | 979.1 | 18.4 |
+| 160.5 | 100 | Oxide | 36.0 | 20.1 | 58.4 | 28.26 | 56.4 | 9,759.2 | 17.0 |
+| 160.5 | 100 | Java | 38.0 | 214.4 | 53.0 | 85.14 | 56.3 | 8,281.9 | 16.7 |
 
 All 33,600 pings received replies. Every client saw 15 complete
 build-and-break cycles for every player. Across the 12 runs the two
 servers completed 8,400 placements and 8,400 removals. The longest gap
-between state packets reached 294 ms on Oxide and 466 ms on Java.
+between state packets reached 451 ms on Oxide and 503 ms on Java.
+The least active client in each run received at least nine periodic
+block corrections.
 
-With 100 players Oxide delivered more frequent state updates and used more
-downstream bandwidth. The update rate alone does not account for the entire
-difference in bytes. CPU results at 8 and 32 players were close, and the
-order varied by profile. These are loopback samples of a build workload.
-They do not predict WAN latency, active-wave costs or a safe player cap.
+At 100 players, entity snapshots alone accounted for 9,374 and 9,113
+KiB/s on Oxide, against 7,708 and 7,723 KiB/s on Java. The average
+compressed entity packet was 288–289 bytes on Oxide and 249 bytes on
+Java. Plan previews took about 262 KiB/s on each server. Oxide used
+less memory at every load, and slightly more CPU at 32 players. These
+are individual loopback samples of a building workload. They do not
+predict WAN latency, active-wave costs or a safe player cap.
+
+The [earlier paired sample](tools/bench/prior-clock.csv) at
+[`8cf8bbe`](https://github.com/DR4G4NS/Oxide/commit/8cf8bbe05f10cbfc30eaf0189aa54c9c20886af3)
+used an independent 50 ms timer. The new timer checks elapsed time once
+per simulation update, including paused updates. With 100 players this
+reduced Oxide's observed state rate from 19.8–19.9 to 17.0–17.5 Hz.
+Download totals fell by 11–14%. The Java control also varies between
+runs. The samples do not isolate the timer from scheduling noise.
 
 ## Thirty-minute runs with 32 players
 
-The [long-run CSV](tools/bench/long.csv) uses the same revision, binary,
-terrain, two server CPUs and 50 ms setting as the scaling runs. After
+The [long-run CSV](tools/bench/long.csv) covers the earlier
+[`749b693`](https://github.com/DR4G4NS/Oxide/commit/749b6935059714e1df45f144c7d2d02236a40cd6)
+build with the independent timer. It uses the same terrain, two server
+CPUs and configured 50 ms interval. After
 20 seconds of warm-up, each server ran for 1,800 seconds per profile.
 The table gives mean CPU and TPS, the first and last RSS samples in MiB,
 p95 loopback RTT in milliseconds, aggregate client KiB/s and the largest
