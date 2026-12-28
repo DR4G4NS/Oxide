@@ -776,10 +776,9 @@ fn loaded_mender_does_not_simulate_compatibility_copy_twice() {
     world.tiles.insert(mender_pos, mender);
     world.tiles.insert(wall_pos, wall);
 
-    let connections = DashMap::new();
     let power = std::collections::HashMap::from([(mender_pos, 1.0)]);
     simulate_base_menders(&world, 220.0);
-    simulate_menders(&world, &connections, 220.0, &power);
+    simulate_menders(&world, 220.0, &power);
 
     let dynamic_health = world.tiles.get(&wall_pos).unwrap().health;
     assert!(

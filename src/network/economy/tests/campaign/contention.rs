@@ -57,7 +57,6 @@ fn race(data: &mut Vec<u8>, layout: usize, item: i16) -> [i32; 4] {
     data.write_b(layout as u8).unwrap();
     data.write_s(item).unwrap();
     data.write_i(cap).unwrap();
-    let mut health = std::collections::HashMap::new();
     let mut totals = [0; 4];
     for tick in 1..=600 {
         for (i, on) in [
@@ -81,7 +80,7 @@ fn race(data: &mut Vec<u8>, layout: usize, item: i16) -> [i32; 4] {
             _ => {}
         }
         let dt = w.game_state.simulation_time.advance(1.);
-        frame::update(&w, &NOOP, dt, &mut health);
+        frame::update(&w, &NOOP, dt);
         let received = w
             .game_state
             .game_stats

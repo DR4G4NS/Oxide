@@ -327,7 +327,7 @@ pub(crate) fn simulate_liquids(
     delta_ticks: f32,
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
-    update_liquid_network(world, out, delta_ticks, power, &mut HashMap::new())
+    update_liquid_network(world, out, delta_ticks, power)
 }
 
 pub(crate) fn update_liquid_network(
@@ -335,7 +335,6 @@ pub(crate) fn update_liquid_network(
     out: &dyn crate::network::outbound::FrameEmit,
     delta_ticks: f32,
     power: &std::collections::HashMap<i32, f32>,
-    pending_health: &mut HashMap<i32, f32>,
 ) -> bool {
     let mut keys: Vec<_> = world
         .tiles
@@ -507,8 +506,7 @@ pub(crate) fn update_liquid_network(
                 0.
             };
             if accepted <= 0. && pressure_flow {
-                reacted =
-                    reactions::blocked(world, out, pending_health, &snapshot, &next, delta_ticks);
+                reacted = reactions::blocked(world, out, &snapshot, &next, delta_ticks);
                 changed |= reacted;
                 break;
             }

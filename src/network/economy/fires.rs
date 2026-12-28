@@ -119,16 +119,15 @@ fn spread(world: &DynamicWorld, tile: i32, pending: &mut VecDeque<i32>) {
     }
 }
 
-/// Return building damage for the same coalesced health updates as weapons.
+/// Damage queues its own health update. Notify destruction immediately.
 pub(crate) fn simulate_fires(
     world: &DynamicWorld,
     out: &dyn FrameEmit,
     delta: f32,
-) -> (bool, Vec<(i32, f32)>, Vec<i32>) {
-    let mut health = Vec::new();
+) -> (bool, Vec<i32>) {
     let mut destroyed = Vec::new();
     if world.puddles.fires.is_empty() || delta <= 0.0 || !delta.is_finite() {
-        return (false, health, destroyed);
+        return (false, destroyed);
     }
     let mut keys: Vec<_> = world
         .puddles
@@ -195,12 +194,8 @@ pub(crate) fn simulate_fires(
                 f.puddle_flammability = flammability;
             }
             if let Some(pos) = building {
-                if let Some((gone, hp)) = damage_building(world, pos, FIRE_TILE_DAMAGE) {
-                    if gone {
-                        destroyed.push(pos);
-                    } else {
-                        health.push((pos, hp));
-                    }
+                if let Some((true, _)) = damage_building(world, pos, FIRE_TILE_DAMAGE) {
+                    destroyed.push(pos);
                 }
             }
             burn_units(world, out, tile);
@@ -209,5 +204,5 @@ pub(crate) fn simulate_fires(
             world.puddles.fires.remove(&tile);
         }
     }
-    (true, health, destroyed)
+    (true, destroyed)
 }

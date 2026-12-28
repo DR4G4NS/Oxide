@@ -13,8 +13,6 @@ use crate::network::{
         snapshot::{dynamic_tile_health, is_core_block},
     },
     combat::heal_core_at,
-    outbound::FrameEmit,
-    wire::encode::encode_build_health_update_frame,
     world::{team_core_snapshot, DynamicWorld},
 };
 use std::collections::HashMap;
@@ -49,8 +47,7 @@ impl Pulse {
         max * self.strength / 100. * self.efficiency
     }
 
-    fn mend(&self, world: &DynamicWorld, out: &dyn FrameEmit) {
-        let mut updates = Vec::new();
+    fn mend(&self, world: &DynamicWorld) {
         let mut any = false;
         for mut tile in world.tiles.iter_mut() {
             if tile.team != self.team
@@ -65,7 +62,7 @@ impl Pulse {
             if hp < max - 0.001 {
                 any = true;
                 tile.health = (hp + self.heal(max)).min(max);
-                updates.push((tile.position, tile.health));
+                world.strategy.health.mark_building(tile.position);
             }
         }
         // Map buildings are mirrored in the auxiliary base registry. Older
@@ -92,16 +89,13 @@ impl Pulse {
                 let max = block_health(b.block);
                 b.health = (b.health + self.heal(max)).min(max);
                 any = true;
-                updates.push((pos, b.health));
+                world.strategy.health.mark_building(pos);
             }
         }
         let cores = team_core_snapshot(world, self.team);
         let mut heal_core = |pos, block, max| {
             if self.covers(pos, block) {
-                if let Some(health) = heal_core_at(world, self.team, pos, self.heal(max)) {
-                    any = true;
-                    updates.push((pos, health));
-                }
+                any |= heal_core_at(world, self.team, pos, self.heal(max)).is_some();
             }
         };
         if cores.is_empty() && self.team == 1 {
@@ -112,12 +106,6 @@ impl Pulse {
         }
         if any {
             world.game_state.extras.destruction.lock().rand.next_float();
-        }
-        if !updates.is_empty() {
-            updates.sort_unstable_by_key(|u| u.0);
-            if let Ok(frame) = encode_build_health_update_frame(&updates) {
-                out.broadcast(frame);
-            }
         }
     }
 
@@ -168,7 +156,6 @@ fn pulse(
 
 pub(crate) fn simulate_menders(
     world: &DynamicWorld,
-    out: &dyn FrameEmit,
     delta: f32,
     power: &HashMap<i32, f32>,
 ) -> bool {
@@ -188,7 +175,7 @@ pub(crate) fn simulate_menders(
             delta,
             power.get(&key).copied().unwrap_or_default(),
         ) {
-            p.mend(world, out);
+            p.mend(world);
         }
     }
     changed

@@ -6,16 +6,14 @@ use crate::{
         buildings::base::set_liquid,
         combat::damage_building,
         outbound::FrameEmit,
-        wire::{coalesce_build_health, encode_build_destroyed_frame},
+        wire::encode_build_destroyed_frame,
         world::{DynamicTile, DynamicWorld},
     },
 };
-use std::collections::HashMap;
 
 pub(super) fn blocked(
     world: &DynamicWorld,
     out: &dyn FrameEmit,
-    pending: &mut HashMap<i32, f32>,
     from: &DynamicTile,
     to: &DynamicTile,
     dt: f32,
@@ -36,15 +34,10 @@ pub(super) fn blocked(
     }
     if a.temperature > 0.7 && b.flammability > 0.3 || b.temperature > 0.7 && a.flammability > 0.3 {
         for pos in [from.position, to.position] {
-            match damage_building(world, pos, dt) {
-                Some((true, _)) => {
-                    pending.remove(&pos);
-                    if let Ok(frame) = encode_build_destroyed_frame(pos) {
-                        out.broadcast(frame);
-                    }
+            if let Some((true, _)) = damage_building(world, pos, dt) {
+                if let Ok(frame) = encode_build_destroyed_frame(pos) {
+                    out.broadcast(frame);
                 }
-                Some((false, hp)) => coalesce_build_health(pending, pos, hp),
-                None => {}
             }
         }
     } else if a.temperature > 0.7 && b.temperature < 0.55

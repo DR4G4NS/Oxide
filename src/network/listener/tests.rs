@@ -11632,7 +11632,6 @@ fn aim_repair(world: &DynamicWorld, unit_id: i32, position: i32) -> bool {
     u.rotation = crate::game::arc_angle(aim.0 - u.x, aim.1 - u.y);
     crate::network::combat::mounts::repair::update(
         world,
-        &DashMap::new(),
         &u,
         Some(crate::state::weapons::Command {
             aim,
@@ -20177,13 +20176,23 @@ fn p108_snapshot_cadence_packing_and_health_coalesce() {
         );
     }
 
-    let mut pending = std::collections::HashMap::new();
-    coalesce_build_health(&mut pending, 10, 90.0);
-    coalesce_build_health(&mut pending, 10, 70.0);
-    coalesce_build_health(&mut pending, 11, 50.0);
-    let updates = take_coalesced_build_health(&mut pending);
+    let (world, _, _, _) = legacy_weapons_test_world();
+    for (pos, hp) in [(10, 90.0), (10, 70.0), (11, 50.0)] {
+        world.tiles.insert(
+            pos,
+            DynamicTile {
+                position: pos,
+                block: 216,
+                health: hp,
+                team: 1,
+                ..Default::default()
+            },
+        );
+        world.strategy.health.mark_building(pos);
+    }
+    let updates = crate::network::buildings::health::take_updates(&world);
     assert_eq!(updates, vec![(10, 70.0), (11, 50.0)]);
-    assert!(pending.is_empty());
+    assert!(!world.strategy.health.has_changes());
     let frame = encode_build_health_update_frame(&updates).unwrap();
     let packet = crate::network::codec::read_tcp_packet(std::io::Cursor::new(&frame)).unwrap();
     assert_eq!(packet[0], BUILD_HEALTH_UPDATE_PACKET_ID);

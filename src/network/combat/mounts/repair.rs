@@ -8,7 +8,6 @@ use crate::network::{
         unit_hit_size, world_to_tile,
     },
     units::mining::heal_building_for_team,
-    wire::encode::encode_build_health_update_frame,
     world::ProjectileHit,
 };
 
@@ -158,7 +157,6 @@ fn snap(
 
 fn building(
     world: &DynamicWorld,
-    out: &dyn FrameEmit,
     u: &EnemyUnit,
     w: &MountStats,
     m: &mut Mount,
@@ -191,11 +189,7 @@ fn building(
         ProjectileHit::Core(team, pos) => heal_core_at(world, team, pos, amount),
         _ => heal_building_for_team(world, s.pos, s.team, 0.0, amount),
     };
-    let Some(health) = health else { return false };
-    if let Ok(frame) = encode_build_health_update_frame(&[(s.pos, health)]) {
-        out.broadcast(frame);
-    }
-    true
+    health.is_some()
 }
 
 fn ramp(m: &mut Mount, active: bool, delta: f32) {
@@ -205,7 +199,6 @@ fn ramp(m: &mut Mount, active: bool, delta: f32) {
 
 pub(crate) fn update(
     world: &DynamicWorld,
-    out: &dyn FrameEmit,
     u: &EnemyUnit,
     input: Option<Command>,
     delta: f32,
@@ -245,7 +238,7 @@ pub(crate) fn update(
                 changed |= heal_unit(world, id, w.repair_speed * m.repair_strength * delta);
             }
         } else if w.target_buildings && !w.auto_target {
-            changed |= building(world, out, u, w, m, delta);
+            changed |= building(world, u, w, m, delta);
         }
     }
     states.insert(u.id, state);

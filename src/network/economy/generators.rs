@@ -4,9 +4,7 @@
 use super::{attributes, crafting, inventory_remove, stored_liquid_amount, support::lerp_delta};
 use crate::game::reactor::reactor;
 use crate::network::{
-    combat::enemy::damage_building,
-    outbound::FrameEmit,
-    wire::encode::{encode_build_destroyed_frame, encode_build_health_update_frame},
+    combat::enemy::damage_building, outbound::FrameEmit, wire::encode::encode_build_destroyed_frame,
 };
 use crate::{
     game::{
@@ -307,16 +305,11 @@ fn cycle(
     let mut changed = false;
     if state.efficiency > 0. && !cheat && explosive_input(w, t, dt) {
         if let Some(out) = out {
-            if let Some((gone, hp)) = damage_building(w, t.position, 4.) {
-                let frame = if gone {
-                    encode_build_destroyed_frame(t.position)
-                } else {
-                    encode_build_health_update_frame(&[(t.position, hp)])
-                };
-                if let Ok(frame) = frame {
-                    out.broadcast(frame);
-                }
+            if let Some((gone, _)) = damage_building(w, t.position, 4.) {
                 if gone {
+                    if let Ok(frame) = encode_build_destroyed_frame(t.position) {
+                        out.broadcast(frame);
+                    }
                     return None;
                 }
                 changed = true;

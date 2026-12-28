@@ -165,6 +165,8 @@ final class SmokePilot {
     private float first=Float.NaN,elapsed;
     private boolean lost,restored,rejoining;
     private int afterLoss,departed,disconnects,retired;
+    private static final float damagedTower=171.25f;
+    private int damageNotices;
     private boolean reclaim,releasing;
     private int reclaimed,released;
     private static final int WORK=(51<<16)|100;
@@ -291,8 +293,8 @@ final class SmokePilot {
                         }
                         if(site==SITE){
                             int target=editor?5:mindustry.game.Team.sharded.id;
-                            if(block!=Blocks.duo||build.health!=250||build.team.id!=target)
-                                throw new AssertionError("wrong tower team after control change "+build.team.id);
+                            if(block!=Blocks.duo||build.health!=(loss?damagedTower:250f)||build.team.id!=target)
+                                throw new AssertionError("tower team="+build.team.id+" hp="+build.health);
                             blocks++;
                         }
                     }
@@ -304,7 +306,19 @@ final class SmokePilot {
         }
         if(!loss)return false;
         try {
-            if(packet instanceof SetTileCallPacket set){
+            if(packet instanceof BuildHealthUpdateCallPacket health){
+                health.handled();
+                for(int i=0;i<health.buildings.size;i+=2){
+                    if(health.buildings.get(i)!=SITE)continue;
+                    float hp=Float.intBitsToFloat(health.buildings.get(i+1));
+                    if(hp!=damagedTower)continue;
+                    if(!returning && ++damageNotices!=1)
+                        throw new AssertionError("repeated turret health update");
+                    health.handleClient();
+                    if(Vars.world.build(SITE).health!=damagedTower)
+                        throw new AssertionError("health did not reach turret");
+                }
+            }else if(packet instanceof SetTileCallPacket set){
                 set.handled();
                 if(set.tile!=null && set.tile.pos()==CORE){
                     if(set.block==Blocks.air && !rejoining)lost=true;
@@ -532,7 +546,7 @@ final class SmokePilot {
             throw new AssertionError("duplicate or missing avatar",problem);
         System.out.println("SMOKE_OK core-restored client="+Version.buildString()+" owner="+pilot+
             " old="+original+" new="+replacement+" waiting="+waiting+" spawn="+spawns+
-            " reclaimed="+reclaimed+" released="+released+" ticks="+(int)elapsed+" blocks="+blocks);
+            " reclaimed="+reclaimed+" released="+released+" ticks="+(int)elapsed+" blocks="+blocks+" hp="+damagedTower);
     }
     void run(Client client)throws Exception{
         if(terrainReturn){
@@ -682,11 +696,11 @@ final class SmokePilot {
             return;
         }
         if(loss){
-            until("still controlling after core loss",()->lost && afterLoss>=4);
+            until("still controlling damaged Duo after core loss",()->lost && afterLoss>=4 && damageNotices==1);
             meet("lost");
             if(owner){
                 Files.writeString(folder.resolve("avatar.id"),Integer.toString(original));
-                System.out.println("SMOKE_OK core-lost client="+Version.buildString()+" controlled="+afterLoss);
+                System.out.println("SMOKE_OK core-lost client="+Version.buildString()+" controlled="+afterLoss+" hp="+damagedTower);
             }else recover(client);
             return;
         }

@@ -213,7 +213,7 @@ fn overlapping_projectors_batch_repairs_and_sample_consumers_before_the_scan() {
                 data.write_f(hp).unwrap();
                 before.push(t.health);
             }
-            assert!(advance(&w, &NOOP, dt, &power));
+            assert!(advance(&w, dt, &power));
             counts[0] += 1;
             for (i, &(key, block, team)) in TARGETS.iter().enumerate() {
                 let health = w.tiles.get(&key).unwrap().health;
@@ -325,13 +325,13 @@ fn regeneration_updates_distinct_core_health_and_legacy_origins_once() {
     }
     place(&w, mirror, 216, 1, 3);
     w.tiles.get_mut(&mirror).unwrap().health = 10.;
-    advance(&w, &NOOP, 1., &power);
+    advance(&w, 1., &power);
     assert_eq!(*w.game_state.core_health.read(), 40.);
     assert_eq!(
         stored_liquid_amount(&w.tiles.get(&key).unwrap(), SPEC.liquid),
         1.
     );
-    advance(&w, &NOOP, 1., &power);
+    advance(&w, 1., &power);
     let expected = 40. + SPEC.percent * maximum / 100.;
     assert_eq!(*w.game_state.core_health.read(), expected);
     for c in team_core_snapshot(&w, 1) {
@@ -362,7 +362,7 @@ fn late_repair_follows_the_cell_across_suppression_and_replacement_until_map_res
     let power = HashMap::from([(late, 1.)]);
     assert_eq!(accept_liquid(&w, late, SPEC.liquid, 3.), 3.);
     for _ in 0..2 {
-        advance(&w, &NOOP, 1., &power);
+        advance(&w, 1., &power);
     }
     let amount = SPEC.percent * block_health(216) / 100.;
     assert_eq!(w.tiles.get(&target).unwrap().health, 10.);
@@ -375,10 +375,10 @@ fn late_repair_follows_the_cell_across_suppression_and_replacement_until_map_res
     }
     place(&w, target, 217, 2, 4);
     w.tiles.get_mut(&target).unwrap().health = 5.;
-    advance(&w, &NOOP, 1., &power);
+    advance(&w, 1., &power);
     assert_eq!(w.tiles.get(&target).unwrap().health, 5.);
     w.heal_suppression.remove(&late);
-    advance(&w, &NOOP, 1., &power);
+    advance(&w, 1., &power);
     assert_eq!(w.tiles.get(&target).unwrap().health, 5. + amount);
     assert!(w.game_state.extras.pending_regen.lock().is_empty());
     w.game_state

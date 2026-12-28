@@ -183,6 +183,7 @@ pub(crate) fn simulate_base_menders(world: &DynamicWorld, delta_ticks: f32) -> b
             if let Some(mut target) = world.tiles.get_mut(&position) {
                 let maximum = crate::game::content::block_health(target.block);
                 target.health = (target.health + maximum * heal_scale).min(maximum);
+                world.strategy.health.mark_building(position);
                 changed = true;
             }
         }
@@ -211,6 +212,7 @@ pub(crate) fn simulate_base_menders(world: &DynamicWorld, delta_ticks: f32) -> b
                 let maximum = crate::game::content::block_health(target.block);
                 if target.health < maximum {
                     target.health = (target.health + maximum * heal_scale).min(maximum);
+                    world.strategy.health.mark_building(position);
                     changed = true;
                 }
             }

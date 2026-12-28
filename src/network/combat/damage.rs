@@ -5,8 +5,8 @@ use crate::network::buildings::construction::dynamic_at;
 use crate::network::combat::enemy::{damage_building, refresh_hostiles};
 use crate::network::units::mining::heal_building_for_team;
 use crate::network::wire::encode::{
-    encode_build_destroyed_frame, encode_build_health_update_frame, encode_enemy_entity_snapshots,
-    encode_initial_entity_snapshot, frame_generated_packet,
+    encode_build_destroyed_frame, encode_enemy_entity_snapshots, encode_initial_entity_snapshot,
+    frame_generated_packet,
 };
 use crate::network::world::*;
 use dashmap::DashMap;
@@ -273,14 +273,8 @@ pub(crate) fn damage_projectile_target(
             if effective_building_team(world, position) == projectile.team {
                 if let Some(percent) = projectile_direct_heal_percent(projectile.bullet_id) {
                     world.game_state.extras.destruction.lock().rand.next_float();
-                    if let Some(health) =
-                        heal_building_for_team(world, position, projectile.team, percent, 0.0)
-                    {
-                        if let Ok(frame) = encode_build_health_update_frame(&[(position, health)]) {
-                            out.broadcast(frame);
-                        }
-                        return true;
-                    }
+                    return heal_building_for_team(world, position, projectile.team, percent, 0.0)
+                        .is_some();
                 }
                 return false;
             }
@@ -289,19 +283,16 @@ pub(crate) fn damage_projectile_target(
             {
                 super::rts::attacked(world, site.team, position, site.block);
             }
-            if let Some((destroyed, health)) = super::enemy::damage_structure(
+            if let Some((destroyed, _)) = super::enemy::damage_structure(
                 world,
                 position,
                 damage * projectile.building_multiplier(),
                 projectile.block_armor_multiplier(),
             ) {
-                let frame = if destroyed {
-                    encode_build_destroyed_frame(position)
-                } else {
-                    encode_build_health_update_frame(&[(position, health)])
-                };
-                if let Ok(frame) = frame {
-                    out.broadcast(frame);
+                if destroyed {
+                    if let Ok(frame) = encode_build_destroyed_frame(position) {
+                        out.broadcast(frame);
+                    }
                 }
                 true
             } else {
@@ -317,13 +308,7 @@ pub(crate) fn damage_projectile_target(
                 .into_iter()
                 .find(|c| c.position == position)
                 .map_or(world.core_max_health, |c| c.max_health);
-            if let Some(health) = heal_core_at(world, team, position, maximum * percent / 100.0) {
-                if let Ok(frame) = encode_build_health_update_frame(&[(position, health)]) {
-                    out.broadcast(frame);
-                }
-                return true;
-            }
-            false
+            heal_core_at(world, team, position, maximum * percent / 100.0).is_some()
         }
         ProjectileHit::Core(team, position) => {
             // Only a direct Building.collision passes through armor. Splash,
@@ -724,15 +709,11 @@ pub(crate) fn apply_allied_pierce_damage_for_team(
                 }
             }
             AlliedPierceTarget::Building(position) => {
-                if let Some((destroyed, health)) = damage_building(world, position, damage) {
+                if let Some((destroyed, _)) = damage_building(world, position, damage) {
                     if destroyed {
                         if let Ok(frame) = encode_build_destroyed_frame(position) {
                             out.broadcast(frame);
                         }
-                    } else if let Ok(frame) =
-                        encode_build_health_update_frame(&[(position, health)])
-                    {
-                        out.broadcast(frame);
                     }
                     changed = true;
                 }
@@ -1099,25 +1080,7 @@ pub(crate) fn damage_core_at(
         damage / health_multiplier
     };
     let health = (previous - effective).max(0.0);
-    if let Some(mut list) = world.team_core_lists.get_mut(&team) {
-        if let Some(core) = list
-            .iter_mut()
-            .find(|core| core.position == target_position)
-        {
-            core.health = health;
-        }
-    }
-    let legacy_exists = {
-        if let Some(mut core) = world.cores.get_mut(&team) {
-            if core.position == target_position {
-                core.health = health;
-            }
-            true
-        } else {
-            false
-        }
-    };
-    if !legacy_exists {
+    if !world.cores.contains_key(&team) {
         register_team_core(
             world,
             team,
@@ -1129,42 +1092,21 @@ pub(crate) fn damage_core_at(
             },
         );
     }
-    if team == 1 && target_position == primary {
-        *world.game_state.core_health.write() = health;
-    }
-    if let Some(mut tile) = world.tiles.get_mut(&target_position) {
-        tile.health = health;
-    }
-    if let Some(mut tile) = world.base_buildings.get_mut(&target_position) {
-        tile.health = health;
-    }
-    let destroyed = health <= 0.0;
-    if destroyed {
-        let tile = world.tiles.get(&target_position).map(|tile| tile.clone());
-        if let Some(tile) = tile {
-            crate::network::buildings::placement::teardown_building_in_place(
-                world,
-                target_position,
-            );
-            crate::network::buildings::plans::destroyed(world, dynamic_building_tombstone(&tile));
-        }
-        world.base_buildings.remove(&target_position);
-    }
-    let frame = if destroyed {
-        encode_build_destroyed_frame(target_position)
-    } else {
-        encode_build_health_update_frame(&[(target_position, health)])
-    };
-    if let Ok(frame) = frame {
-        out.broadcast(frame);
-    }
+    crate::network::buildings::health::assign_core(world, team, target_position, health);
     world.persistence_dirty.store(true, Ordering::Relaxed);
-    if destroyed {
-        crate::network::core_inventory::storage::core_destroyed(world, team, target_position);
-    }
-    if !destroyed {
+    if health > 0. {
         return false;
     }
+    let tile = world.tiles.get(&target_position).map(|tile| tile.clone());
+    if let Some(tile) = tile {
+        crate::network::buildings::placement::teardown_building_in_place(world, target_position);
+        crate::network::buildings::plans::destroyed(world, dynamic_building_tombstone(&tile));
+    }
+    world.base_buildings.remove(&target_position);
+    if let Ok(frame) = encode_build_destroyed_frame(target_position) {
+        out.broadcast(frame);
+    }
+    crate::network::core_inventory::storage::core_destroyed(world, team, target_position);
     info!("Core of team {} destroyed", team);
     crate::network::simulation::outcome::check(world, out, None);
     true
@@ -1200,27 +1142,7 @@ pub(crate) fn heal_core_at(world: &DynamicWorld, team: u8, pos: i32, amount: f32
     if previous <= 0.0 || health <= previous {
         return None;
     }
-    if primary {
-        *world.game_state.core_health.write() = health;
-    }
-    if let Some(mut entry) = world.cores.get_mut(&team) {
-        if entry.position == pos {
-            entry.health = health;
-        }
-    }
-    if let Some(mut list) = world.team_core_lists.get_mut(&team) {
-        if let Some(core) = list.iter_mut().find(|c| c.position == pos) {
-            core.health = health;
-        }
-    }
-    // The dynamic map is also the source for save and join building bodies.
-    if let Some(mut tile) = world
-        .tiles
-        .get_mut(&pos)
-        .filter(|tile| tile.team == team && (339..=344).contains(&tile.block))
-    {
-        tile.health = health;
-    }
+    crate::network::buildings::health::assign_core(world, team, pos, health);
     Some(health)
 }
 
@@ -1238,14 +1160,11 @@ pub(crate) fn apply_enemy_direct_damage(
     damage: f32,
 ) -> bool {
     if let Some(position) = target_position {
-        if let Some((destroyed, health)) = damage_building(world, position, damage) {
-            let frame = if destroyed {
-                encode_build_destroyed_frame(position)
-            } else {
-                encode_build_health_update_frame(&[(position, health)])
-            };
-            if let Ok(frame) = frame {
-                out.broadcast(frame);
+        if let Some((destroyed, _)) = damage_building(world, position, damage) {
+            if destroyed {
+                if let Ok(frame) = encode_build_destroyed_frame(position) {
+                    out.broadcast(frame);
+                }
             }
             return true;
         }
@@ -1586,7 +1505,7 @@ pub(crate) fn apply_quad_bomb_heal_for_team(
 
 pub(crate) fn apply_splash_building_heal_for_team(
     world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
+    _out: &dyn crate::network::outbound::FrameEmit,
     team: u8,
     x: f32,
     y: f32,
@@ -1616,12 +1535,7 @@ pub(crate) fn apply_splash_building_heal_for_team(
         })
         .collect();
     for position in dynamic.into_iter().chain(base) {
-        if let Some(health) = heal_building_for_team(world, position, team, heal_percent, 0.0) {
-            if let Ok(frame) = encode_build_health_update_frame(&[(position, health)]) {
-                out.broadcast(frame);
-            }
-            changed = true;
-        }
+        changed |= heal_building_for_team(world, position, team, heal_percent, 0.0).is_some();
     }
     changed
 }
@@ -1658,19 +1572,13 @@ pub(crate) fn apply_enemy_splash_damage(
     // core) take damage * multiplier; units and players take full splash.
     let building_damage = damage * building_damage_multiplier;
     let mut destroyed = Vec::new();
-    let mut health_updates = Vec::new();
+    let mut hit_building = false;
     for position in targets {
-        if let Some((is_destroyed, health)) = damage_building(world, position, building_damage) {
+        if let Some((is_destroyed, _)) = damage_building(world, position, building_damage) {
+            hit_building = true;
             if is_destroyed {
                 destroyed.push(position);
-            } else {
-                health_updates.push((position, health));
             }
-        }
-    }
-    if !health_updates.is_empty() {
-        if let Ok(frame) = encode_build_health_update_frame(&health_updates) {
-            out.broadcast(frame);
         }
     }
     for position in &destroyed {
@@ -1725,7 +1633,7 @@ pub(crate) fn apply_enemy_splash_damage(
             status_duration,
         ) > 0.0;
     }
-    core_hit || player_hit || unit_hit || !destroyed.is_empty() || !health_updates.is_empty()
+    core_hit || player_hit || unit_hit || hit_building
 }
 
 // Navanax EmpBulletType (158.1): radius = 100, healPercent = 20,
@@ -1884,14 +1792,8 @@ pub(crate) fn apply_emp_bullet_effects(
             continue;
         }
         if building_team == team {
-            if let Some(health) =
-                heal_building_for_team(world, position, team, stats.heal_percent, 0.0)
-            {
-                if let Ok(frame) = encode_build_health_update_frame(&[(position, health)]) {
-                    out.broadcast(frame);
-                }
-                changed = true;
-            }
+            changed |=
+                heal_building_for_team(world, position, team, stats.heal_percent, 0.0).is_some();
             if block_can_emp_boost(block) && building_time_scale(world, position) < stats.emp_boost
             {
                 if let Some(mut tile) = world.tiles.get_mut(&position) {
@@ -1910,7 +1812,7 @@ pub(crate) fn apply_emp_bullet_effects(
                 tile.modifiers
                     .apply_slowdown(stats.emp_slowdown, stats.emp_duration);
             }
-            let Some((destroyed, health)) =
+            let Some((destroyed, _)) =
                 damage_building(world, position, damage * stats.emp_power_damage)
             else {
                 continue;
@@ -1919,8 +1821,6 @@ pub(crate) fn apply_emp_bullet_effects(
                 if let Ok(frame) = encode_build_destroyed_frame(position) {
                     out.broadcast(frame);
                 }
-            } else if let Ok(frame) = encode_build_health_update_frame(&[(position, health)]) {
-                out.broadcast(frame);
             }
             changed = true;
         }

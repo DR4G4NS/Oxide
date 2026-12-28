@@ -8,7 +8,6 @@ use crate::network::{
     },
     codec::Writes,
     economy::{inventory_add, inventory_count, simulate_menders, simulate_overdrives},
-    outbound::NOOP,
     world::DynamicTile,
 };
 use std::collections::HashMap;
@@ -96,7 +95,7 @@ fn mend_and_overdrive_heat_charge_and_targets_follow_960_power_and_booster_updat
             }
             let supply = HashMap::from([(pos, power)]);
             simulate_overdrives(&world, 1., &supply);
-            simulate_menders(&world, &NOOP, 1., &supply);
+            simulate_menders(&world, 1., &supply);
             let source = world.tiles.get(&pos).unwrap().clone();
             let state = Projector::of(&source);
             let (eff, optional) = state.consumption.unwrap();

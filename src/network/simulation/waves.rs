@@ -180,6 +180,7 @@ pub fn simulate_waves_and_enemies(
         .enemies_count
         .store(hostile_unit_count(world), Ordering::Relaxed);
     super::outcome::check(world, out, Some(hostiles));
-    // Hits dispatch their own health and destruction frames.
+    // Preserve the public result shape. Damage queues the position in the
+    // world. Destruction notifications are sent during hit resolution.
     (true, Vec::new(), Vec::new())
 }

@@ -16,8 +16,8 @@ use crate::network::units::*;
 use crate::network::wire::auth::player_team;
 use crate::network::wire::bootstrap::emit_game_over_packet_with_winner;
 use crate::network::wire::encode::{
-    encode_build_destroyed_frame, encode_build_health_update_frame, encode_enemy_entity_snapshots,
-    encode_initial_entity_snapshot, frame_generated_packet,
+    encode_build_destroyed_frame, encode_enemy_entity_snapshots, encode_initial_entity_snapshot,
+    frame_generated_packet,
 };
 use crate::network::world::*;
 use dashmap::DashMap;

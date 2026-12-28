@@ -26,7 +26,6 @@ use crate::network::world::*;
 use crate::network::combat::damage::apply_unit_armor;
 use crate::network::combat::unit_combat::invalidate_navigation_for_block;
 use crate::network::units::mining::heal_building_for_team;
-use crate::network::wire::encode_build_health_update_frame;
 
 pub(crate) fn hostile_unit_count(world: &DynamicWorld) -> u32 {
     let wave_team = world.wave_rules.read().wave_team;
@@ -777,6 +776,7 @@ pub(super) fn damage_structure(
         let health = tile.health.max(0.0);
         let destroyed_state = destroyed.then(|| tile.clone());
         drop(tile);
+        world.strategy.health.mark_building(position);
         if let Some(building) = destroyed_state {
             super::destruction::building_death(world, &building);
             building_placement::teardown_building_in_place(world, position);
@@ -821,6 +821,7 @@ pub(super) fn damage_structure(
     let health = building.health.max(0.0);
     let destroyed_state = destroyed.then(|| building.clone());
     drop(building);
+    world.strategy.health.mark_building(position);
     if let Some(building) = destroyed_state {
         building_placement::retire_base_building(world, position);
         super::destruction::building_death(

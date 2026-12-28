@@ -129,9 +129,8 @@ fn neoplasm_converts_water_puddles_and_building_liquid_over_480_ticks() {
                 if mode == 2 { 20.0 } else { 45.0 },
             );
         }
-        let mut changes = std::collections::HashMap::new();
         for step in 1..=480 {
-            tick(&world, &NOOP, 1.0, &mut changes);
+            tick(&world, &NOOP, 1.0);
             if step == 360 {
                 if let Some(t) = world.tiles.get(&tank).map(|t| t.clone()) {
                     let frame = crate::network::wire::encode_block_snapshot(
@@ -147,7 +146,8 @@ fn neoplasm_converts_water_puddles_and_building_liquid_over_480_ticks() {
                     data.write_i((packet.len() - 11) as i32).unwrap();
                     data.extend_from_slice(&packet[11..]);
                     if mode != 5 {
-                        assert_eq!(changes.get(&tank), Some(&t.health));
+                        assert!(crate::network::buildings::health::take_updates(&world)
+                            .contains(&(tank, t.health)));
                     }
                 }
             }

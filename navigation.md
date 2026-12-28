@@ -791,9 +791,14 @@ complete batch for their visibility team and skip superseded deadlines.
 paused server 192 times. It compares entity and state deadlines at six
 settings and block corrections after more than 6,000 ms. Damage polling
 after more than 500 ms rereads the current building at each position.
-The probe changes 264 positions and compares 220 surviving health values
-and three packet sizes. It compares position/value pairs independent of
-the iteration order of Arc's IntSet. Oxide uses sorted positions.
+The probe damages and repairs 408 buildings in two batches. A processor
+sets health on 144 of them. It compares 340 surviving position/value
+pairs in delivery order across five reliable packets, including position
+zero, removed buildings, replacements and reuse of an expanded table.
+[Pending positions](src/state/strategy/health.rs) are local to the world.
+The core loss smoke sets the controlled Duo to 171.25 HP. Both clients
+apply the health call. After rejoining they read the same value during
+a normal block correction and observe over 360 ticks.
 Run `cargo test --locked --lib simulation::sync -- --test-threads=1`.
 
 ### Movement after a restart
@@ -997,7 +1002,7 @@ After [verifying the JAR](#compatibility-evidence), choose the scenario:
 | Control a turret or a builder | `python3 tools/smoke/smoke_pilot.py 6620 --builder` | [SmokePilot.java](tools/smoke/SmokePilot.java) |
 | Switch from a Duo to a chosen Shard with a Nucleus still alive, check the old ID and one new Alpha | `python3 tools/smoke/smoke_pilot.py 6627 --select` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java), [CheckControlSelect.java](tools/inspect/CheckControlSelect.java) |
 | Start with `--start-paused`, check two falls before the first step, turn a descending Flare around, check the Quasar inside the Oct, both impact notices in order, then remove two core avatars by changing the environment. Check their absence for over 360 ticks and a periodic block snapshot before both new IDs appear | `python3 tools/smoke/smoke_pilot.py 6628 --environment` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java), [CheckUnitLimits.java](tools/inspect/CheckUnitLimits.java) |
-| Lose the last core, exit while piloting, rejoin without an avatar, reclaim and release the turret, then restore the core | `python3 tools/smoke/smoke_pilot.py 6622 --core-loss` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java), [CheckRespawn.java](tools/inspect/CheckRespawn.java) |
+| Damage the piloted Duo via logic, lose the last core, exit while piloting, rejoin without an avatar, reclaim and release the turret, then restore the core | `python3 tools/smoke/smoke_pilot.py 6622 --core-loss` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java), [CheckRespawn.java](tools/inspect/CheckRespawn.java) |
 | Release a turret and observe one new Incite at the tower for over 360 ticks and a periodic tower snapshot | `python3 tools/smoke/smoke_pilot.py 6624 --dock` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java) |
 | Change team while controlling a Duo in the editor, then disable the editor. Check both clients across the rule change, the pilot, two vaults, the conveyor and two edits to its surroundings. Rejoin to read the floor color and glyph orientation | `python3 tools/smoke/smoke_pilot.py 6626 --editor` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java) and [CheckEditorTeams.java](tools/inspect/CheckEditorTeams.java) |
 | Change maps with two pilots, enter PvP and return to survival. Check both teams, hull identities and control after each reload | `python3 tools/smoke/smoke_pilot.py 6625 --rounds` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java) and [CheckTeamCores](tools/inspect/CheckTeamCores.java) for 1,728 joins and 1,440 reassignments with seeded tie breaks |

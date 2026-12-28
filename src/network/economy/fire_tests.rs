@@ -67,7 +67,7 @@ fn fire_lifecycle_and_complete_sync_bodies_on_ground_and_buildings() {
             .set_seed(1111);
         assert_eq!(ignite(&world, pos), mode < 6);
         for tick in 1..=550 {
-            let (_, _, gone) = simulate_fires(&world, &NOOP, 1.0);
+            let (_, gone) = simulate_fires(&world, &NOOP, 1.0);
             assert!(gone.is_empty());
             if mode == 0 || mode == 1 {
                 assert_eq!(world.puddles.has_fire(pos), tick < 100);

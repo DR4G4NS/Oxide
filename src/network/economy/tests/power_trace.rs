@@ -131,7 +131,7 @@ fn solar_and_projector_demand_share_partially_charged_banks_across_ticks() {
                 }
                 t.modifiers.update(dt);
             }
-            regen::advance(&w, &NOOP, dt, &power);
+            regen::advance(&w, dt, &power);
             let tower = w.tiles.get(&TOWER).unwrap().clone();
             let demand = effective_power_role(&w, &tower, dt).unwrap().demand
                 * (dt * tower.modifiers.time_scale);

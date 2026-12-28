@@ -11,9 +11,7 @@ use crate::network::combat::enemy::{
 };
 use crate::network::simulation::{simulate_enemy_point_defense, simulate_enemy_statuses};
 use crate::network::units::mining::heal_building_for_team;
-use crate::network::wire::encode::{
-    encode_build_destroyed_frame, encode_build_health_update_frame, frame_generated_packet,
-};
+use crate::network::wire::encode::{encode_build_destroyed_frame, frame_generated_packet};
 use crate::network::world::*;
 use dashmap::DashMap;
 
@@ -997,26 +995,13 @@ pub(crate) fn simulate_projectiles(
                 && projectile_direct_heal_percent(bullet_id).is_some()
             {
                 let heal_percent = projectile_direct_heal_percent(bullet_id).unwrap();
-                if let Some(health) =
-                    heal_building_for_team(world, position, team, heal_percent, 0.0)
-                {
-                    if let Ok(frame) = encode_build_health_update_frame(&[(position, health)]) {
-                        out.broadcast(frame);
-                    }
-                    true
-                } else {
-                    false
-                }
+                heal_building_for_team(world, position, team, heal_percent, 0.0).is_some()
             } else if reached {
-                if let Some((destroyed, health)) = damage_building(world, position, damage) {
+                if let Some((destroyed, _)) = damage_building(world, position, damage) {
                     if destroyed {
                         if let Ok(frame) = encode_build_destroyed_frame(position) {
                             out.broadcast(frame);
                         }
-                    } else if let Ok(frame) =
-                        encode_build_health_update_frame(&[(position, health)])
-                    {
-                        out.broadcast(frame);
                     }
                     true
                 } else {

@@ -97,10 +97,11 @@ def main():
 sensor pilot tower @controlled
 jump 0 notEqual pilot 2
 wait 0.5
+setprop @health tower 171.25
 setblock block @air 40 100 @derelict 0
 getblock building gate 44 102
 sensor on gate @enabled
-jump 5 equal on 1
+jump 6 equal on 1
 setblock block @core-nucleus 40 100 @sharded 0
 stop"""
         payload = zlib.compress(struct.pack(">Bi", 1, len(code)) + code + bytes(4))
@@ -196,7 +197,7 @@ stop"""
                 if args.core_loss:
                     m = re.search(rf"SMOKE_OK core-restored client={re.escape(build)} owner={pilot} "
                                   r"old=(-?\d+) new=(-?\d+) waiting=(\d+) spawn=1 "
-                                  r"reclaimed=(\d+) released=(\d+) ticks=(\d+) blocks=(\d+)", text)
+                                  r"reclaimed=(\d+) released=(\d+) ticks=(\d+) blocks=(\d+) hp=171\.25", text)
                     if (not m or m[1] == m[2] or int(m[3]) < 8 or int(m[4]) <= 10
                             or int(m[5]) < 8 or int(m[6]) <= 360 or not int(m[7])):
                         raise RuntimeError(f"missing core-loss trace for {build}")

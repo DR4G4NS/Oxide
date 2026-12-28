@@ -15,12 +15,10 @@ use crate::{
             snapshot::{dynamic_tile_health, is_core_block},
         },
         combat::heal_core_at,
-        outbound::FrameEmit,
         units::{
             mining::heal_direct,
             nearby::{Entry, Index},
         },
-        wire::encode::encode_build_health_update_frame,
         world::{core_team_at_position, team_core_snapshot, DynamicTile, DynamicWorld},
     },
 };
@@ -213,8 +211,7 @@ fn health(w: &DynamicWorld, team: u8, pos: i32, block: i16) -> Option<(f32, f32)
         .map(|t| (t.health, block_health(block)))
 }
 
-fn commit(w: &DynamicWorld, out: &dyn FrameEmit, pending: &mut HashMap<i32, f32>) {
-    let mut updates = Vec::new();
+fn commit(w: &DynamicWorld, pending: &mut HashMap<i32, f32>) {
     for (pos, amount) in pending.drain() {
         // A late repair refers to a position, which may have changed owner
         // or be covered by a different building since the previous frame.
@@ -231,29 +228,15 @@ fn commit(w: &DynamicWorld, out: &dyn FrameEmit, pending: &mut HashMap<i32, f32>
             };
             (origin, b.team, b.block)
         };
-        let next = if is_core_block(block) {
-            heal_core_at(w, team, origin, amount)
+        if is_core_block(block) {
+            heal_core_at(w, team, origin, amount);
         } else {
-            heal_direct(w, origin, team, amount)
-        };
-        if let Some(hp) = next {
-            updates.push((origin, hp));
-        }
-    }
-    if !updates.is_empty() {
-        updates.sort_unstable_by_key(|u| u.0);
-        if let Ok(frame) = encode_build_health_update_frame(&updates) {
-            out.broadcast(frame);
+            heal_direct(w, origin, team, amount);
         }
     }
 }
 
-pub(crate) fn advance(
-    w: &DynamicWorld,
-    out: &dyn FrameEmit,
-    dt: f32,
-    power: &HashMap<i32, f32>,
-) -> bool {
+pub(crate) fn advance(w: &DynamicWorld, dt: f32, power: &HashMap<i32, f32>) -> bool {
     let mut keys: Vec<_> = w
         .tiles
         .iter()
@@ -303,7 +286,7 @@ pub(crate) fn advance(
             *live = t;
         }
         if !suppressed && !committed {
-            commit(w, out, &mut pending);
+            commit(w, &mut pending);
             committed = true;
         }
     }

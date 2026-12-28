@@ -8,18 +8,17 @@ pub(crate) mod snapshots;
 pub(crate) mod visibility;
 pub(crate) mod weather;
 pub(crate) use encode::{
-    batch_block_snapshot_entries, block_snapshot_requires_world, coalesce_build_health,
-    encode_block_snapshot, encode_block_snapshot_entry, encode_block_snapshots,
-    encode_block_snapshots_with_threshold, encode_build_destroyed_frame,
-    encode_build_health_update_frame, encode_construct_block_snapshot,
-    encode_construct_block_snapshot_with_previous, encode_construct_block_snapshot_with_progress,
-    encode_debug_status_client, encode_enemy_entity_snapshots,
-    encode_enemy_entity_snapshots_visible_to, encode_initial_entity_snapshot,
-    encode_initial_entity_snapshot_in, encode_player_disconnect_frames, encode_set_rules_frame,
-    encode_state_snapshot, encode_state_snapshot_for, encode_unit_spawn_payload,
-    finish_block_snapshot_batch, frame_generated_packet, max_synced_plans, state_snapshot_teams,
-    take_coalesced_build_health, write_puddle_sync, write_unit_plans_queue, write_unit_sync,
-    ENEMY_SNAPSHOT_BATCH_BYTES, PUDDLE_ENTITY_CLASS_ID,
+    batch_block_snapshot_entries, block_snapshot_requires_world, encode_block_snapshot,
+    encode_block_snapshot_entry, encode_block_snapshots, encode_block_snapshots_with_threshold,
+    encode_build_destroyed_frame, encode_build_health_update_frame,
+    encode_construct_block_snapshot, encode_construct_block_snapshot_with_previous,
+    encode_construct_block_snapshot_with_progress, encode_debug_status_client,
+    encode_enemy_entity_snapshots, encode_enemy_entity_snapshots_visible_to,
+    encode_initial_entity_snapshot, encode_initial_entity_snapshot_in,
+    encode_player_disconnect_frames, encode_set_rules_frame, encode_state_snapshot,
+    encode_state_snapshot_for, encode_unit_spawn_payload, finish_block_snapshot_batch,
+    frame_generated_packet, max_synced_plans, state_snapshot_teams, write_puddle_sync,
+    write_unit_plans_queue, write_unit_sync, ENEMY_SNAPSHOT_BATCH_BYTES, PUDDLE_ENTITY_CLASS_ID,
 };
 
 pub(crate) mod auth;

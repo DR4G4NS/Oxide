@@ -38,9 +38,7 @@ use crate::network::units::unit_orders::{
 use crate::network::units::*;
 use crate::network::wire::auth::player_team;
 use crate::network::wire::client_snapshot::raw_mine_result;
-use crate::network::wire::encode::{
-    encode_build_destroyed_frame, encode_build_health_update_frame, frame_generated_packet,
-};
+use crate::network::wire::encode::{encode_build_destroyed_frame, frame_generated_packet};
 use crate::network::wire::persistence::encode_construct_finish_for_unit;
 use crate::network::wire::tile_config::broadcast_placement_power_configs;
 use crate::network::wire::transfer::nearest_opposing_unit;

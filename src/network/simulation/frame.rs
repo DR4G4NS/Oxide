@@ -11,12 +11,7 @@ pub(crate) struct Step {
     pub destroyed: Vec<i32>,
 }
 
-pub(crate) fn update(
-    world: &DynamicWorld,
-    out: &dyn FrameEmit,
-    delta: f32,
-    pending_health: &mut HashMap<i32, f32>,
-) -> Step {
+pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> Step {
     let editing = world.wave_rules.read().editor;
     let mut dirty = world.persistence_dirty.swap(false, Ordering::Relaxed);
     let initial_hostiles = hostile_unit_count(world);
@@ -81,7 +76,7 @@ pub(crate) fn update(
     }
 
     if let Some(supply) = &power {
-        dirty |= buildings_and_projectiles(world, out, delta, supply, pending_health);
+        dirty |= buildings_and_projectiles(world, out, delta, supply);
     } else {
         dirty |= remaining::emit_calls(world, out);
     }
@@ -105,10 +100,8 @@ pub(crate) fn update(
     campaign::discoveries(world, out);
     *world.strategy.frame_hostiles.lock() = None;
     outcome::check(world, out, Some(initial_hostiles));
-    if !health_updates.is_empty() {
-        for (position, health) in health_updates {
-            coalesce_build_health(pending_health, position, health);
-        }
+    for (position, _) in health_updates {
+        world.strategy.health.mark_building(position);
     }
 
     Step {
@@ -123,25 +116,20 @@ fn buildings_and_projectiles(
     out: &dyn FrameEmit,
     delta: f32,
     power: &Power,
-    pending_health: &mut HashMap<i32, f32>,
 ) -> bool {
     let mut dirty = false;
     dirty |= simulate_overdrives(world, delta, power);
     dirty |= crate::network::economy::simulate_shield_walls(world, delta, power);
-    dirty |= update_liquid_network(world, out, delta, power, pending_health);
+    dirty |= update_liquid_network(world, out, delta, power);
     // P1: authoritative puddles (evaporation/spread/reactions) —
     // classId 13 writeSync is emitted separately; this tick is the
     // amount/spread pass. P1-14 then applies status/fire.
-    dirty |= crate::network::buildings::spills::tick(world, out, delta, pending_health);
+    dirty |= crate::network::buildings::spills::tick(world, out, delta);
     dirty |= crate::network::economy::simulate_puddle_tile_effects(world, delta);
-    let (fire_changed, puddle_health, puddle_destroyed) =
+    let (fire_changed, puddle_destroyed) =
         crate::network::economy::simulate_fires(world, out, delta);
     dirty |= fire_changed;
-    for (position, health) in puddle_health {
-        coalesce_build_health(pending_health, position, health);
-    }
     for position in puddle_destroyed {
-        pending_health.remove(&position);
         if let Ok(frame) = encode_build_destroyed_frame(position) {
             out.broadcast(frame);
         }
@@ -159,12 +147,12 @@ fn buildings_and_projectiles(
     dirty |= crate::network::economy::heat::advance(world, out, delta, power);
     dirty |= simulate_unit_factories(world, out, delta, power);
     dirty |= simulate_reconstructors(world, out, delta, power);
-    dirty |= simulate_menders(world, out, delta, power);
+    dirty |= simulate_menders(world, delta, power);
     dirty |= simulate_repair_and_cargo(world, out, delta, power);
     // Production samples the newly assigned formation after the drone update.
     dirty |= simulate_erekir_assemblers(world, out, delta, power);
     dirty |= simulate_radars(world, delta, power);
-    dirty |= simulate_regen_projectors(world, out, delta, power);
+    dirty |= simulate_regen_projectors(world, delta, power);
     dirty |=
         crate::network::buildings::activity::simulate_active_buildings(world, out, delta, power);
     dirty |= crate::network::simulation::remaining::simulate_remaining(world, out, delta, power);

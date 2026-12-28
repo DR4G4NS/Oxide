@@ -515,7 +515,7 @@ fn update(world: &DynamicWorld, out: &dyn FrameEmit, id: i32, dt: f32, include_s
     if matches!(kind, 8 | 30 | 32) {
         let view = world.enemies.get(&id).map(|u| u.clone());
         if let Some(u) = view {
-            super::mounts::repair::update(world, out, &u, None, dt);
+            super::mounts::repair::update(world, &u, None, dt);
         }
         return;
     }

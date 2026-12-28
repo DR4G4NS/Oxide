@@ -54,14 +54,10 @@ fn deadlines_ignore_game_pause_keep_millisecond_boundaries_and_forget_retired_da
         poll(&mut clock, 6006, -1, true, false),
         (true, false, false)
     );
-    let mut sync = Sync::new();
     let w = room();
-    sync.select(&w);
-    sync.damage.insert(123, 40.);
-    sync.select(&w);
-    assert_eq!(sync.damage.get(&123), Some(&40.));
-    sync.select(&room());
-    assert!(sync.damage.is_empty());
+    w.strategy.health.mark_building(123);
+    assert!(!room().strategy.health.has_changes());
+    assert_eq!(w.strategy.health.take_positions(), [123]);
 }
 
 #[derive(Default)]
@@ -83,51 +79,135 @@ impl FrameEmit for Sink {
 }
 
 #[test]
-fn paused_server_sends_current_health_in_chunks_and_observes_the_runtime_interval() {
+fn processor_damage_and_healing_publish_one_value_per_core_including_secondary_cores() {
+    use crate::{
+        logic::{LAccess, LObject, LVar, SetPropKey, WorldView},
+        network::{
+            combat::{damage_team_core, heal_core_at},
+            world::{register_team_core, team_core_snapshot, TeamCore},
+        },
+    };
     let w = room();
-    w.game_state.is_paused.store(true, Ordering::Relaxed);
-    let mut data = Vec::new();
-    let mut pending = HashMap::new();
-    let mut kept = 0;
-    let count = 264;
-    data.write_i(count).unwrap();
-    for i in 0..count {
-        let pos = ((3 + i % 22) << 16) | (3 + i / 22);
-        let health = 25.5 + (i % 171) as f32;
-        let change = i % 12;
-        data.write_i(pos).unwrap();
-        data.write_f(health).unwrap();
-        data.write_b(change as u8).unwrap();
-        coalesce_build_health(&mut pending, pos, 1.);
-        coalesce_build_health(&mut pending, pos, 2.);
-        if change == 0 {
-            continue;
-        }
-        let block = match change {
-            1 => 0,
-            2 => 218,
-            _ => 216,
-        };
-        if block != 0 {
-            kept += 1;
-        }
+    let sink = Sink::default();
+    let view = WorldView {
+        world: &w,
+        processor_pos: 0,
+        out: &sink,
+    };
+    for i in 0..6 {
+        let team = 1 + (i / 3) as u8;
+        let pos = ((3 + i * 6) << 16) | 32;
+        let block = 339 + i as i16;
+        let max = crate::game::content::block_health(block);
+        register_team_core(
+            &w,
+            team,
+            TeamCore {
+                position: pos,
+                block,
+                health: max,
+                max_health: max,
+            },
+        );
         w.tiles.insert(
             pos,
             DynamicTile {
                 position: pos,
                 block,
+                team,
+                health: max,
+                ..Default::default()
+            },
+        );
+        let target = LVar::new_obj("core", LObject::Building(pos));
+        let key = SetPropKey::Access(LAccess::Health);
+        view.set_prop(&key, &target, &LVar::new_num("hp", 1e6));
+        assert_eq!(w.tiles.get(&pos).unwrap().health, max);
+        view.set_prop(&key, &target, &LVar::new_num("hp", 300.5));
+        assert_eq!(heal_core_at(&w, team, pos, 17.), Some(317.5));
+    }
+    for team in [1, 2] {
+        assert!(!damage_team_core(&w, &sink, team, 2.));
+        assert_eq!(w.cores.get(&team).unwrap().health, 315.5);
+        let cores = team_core_snapshot(&w, team);
+        assert_eq!(
+            cores.iter().map(|c| c.health).collect::<Vec<_>>(),
+            [315.5, 317.5, 317.5]
+        );
+    }
+    assert_eq!(*w.game_state.core_health.read(), 315.5);
+    assert!(sink.0.borrow().is_empty());
+    let mut calls = take_updates(&w);
+    calls.sort_unstable_by_key(|v| v.0);
+    assert_eq!(
+        calls.iter().map(|v| v.1).collect::<Vec<_>>(),
+        [315.5, 317.5, 317.5, 315.5, 317.5, 317.5]
+    );
+}
+
+fn change_batch(w: &DynamicWorld, data: &mut Vec<u8>, count: i32, second: bool) {
+    let sink = Sink::default();
+    let mut kept = 0usize;
+    data.write_i(count).unwrap();
+    for i in 0..count {
+        let pos = if second && i == 3 {
+            0
+        } else {
+            ((3 + i % 22) << 16) | (if second { 20 } else { 3 } + i / 22)
+        };
+        let health = 25.5 + (i % 171) as f32;
+        let change = i % 12;
+        data.write_i(pos).unwrap();
+        data.write_f(health).unwrap();
+        data.write_b(change as u8).unwrap();
+        w.tiles.insert(
+            pos,
+            DynamicTile {
+                position: pos,
+                block: 216,
                 team: 1,
-                health,
+                health: health + 4.,
                 occupied: vec![pos],
                 ..Default::default()
             },
         );
+        assert!(apply_enemy_direct_damage(w, &sink, Some(pos), false, 5.));
+        assert_eq!(
+            crate::network::units::mining::heal_direct(w, pos, 1, 1.),
+            Some(health)
+        );
+        if second {
+            use crate::logic::{LAccess, LObject, LVar, SetPropKey, WorldView};
+            let view = WorldView {
+                world: w,
+                processor_pos: 0,
+                out: &sink,
+            };
+            view.set_prop(
+                &SetPropKey::Access(LAccess::Health),
+                &LVar::new_obj("wall", LObject::Building(pos)),
+                &LVar::new_num("hp", f64::from(health) + 7.25),
+            );
+        }
+        match change {
+            0 => {
+                w.tiles.remove(&pos);
+            }
+            1 => w.tiles.get_mut(&pos).unwrap().block = 0,
+            2 => {
+                let mut replacement = w.tiles.get_mut(&pos).unwrap();
+                replacement.block = 218;
+                replacement.health = health + 23.;
+            }
+            _ => {}
+        }
+        kept += usize::from(change > 1);
     }
-    let sink = Sink::default();
-    send_health(&w, &sink, &mut pending);
-    assert!(pending.is_empty());
+    assert!(sink.0.borrow().is_empty(), "sent unbatched damage");
+    send_health(w, &sink);
+    assert!(!w.strategy.health.has_changes());
     let frames = sink.0.into_inner();
-    assert_eq!(frames.len(), 3);
+    assert_eq!(frames.len(), kept.div_ceil(100));
     data.write_b(frames.len() as u8).unwrap();
     let mut total = 0;
     for frame in frames {
@@ -137,6 +217,15 @@ fn paused_server_sends_current_health_in_chunks_and_observes_the_runtime_interva
         data.extend(frame);
     }
     assert_eq!(total, kept);
+}
+
+#[test]
+fn paused_server_sends_current_health_in_chunks_and_observes_the_runtime_interval() {
+    let w = room();
+    w.game_state.is_paused.store(true, Ordering::Relaxed);
+    let mut data = Vec::new();
+    change_batch(&w, &mut data, 264, false);
+    change_batch(&w, &mut data, 144, true);
     let mut clock = Times::default();
     let mut time = 0;
     let mut states = 0;

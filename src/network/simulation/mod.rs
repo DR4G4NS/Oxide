@@ -97,9 +97,8 @@ use crate::network::wire::auth::player_team;
 use crate::network::wire::bootstrap::emit_game_over_packet_with_winner;
 use crate::network::wire::client_snapshot::raw_mine_result;
 use crate::network::wire::encode::{
-    coalesce_build_health, encode_block_snapshot, encode_build_destroyed_frame,
-    encode_build_health_update_frame, encode_unit_spawn_payload, frame_generated_packet,
-    take_coalesced_build_health,
+    encode_block_snapshot, encode_build_destroyed_frame, encode_build_health_update_frame,
+    encode_unit_spawn_payload, frame_generated_packet,
 };
 use crate::network::wire::persistence::{
     checkpoint_rules_json, encode_construct_finish_for_unit, PersistJob, PersistenceWorker,
@@ -617,7 +616,6 @@ pub fn spawn_world_simulation(
             } else {
                 rotation = None;
             }
-            sync.select(&world);
             let snapshot_interval = *interval_changes.borrow_and_update();
             if !world.game_state.is_active() {
                 if world.game_state.is_hosting.load(Ordering::Acquire) {
@@ -640,7 +638,7 @@ pub fn spawn_world_simulation(
             last_step = now;
             let iteration = std::time::Instant::now();
             let delta = world.game_state.simulation_time.advance(elapsed);
-            let step = frame::update(&world, &connections, delta, &mut sync.damage);
+            let step = frame::update(&world, &connections, delta);
             dirty |= step.changed;
             for position in step.destroyed {
                 if let Ok(frame) = encode_build_destroyed_frame(position) {

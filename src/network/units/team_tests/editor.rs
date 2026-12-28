@@ -126,7 +126,6 @@ fn stock(world: &DynamicWorld, position: i32) -> i32 {
 fn live_editor_freezes_autonomous_entities_while_pilots_and_clock_advance() {
     let world = setup();
     let mut trace = Vec::new();
-    let mut health = std::collections::HashMap::new();
     let mut active = 0;
     let mut bullets = 0;
     let mut shot = -1;
@@ -171,7 +170,7 @@ fn live_editor_freezes_autonomous_entities_while_pilots_and_clock_advance() {
             world.register_unit_group(73);
         }
         let dt = world.game_state.simulation_time.advance(1.);
-        let step = frame::update(&world, &NOOP, dt, &mut health);
+        let step = frame::update(&world, &NOOP, dt);
         changed += i32::from(step.changed);
         trace.write_bool(editor).unwrap();
         trace.write_f(*world.game_state.wave_time.read()).unwrap();
@@ -251,10 +250,9 @@ fn editor_map_load_registers_buildings_under_the_saved_rules_before_the_host_pre
             );
         }
         loaded.wave_rules.write().editor = false;
-        let mut hp = Default::default();
         for _ in 0..32 {
             let dt = loaded.game_state.simulation_time.advance(1.);
-            frame::update(&loaded, &NOOP, dt, &mut hp);
+            frame::update(&loaded, &NOOP, dt);
         }
         if let Some(dir) = std::env::var_os("OXIDE_CORE_FIXTURES") {
             let path = std::path::Path::new(&dir);

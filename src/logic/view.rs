@@ -1266,19 +1266,31 @@ impl<'a> WorldView<'a> {
     fn set_building_prop(&self, pos: i32, key: &SetPropKey, value: &LVar) {
         match key {
             SetPropKey::Access(LAccess::Health) if !value.isobj => {
-                let Some(tile) = self.world.tiles.get(&pos) else {
+                let Some(target) = self.sensed_building(pos) else {
                     return;
                 };
-                let max = crate::game::content::block_health(tile.block);
-                drop(tile);
+                let pos = target.position;
+                let max = crate::game::content::block_health(target.block);
                 let health = (value.num() as f32).clamp(0.0, max);
                 if health <= 0.0 {
                     let _ =
                         crate::network::combat::enemy::damage_building(self.world, pos, f32::MAX);
                     return;
                 }
-                if let Some(mut tile) = self.world.tiles.get_mut(&pos) {
-                    tile.health = health;
+                if crate::game::content::is_core(target.block) {
+                    crate::network::buildings::health::assign_core(
+                        self.world,
+                        target.team,
+                        pos,
+                        health,
+                    );
+                } else {
+                    if let Some(mut tile) = self.world.tiles.get_mut(&pos) {
+                        tile.health = health;
+                    } else if let Some(mut base) = self.world.base_buildings.get_mut(&pos) {
+                        base.health = health;
+                    }
+                    self.world.strategy.health.mark_building(pos);
                 }
             }
             SetPropKey::Access(LAccess::Team) => {

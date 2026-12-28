@@ -1094,24 +1094,6 @@ pub(crate) fn encode_debug_status_client(
     frame_generated_packet(packet_id, &payload, false)
 }
 
-/// Queue a building health sample. Later samples for the same tile replace
-/// earlier ones so N hits inside `HEALTH_SYNC_INTERVAL` become one RPC.
-pub(crate) fn coalesce_build_health(
-    pending: &mut std::collections::HashMap<i32, f32>,
-    position: i32,
-    health: f32,
-) {
-    pending.insert(position, health);
-}
-
-pub(crate) fn take_coalesced_build_health(
-    pending: &mut std::collections::HashMap<i32, f32>,
-) -> Vec<(i32, f32)> {
-    let mut updates: Vec<_> = pending.drain().collect();
-    updates.sort_unstable_by_key(|(position, _)| *position);
-    updates
-}
-
 pub(crate) fn encode_build_health_update_frame(updates: &[(i32, f32)]) -> std::io::Result<Vec<u8>> {
     use crate::network::codec::{write_tcp_packet, Writes};
     use crate::network::decoders::BuildPlan;

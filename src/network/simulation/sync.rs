@@ -3,11 +3,10 @@
 //! continue during manual pause and while waiting for players in PvP.
 use super::*;
 use crate::network::{
+    buildings::health::take_updates,
     outbound::FrameEmit,
     wire::{snapshots, MAX_SNAPSHOT_SIZE},
-    world::{core_team_at_position, team_core_snapshot},
 };
-use std::sync::Weak;
 use tokio::time::Instant;
 
 #[derive(Default)]
@@ -49,8 +48,6 @@ impl Times {
 pub(super) struct Sync {
     start: Instant,
     timers: Times,
-    world: Weak<DynamicWorld>,
-    pub damage: HashMap<i32, f32>,
 }
 
 impl Sync {
@@ -58,15 +55,6 @@ impl Sync {
         Self {
             start: Instant::now(),
             timers: Times::default(),
-            world: Weak::new(),
-            damage: HashMap::new(),
-        }
-    }
-
-    pub fn select(&mut self, world: &Arc<DynamicWorld>) {
-        if !std::ptr::eq(self.world.as_ptr(), Arc::as_ptr(world)) {
-            self.world = Arc::downgrade(world);
-            self.damage.clear();
         }
     }
 
@@ -83,7 +71,7 @@ impl Sync {
             now.duration_since(self.start).as_millis(),
             interval,
             !world.player_sessions.is_empty(),
-            !self.damage.is_empty(),
+            world.strategy.health.has_changes(),
         );
         if due.states {
             if let Err(error) = clock.publish(world, now) {
@@ -96,36 +84,13 @@ impl Sync {
             }
         }
         if due.damage {
-            send_health(world, out, &mut self.damage);
+            send_health(world, out);
         }
     }
 }
 
-/// NetServer queues positions. A building may have healed, changed or
-/// disappeared between the impact and the half-second network poll.
-fn current_health(w: &DynamicWorld, pos: i32) -> Option<f32> {
-    if let Some(team) = core_team_at_position(w, pos) {
-        return team_core_snapshot(w, team)
-            .into_iter()
-            .find(|core| core.position == pos)
-            .map(|core| core.health);
-    }
-    if let Some(tile) = dynamic_at(w, pos) {
-        return (tile.block != 0).then(|| dynamic_tile_health(&tile));
-    }
-    base_building_at(w, pos).map(|building| building.health)
-}
-
-fn send_health(w: &DynamicWorld, out: &dyn FrameEmit, pending: &mut HashMap<i32, f32>) {
-    let mut updates = take_coalesced_build_health(pending);
-    updates.retain_mut(|(pos, hp)| {
-        if let Some(current) = current_health(w, *pos) {
-            *hp = current;
-            true
-        } else {
-            false
-        }
-    });
+fn send_health(w: &DynamicWorld, out: &dyn FrameEmit) {
+    let updates = take_updates(w);
     for part in updates.chunks(MAX_SNAPSHOT_SIZE / 8) {
         match encode_build_health_update_frame(part) {
             Ok(frame) => out.broadcast(frame),

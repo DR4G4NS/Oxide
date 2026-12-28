@@ -16,8 +16,7 @@ use crate::network::units::mining::heal_building_for_team;
 use crate::network::units::*;
 use crate::network::wire::client_snapshot::raw_mine_result;
 use crate::network::wire::encode::{
-    encode_build_destroyed_frame, encode_build_health_update_frame, encode_unit_spawn_payload,
-    frame_generated_packet,
+    encode_build_destroyed_frame, encode_unit_spawn_payload, frame_generated_packet,
 };
 use crate::network::wire::tile_config::{configured_unit_command, unit_factory_plan};
 use crate::network::world::*;

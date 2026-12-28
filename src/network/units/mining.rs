@@ -518,6 +518,7 @@ fn heal_owned_building(
             return None;
         }
         tile.health = health;
+        world.strategy.health.mark_building(position);
         return Some(health);
     }
     let mut building = world.base_buildings.get_mut(&position)?;
@@ -532,6 +533,7 @@ fn heal_owned_building(
         return None;
     }
     building.health = health;
+    world.strategy.health.mark_building(position);
     Some(health)
 }
 

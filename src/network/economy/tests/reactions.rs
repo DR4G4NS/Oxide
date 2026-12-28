@@ -55,7 +55,6 @@ fn trace(data: &mut Vec<u8>, block: i16, layout: u8) {
     data.write_s(block).unwrap();
     data.push(layout);
     data.write_f(multiplier).unwrap();
-    let mut pending = HashMap::new();
     let count = if continuous { 480 } else { 121 };
     data.write_s(count).unwrap();
     for step in 0..count {
@@ -88,9 +87,11 @@ fn trace(data: &mut Vec<u8>, block: i16, layout: u8) {
             fill(&mut source, send, initial);
             drop(source);
             fill(&mut w.tiles.get_mut(&sink).unwrap(), receive, other);
-            pending.clear();
         }
-        update_liquid_network(&w, &NOOP, dt, &HashMap::new(), &mut pending);
+        update_liquid_network(&w, &NOOP, dt, &HashMap::new());
+        let pending: HashMap<_, _> = crate::network::buildings::health::take_updates(&w)
+            .into_iter()
+            .collect();
         for p in [START, sink] {
             let t = w.tiles.get(&p).unwrap().clone();
             data.write_f(t.health).unwrap();
@@ -143,21 +144,17 @@ fn pressure_reactions_compare_all_pairs_and_coalesced_damage() {
 fn lethal_contact_retires_both_buildings_and_pending_health() {
     let w = erekir_test_world();
     let end = START + EAST;
-    let mut pending = HashMap::from([(START, 1.), (end, 1.)]);
+    w.strategy.health.mark_building(START);
+    w.strategy.health.mark_building(end);
     for (pos, block, liquid) in [(START, 286, 1), (end, 289, 2)] {
         place(&w, pos, block, 1);
         let mut t = w.tiles.get_mut(&pos).unwrap();
         t.health = 1.;
         set_liquid(&mut t, liquid, 18.);
     }
-    assert!(update_liquid_network(
-        &w,
-        &NOOP,
-        1.,
-        &HashMap::new(),
-        &mut pending
-    ));
-    assert!(pending.is_empty());
+    assert!(update_liquid_network(&w, &NOOP, 1., &HashMap::new()));
+    assert!(crate::network::buildings::health::take_updates(&w).is_empty());
+    assert!(!w.strategy.health.has_changes());
     for p in [START, end] {
         assert!(w.tiles.get(&p).is_none_or(|t| t.block == 0));
     }

@@ -465,7 +465,7 @@ pub(crate) fn update(
     command: Command,
     delta: f32,
 ) -> bool {
-    let heal = repair::update(world, out, unit, Some(command), delta);
+    let heal = repair::update(world, unit, Some(command), delta);
     heal | update_with(
         world,
         out,

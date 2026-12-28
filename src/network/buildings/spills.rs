@@ -158,7 +158,6 @@ fn convert(
     kind: i16,
     delta: f32,
     pending: &mut Pending,
-    health: &mut std::collections::HashMap<i32, f32>,
 ) {
     let Some(stats) = liquid_stats(kind).filter(|s| s.spread_target >= 0) else {
         return;
@@ -198,20 +197,13 @@ fn convert(
                     add(pos, source, amount);
                 }
             }
-            if let Some((gone, hp)) = crate::network::combat::damage_building(
+            if let Some((true, _)) = crate::network::combat::damage_building(
                 world,
                 t.position,
                 stats.spread_damage * delta * scale,
             ) {
-                if gone {
-                    health.remove(&t.position);
-                    if let Ok(frame) =
-                        crate::network::wire::encode_build_destroyed_frame(t.position)
-                    {
-                        out.broadcast(frame);
-                    }
-                } else {
-                    crate::network::wire::coalesce_build_health(health, t.position, hp);
+                if let Ok(frame) = crate::network::wire::encode_build_destroyed_frame(t.position) {
+                    out.broadcast(frame);
                 }
             }
         }
@@ -237,15 +229,10 @@ fn convert(
     }
 }
 
-pub(crate) fn tick(
-    world: &DynamicWorld,
-    out: &dyn FrameEmit,
-    delta: f32,
-    health: &mut std::collections::HashMap<i32, f32>,
-) -> bool {
+pub(crate) fn tick(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
     world.puddles.tick_with(
         delta,
         |pos, source, liquid, amount| deposit(world, out, pos, source, liquid, amount),
-        |pos, liquid, pending| convert(world, out, pos, liquid, delta, pending, health),
+        |pos, liquid, pending| convert(world, out, pos, liquid, delta, pending),
     )
 }

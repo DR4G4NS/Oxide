@@ -10,9 +10,7 @@ use crate::network::combat::{
     enemy::{damage_building, navigation_index, world_to_tile},
     kill_enemy,
 };
-use crate::network::wire::encode::{
-    encode_build_destroyed_frame, encode_build_health_update_frame,
-};
+use crate::network::wire::encode::encode_build_destroyed_frame;
 use crate::network::world::possessed_unit_id;
 use std::collections::{BTreeMap, HashMap};
 
@@ -338,13 +336,8 @@ fn damage_structure(world: &DynamicWorld, out: &dyn FrameEmit, tile: Obstacle, d
     }
     if is_core_block(tile.block) {
         damage_core_at(world, out, tile.team, tile.pos, damage);
-    } else if let Some((destroyed, health)) = damage_building(world, tile.pos, damage) {
-        let frame = if destroyed {
-            encode_build_destroyed_frame(tile.pos)
-        } else {
-            encode_build_health_update_frame(&[(tile.pos, health)])
-        };
-        if let Ok(frame) = frame {
+    } else if let Some((true, _)) = damage_building(world, tile.pos, damage) {
+        if let Ok(frame) = encode_build_destroyed_frame(tile.pos) {
             out.broadcast(frame);
         }
     }

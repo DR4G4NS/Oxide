@@ -1259,7 +1259,11 @@ pub(crate) fn collision_block(world: &DynamicWorld, position: i32) -> Option<(i1
     project_at(world, position, |t| (t.block, t.check_solid()))
 }
 
-fn project_at<T>(world: &DynamicWorld, position: i32, project: fn(&DynamicTile) -> T) -> Option<T> {
+pub(super) fn project_at<T>(
+    world: &DynamicWorld,
+    position: i32,
+    project: fn(&DynamicTile) -> T,
+) -> Option<T> {
     if let Some(tile) = world.tiles.get(&position) {
         return Some(project(tile.value()));
     }
