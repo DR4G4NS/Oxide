@@ -531,8 +531,15 @@ Over 42 descents and 2,058 ticks it checks 4,158 body and sync records,
 4,459 weapon states including 2,285 firing commands, and seven Disrupt
 launches. Each missile leaves the fixture immediately after the probe
 records the launch tick, team and type. The target stays stationary.
-The Rust producer repeats the same 42 runs with JSON restarts before
-steps 13 and 34 and requires the complete byte traces to agree.
+The same probe then loads 20 wave aircraft, including all six builder
+types acting through their flight controller. Each sees a nearby target,
+a distant target or a nearby target with an ally to escort. At tick 44
+of the close Antumbra run the aircraft stops flying before it grounds.
+The controller stops backing away below 0.09 elevation. Across all 102
+descents each JAR compares 4,998 ticks, 11,098 bodies and sync records,
+10,633 mounts, 5,296 firing commands, ten missile launches, 1,267 nonempty
+AI targets and 96 leader references. The Rust producer repeats every run
+with JSON restarts before steps 13 and 34 and requires identical bytes.
 [CheckMounts](tools/inspect/CheckMounts.java) covers 120 controllable
 mounts on 50 types. During each 540-tick run the Rust producer replaces
 the weapon state, random stream and pending unit bursts with their JSON

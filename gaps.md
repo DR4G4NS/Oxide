@@ -21,7 +21,9 @@ Keep the remaining case if a test covers only part of a divergence.
 aircraft with CommandAI, including saved and newly received destinations,
 attack targets and autonomous weapons. It uses a stationary target.
 The producer repeats each trace across two JSON restarts in mid-attack.
-Wave and specialist controllers during a native descent remain unverified.
+The same check covers 20 wave types including the six builder fallbacks.
+A building-tethered cargo flight and non-wave BuilderAI during a descent
+still need separate comparisons.
 
 ### Unknown packet IDs
 
