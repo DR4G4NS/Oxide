@@ -247,10 +247,10 @@ fn send_item(w: &DynamicWorld, key: i32, c: &mut Craft, adj: &[(i32, i16)], item
     false
 }
 
-pub(super) fn dump_liquid(
+pub(crate) fn dump_liquid(
     w: &DynamicWorld,
     t: &mut DynamicTile,
-    c: &Craft,
+    cursor: usize,
     adj: &[(i32, i16)],
     id: i16,
 ) -> bool {
@@ -265,7 +265,7 @@ pub(super) fn dump_liquid(
     let mut remaining = initial;
     let cap = block_stats(t.block).liquid_capacity;
     for i in 0..adj.len() {
-        let next = adj[(i + c.cursor) % adj.len()].0;
+        let next = adj[(i + cursor) % adj.len()].0;
         if direction >= 0
             && !dynamic_at(w, next).is_some_and(|other| {
                 super::heat::relative(t, &other) == ((direction as u8 + t.rotation) % 4)
@@ -473,7 +473,7 @@ fn cycle(
         }
     }
     for &(id, _, _) in &r.fluids {
-        changed |= dump_liquid(w, t, &c, &adj, id);
+        changed |= dump_liquid(w, t, c.cursor, &adj, id);
     }
     if b.has_power {
         t.power_stored = power.clamp(0., 1.);

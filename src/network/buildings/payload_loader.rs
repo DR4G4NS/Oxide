@@ -238,7 +238,8 @@ pub(crate) fn advance(
         else {
             continue;
         };
-        if t.payload.is_none() && t.inventory.is_empty() && t.output_liquid_amount == 0. {
+        let idle = t.payload.is_none() && t.inventory.is_empty() && t.output_liquid_amount == 0.;
+        if idle && (t.block != 409 || t.liquid_amount <= 0.0001) {
             continue;
         }
         let spec = payload(t.block).unwrap();
@@ -264,6 +265,22 @@ pub(crate) fn advance(
         let mut state = Motion::get(&t);
         state.sample = Some(efficiency);
         if t.block == 409 {
+            // Unload and offer the new liquid on the same update. Remaining
+            // liquid keeps flowing after the container leaves the building.
+            let liquid = t.stored_liquid;
+            if liquid >= 0 && t.liquid_amount > 0.0001 {
+                let neighbors = router::neighbors(world, &t);
+                let transferred = crate::network::economy::crafting::dump_liquid(
+                    world,
+                    &mut t,
+                    usize::from(state.dump_cursor),
+                    &neighbors,
+                    liquid,
+                );
+                if idle && !transferred {
+                    continue;
+                }
+            }
             state.dump_clock += delta * spec.offload_speed as f32;
             let attempts = state.dump_clock as usize;
             state.dump_clock %= 1.;

@@ -405,7 +405,7 @@ fn cycle(
                 changed |= extra != 0.;
                 if out.is_some() && amount + extra > 0.0001 {
                     let adj = neighbors(w, t);
-                    changed |= crafting::dump_liquid(w, t, &crafting::Craft::default(), &adj, id);
+                    changed |= crafting::dump_liquid(w, t, 0, &adj, id);
                 }
             }
         }

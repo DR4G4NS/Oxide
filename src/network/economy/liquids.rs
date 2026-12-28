@@ -72,15 +72,15 @@ pub(crate) fn set_crafter_liquid(tile: &mut DynamicTile, liquid: i16, amount: f3
         .map_or(0.0, |(_, n)| *n);
 }
 
-/// This pass only owns liquid transport blocks. Crafters and generators
-/// dump their products in their own update. A tank on a consuming block
+/// This pass only owns liquid transport blocks. Producers and payload
+/// unloaders dump during their own update. A tank on a consuming block
 /// cannot by itself send its coolant or input back into a pipe.
 pub(crate) fn liquid_can_output(block: i16, _liquid: i16) -> bool {
     is_conduit(block)
         || is_liquid_router(block)
         || is_liquid_bridge(block)
         || is_pump(block)
-        || matches!(block, 409 | 414)
+        || block == 414
 }
 
 pub(crate) fn base_block_at(world: &DynamicWorld, position: i32) -> Option<i16> {

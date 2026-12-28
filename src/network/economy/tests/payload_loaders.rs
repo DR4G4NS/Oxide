@@ -4,7 +4,10 @@ use crate::{
     network::{
         buildings::{base, block_footprint, payload_loader, turret},
         codec::{Reads, Writes},
-        economy::{effective_power_role, initialize_received_unit_payload},
+        economy::{
+            effective_power_role, initialize_received_unit_payload, offset_position_by,
+            simulate_liquids,
+        },
         outbound::NOOP,
         simulation::simulate_payload_loaders,
         units::controller::write_carried_payload,
@@ -23,7 +26,7 @@ fn held(mut inner: DynamicTile) -> CarriedPayload {
     })
 }
 
-fn sample(data: &mut Vec<u8>, loader: i16, id: i16, mode: i32) {
+fn sample(data: &mut Vec<u8>, loader: i16, id: i16, mode: i32, outlet: Option<i16>) {
     let world = erekir_test_world();
     let mut t = erekir_tile(AT, loader, (mode % 4) as u8);
     t.occupied = block_footprint(&world, AT, loader).unwrap();
@@ -43,14 +46,25 @@ fn sample(data: &mut Vec<u8>, loader: i16, id: i16, mode: i32) {
             turret::set_liquid(&mut t, 0, 83.);
             turret::set_liquid(&mut inner, 0, s.liquid_capacity - 65.);
         } else {
-            turret::set_liquid(&mut inner, 0, 83.);
+            turret::set_liquid(&mut inner, outlet.unwrap_or(0), 83.);
         }
     }
     t.payload = Some(Box::new(held(inner)));
     initialize_received_unit_payload(&mut t, 120., 112., 0.);
     data.write_s(id).unwrap();
     data.write_b(t.rotation).unwrap();
+    data.write_s(outlet.unwrap_or(-1)).unwrap();
+    let target = offset_position_by(AT, t.rotation + 1, 2);
+    if outlet.is_some() {
+        let mut sink = erekir_tile(target, 289, 0);
+        sink.occupied = vec![target];
+        sink.health = block_health(sink.block);
+        sink.enabled = false;
+        world.tiles.insert(target, sink);
+    }
     world.tiles.insert(AT, t);
+    let mut production = super::campaign::Production::start(&world);
+    let mut arrived = false;
     let mut now = 240.;
     let mut exported = false;
     for tick in 1..=600 {
@@ -74,6 +88,15 @@ fn sample(data: &mut Vec<u8>, loader: i16, id: i16, mode: i32) {
             t.modifiers.update(dt);
         }
         let power = HashMap::from([(AT, supply)]);
+        if let Some(liquid) = outlet {
+            if tick % 117 == 0 {
+                let mut sink = world.tiles.get_mut(&target).unwrap();
+                let amount = (sink.liquid_amount - 8.).max(0.);
+                base::set_liquid(&mut sink, liquid, amount);
+            }
+            // The world first updates pipes and then processes payloads.
+            simulate_liquids(&world, &NOOP, dt, &power);
+        }
         simulate_payload_loaders(&world, &NOOP, dt, &power);
         let t = world.tiles.get(&AT).unwrap().clone();
         exported |= payload_loader::should_export(&t);
@@ -86,6 +109,16 @@ fn sample(data: &mut Vec<u8>, loader: i16, id: i16, mode: i32) {
         let role = effective_power_role(&world, &t, dt).unwrap();
         data.write_f(role.demand).unwrap();
         record(data, &world, AT, tick);
+        if outlet.is_some() {
+            let amount = world.tiles.get(&target).unwrap().liquid_amount;
+            if t.liquid_amount > 0.0001 && !arrived {
+                assert!(amount > 0., "unloaded liquid missed its first transfer");
+                arrived = true;
+            }
+            data.write_f(amount).unwrap();
+            record(data, &world, target, tick);
+        }
+        production.record(&world, data);
         if tick % 139 == 0 {
             let chunk =
                 crate::engine::save_io::write_msav_building_chunk_for_version(&t, 13).unwrap();
@@ -104,7 +137,28 @@ fn sample(data: &mut Vec<u8>, loader: i16, id: i16, mode: i32) {
                 .insert(AT, serde_json::from_slice(&checkpoint).unwrap());
         }
     }
+    assert!(outlet.is_none() || arrived);
     assert!(exported, "loader {loader} inner {id}");
+}
+
+#[test]
+fn a_payload_unloader_with_only_residual_liquid_retries_without_spurious_updates() {
+    let world = erekir_test_world();
+    let mut unloader = erekir_tile(AT, 409, 0);
+    unloader.occupied = block_footprint(&world, AT, 409).unwrap();
+    base::set_liquid(&mut unloader, 3, 12.);
+    world.tiles.insert(AT, unloader);
+    let power = HashMap::new();
+    let step = || simulate_payload_loaders(&world, &NOOP, 1., &power);
+    assert!(!step());
+    let pos = offset_position_by(AT, 2, 2);
+    let mut router = erekir_tile(pos, 289, 0);
+    router.occupied = vec![pos];
+    world.tiles.insert(pos, router);
+    assert!(!simulate_liquids(&world, &NOOP, 1., &power));
+    assert!(step());
+    assert_eq!(world.tiles.get(&AT).unwrap().liquid_amount, 6.);
+    assert_eq!(world.tiles.get(&pos).unwrap().liquid_amount, 6.);
 }
 
 #[test]
@@ -122,8 +176,14 @@ fn payload_loaders_handle_materials_and_preserve_the_power_fraction_on_roundtrip
             .into_iter()
             .enumerate()
         {
-            sample(&mut data, loader, id, i as i32);
+            sample(&mut data, loader, id, i as i32, None);
         }
+    }
+    for (i, (block, liquid)) in [(290, 2), (291, 3), (300, 6), (301, 5)]
+        .into_iter()
+        .enumerate()
+    {
+        sample(&mut data, 409, block, i as i32, Some(liquid));
     }
     for id in [306, 307, 317, 318] {
         for n in 0..=257 {
