@@ -488,6 +488,13 @@ loads keep their official controllers. In the absence of targets, their
 flight oscillation and heading still change the point of impact.
 A second JSON restart preserves these effects. Run `cargo test --locked --lib falling_aircraft_restore -- --test-threads=1`.
 
+[CheckFieldResume](tools/inspect/CheckFieldResume.java) breaks the force
+fields of a Quasar, an Oct and a phase missile. The Oct carries another
+Quasar with a negative shield. Over 560 ticks after each of two loads,
+the JAR checks 3,366 active shield values, 1,122 passenger values and
+four recoveries. Rust then resumes the official save and checks the same
+trajectory. Run `cargo test --locked --lib broken_unit_fields -- --test-threads=1`.
+
 [CheckUnitResume](tools/inspect/CheckUnitResume.java) loads a native save and
 a second MSAV after a JSON restart. Four removals and reinsertions permute
 the 65 bodies, including all seven timed missiles. The JAR checks the ID,

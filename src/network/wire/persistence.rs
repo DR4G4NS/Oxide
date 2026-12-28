@@ -829,8 +829,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             && enemy.velocity_y.is_finite()
             && enemy.health.is_finite()
             && (falling || (0.0..=spec.health).contains(&enemy.health))
-            && enemy.shield.is_finite()
-            && (if falling { -1_000_000. } else { 0. }..=1_000_000.0).contains(&enemy.shield)
+            && valid_unit_shield(&enemy)
             && enemy.elevation.is_finite()
             && (0.0..=1.0).contains(&enemy.elevation)
             && enemy.attack_reload.is_finite()
@@ -1115,6 +1114,17 @@ fn validate_cargo(payload: &mut CarriedPayload, team: u8, block: Option<i16>) ->
     }
 }
 
+/// A force field stores its cooldown and excess damage in the unit's
+/// shield. Directional arcs keep that debt in their own ability slot.
+fn valid_unit_shield(unit: &EnemyUnit) -> bool {
+    let lower = if crate::game::abilities::barrier(unit.unit_type).is_some_and(|b| b.sides > 0) {
+        -1_000_000.
+    } else {
+        0.
+    };
+    (lower..=1_000_000.).contains(&unit.shield)
+}
+
 pub(crate) fn sanitize_unit_payloads(
     unit: &mut EnemyUnit,
     ids: &mut HashSet<i32>,
@@ -1158,8 +1168,7 @@ pub(crate) fn sanitize_unit_payloads(
             || !payload.rotation.is_finite()
             || !payload.health.is_finite()
             || !(0.0..=spec.health).contains(&payload.health)
-            || !payload.shield.is_finite()
-            || !(0.0..=1_000_000.0).contains(&payload.shield)
+            || !valid_unit_shield(payload)
             || !payload.elevation.is_finite()
             || !(0.0..=1.0).contains(&payload.elevation)
             || !sanitize_unit_payloads(payload, ids, depth + 1)
