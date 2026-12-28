@@ -885,6 +885,16 @@ captures, plus 16 loaded payload conveyors. The gate reads planet data
 before initializing presets. [InspectCampaign](tools/inspect/InspectCampaign.java)
 exports the 95 active [sector assignments](src/game/sectors.tsv).
 
+[CheckSectorResume](tools/inspect/CheckSectorResume.java) uses the official
+sector context, world-load event and save-load event on all 95 presets and
+two numbered sectors. Each of four variants returns to the same slot twice.
+The 776 visits include 97 hostile cores. They compare the complete rules
+and wave number after restoring the sector data. Serpulo supplies a missing
+win wave in survival. Erekir reapplies the enemy build speed multiplier
+on each MSAV visit. A JSON restart continues the current visit without
+running those callbacks again. The archive retains the wave spacing and
+remaining timer while off-world invasions can change the win condition.
+
 [CheckCampaign](tools/inspect/CheckCampaign.java) compares both normal-difficulty
 planet rule sets on each preset in attack mode, wave mode and from the
 original map metadata. All 95 built-in files, including 46 numeric names

@@ -1,6 +1,21 @@
 use super::*;
 
 #[test]
+fn canonical_spawn_amount_wins_over_legacy_alias_and_keeps_zero() {
+    for (data, expected) in [
+        (serde_json::json!({"amount":0, "unitAmount":7}), 0),
+        (serde_json::json!({"amount":3, "unitAmount":7}), 3),
+        (serde_json::json!({"unitAmount":7}), 7),
+        (serde_json::json!({}), 1),
+    ] {
+        let SpawnGroupParse::Supported(group) = parse_spawn_group(&data) else {
+            panic!("missing default group in {data}");
+        };
+        assert_eq!(group.unit_amount, expected);
+    }
+}
+
+#[test]
 fn loadout_uses_vanilla_item_stack_arrays_including_explicit_empty() {
     for (map, expected) in [
         ("{}", vec![(0, 100)]),

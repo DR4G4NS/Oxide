@@ -1092,7 +1092,7 @@ pub(crate) fn parse_spawn_group(value: &serde_json::Value) -> SpawnGroupParse {
             .unwrap_or(default)
     };
     let end = integer("end", i32::MAX as i64);
-    let unit_amount = integer("unitAmount", integer("amount", 1)).max(0) as u32;
+    let unit_amount = integer("amount", integer("unitAmount", 1)).max(0) as u32;
     SpawnGroupParse::Supported(MapSpawnGroup {
         unit_type,
         // Generated campaign groups can start before wave zero. The

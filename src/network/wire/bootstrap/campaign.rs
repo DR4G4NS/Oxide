@@ -228,12 +228,24 @@ fn select_sector(
 pub(super) fn rules(json: &str, id: &str) -> (WaveRules, Vec<String>) {
     let (mut r, warnings) = crate::network::units::parse_wave_rules_report(json);
     let (planet, _) = playable(id).unwrap();
-    let erekir = planet == "erekir";
     if let Some(preset) = preset(id) {
         r.win_wave = preset.capture_wave;
     }
     r.apply_map_spawns();
     r.details.sector = Some(id.to_owned());
+    apply_planet(&mut r, planet);
+    progress::settings::apply(
+        &mut r,
+        planet,
+        crate::state::campaign::settings::Settings::defaults(planet),
+    );
+    (r, warnings)
+}
+
+/// Both fresh worlds and native sector loads run the planet's rule
+/// setter and one WorldLoadEvent. A JSON resume skips these effects.
+fn apply_planet(r: &mut WaveRules, planet: &str) {
+    let erekir = planet == "erekir";
     r.planet = planet.to_owned();
     r.env = crate::game::campaign::default_environment(planet);
     r.attributes.clear();
@@ -258,11 +270,6 @@ pub(super) fn rules(json: &str, id: &str) -> (WaveRules, Vec<String>) {
     let cloud = if erekir { "ed6542ff" } else { "7457ce7f" };
     r.set_global_rule("cloudColor", &serde_json::json!(cloud))
         .unwrap();
-    progress::settings::apply(
-        &mut r,
-        planet,
-        crate::state::campaign::settings::Settings::defaults(planet),
-    );
     let enemy = r.team_rules.entry(r.wave_team).or_default();
     enemy.infinite_resources = true;
     enemy.fill_items = true;
@@ -271,7 +278,26 @@ pub(super) fn rules(json: &str, id: &str) -> (WaveRules, Vec<String>) {
     } else if enemy.unit_factory_activation_delay == 0. {
         enemy.unit_factory_activation_delay = 7200.;
     }
-    (r, warnings)
+}
+
+/// Restore the archived game's sector metadata before applying the
+/// operator's current campaign settings. The archive owns waveSpacing.
+/// Off-world invasions can change the other wave fields after that save.
+fn resume_rules(r: &mut WaveRules, id: &str, base: &Base, enemy_core: bool) {
+    let (planet, _) = playable(id).unwrap();
+    apply_planet(r, planet);
+    r.waves_enabled = base.waves;
+    r.attack_mode = base.attack || enemy_core;
+    r.win_wave = if planet == "erekir" {
+        preset(id)
+            .map(|p| p.capture_wave)
+            .filter(|&wave| wave > 0)
+            .unwrap_or(if enemy_core { 0 } else { base.win_wave })
+    } else if !r.attack_mode && base.win_wave <= 0 {
+        30
+    } else {
+        base.win_wave
+    };
 }
 
 /// Read a lost sector as an isolated map. Loading its entities into
@@ -348,12 +374,21 @@ pub(super) fn transition(
     generated::finish(world, configs);
     let planet = playable(&id).unwrap().0;
     let options = campaign.settings_for(planet);
-    if resume && campaign.bases[&id].invaded {
-        // The on-disk map predates the off-world attack.
+    {
+        let rules = world.wave_rules.read();
+        if rules.details.sector.as_ref() != Some(&id) || rules.planet != planet {
+            return Err(invalid("wrong planet or sector in archive"));
+        }
+    }
+    if resume {
+        let wave_team = if planet == "erekir" { 3 } else { 2 };
+        let enemy_core = team_core_snapshot(world, wave_team)
+            .iter()
+            .any(|core| core.health > 0.);
+        let base = &campaign.bases[&id];
         let mut rules = world.wave_rules.write();
-        rules.waves_enabled = true;
-        rules.attack_mode = false;
-        rules.win_wave = campaign.bases[&id].win_wave;
+        resume_rules(&mut rules, &id, base, enemy_core);
+        world.game_state.wave.store(base.wave, Ordering::Relaxed);
     }
     let swapped = progress::settings::apply(&mut world.wave_rules.write(), planet, options);
     if swapped {
@@ -365,9 +400,6 @@ pub(super) fn transition(
     }
     let rules = world.wave_rules.read();
     let team = rules.default_team;
-    if rules.details.sector.as_ref() != Some(&id) || rules.planet != playable(&id).unwrap().0 {
-        return Err(invalid("wrong planet or sector in archive"));
-    }
     let mode = rules.effective_mode();
     drop(rules);
     let restore = if !resume && planet == "serpulo" && !options.clear_on_loss {

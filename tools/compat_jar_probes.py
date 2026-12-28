@@ -641,6 +641,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "planet_difficulties_and_rule_packets_match_official_campaign_options",
             "only_campaign_owners_discover_produced_items_and_dumped_liquids",
         ], "CheckCampaign", f"OK campaign build={target.build} presets=285 maps=95 caps=570 packets=375 payments=8 items=326 completions=6 production=1920 syncs=16 options=640")
+        fixture_probe(jar_path, tmp_path, "OXIDE_SECTOR_REVISITS", [
+            "archived_sectors_reapply_planet_rules_and_restore_authoritative_wave_metadata",
+        ], "CheckSectorResume", f"OK sector resume build={target.build} cases=388 visits=776 enemyCores=97")
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
             "server_outcomes_use_live_rules_and_distinguish_sector_capture_from_game_over",
         ], "CheckRoundState", f"OK round state build={target.build} sectors=95 steps=328 winners=140 captures=48 secondPhase=16")
