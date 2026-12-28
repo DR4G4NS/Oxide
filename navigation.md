@@ -182,6 +182,17 @@ to buildings, dead players, editor mode, repeated actions and a shared
 40-request window. The mixed survival clients predict two switch changes,
 compare which player gets each reply, then check a requested switch snapshot
 and a periodic storage snapshot over 360 ticks after the response.
+
+[CheckItemActions](tools/inspect/CheckItemActions.java) submits 10,560
+pickup and deposit requests through the generated handlers. It covers
+the six cores, a linked container, both owners and all 22 items.
+The [fixture](src/network/units/storage_tests/transfers.rs) checks 6,336
+filter contexts, 5,808 inventory calls, 8,976 forwards and the raw and net
+sector counters after each request. It verifies 29,568 deliveries to the
+actor and an observer, including zero stock, a different held item,
+partial acceptance, denied actions, the editor and the 220-unit boundary.
+Run `cargo test --locked --lib player_inventory_calls -- --test-threads=1`.
+
 [CheckEditorTeams](tools/inspect/CheckEditorTeams.java) follows 144 team
 changes in editor, survival and administration. It compares the player,
 controlled body, 48 building transfers and two native saves. Run

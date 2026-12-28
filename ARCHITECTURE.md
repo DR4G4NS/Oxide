@@ -174,6 +174,12 @@ preset. A return uses the archived terrain and live state.
 7. Player/Unit/Building references use the exact TypeIO codec, not bare IDs.
 8. The [RPC manifest](compat/160.9/rpc.json) records all 166 generated remote calls, including numbered variants. [Transport](src/network/outbound.rs) uses the 51 UDP flags in [the registry](src/network/protocol.rs) for live replies and broadcasts. UDP carries the serializer body only. A failed datagram falls back to framed TCP. Initial join replay and critical construction transfers stay ordered on TCP.
 9. [Ingress](src/network/session/ingress.rs) checks registered packet directions before decompression. A client sending a server-only packet loses the TCP connection. ArcNet discards an invalid UDP datagram separately. Before the first confirmation only six high-priority types reach the session. Unknown future IDs retain the documented operational exception. Oxide logs the ID, peer, phase and length and keeps the session open.
+   [Item requests](src/network/wire/transfer/actions.rs) resolve the building
+   origin and check interaction range before consulting the action filter.
+   The filter sees the original stack. The inventory RPC carries the unit's
+   withdrawal limit or the building's accepted deposit. Only the amount
+   moved changes the stock. The generated forwarder also relays requests
+   that return early without a validation error.
 10. A baseline change needs an explicit version plus new JAR, hash, registry, and fixtures.
 11. On a fresh play, apply the `Gamemode` preset, then the map's explicit fields, then the dedicated server's global overrides. The world stream, `SetRules` and save must expose the same `Rules`. Preserve the configured `initialWaveSpacing` on the wire even when `Logic.play` derives a countdown of twice `waveSpacing`.
 12. Interpolated `writeSync` fields (drill `progress`/`warmup`, conveyor items) are gameplay state.
