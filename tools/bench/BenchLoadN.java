@@ -37,12 +37,33 @@ public final class BenchLoadN {
         return now >= from && now < to;
     }
 
+    enum Traffic {
+        entity, state, block, preview, other;
+
+        final LongAdder bytes = new LongAdder();
+        final LongAdder packets = new LongAdder();
+
+        static Traffic of(Object packet) {
+            if (packet instanceof EntitySnapshotCallPacket) return entity;
+            if (packet instanceof StateSnapshotCallPacket) return state;
+            if (packet instanceof BlockSnapshotCallPacket) return block;
+            if (packet instanceof ClientPlanSnapshotReceivedCallPacket) return preview;
+            return other;
+        }
+    }
+
     /** Count compressed frames as seen by ArcNet, before TCP lengths or IP headers. */
     static final class Meter extends ArcNetProvider.PacketSerializer {
         @Override public Object read(ByteBuffer data) {
             int start = data.position();
             Object value = super.read(data);
-            if (sample(System.nanoTime())) rx.add(data.position() - start);
+            if (sample(System.nanoTime())) {
+                int length = data.position() - start;
+                rx.add(length);
+                var group = Traffic.of(value);
+                group.bytes.add(length);
+                group.packets.increment();
+            }
             return value;
         }
         @Override public void write(ByteBuffer data, Object value) {
@@ -302,6 +323,9 @@ public final class BenchLoadN {
             check();
             System.out.println("RTT_US " + pingMicros);
             System.out.println("TPS " + tps);
+            for (var group : Traffic.values()) {
+                System.out.printf("RX %s %d %d%n", group.name(), group.packets.sum(), group.bytes.sum());
+            }
             System.out.printf("RESULT %d %d %d %d%n", tx.sum(), rx.sum(), maxLate / 1000, bots.get(0).enemies);
             for (var b : bots) {
                 long gap = Math.max(b.maxGap, to - Math.max(from, b.lastState));

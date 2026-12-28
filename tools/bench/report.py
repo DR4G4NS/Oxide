@@ -42,6 +42,9 @@ def rows(report):
                 "rtt_p95_ms": entry["rtt_ms"]["p95"], "rtt_p99_ms": entry["rtt_ms"]["p99"],
                 "join_p95_ms": entry["join_ms"]["p95"],
                 "up_kib_s": round(entry["upload_kib_s"], 3), "down_kib_s": round(entry["download_kib_s"], 3),
+                **{name + "_kib_s": round(entry["traffic"][name]["bytes"]/config["duration"]/1024, 3)
+                   if "traffic" in entry else "" for name in ("entity", "state", "block", "preview", "other")},
+                "preview_packets": entry.get("traffic", {}).get("preview", {}).get("packets", ""),
                 "states_s_client": round(entry["state_packets"] / count / config["duration"], 3),
                 **{key: entry[key] for key in ("pings", "replies", "min_states", "min_blocks", "max_state_gap_ms",
                                                "places", "breaks", "min_places", "min_breaks", "worst_batch_ms",

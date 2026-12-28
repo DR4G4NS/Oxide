@@ -147,7 +147,13 @@ python3 tools/bench/report.py target/longcurrent target/longprevious > target/lo
   world chunk. RTT uses the matching echoed timestamp. Quantiles use the
   nearest rank. Upload and download count compressed ArcNet bytes across
   all clients, including framework messages, excluding transport headers,
-  TCP lengths and the initial world transfer. These are loopback results.
+  TCP lengths and the initial world transfer. The meter also counts received
+  entity, state, block and team plan preview packets and groups remaining
+  traffic under `other`. The five byte counts must sum to the total. A CSV
+  exported from an older report leaves those columns blank. The receive
+  meter timestamps deserialization. The per-client counters timestamp
+  notification, so a packet on the window boundary can fall into only
+  one of those samples. These are loopback results.
 * Inspect `comparison.json`, the raw `clients.log`, `server.log`,
   `argv.json` and `samples.csv` in the printed directory. The report
   retains reply counts, first and last RSS, longest state gap, worst input

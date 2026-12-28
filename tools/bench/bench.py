@@ -97,14 +97,24 @@ def resources(samples):
                 rss_mib=distribution(memory), first_mib=memory[0], last_mib=memory[-1])
 
 
+TRAFFIC = ("entity", "state", "block", "preview", "other")
+
+
 def parse_clients(raw, args, count):
-    data, bots = {}, []
+    data, bots, traffic = {}, [], {}
     for line in raw.splitlines():
         name, _, value = line.partition(" ")
         if name in ("RTT_US", "TPS", "JOIN_US"):
             data[name] = json.loads(value)
         if name in ("SITES", "MAP"):
             data[name] = value.split()
+        if name == "RX":
+            group, packets, size = value.split()
+            packets, size = int(packets), int(size)
+            if (group not in TRAFFIC or group in traffic or not 0 <= packets <= size
+                    or (packets == 0) != (size == 0)):
+                raise ValueError(f"invalid compressed traffic sample {value}")
+            traffic[group] = {"packets": packets, "bytes": size}
         if name == "RESULT":
             up, down, late, enemies = map(int, value.split())
             data.update(upload_kib_s=up/args.duration/1024, download_kib_s=down/args.duration/1024,
@@ -116,6 +126,9 @@ def parse_clients(raw, args, count):
             bots.append(list(map(int, fields[:-1])))
     if not {"MAP", "JOIN_US", "RTT_US", "TPS", "worst_batch_ms"}.issubset(data):
         raise ValueError("incomplete client report")
+    if len(traffic) != len(TRAFFIC) or sum(v["bytes"] for v in traffic.values()) != down:
+        raise ValueError("missing traffic class or inconsistent download total")
+    data["traffic"] = traffic
     if (len(bots) != count or len(data["JOIN_US"]) != count or data["MAP"][-1] != "true"
             or any(bot[0] != i or bot[1] != args.duration * args.hz or bot[3] != args.duration
                    or not all(bot[4:7]) for i, bot in enumerate(bots))):

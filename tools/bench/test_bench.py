@@ -12,6 +12,11 @@ SITES 123,93 129,93
 JOIN_US [10000, 50000]
 RTT_US [1000, 1500, 2000, 5000]
 TPS [59, 60]
+RX entity 7 16384
+RX state 5 8192
+RX block 3 4096
+RX preview 32 1024
+RX other 4 3072
 RESULT 8192 32768 8100 0
 BOT 0 80 20 8 2 2 3 1 4 4 300000 true
 BOT 1 80 20 8 2 3 4 2 4 4 900000 true
@@ -56,6 +61,15 @@ class BenchTest(unittest.TestCase):
         self.assertEqual(result["download_kib_s"], 4)
         self.assertNotIn("RTT_US", result)
 
+    def test_counts_the_actual_compressed_bytes_for_each_download_class(self):
+        traffic = parse_clients(DATA, BUILD, 2)["traffic"]
+        self.assertEqual(traffic["preview"], {"bytes": 1024, "packets": 32})
+        self.assertEqual(sum(group["bytes"] for group in traffic.values()), 32768)
+        for change in ["", "RX other 4 3072", "RX unknown 4 3072", "RX preview 1 0",
+                       "RX preview -1 1024", "RX preview 31 1023", "RX preview 0 1024"]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                parse_clients(DATA.replace("RX preview 32 1024", change), BUILD, 2)
+
     def test_failed_samples_never_become_a_successful_pair(self):
         for old, new in [
                 ("129,93", "123,93"), ("500 500 126 93 true", "500 500 126 93 false"),
@@ -83,6 +97,12 @@ class BenchTest(unittest.TestCase):
         self.assertEqual(first["rss_mean_mib"], 20)
         self.assertEqual(first["rss_peak_mib"], 24)
         self.assertEqual(first["states_s_client"], 0.312)
+        self.assertEqual(first["preview_packets"], 32)
+        self.assertEqual(first["entity_kib_s"], 2)
+        historical = [dict(rec) for rec in records]
+        for rec in historical:
+            rec.pop("traffic")
+        self.assertEqual(next(rows(dict(report, runs=historical)))["preview_kib_s"], "")
         self.assertEqual(first["pings"] - first["replies"], 12)
         for change in [dict(MAP=[]), dict(SITES=[]), dict(profile="160.5"), dict(server="oxide"),
                        dict(players=20), dict(replies=17), dict(pings=0)]:
