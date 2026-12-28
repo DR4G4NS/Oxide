@@ -44,8 +44,10 @@ public final class CheckItemActions {
     }
 
     static void layout(DataInputStream in)throws Exception {
+        Vars.world.setGenerating(true);
         Groups.clear();
         CheckShipping.init();
+        Vars.world.setGenerating(false);
         Vars.state.rules.unitCap=1000;
         var counters=new CheckCampaign.Deltas(CheckShipping.live);
         var block=Vars.content.block(in.readShort());

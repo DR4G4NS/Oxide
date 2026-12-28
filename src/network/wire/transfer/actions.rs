@@ -110,7 +110,7 @@ pub(crate) fn process(
             if p.carried_amount <= 0
                 || !(0..22).contains(&p.carried_item)
                 || (!interactable && !rules.editor)
-                || !limiter.allow((rules.item_deposit_cooldown * 2000.) as u64, 2)
+                || !ChatRateLimiter::allow(limiter, (rules.item_deposit_cooldown * 2000.) as u64, 2)
             {
                 return Ok(Reply::Denied);
             }
