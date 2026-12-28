@@ -337,13 +337,25 @@ pub struct BlockPlacement {
     pub can_create_payload: bool,
 }
 
-/// BuildPlan applies the block's rotation policy after wrapping the
-/// signed direction byte. Break plans carry no serialized direction.
+/// The default profile normalizes incoming plan directions before
+/// applying the block's rotation policy.
 pub fn plan_rotation(block: i16, raw: u8) -> u8 {
-    if block_placement(block).rotate {
-        raw % 4
-    } else {
+    plan_rotation_for_version(block, raw, crate::compat_target::SimulationVersion::Current)
+}
+
+/// Both TypeIO plan readers changed after 160.5. That profile preserves
+/// all eight bits for rotating blocks, including in subsequent syncs.
+pub fn plan_rotation_for_version(
+    block: i16,
+    raw: u8,
+    profile: crate::compat_target::SimulationVersion,
+) -> u8 {
+    if !block_placement(block).rotate {
         0
+    } else if profile == crate::compat_target::SimulationVersion::Previous {
+        raw
+    } else {
+        raw % 4
     }
 }
 

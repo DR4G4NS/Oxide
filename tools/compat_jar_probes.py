@@ -1195,6 +1195,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "generated_forwarders_preserve_arguments_and_select_connections_not_players",
         ], "CheckForwarding", f"OK forwarding build={target.build} classes=13 recipients=35")
         fixture_probe(jar_path, tmp_path, "OXIDE_RPC_FIXTURES", [
+            "preview_batches_commit_once_on_the_server_clock_and_follow_team_changes",
+        ], "CheckPlanPreviews", f"OK plan previews build={target.build} requests=17 polls=14 frames=162 empty=54 plans=7102")
+        fixture_probe(jar_path, tmp_path, "OXIDE_RPC_FIXTURES", [
             "configure_and_rotate_calls_check_ownership_before_filters_and_undo_private_predictions",
         ], "CheckBuildingActions", f"OK building actions build={target.build} cases=1168 filters=969 undos=631 forwarded=497")
         fixture_probe(jar_path, tmp_path, "OXIDE_TRANSFER_FIXTURES", [

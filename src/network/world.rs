@@ -98,8 +98,8 @@ pub struct SessionPlayer {
 
     pub carried_item: i16,
     pub carried_amount: i32,
-    /// Latest ClientPlanSnapshot group id (-1 = none) and its raw plan bytes
-    /// (forwarded verbatim to other clients as ClientPlanSnapshotReceived).
+    /// Legacy session fields retained for callers constructing this type.
+    /// The live preview window stays with the player across unit changes.
     pub preview_plan_group: i32,
     pub preview_plans: Vec<u8>,
     pub selection: PlayerSelection,

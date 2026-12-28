@@ -498,7 +498,8 @@ pub async fn handle_tcp(
             .map_err(|err| Error::new(err.kind(), format!("packet {id}: {err}")));
         // Commit synchronous actions and queue their effects before another
         // frame or map can run. Release the turn before every socket write.
-        let Some(turn) = input::begin(&store, &world, session_player.as_mut(), joined) else {
+        let Some(turn) = input::lock_for_packet(&store, &world, session_player.as_mut(), joined)
+        else {
             if !joined && session_player.is_none() {
                 return Err(Error::new(
                     ErrorKind::Interrupted,
@@ -664,7 +665,7 @@ pub async fn handle_tcp(
                         .await?;
                     return Ok(());
                 };
-                let Some(registration) = input::begin(&store, &world, None, false) else {
+                let Some(registration) = input::lock_for_packet(&store, &world, None, false) else {
                     return Err(Error::new(
                         ErrorKind::Interrupted,
                         "world retired during login",
@@ -1592,26 +1593,18 @@ pub async fn handle_tcp(
                 id: CLIENT_PLAN_SNAPSHOT_PACKET_ID,
                 payload,
             }) if joined => {
-                let player = session_player.as_mut().ok_or_else(|| {
+                let player = session_player.as_ref().ok_or_else(|| {
                     Error::new(
                         ErrorKind::InvalidData,
                         "ClientPlanSnapshot before ConnectPacket",
                     )
                 })?;
-                let (group_id, plans_raw) = decode_client_plan_snapshot(&payload)?;
-                player.preview_plan_group = group_id;
-                player.preview_plans = plans_raw;
-                let frame = encode_client_plan_snapshot_received(
+                crate::network::wire::previews::receive(
+                    &world,
                     player.id,
-                    group_id,
-                    &player.preview_plans,
+                    &payload,
+                    std::time::Instant::now(),
                 )?;
-                // Official forwarding is team-scoped (SOL-002): plan previews
-                // must not leak to enemy players in PvP/Attack. The sender's
-                // own team is resolved from the live authoritative player
-                // state, never from the packet.
-                let actor_team = player_team(&world, player);
-                broadcast_plan_snapshot_team(&world, &connections, player.id, actor_team, frame);
             }
             Ok(Packet::Unknown {
                 id: BUILDING_CONTROL_SELECT_PACKET_ID,

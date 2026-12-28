@@ -21,8 +21,12 @@ fn arena(actor: &SessionPlayer) -> DynamicWorld {
     world
 }
 
-fn deposit(store: &WorldStore, world: &Arc<DynamicWorld>, mut local: SessionPlayer) -> Option<i32> {
-    let _turn = input::begin(store, world, Some(&mut local), true)?;
+fn deposit_from_connection(
+    store: &WorldStore,
+    world: &Arc<DynamicWorld>,
+    mut local: SessionPlayer,
+) -> Option<i32> {
+    let _turn = input::lock_for_packet(store, world, Some(&mut local), true)?;
     let reply = actions::process(
         world,
         &mut local,
@@ -56,7 +60,7 @@ fn a_decoded_deposit_cannot_reach_a_replacement_map_with_shared_core_stock() {
     std::thread::scope(|scope| {
         let request = scope.spawn(|| {
             queued.send(()).unwrap();
-            deposit(&store, &old, actor.clone())
+            deposit_from_connection(&store, &old, actor.clone())
         });
         pending.recv().unwrap();
         store.swap(next);
@@ -65,7 +69,7 @@ fn a_decoded_deposit_cannot_reach_a_replacement_map_with_shared_core_stock() {
     });
     let current = store.load();
     assert_eq!(current.game_state.core_items.read()[0], 0);
-    assert_eq!(deposit(&store, &current, actor), Some(7));
+    assert_eq!(deposit_from_connection(&store, &current, actor), Some(7));
     assert_eq!(current.game_state.core_items.read()[0], 7);
 }
 
@@ -79,7 +83,7 @@ fn a_new_unit_refreshes_the_stack_but_a_new_connection_retires_the_sender() {
     let mut stale = live.clone();
     stale.unit_id += 1;
     stale.carried_amount = 21;
-    assert_eq!(deposit(&store, &world, stale), Some(4));
+    assert_eq!(deposit_from_connection(&store, &world, stale), Some(4));
     assert_eq!(
         world
             .player_sessions
@@ -94,7 +98,7 @@ fn a_new_unit_refreshes_the_stack_but_a_new_connection_retires_the_sender() {
     world
         .player_sessions
         .insert(live.unit_id, successor.clone());
-    assert_eq!(deposit(&store, &world, live.clone()), None);
+    assert_eq!(deposit_from_connection(&store, &world, live.clone()), None);
     assert_eq!(world.game_state.core_items.read()[0], 4);
     assert_eq!(
         world.player_sessions.get(&live.unit_id).unwrap().id,
@@ -103,8 +107,8 @@ fn a_new_unit_refreshes_the_stack_but_a_new_connection_retires_the_sender() {
     // Also reject an unrelated UUID if an old connection ID was recycled.
     live.id = successor.id;
     live.uuid.push('x');
-    assert_eq!(deposit(&store, &world, live), None);
-    assert_eq!(deposit(&store, &world, successor), Some(4));
+    assert_eq!(deposit_from_connection(&store, &world, live), None);
+    assert_eq!(deposit_from_connection(&store, &world, successor), Some(4));
     assert_eq!(world.game_state.core_items.read()[0], 8);
 }
 
@@ -116,10 +120,10 @@ fn unconfirmed_input_requires_the_body_registered_by_this_connection() {
     world.player_sessions.clear();
     let body = fresh_profile(&world, 1, actor.id, actor.unit_id, actor.uuid.clone());
     world.players.insert(actor.unit_id, body);
-    assert!(input::begin(&store, &world, Some(&mut actor), false).is_some());
-    assert!(input::begin(&store, &world, Some(&mut actor), true).is_none());
+    assert!(input::lock_for_packet(&store, &world, Some(&mut actor), false).is_some());
+    assert!(input::lock_for_packet(&store, &world, Some(&mut actor), true).is_none());
     world.players.get_mut(&actor.unit_id).unwrap().player_id += 1;
-    assert!(input::begin(&store, &world, Some(&mut actor), false).is_none());
+    assert!(input::lock_for_packet(&store, &world, Some(&mut actor), false).is_none());
     world.players.clear();
-    assert!(input::begin(&store, &world, Some(&mut actor), false).is_none());
+    assert!(input::lock_for_packet(&store, &world, Some(&mut actor), false).is_none());
 }

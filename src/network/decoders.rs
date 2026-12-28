@@ -7,6 +7,7 @@
 
 pub(crate) mod menu;
 
+use crate::compat_target::SimulationVersion;
 use crate::network::buildings::construction::dynamic_at;
 use crate::network::codec::Reads;
 use crate::network::combat::enemy::base_building_at;
@@ -1130,9 +1131,16 @@ pub fn decode_building_control_select(payload: &[u8]) -> std::io::Result<i32> {
 /// Decodes a ClientPlanSnapshot: `i groupId` + `TypeIO.writeClientPlans`
 /// (s count + per plan: us x, us y, us blockId, [b rotation if the block
 /// rotates], TypeIO preview config). Validate the narrower client preview
-/// grammar and normalize rotations before forwarding to either revision.
+/// grammar and use the default simulation profile for rotations.
 pub fn decode_client_plan_snapshot(payload: &[u8]) -> std::io::Result<(i32, Vec<u8>)> {
-    use crate::network::codec::Reads;
+    decode_preview_records(payload, SimulationVersion::Current).map(|(group, raw, _)| (group, raw))
+}
+
+pub(crate) fn decode_preview_records(
+    payload: &[u8],
+    profile: SimulationVersion,
+) -> std::io::Result<(i32, Vec<u8>, Vec<usize>)> {
+    use crate::state::strategy::previews::LIMIT;
 
     let mut input = std::io::Cursor::new(payload);
     let group_id = input.read_i()?;
@@ -1141,13 +1149,14 @@ pub fn decode_client_plan_snapshot(payload: &[u8]) -> std::io::Result<(i32, Vec<
     // beyond 1000 (`s` count, JAR bytecode offsets 0-16); the old cap of
     // 100 disconnected clients during large plan bursts.
     let amount = input.read_s()?;
-    if !(0..=1000).contains(&amount) {
+    if !(0..=LIMIT as i16).contains(&amount) {
         return Err(Error::new(
             ErrorKind::InvalidData,
             "invalid ClientPlanSnapshot amount",
         ));
     }
     let mut plans = payload[plan_start..].to_vec();
+    let mut ends = Vec::with_capacity(amount as usize);
     for _ in 0..amount {
         let _x = input.read_us()?;
         let _y = input.read_us()?;
@@ -1157,7 +1166,8 @@ pub fn decode_client_plan_snapshot(payload: &[u8]) -> std::io::Result<(i32, Vec<
         }
         if crate::game::content::block_placement(block).rotate {
             let offset = input.position() as usize - plan_start;
-            plans[offset] = input.read_b()? % 4;
+            plans[offset] =
+                crate::game::content::plan_rotation_for_version(block, input.read_b()?, profile);
         }
         // TypeIO.readClientPlanConfig accepts only scalar or content values.
         match input.read_b()? {
@@ -1180,11 +1190,13 @@ pub fn decode_client_plan_snapshot(payload: &[u8]) -> std::io::Result<(i32, Vec<
                 }
             }
             10 => {
-                input.read_bool()?;
+                let offset = input.position() as usize - plan_start;
+                plans[offset] = u8::from(input.read_bool()?);
             }
             11 if input.read_d()?.is_finite() => (),
             _ => return Err(Error::new(ErrorKind::InvalidData, "invalid preview config")),
         }
+        ends.push(input.position() as usize - plan_start);
     }
     if input.position() != payload.len() as u64 {
         return Err(Error::new(
@@ -1192,7 +1204,7 @@ pub fn decode_client_plan_snapshot(payload: &[u8]) -> std::io::Result<(i32, Vec<
             "trailing bytes in ClientPlanSnapshot packet",
         ));
     }
-    Ok((group_id, plans))
+    Ok((group_id, plans, ends))
 }
 
 /// Builds the S2C forward for DeletePlans: `i player_id + s count + i pos[]`.

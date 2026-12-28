@@ -4,7 +4,7 @@
 use super::{DynamicWorld, SessionPlayer, WorldStore};
 use std::sync::Arc;
 
-pub(crate) fn begin<'a>(
+pub(crate) fn lock_for_packet<'a>(
     store: &'a WorldStore,
     expected: &Arc<DynamicWorld>,
     player: Option<&mut SessionPlayer>,

@@ -558,6 +558,7 @@ pub fn spawn_world_simulation(
             std::collections::HashMap::new();
         let mut rotation = None;
         // Count the time between processed frames, including skipped wakeups.
+        let mut previews = crate::network::wire::previews::Clock::default();
         let mut rate = crate::state::clock::FrameRate::default();
         let mut last_step = std::time::Instant::now();
         loop {
@@ -583,6 +584,11 @@ pub fn spawn_world_simulation(
             // is_active gate so the paused world can still be evaluated.
             crate::network::combat::limits::drain_cap_deaths(&world, &connections);
             update_pvp_auto_pause(&world);
+            if world.game_state.is_hosting.load(Ordering::Acquire) {
+                if let Err(err) = previews.poll(&world, &connections, std::time::Instant::now()) {
+                    tracing::warn!("Could not encode plan previews: {err}");
+                }
+            }
             campaign::discoveries(&world, &connections);
             if world.game_state.is_hosting.load(Ordering::Acquire)
                 && world.game_state.is_paused.load(Ordering::Relaxed)

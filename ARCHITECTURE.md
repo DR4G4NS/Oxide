@@ -113,6 +113,13 @@ it to the current frame. Removing an idle belt moves the group's last
 member into its slot. Both operations can change which producer fills a
 core first. No tile guard or group lock crosses an update callback.
 
+[Plan previews](src/network/wire/previews.rs) follow the wall clock while
+paused. The server commits an incoming group on the first sync at least
+100 ms after the first fragment. Repeated sends use a fresh server group
+number and up to 75 plans per packet. A player retains the preview across
+unit changes. Disconnecting or loading a new map discards it. Previews
+never enter the construction queue, checkpoints or MSAV.
+
 [Session input](src/network/session/input.rs) rechecks the world and
 player under the same lock as the simulation and campaign transitions.
 A respawn can change the unit ID. A replacement connection can reuse

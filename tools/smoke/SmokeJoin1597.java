@@ -1182,7 +1182,8 @@ public final class SmokeJoin1597 {
                     // Count that tick once, then require strictly more cargo.
                     if (elapsed == 0 && samples == 1 && north + south == prior) return;
                     if (north + south <= prior)
-                        throw new AssertionError("stalled distribution " + north + "/" + south);
+                        throw new AssertionError("stalled distribution " + north + "/" + south
+                            + " previous=" + prior + " elapsed=" + elapsed);
                     prior = north + south;
                     samples++;
                     if (elapsed - correctedAt > 360) periodic = true;
@@ -1227,6 +1228,8 @@ public final class SmokeJoin1597 {
     private static final class Mixed {
         final CountDownLatch building = new CountDownLatch(1), chat = new CountDownLatch(1);
         final CountDownLatch ready = new CountDownLatch(1), builderReleased = new CountDownLatch(1);
+        final CountDownLatch preview = new CountDownLatch(1);
+        int previewGroup = -1, chunks;
         int firingUnit;
         final boolean sandbox;
         Mixed(boolean sandbox){this.sandbox=sandbox;}
@@ -1272,6 +1275,47 @@ public final class SmokeJoin1597 {
             } catch(Throwable error){
                 failure=error;
                 building.countDown();
+            }
+        }
+
+        // Two fragments from each version should reach only the peer,
+        // as a 75-plan chunk and a 5-plan tail with a new server group ID.
+        void sendPreview(Client client, boolean builder) {
+            for (int start : new int[]{0, 40}) {
+                var batch = new mindustry.gen.ClientPlanSnapshotCallPacket();
+                batch.groupId = 9001;
+                batch.plans = new mindustry.io.TypeIO.ClientBuildPlans();
+                for (int i = start; i < start + 40; i++) {
+                    batch.plans.add(new BuildPlan(i + 1, builder ? 41 : 42,
+                        i % 4, Vars.content.block(257), i));
+                }
+                client.sendUDP(batch);
+            }
+        }
+
+        void preview(mindustry.gen.ClientPlanSnapshotReceivedCallPacket packet, boolean builder) {
+            try {
+                packet.handled();
+                if (packet.plans == null) return;
+                int n = packet.plans.size;
+                if (packet.groupId < 0 || packet.groupId == 9001 || (n != 75 && n != 5))
+                    throw new AssertionError("unexpected preview batch " + packet.groupId + "/" + n);
+                int index = n == 75 ? 0 : 75;
+                for (var plan : packet.plans) {
+                    if (plan.y != (builder ? 42 : 41) || plan.x != index + 1 || plan.block.id != 257
+                            || plan.rotation != index % 4 || !Integer.valueOf(index).equals(plan.config))
+                        throw new AssertionError("wrong preview or sender echo at " + index);
+                    index++;
+                }
+                if (packet.groupId != previewGroup) {
+                    previewGroup = packet.groupId;
+                    chunks = 0;
+                }
+                chunks |= n == 75 ? 1 : 2;
+                if (chunks == 3) preview.countDown();
+            } catch (Throwable error) {
+                failure = error;
+                preview.countDown();
             }
         }
 
@@ -1718,6 +1762,8 @@ public final class SmokeJoin1597 {
                     interactionResponses.countDown();
                 } else if(mining!=null && object instanceof mindustry.gen.TransferItemToCallPacket item){
                     mining.transfer(item);
+                } else if(peers!=null && object instanceof mindustry.gen.ClientPlanSnapshotReceivedCallPacket plans){
+                    peers.preview(plans, builder);
                 } else if(peers!=null && object instanceof SendMessageCallPacket2 chat){
                     peers.accept(chat);
                 } else if(refresh!=null && object instanceof SendMessageCallPacket2 notice){
@@ -1975,6 +2021,7 @@ public final class SmokeJoin1597 {
             if (mixed) {
                 Thread.sleep(550);
                 if (Vars.state.rules.infiniteResources!=sandbox) throw new AssertionError("unexpected game mode");
+                peers.sendPreview(client, builder);
                 System.out.println("MIXED_READY " + Version.buildString());
                 if (builder) {
                     var input=snapshot(client, 1, 1);
@@ -2019,6 +2066,9 @@ public final class SmokeJoin1597 {
                         + " finish=" + deconstructFinishSeen);
                 }
                 if (router != null) router.verify();
+                if (!peers.preview.await(10, TimeUnit.SECONDS) || peers.failure != null)
+                    throw new AssertionError("missing team preview group " + peers.previewGroup, peers.failure);
+                System.out.println("SMOKE_OK preview client=" + Version.buildString() + " records=80 batches=75/5");
                 client.sendTCP(new mindustry.gen.RequestDebugStatusCallPacket());
                 int expected = builder ? 3 : 1;
                 if (!statusReplies.await(4, TimeUnit.SECONDS) || tcpAck.get() != expected || udpAck.get() != expected)

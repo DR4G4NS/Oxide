@@ -1,5 +1,6 @@
 //! Transient state of each team's squad controller. Explicit movement orders
 //! are stored on the ordinary command path and survive independently of it.
+pub(crate) mod previews;
 use dashmap::DashMap;
 use std::collections::{HashMap, HashSet};
 
@@ -20,6 +21,7 @@ pub(crate) struct Strategy {
     pub map_has_cores: bool,
     pub frame_hostiles: parking_lot::Mutex<Option<u32>>,
     pub winner: parking_lot::Mutex<Option<u8>>,
+    pub previews: DashMap<i32, previews::Preview>,
     pub player_order: parking_lot::Mutex<Vec<i32>>,
     /// Shared across sessions rejoining after a hot map change.
     pub host_map: std::sync::OnceLock<std::sync::Arc<crate::network::world::StreamMap>>,

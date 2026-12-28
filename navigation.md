@@ -245,6 +245,21 @@ forwarders with three connections through the default NetProvider delivery
 methods. It compares packet bytes and 35 recipients. Four calls exclude the
 requester. The [test](src/network/listener/tests/forwarding.rs) makes one
 socket ID equal to the sending player's entity ID.
+
+[CheckPlanPreviews](tools/inspect/CheckPlanPreviews.java) drives the generated
+client plan handler and a paused NetServer with four peers. It compares the
+complete outgoing packet bodies, recipients, group IDs and chunk sizes.
+Across 14 polls the peers receive 162 packets, 54 of them empty. The
+7,102 delivered records include repeats of the last committed group.
+For blocks with rotation, 160.5 relays all eight direction bits and
+160.9 takes the direction modulo four.
+The [trace](src/network/listener/tests/previews.rs) sends older groups,
+adds late fragments before and after the first poll, replaces a partial
+batch, exceeds the 1,000-plan group limit and changes teams. Reproduce
+with `cargo test --locked --lib preview_batches -- --test-threads=1`.
+The mixed clients each submit two 40-plan fragments and check receipt of
+the other player's plans in batches of 75 and five.
+
 [CheckBuildingActions](tools/inspect/CheckBuildingActions.java) invokes
 the generated rotate and configure handlers 1,168 times. It checks the
 ownership gate before the rate limit, the 969 calls to the action filter,
