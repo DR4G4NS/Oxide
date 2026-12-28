@@ -39,6 +39,7 @@ public final class CheckGenerators {
             Vars.world.tiles.set(x,y,new Tile(x,y,in.readShort(),0,0));
         }
         var b=place(block);
+        var production = new TraceProduction();
         failed=false;
         for(int t=1;t<=960;t++){
             label=block+" case="+cases+" tick="+t;
@@ -92,6 +93,7 @@ public final class CheckGenerators {
                 if(body.available()!=0)throw new AssertionError(label+" trailing data");
                 snapshots++;
             }
+            production.compare(in, label);
             ticks++;
         }
         Vars.world.tile(16,16).setAir();
@@ -104,6 +106,7 @@ public final class CheckGenerators {
             while(in.available()>0)test(in);
         }
         if(errors!=0)throw new AssertionError("generator mismatches in "+errors+" cases");
+        TraceProduction.report();
         System.out.printf("OK generators build=%s cases=%d ticks=%d snapshots=%d reloads=%d%n",Version.buildString(),cases,ticks,snapshots,reloads);
     }
 }

@@ -46,6 +46,7 @@ fn separator_material_sequence_tracks_tile_seed_block_snapshots_and_save_version
             trace.write_i(seed).unwrap();
             trace.write_bool(n == 9).unwrap();
             w.tiles.insert(key, t);
+            let mut production = super::campaign::Production::start(&w);
             for tick in 1..=1080 {
                 counts[1] += 1;
                 let dt = if n == 0 {
@@ -158,6 +159,7 @@ fn separator_material_sequence_tracks_tile_seed_block_snapshots_and_save_version
                     }
                     w.tiles.insert(key, current);
                 }
+                production.record(&w, &mut trace);
             }
         }
     }

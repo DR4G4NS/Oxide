@@ -48,6 +48,7 @@ public final class CheckDrills {
         int output=in.readInt();
         if(output>=0)Vars.world.tile(output).setBlock(Vars.content.block(345),Team.sharded,0);
         var b=place(block,rotation);
+        var production = new TraceProduction();
         failed=false;
         for(int t=1;t<=960;t++){
             label=block+" case="+cases+" tick="+t;
@@ -113,6 +114,7 @@ public final class CheckDrills {
                 if(body.available()!=0)throw new AssertionError(label+" trailing data");
                 snapshots++;
             }
+            production.compare(in, label);
             ticks++;
         }
         cases++;
@@ -125,6 +127,7 @@ public final class CheckDrills {
             while(in.available()>0)test(in);
         }
         if(errors!=0)throw new AssertionError("drill mismatches in "+errors+" cases");
+        TraceProduction.report();
         System.out.printf("OK drills build=%s cases=%d ticks=%d snapshots=%d reloads=%d delivered=%d%n",Version.buildString(),cases,ticks,snapshots,reloads,delivered);
     }
 }

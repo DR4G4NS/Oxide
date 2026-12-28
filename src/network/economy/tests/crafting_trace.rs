@@ -86,6 +86,7 @@ fn crafters_match_item_stacks_liquid_rates_attribute_output_and_mid_cycle_snapsh
                 trace.write_s(f).unwrap();
             }
             w.tiles.insert(KEY, tile);
+            let mut production = super::campaign::Production::start(&w);
             for tick in 1..=720 {
                 counts[1] += 1;
                 let dt = if pattern == 0 {
@@ -237,6 +238,7 @@ fn crafters_match_item_stacks_liquid_rates_attribute_output_and_mid_cycle_snapsh
                     w.tiles.insert(KEY, t);
                     counts[2] += 1;
                 }
+                production.record(&w, &mut trace);
             }
         }
     }

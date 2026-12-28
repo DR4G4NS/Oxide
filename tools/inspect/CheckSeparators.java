@@ -39,6 +39,7 @@ public final class CheckSeparators {
         int seed=in.readInt();
         if(seed!=b.seed)throw new AssertionError("initial seed "+block+" at "+pos+" Rust="+seed+" JAR="+b.seed);
         if(in.readBoolean())b.seed=Integer.MAX_VALUE-1;
+        var production = new TraceProduction();
         failed=false;
         for(int t=1;t<=1080;t++){
             label=block+" case="+cases+" tick="+t;
@@ -94,6 +95,7 @@ public final class CheckSeparators {
                 if(body.available()!=0)throw new AssertionError(label+" trailing data");
                 snapshots++;
             }
+            production.compare(in, label);
             ticks++;
         }
         Vars.world.tile(pos).setAir();
@@ -106,6 +108,7 @@ public final class CheckSeparators {
             while(in.available()>0)test(in);
         }
         if(errors!=0)throw new AssertionError("separator mismatches in "+errors+" cases");
+        TraceProduction.report();
         System.out.printf("OK separation build=%s cases=%d ticks=%d snapshots=%d reloads=%d drops=%d%n",Version.buildString(),cases,ticks,snapshots,reloads,drops);
     }
 }

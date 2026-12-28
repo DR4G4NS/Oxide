@@ -52,6 +52,7 @@ fn generator_trace_compares_burn_filters_inputs_solar_and_thermal_state() {
             w.tiles.insert(key, t);
             let power = HashMap::new();
             let mut total = 0.;
+            let mut production = super::campaign::Production::start(&w);
             for tick in 1..=960 {
                 counts[1] += 1;
                 let dt = if n == 2 && tick == 405 && matches!(block, 308 | 310) {
@@ -200,6 +201,7 @@ fn generator_trace_compares_burn_filters_inputs_solar_and_thermal_state() {
                     }
                     w.tiles.insert(key, current);
                 }
+                production.record(&w, &mut trace);
             }
             let t = w.tiles.get(&key).unwrap();
             if n == 2 && matches!(block, 308 | 310) {

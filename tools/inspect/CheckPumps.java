@@ -42,6 +42,7 @@ public final class CheckPumps {
         pump.updateProximity();
         var result=block instanceof SolidPump s?s.result:pump.liquidDrop;
         var fuel=block instanceof Fracker?Liquids.water:block==Blocks.reinforcedPump?Liquids.hydrogen:null;
+        var production = new TraceProduction();
         failed=false;
         for(int tick=1;tick<=540;tick++){
             label=block+" case="+cases+" tick="+tick;
@@ -86,6 +87,7 @@ public final class CheckPumps {
                 if(body.available()!=0)throw new AssertionError(label+" trailing data");
                 snapshots++;
             }
+            production.compare(in, label);
             ticks++;
         }
         cases++;
@@ -98,6 +100,7 @@ public final class CheckPumps {
             while(in.available()>0)test(in);
         }
         if(errors!=0)throw new AssertionError("pump mismatches in "+errors+" cases");
+        TraceProduction.report();
         System.out.printf("OK pumps build=%s cases=%d ticks=%d snapshots=%d%n",Version.buildString(),cases,ticks,snapshots);
     }
 }

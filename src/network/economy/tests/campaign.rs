@@ -16,6 +16,40 @@ use std::{cell::RefCell, collections::HashMap};
 
 mod resources;
 
+/// Sample the raw per-item counters before the one-second average consumes
+/// them. Unchanged entries carry over until the start of the next layout.
+pub(super) struct Production(crate::state::campaign::Stock);
+
+impl Production {
+    pub(super) fn start(world: &crate::network::world::DynamicWorld) -> Self {
+        campaign::test_base(world, "serpulo-170");
+        Self(Default::default())
+    }
+
+    pub(super) fn record(
+        &mut self,
+        world: &crate::network::world::DynamicWorld,
+        data: &mut Vec<u8>,
+    ) {
+        let mut campaign = world.game_state.extras.campaign.lock();
+        let freight = campaign.freight().unwrap();
+        for (id, last) in self.0.iter_mut().enumerate() {
+            let current = freight.production_delta(id);
+            if current != *last {
+                data.write_b(id as u8).unwrap();
+                data.write_i(current).unwrap();
+                *last = current;
+            }
+        }
+        data.write_b(255).unwrap();
+        data.write_b(campaign.notify.len() as u8).unwrap();
+        for (kind, id) in campaign.notify.drain(..) {
+            data.write_b(kind).unwrap();
+            data.write_s(id).unwrap();
+        }
+    }
+}
+
 #[derive(Default)]
 struct Events(RefCell<Vec<Vec<u8>>>);
 

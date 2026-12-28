@@ -58,6 +58,7 @@ fn pumping_tracks_fuel_terrain_power_capacity_and_item_clock_across_snapshots() 
                 _ => -1,
             };
             w.tiles.insert(KEY, tile);
+            let mut production = super::campaign::Production::start(&w);
             for tick in 1..=540 {
                 let dt = match tick % 11 {
                     1 => 0.5,
@@ -167,6 +168,7 @@ fn pumping_tracks_fuel_terrain_power_capacity_and_item_clock_across_snapshots() 
                 data.write_s(body.len() as i16).unwrap();
                 data.extend(body);
                 counters[1] += 1;
+                production.record(&w, &mut data);
             }
             counters[0] += 1;
         }

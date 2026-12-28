@@ -176,6 +176,7 @@ fn drill_trace_checks_mixed_ore_batches_wall_lanes_and_consumer_state() {
                 sink.occupied = block_footprint(&w, output, 345).unwrap();
                 w.tiles.insert(output, sink);
             }
+            let mut production = super::campaign::Production::start(&w);
             for tick in 1..=960 {
                 counts[1] += 1;
                 let dt = if n == 3 && tick == 150 {
@@ -287,6 +288,7 @@ fn drill_trace_checks_mixed_ore_batches_wall_lanes_and_consumer_state() {
                     }
                     w.tiles.insert(key, t);
                 }
+                production.record(&w, &mut trace);
             }
         }
     }

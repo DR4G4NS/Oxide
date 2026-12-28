@@ -48,6 +48,7 @@ public final class CheckCrafters {
             heater=(HeatProducerBuild)source.build;
         }
         var b=place(block);
+        var production = new TraceProduction();
         failed=false;
         for(int t=1;t<=720;t++){
             label=block+" case="+cases+" tick="+t;
@@ -112,6 +113,7 @@ public final class CheckCrafters {
                 if(body.available()!=0)throw new AssertionError(label+" trailing data");
                 snapshots++;
             }
+            production.compare(in, label);
             ticks++;
         }
         if(heater!=null)Vars.world.tile(14,16).setAir();
@@ -125,6 +127,7 @@ public final class CheckCrafters {
             while(in.available()>0)test(in);
         }
         if(errors!=0)throw new AssertionError("craft mismatches in "+errors+" cases");
+        TraceProduction.report();
         System.out.printf("OK crafters build=%s cases=%d ticks=%d snapshots=%d reloads=%d%n",Version.buildString(),cases,ticks,snapshots,reloads);
     }
 }
