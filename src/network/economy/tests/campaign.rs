@@ -14,6 +14,7 @@ use crate::{
 };
 use std::{cell::RefCell, collections::HashMap};
 
+mod contention;
 mod overstock;
 mod resources;
 mod routes;

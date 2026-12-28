@@ -8,7 +8,7 @@
 use crate::network::buildings::config::selected_item;
 use crate::network::world::{DynamicTile, DynamicWorld};
 
-const ITEM_SOURCE_BLOCK: i16 = 412;
+pub(crate) const ITEM_SOURCE_BLOCK: i16 = 412;
 const ITEM_SOURCE_INTERVAL: f32 = 60.0 / 100.0;
 
 pub struct SandboxSystem;
@@ -35,66 +35,72 @@ impl SandboxSystem {
         let mut changed = false;
 
         sources.sort_unstable_by_key(|s| (s.generation, s.position));
-        for source in sources {
-            let Some(Some(item)) = selected_item(&source.config) else {
-                continue;
-            };
-            // Sources run before the shared modifier pass. Use the scale
-            // after this frame's expiry without decrementing it twice.
-            let mut modifiers = source.modifiers;
-            modifiers.update(delta_ticks);
-            let mut counter =
-                source.transport_progress.max(0.0) + delta_ticks * modifiers.time_scale;
-            // Repeated f32 subtraction differs from division at exact
-            // boundaries (notably 3 ticks at 100 items per second).
-            let mut attempts = 0i32;
-            while counter >= ITEM_SOURCE_INTERVAL {
-                let next = counter - ITEM_SOURCE_INTERVAL;
-                if next == counter {
-                    // A malformed checkpoint cannot make the loop stall.
-                    counter = 0.;
-                    break;
-                }
-                attempts += 1;
-                counter = next;
+        for mut source in sources {
+            // Standalone callers run before the shared modifier pass.
+            source.modifiers.update(delta_ticks);
+            changed |= Self::advance(world, &source, delta_ticks, &mut accept_item);
+        }
+        changed
+    }
+
+    pub(crate) fn advance(
+        world: &DynamicWorld,
+        source: &DynamicTile,
+        delta_ticks: f32,
+        mut accept_item: impl FnMut(&DynamicWorld, i32, i16, Option<i32>) -> bool,
+    ) -> bool {
+        if !source.enabled {
+            return false;
+        }
+        let Some(Some(item)) = selected_item(&source.config) else {
+            return false;
+        };
+        let mut changed = false;
+        let mut counter =
+            source.transport_progress.max(0.0) + delta_ticks * source.modifiers.time_scale;
+        // Repeated f32 subtraction differs from division at exact
+        // boundaries (notably 3 ticks at 100 items per second).
+        let mut attempts = 0i32;
+        while counter >= ITEM_SOURCE_INTERVAL {
+            let next = counter - ITEM_SOURCE_INTERVAL;
+            if next == counter {
+                // A malformed checkpoint cannot make the loop stall.
+                counter = 0.;
+                break;
             }
-            if attempts != 0 {
-                crate::network::simulation::campaign::produced(
-                    world,
-                    source.team,
-                    0,
-                    item,
-                    attempts,
-                );
-            }
-            let targets = super::router::neighbors(world, &source);
-            let mut dump = usize::try_from(source.unloader_offset.max(0)).unwrap_or(0);
-            if !targets.is_empty() {
-                dump %= targets.len();
-                for _ in 0..attempts {
-                    let start = dump;
-                    for offset in 0..targets.len() {
-                        let index = (start + offset) % targets.len();
-                        dump = (dump + 1) % targets.len();
-                        if accept_item(world, targets[index].0, item, Some(source.position)) {
-                            break;
-                        }
+            attempts += 1;
+            counter = next;
+        }
+        if attempts != 0 {
+            crate::network::simulation::campaign::produced(world, source.team, 0, item, attempts);
+        }
+        let targets = super::router::neighbors(world, source);
+        let mut dump = usize::try_from(source.unloader_offset.max(0)).unwrap_or(0);
+        if !targets.is_empty() {
+            dump %= targets.len();
+            for _ in 0..attempts {
+                let start = dump;
+                for offset in 0..targets.len() {
+                    let index = (start + offset) % targets.len();
+                    dump = (dump + 1) % targets.len();
+                    if accept_item(world, targets[index].0, item, Some(source.position)) {
+                        break;
                     }
                 }
             }
+        }
 
-            if let Some(mut live) = world.tiles.get_mut(&source.position) {
-                let new_dump = i16::try_from(dump).unwrap_or(0);
-                changed |= (live.transport_progress - counter).abs() > f32::EPSILON
-                    || live.unloader_offset != new_dump;
-                live.transport_progress = counter;
-                live.unloader_offset = new_dump;
-                // ItemSource sets one transient item around dump(), then
-                // clears it. It therefore serializes an empty ItemModule.
-                live.inventory.clear();
-                live.stored_item = -1;
-                live.stored_amount = 0;
-            }
+        if let Some(mut live) = world.tiles.get_mut(&source.position) {
+            let new_dump = i16::try_from(dump).unwrap_or(0);
+            changed |= (live.transport_progress - counter).abs() > f32::EPSILON
+                || live.unloader_offset != new_dump;
+            live.transport_progress = counter;
+            live.unloader_offset = new_dump;
+            // ItemSource sets one transient item around dump(), then
+            // clears it. It therefore serializes an empty ItemModule.
+            live.inventory.clear();
+            live.stored_item = -1;
+            live.stored_amount = 0;
         }
         changed
     }

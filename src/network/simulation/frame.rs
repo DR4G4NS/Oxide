@@ -37,9 +37,6 @@ pub(crate) fn update(
         dirty |= weather::schedule(world, delta);
         dirty |= objectives::advance(world, out, delta);
         dirty |= teams::update(world, out);
-        dirty |= SandboxSystem::tick(world, delta, |world, position, item, source| {
-            accept_logistics_item_from(world, position, item, source, 0)
-        });
         dirty |= crate::network::economy::generators::run(world, out, delta);
         dirty |= simulate_reactors_with_network(world, out, delta);
         let power = update_power_network(world, delta);
@@ -149,7 +146,6 @@ fn buildings_and_projectiles(
             out.broadcast(frame);
         }
     }
-    dirty |= begin_logistics(world, delta, power);
     dirty |= simulate_base_drills(world, delta);
     dirty |= simulate_base_factories(world, delta);
     dirty |= simulate_base_menders(world, delta);
@@ -160,15 +156,7 @@ fn buildings_and_projectiles(
     dirty |= simulate_payload_deconstructors(world, out, delta, power);
     dirty |= simulate_payload_constructors(world, out, delta, power);
     dirty |= simulate_mass_drivers(world, delta, power);
-    dirty |= simulate_factories(world, delta, power);
-    dirty |= simulate_separators(world, delta, power);
-    dirty |= simulate_liquid_factories(world, delta, power);
-    // Erekir simulation (round 26): ducts, heat network, beam drills
-    // and Erekir turrets.
-    dirty |= simulate_erekir_ducts(world, delta, power);
     dirty |= crate::network::economy::heat::advance(world, out, delta, power);
-    dirty |= simulate_erekir_drills(world, delta, power);
-    dirty |= simulate_erekir_crafters(world, delta, power);
     dirty |= simulate_unit_factories(world, out, delta, power);
     dirty |= simulate_reconstructors(world, out, delta, power);
     dirty |= simulate_menders(world, out, delta, power);

@@ -13,10 +13,7 @@ use crate::{
     },
 };
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::HashMap,
-    io::{Error, ErrorKind, Result},
-};
+use std::io::{Error, ErrorKind, Result};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Separator {
@@ -159,7 +156,7 @@ pub(super) fn requests_power(w: &DynamicWorld, t: &DynamicTile) -> bool {
                     .all(|&(id, _)| stored_liquid_amount(t, id) > 0.))
 }
 
-fn step(w: &DynamicWorld, mut t: DynamicTile, delta: f32, power: f32) -> bool {
+pub(super) fn step(w: &DynamicWorld, mut t: DynamicTile, delta: f32, power: f32) -> bool {
     let r = recipe(t.block).expect("separator recipe");
     let mut state = Separator::from_tile(&t);
     let before = state;
@@ -227,28 +224,4 @@ fn step(w: &DynamicWorld, mut t: DynamicTile, delta: f32, power: f32) -> bool {
     live.power_stored = power.clamp(0., 1.);
     state.store(&mut live);
     sent || craft || before.warmup != state.warmup || eff > 0. || before.efficiency != eff
-}
-
-pub(super) fn run(w: &DynamicWorld, delta: f32, power: &HashMap<i32, f32>) -> bool {
-    let mut keys: Vec<_> = w
-        .tiles
-        .iter()
-        .filter(|t| !t.modifiers.editor_placed)
-        .filter(|t| matches!(t.block, 193 | 194))
-        .map(|t| (t.generation, t.position))
-        .collect();
-    keys.sort_unstable();
-    let mut changed = false;
-    for (generation, key) in keys {
-        let Some(t) = w
-            .tiles
-            .get(&key)
-            .filter(|t| generation == t.generation && matches!(t.block, 193 | 194))
-            .map(|t| t.clone())
-        else {
-            continue;
-        };
-        changed |= step(w, t, delta, power.get(&key).copied().unwrap_or(0.));
-    }
-    changed
 }

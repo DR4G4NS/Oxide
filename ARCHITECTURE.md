@@ -105,6 +105,14 @@ this per-instance flag. MSAV loads rebuild membership under the file's
 rules, before applying host overrides. Network delivery and periodic
 saves stay in the scheduler.
 
+[Building activity](src/network/buildings/activity.rs) walks the live group
+once for item sources, drills, crafters without heat inputs, separators,
+belts, ducts, stack conveyors and defenses. [Item updates](src/network/economy/active.rs)
+read the tile at its turn. A delivery can wake a sleeping belt and append
+it to the current frame. Removing an idle belt moves the group's last
+member into its slot. Both operations can change which producer fills a
+core first. No tile guard or group lock crosses an update callback.
+
 The world loop advances [SimulationClock](src/state/clock.rs) only for active simulation frames. It records gameplay ticks separately from the timer clock. The wall-clock scheduler and the dashboard's counters do not supply either gameplay value. Pauses reset the frame baseline so the next update excludes time spent waiting. The one-second headless frame count also runs while paused. The TPS byte in `StateSnapshot` reports the last completed window, capped at 255.
 
 The world has one logic random stream for all processors. `op rand` draws a double from that stream. The join stream, `StateSnapshot` and the optional `logic_random` checkpoint field carry the same two words. Weather scheduling and combat use independent streams.

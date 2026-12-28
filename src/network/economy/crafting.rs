@@ -19,10 +19,7 @@ use crate::{
     },
 };
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::HashMap,
-    io::{Error, ErrorKind, Result},
-};
+use std::io::{Error, ErrorKind, Result};
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Craft {
@@ -493,33 +490,4 @@ fn cycle(
             || before.efficiency != eff
             || before.heat != c.heat,
     )
-}
-
-pub(super) fn run(
-    w: &DynamicWorld,
-    delta: f32,
-    power: &HashMap<i32, f32>,
-    select: fn(i16) -> bool,
-) -> bool {
-    let mut tiles: Vec<_> = w
-        .tiles
-        .iter()
-        .filter(|t| !t.modifiers.editor_placed)
-        .filter(|t| select(t.block))
-        .map(|t| (t.generation, t.position))
-        .collect();
-    tiles.sort_unstable();
-    let mut changed = false;
-    for (generation, key) in tiles {
-        let Some(t) = w
-            .tiles
-            .get(&key)
-            .filter(|t| t.generation == generation && select(t.block))
-            .map(|t| t.clone())
-        else {
-            continue;
-        };
-        changed |= advance(w, t, delta, power.get(&key).copied().unwrap_or(1.), 0.);
-    }
-    changed
 }

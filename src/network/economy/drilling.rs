@@ -19,7 +19,6 @@ use crate::network::{
     world::{DynamicTile, DynamicWorld},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 
 pub(crate) fn floor(id: i16) -> bool {
     matches!(id, 325..=328 | 337 | 338)
@@ -408,30 +407,6 @@ pub(super) fn advance(w: &DynamicWorld, mut t: DynamicTile, delta: f32, status: 
     live.liquid_amount = t.liquid_amount;
     live.stored_liquid = t.stored_liquid;
     live.building_data = Some(Box::new(BuildingData::Drill(c)));
-    changed
-}
-
-pub(super) fn run(w: &DynamicWorld, delta: f32, power: &HashMap<i32, f32>, ground: bool) -> bool {
-    let mut order: Vec<_> = w
-        .tiles
-        .iter()
-        .filter(|t| !t.modifiers.editor_placed)
-        .filter(|t| handles(t.block) && floor(t.block) == ground)
-        .map(|t| (t.generation, t.position))
-        .collect();
-    order.sort_unstable();
-    let mut changed = false;
-    for (generation, pos) in order {
-        let Some(t) = w
-            .tiles
-            .get(&pos)
-            .filter(|t| t.generation == generation && handles(t.block) && floor(t.block) == ground)
-            .map(|t| t.clone())
-        else {
-            continue;
-        };
-        changed |= advance(w, t, delta, power.get(&pos).copied().unwrap_or(0.));
-    }
     changed
 }
 

@@ -472,6 +472,15 @@ per tick in 160.9 and 0.08 in 160.5. Across the 84 routes, the objectives
 count 15,086 and 15,036 arrivals respectively. Reproduce the fixtures with
 `cargo test --locked --lib core_routes_keep -- --test-threads=1`.
 
+[CheckCoreContention](tools/inspect/CheckCoreContention.java) runs three
+construction orders for a copper drill and a graphite press. Each competes
+with a belt, duct and direct source for the last slot in a Shard. The
+[full frame](src/network/economy/tests/campaign/contention.rs) and the
+JAR's live building group agree over 3,600 ticks, 1,362 arrivals and
+180 block bodies. Each tick checks local queues, core stock and counters.
+The last step checks the stock after leaving the sector. Run
+`cargo test --locked --lib competing_lines -- --test-threads=1`.
+
 [CheckMinerFlight](tools/inspect/CheckMinerFlight.java) follows eight
 autonomous miners to a near and a distant deposit for 46,080 ticks. The
 92,160 counter readings distinguish the 2,775 extracted items from the

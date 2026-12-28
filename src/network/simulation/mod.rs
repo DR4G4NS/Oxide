@@ -12,7 +12,6 @@ use crate::network::buildings::construction::{
 use crate::network::buildings::placement as building_placement;
 use crate::network::buildings::plans::rebuild_plan;
 use crate::network::buildings::reactor;
-use crate::network::buildings::sandbox::SandboxSystem;
 use crate::network::buildings::snapshot::{
     angle_between, build_payload_version, dynamic_tile_health, encode_payload_build_sync,
     is_pickup_payload_supported, valid_logic_config,
@@ -59,7 +58,6 @@ use crate::network::combat::{
     enemy_projectile_volley, ANTUMBRA_CANNON, ANTUMBRA_MISSILE, ARKYID_ARTILLERY, RETUSA_BOLT,
     RETUSA_MINE, SCEPTER_BOLT, SCEPTER_MOUNT,
 };
-use crate::network::economy::begin_logistics;
 use crate::network::economy::building_heal_suppressed;
 use crate::network::economy::building_time_scale;
 use crate::network::economy::compute_power_efficiency;
@@ -80,12 +78,7 @@ use crate::network::economy::simulate_auto_doors;
 use crate::network::economy::simulate_base_drills;
 use crate::network::economy::simulate_base_factories;
 use crate::network::economy::simulate_erekir_assemblers;
-use crate::network::economy::simulate_erekir_crafters;
-use crate::network::economy::simulate_erekir_drills;
-use crate::network::economy::simulate_erekir_ducts;
-use crate::network::economy::simulate_factories;
 use crate::network::economy::simulate_heat_network;
-use crate::network::economy::simulate_liquid_factories;
 use crate::network::economy::simulate_menders;
 use crate::network::economy::simulate_navanax_suppression;
 use crate::network::economy::simulate_overdrives;
@@ -94,13 +87,11 @@ use crate::network::economy::simulate_radars;
 use crate::network::economy::simulate_reconstructors;
 use crate::network::economy::simulate_regen_projectors;
 use crate::network::economy::simulate_repair_and_cargo;
-use crate::network::economy::simulate_separators;
 use crate::network::economy::simulate_shock_mines;
 use crate::network::economy::simulate_unit_factories;
 use crate::network::economy::spec::{
-    accept_logistics_item_from, angle_near, generator_fuel, inventory_add, inventory_count,
-    inventory_remove, inventory_total, move_toward_angle, offset_position, storage_capacity,
-    valid_mass_driver_link,
+    angle_near, generator_fuel, inventory_add, inventory_count, inventory_remove, inventory_total,
+    move_toward_angle, offset_position, storage_capacity, valid_mass_driver_link,
 };
 use crate::network::economy::update_liquid_network;
 use crate::network::economy::update_power_network;

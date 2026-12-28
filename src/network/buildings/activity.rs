@@ -113,7 +113,7 @@ pub(crate) fn advance(
     changed
 }
 
-/// Transports deliver ammunition in the same group as defenses. An empty
+/// Producers, transport and defenses share one live order. An empty
 /// belt can vacate a slot, moving the last active building ahead of a gun.
 pub(crate) fn simulate_active_buildings(
     world: &DynamicWorld,
@@ -122,10 +122,7 @@ pub(crate) fn simulate_active_buildings(
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
     use crate::game::{building::FORCE, turrets::combat_turret};
-    use crate::network::{
-        combat::defense_driver,
-        economy::{routed_transport, update_transport},
-    };
+    use crate::network::{combat::defense_driver, economy::active::Update};
     let mut defend = defense_driver(world, out, delta);
     advance(
         world,
@@ -134,14 +131,14 @@ pub(crate) fn simulate_active_buildings(
             combat_turret(block)
                 || block == FORCE.block
                 || matches!(block, 255 | 256)
-                || routed_transport(block)
+                || Update::for_block(block).is_some()
         },
         |tile| {
-            let energy = power.get(&tile.position).copied().unwrap_or(0.);
-            if routed_transport(tile.block) {
-                update_transport(world, tile, delta, energy)
+            let energy = power.get(&tile.position).copied();
+            if let Some(update) = Update::for_block(tile.block) {
+                update.advance(world, tile, delta, energy)
             } else {
-                defend(tile, energy)
+                defend(tile, energy.unwrap_or(0.))
             }
         },
     )

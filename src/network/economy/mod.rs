@@ -64,12 +64,13 @@ mod transport;
 #[cfg(test)]
 pub(crate) use transport::simulate_logistics;
 pub(crate) use transport::{
-    accept_plain_conveyor_item, aligned_conveyor_next_max, begin_logistics,
-    conveyor_accept_minitem, conveyor_facing_edge, conveyor_rotates, conveyor_side_insert_index,
-    is_plain_conveyor, normalized_conveyor_items, routed_transport, sanitize_conveyor_queue,
-    simulate_base_drills, simulate_base_factories, tile_relative_to, update_transport,
+    accept_plain_conveyor_item, aligned_conveyor_next_max, conveyor_accept_minitem,
+    conveyor_facing_edge, conveyor_rotates, conveyor_side_insert_index, is_plain_conveyor,
+    normalized_conveyor_items, routed_transport, sanitize_conveyor_queue, simulate_base_drills,
+    simulate_base_factories, tile_relative_to, update_transport,
 };
 
+pub(crate) mod active;
 mod attributes;
 pub(crate) mod crafting;
 pub(crate) mod disposal;
@@ -100,11 +101,12 @@ pub(crate) use factories::{
     encode_unit_entered_payload_frame, entry_destination, front_accepts_payload,
     initialize_received_unit_payload, is_core_ship_type, liquid_factory_recipe, move_out_payload,
     reconstructor_item_capacity, reconstructor_recipe, reconstructor_upgrade, separator_spec,
-    sharded_unit_cap, simulate_factories, simulate_liquid_factories, simulate_reconstructors,
-    simulate_separators, simulate_unit_factories, simulate_unit_payload_entries,
-    spawn_factory_unit, team_unit_cap, unit_allowed_in_payloads, unit_block_consumption_ready,
-    unit_factory_item_capacity, unit_factory_recipe,
+    sharded_unit_cap, simulate_reconstructors, simulate_unit_factories,
+    simulate_unit_payload_entries, spawn_factory_unit, team_unit_cap, unit_allowed_in_payloads,
+    unit_block_consumption_ready, unit_factory_item_capacity, unit_factory_recipe,
 };
+#[cfg(test)]
+pub(crate) use factories::{simulate_factories, simulate_liquid_factories, simulate_separators};
 
 mod projectors;
 pub(crate) use projectors::{mender_spec, simulate_menders, simulate_overdrives};
@@ -146,8 +148,10 @@ pub(crate) use erekir::{
     assembler_for_module, assembler_plan, assembler_tier, beam_drill_facing, deliver_item_to,
     duct_accept_item, duct_speed, erekir_drill_spec, erekir_offset_by, is_erekir_conveyor_block,
     is_erekir_duct_block, is_erekir_turret_block, module_tier, simulate_erekir_assemblers,
-    simulate_erekir_crafters, simulate_erekir_drills, simulate_erekir_ducts, wall_ore_drop,
+    wall_ore_drop,
 };
+#[cfg(test)]
+pub(crate) use erekir::{simulate_erekir_crafters, simulate_erekir_drills, simulate_erekir_ducts};
 
 #[cfg(test)]
 mod tests;

@@ -464,14 +464,6 @@ pub(crate) fn simulate_base_drills(world: &DynamicWorld, delta_ticks: f32) -> bo
     changed
 }
 
-pub(crate) fn begin_logistics(
-    world: &DynamicWorld,
-    delta_ticks: f32,
-    power: &std::collections::HashMap<i32, f32>,
-) -> bool {
-    super::drilling::run(world, delta_ticks, power, true)
-}
-
 pub(crate) fn routed_transport(block: i16) -> bool {
     is_plain_conveyor(block) || matches!(block, 261..=263 | 266 | 267 | 270)
 }
@@ -555,15 +547,15 @@ pub(crate) fn simulate_logistics(
     delta_ticks: f32,
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
-    let mut changed = begin_logistics(world, delta_ticks, power);
-    changed |= crate::network::buildings::activity::advance(
+    crate::network::buildings::activity::advance(
         world,
         delta_ticks,
-        routed_transport,
+        |id| routed_transport(id) || drilling::floor(id),
         |tile| {
-            let energy = power.get(&tile.position).copied().unwrap_or(0.);
-            update_transport(world, tile, delta_ticks, energy)
+            let energy = power.get(&tile.position).copied();
+            active::Update::for_block(tile.block)
+                .expect("belt or drill")
+                .advance(world, tile, delta_ticks, energy)
         },
-    );
-    changed
+    )
 }

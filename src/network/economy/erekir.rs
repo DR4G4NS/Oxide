@@ -61,42 +61,15 @@ pub(crate) fn deliver_item_to(world: &DynamicWorld, target: i32, item: i16, sour
     accept_logistics_item_from(world, target, item, Some(source), 0)
 }
 
+#[cfg(test)]
 pub(crate) fn simulate_erekir_ducts(
     world: &DynamicWorld,
     delta_ticks: f32,
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
-    use crate::network::buildings::{duct, stack};
-    let mut order: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|t| !t.modifiers.editor_placed)
-        .filter(|t| is_erekir_duct_block(t.block) || stack::is_stack(t.block))
-        .map(|t| (t.generation, *t.key()))
-        .collect();
-    order.sort_unstable();
-    let mut changed = false;
-    for (_, key) in order {
-        let Some(current) = world.tiles.get(&key).map(|t| t.clone()) else {
-            continue;
-        };
-        if stack::is_stack(current.block) {
-            changed |= stack::advance(
-                world,
-                &current,
-                delta_ticks,
-                power.get(&key).copied().unwrap_or(1.),
-            );
-        } else if is_erekir_duct_block(current.block) {
-            changed |= duct::advance(
-                world,
-                &current,
-                delta_ticks,
-                power.get(&key).copied().unwrap_or(0.),
-            );
-        }
-    }
-    changed
+    super::active::isolated(world, delta_ticks, power, |b| {
+        is_erekir_duct_block(b) || crate::network::buildings::stack::is_stack(b)
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -182,12 +155,15 @@ pub(crate) fn beam_drill_facing(
     facing
 }
 
+#[cfg(test)]
 pub(crate) fn simulate_erekir_drills(
     world: &DynamicWorld,
     delta_ticks: f32,
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
-    super::drilling::run(world, delta_ticks, power, false)
+    super::active::isolated(world, delta_ticks, power, |b| {
+        super::drilling::handles(b) && !super::drilling::floor(b)
+    })
 }
 
 pub(crate) fn is_erekir_turret_block(block: i16) -> bool {
@@ -517,10 +493,11 @@ pub(crate) fn assembler_tier(world: &DynamicWorld, assembler: &DynamicTile) -> u
 }
 
 /// The silicon arc furnace and electrolyzer do not need a heat input.
+#[cfg(test)]
 pub(crate) fn simulate_erekir_crafters(
     w: &DynamicWorld,
     dt: f32,
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
-    super::crafting::run(w, dt, power, |block| matches!(block, 199 | 200))
+    super::active::isolated(w, dt, power, |block| matches!(block, 199 | 200))
 }

@@ -384,12 +384,13 @@ pub(crate) fn move_out_payload(
     true
 }
 
+#[cfg(test)]
 pub(crate) fn simulate_factories(
     world: &DynamicWorld,
     delta_ticks: f32,
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
-    super::crafting::run(world, delta_ticks, power, super::crafting::dry)
+    super::active::isolated(world, delta_ticks, power, super::crafting::dry)
 }
 
 pub(crate) struct SeparatorSpec {
@@ -412,12 +413,13 @@ pub(crate) fn separator_spec(block: i16) -> Option<SeparatorSpec> {
     })
 }
 
+#[cfg(test)]
 pub(crate) fn simulate_separators(
     world: &DynamicWorld,
     delta_ticks: f32,
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
-    super::separation::run(world, delta_ticks, power)
+    super::active::isolated(world, delta_ticks, power, |id| matches!(id, 193 | 194))
 }
 
 #[derive(Clone, Copy)]
@@ -1401,12 +1403,13 @@ pub(crate) fn liquid_factory_recipe(block: i16) -> Option<LiquidFactoryRecipe> {
     })
 }
 
+#[cfg(test)]
 pub(crate) fn simulate_liquid_factories(
     world: &DynamicWorld,
     delta_ticks: f32,
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
-    super::crafting::run(world, delta_ticks, power, super::crafting::wet)
+    super::active::isolated(world, delta_ticks, power, super::crafting::wet)
 }
 
 pub(crate) fn dump_factory_output(world: &DynamicWorld, key: i32, item: i16) -> bool {

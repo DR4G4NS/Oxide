@@ -8,7 +8,7 @@ use crate::{
         },
         codec::Writes,
         combat::terrain_drag,
-        economy::{begin_logistics, offset_position},
+        economy::offset_position,
         outbound::NOOP,
         world::{next_building_generation, DynamicTile},
     },
@@ -99,7 +99,6 @@ fn trace(version: SimulationVersion) {
                     integrate_world_velocity(&w, &NOOP, &mut u, dt, drag);
                     u.tick_statuses(dt);
                     w.enemies.insert(id, u.clone());
-                    begin_logistics(&w, dt, &power);
                     crate::network::buildings::activity::simulate_active_buildings(
                         &w, &NOOP, dt, &power,
                     );
