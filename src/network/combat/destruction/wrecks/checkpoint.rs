@@ -1,5 +1,5 @@
-//! Falling units no longer appear in the controller table. They still
-//! occupy their original slots in the saved world and in Groups.sync.
+//! A falling aircraft keeps its group slot in saved worlds and Groups.sync.
+//! Native reads can also restore a controller during the remaining descent.
 use super::{DynamicWorld, Wreck};
 use crate::{
     game::{content::unit_movement, unit_types::unit_stats},
@@ -35,7 +35,7 @@ impl Wreck {
 }
 
 /// Merge by group slot, keeping a pilot's unregistered wreck and old
-/// checkpoints with no slot information. Never show a wreck as controllable.
+/// checkpoints with no slot information. The merged list is read-only.
 pub(crate) fn saved_bodies(
     state: &GameState,
     live: &DashMap<i32, EnemyUnit>,
@@ -73,6 +73,17 @@ pub(crate) fn saved_bodies(
 }
 
 impl DynamicWorld {
+    pub(crate) fn descending_controller(&self, id: i32) -> Option<EnemyUnit> {
+        self.game_state
+            .extras
+            .destruction
+            .lock()
+            .wrecks
+            .iter()
+            .find(|w| w.unit.id == id && w.controller_active && !w.orphan)
+            .map(Wreck::snapshot)
+    }
+
     pub(crate) fn synced_units(&self) -> Vec<EnemyUnit> {
         let order = self.unit_group_order.lock().clone();
         saved_bodies(&self.game_state, &self.enemies, order)

@@ -506,7 +506,10 @@ fn prepare_selected_round(
             cores.entry(building.team).or_insert(core);
         }
     }
-    *state.core_health.write() = cores.get(&1).map_or(core_max_health, |core| core.health);
+    // The legacy spawn fallback for a map without a Sharded core is not
+    // a structure. Giving it hit points would make (0, 0) a valid target
+    // until the first JSON restart, which restores the empty team list.
+    *state.core_health.write() = cores.get(&1).map_or(0., |core| core.health);
     let core_summary: Vec<_> = team_core_lists
         .iter()
         .flat_map(|entry| {

@@ -500,6 +500,15 @@ loads keep their official controllers. In the absence of targets, their
 flight oscillation and heading still change the point of impact.
 A second JSON restart preserves these effects. Run `cargo test --locked --lib falling_aircraft_restore -- --test-threads=1`.
 
+[CheckFallingOrders](tools/inspect/CheckFallingOrders.java) loads six
+aircraft with nonpositive health. It compares movement and attack orders
+saved in MSAV or sent after joining, a two-point route and autonomous fire.
+Over 42 descents and 2,058 ticks it checks 4,158 body and sync records,
+4,459 weapon states including 2,285 firing commands, and seven Disrupt
+launches. Each missile leaves the fixture immediately after the probe
+records the launch tick, team and type. The target stays stationary.
+Run `cargo test --locked --lib native_falls_resume_position -- --test-threads=1`.
+
 [CheckFieldResume](tools/inspect/CheckFieldResume.java) breaks the force
 fields of a Quasar, an Oct and a phase missile. The Oct carries another
 Quasar with a negative shield. Over 560 ticks after each of two loads,
@@ -609,7 +618,7 @@ After [verifying the JAR](#compatibility-evidence), choose the scenario:
 | Paused shutdown, restart, signals and failed writes | `python3 tools/smoke/smoke_shutdown.py` | [Shutdown test](tools/smoke/smoke_shutdown.py) |
 | Control a turret or a builder | `python3 tools/smoke/smoke_pilot.py 6620 --builder` | [SmokePilot.java](tools/smoke/SmokePilot.java) |
 | Switch from a Duo to a chosen Shard with a Nucleus still alive, check the old ID and one new Alpha | `python3 tools/smoke/smoke_pilot.py 6627 --select` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java), [CheckControlSelect.java](tools/inspect/CheckControlSelect.java) |
-| Join during two falls, check the Quasar inside the Oct, both impact notices in order, then remove two core avatars by changing the environment. Check their absence for over 360 ticks and a periodic block snapshot before both new IDs appear | `python3 tools/smoke/smoke_pilot.py 6628 --environment` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java), [CheckUnitLimits.java](tools/inspect/CheckUnitLimits.java) |
+| Join during two falls, turn a descending Flare around, check the Quasar inside the Oct, both impact notices in order, then remove two core avatars by changing the environment. Check their absence for over 360 ticks and a periodic block snapshot before both new IDs appear | `python3 tools/smoke/smoke_pilot.py 6628 --environment` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java), [CheckUnitLimits.java](tools/inspect/CheckUnitLimits.java) |
 | Lose the last core, exit while piloting, rejoin without an avatar, reclaim and release the turret, then restore the core | `python3 tools/smoke/smoke_pilot.py 6622 --core-loss` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java), [CheckRespawn.java](tools/inspect/CheckRespawn.java) |
 | Release a turret and observe one new Incite at the tower for over 360 ticks and a periodic tower snapshot | `python3 tools/smoke/smoke_pilot.py 6624 --dock` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java) |
 | Change team while controlling a Duo in the editor and observe the transfer through a periodic block snapshot | `python3 tools/smoke/smoke_pilot.py 6626 --editor` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java) and [CheckEditorTeams.java](tools/inspect/CheckEditorTeams.java) |

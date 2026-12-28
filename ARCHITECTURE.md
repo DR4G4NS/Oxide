@@ -49,10 +49,12 @@ Falling aircraft leave target selection on death but retain a slot in the unit g
 [Falling bodies](src/network/combat/destruction/wrecks/checkpoint.rs)
 retain their inventory and payloads. An ordered snapshot combines them
 with the active group before native serialization and entity sync. Only
-the live table supplies controllers and targets. Native loads reconstruct
+the live table supplies ordinary unit targets. Native loads reconstruct
 drag from the type and retire a former core avatar on its first update.
-They also reset the transient death flag, so a newly read aircraft gets
-its idle heading and flight oscillation after the descent step. The
+They reset the transient death flag. A restored CommandAI can receive
+orders and run its weapons after the descent step. It uses the same
+steering code without integrating velocity twice. The aircraft keeps
+its group slot and mount timers until it lands. The
 optional JSON `falls` entries preserve transient drag, this movement
 state and pending orphan removal. The payload step runs at the carrier's current pose, even
 during a fall. Building cargo is evaluated at impact.

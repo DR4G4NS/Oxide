@@ -58,6 +58,11 @@ public final class CheckFallingSave {
     }
 
     static void sync(DataInputStream in) throws Exception {
+        sync(in, false);
+    }
+    static int mounts, shooting;
+
+    static void sync(DataInputStream in,boolean commands) throws Exception {
         int frames=in.readUnsignedShort(), offset=0;
         for(int f=0;f<frames;f++){
             int length=in.readInt();
@@ -73,6 +78,7 @@ public final class CheckFallingSave {
                 check("sync class",cls,u.classId());
                 Unit copy=(Unit)EntityMapping.map(cls).get();
                 copy.id=id;
+                if(commands)copy.setType(u.type);
                 copy.readSync(Reads.get(data));
                 copy.snapSync();
                 check("sync type",copy.type.id,u.type.id);
@@ -86,6 +92,22 @@ public final class CheckFallingSave {
                 close("sync rotation",copy.rotation,u.rotation);
                 check("sync hold",copy instanceof Payloadc a?a.payloads().size:0,
                                   u instanceof Payloadc b?b.payloads().size:0);
+                if(commands && u.health<=0){
+                    if(copy.isShooting!=u.isShooting)throw new AssertionError(context+" shooting expected "+u.isShooting);
+                    check("mounts",copy.mounts.length,u.mounts.length);
+                    for(int m=0;m<u.mounts.length;m++){
+                        var a=copy.mounts[m];
+                        var b=u.mounts[m];
+                        if(a.shoot!=b.shoot || a.rotate!=b.rotate)
+                            throw new AssertionError(context+" mount "+m+" Rust="+a.shoot+"/"+a.rotate+" JAR="+b.shoot+"/"+b.rotate);
+                        if(b.rotate||b.shoot){
+                            close("mount aim x",a.aimX,b.aimX);
+                            close("mount aim y",a.aimY,b.aimY);
+                        }
+                        mounts++;
+                        if(b.shoot)shooting++;
+                    }
+                }
                 replicated++;
             }
             if(data.available()!=0)throw new AssertionError(context+" trailing unit bytes");

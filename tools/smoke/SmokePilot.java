@@ -30,12 +30,12 @@ final class SmokePilot {
         static final int flare=3005205, oct=3005207;
         final int[] descent={0,0};
         final float[] lowest={2f,2f};
-        int landed;
-        boolean loaded;
+        int landed, steered;
+        boolean loaded, ordered;
 
         void inspect(Unit unit,int index){
             int expected=index==0?flare:oct;
-            if(unit==null || unit.id!=expected || unit.type.id!=(index==0?15:24) || unit.team.id!=2 ||
+            if(unit==null || unit.id!=expected || unit.type.id!=(index==0?15:24) || unit.team.id!=(index==0?1:2) ||
                unit.health!=-11.5f || unit.elevation<=0 || unit.stack.item.id!=3 || unit.stack.amount!=7)
                 throw new AssertionError("flight "+expected+" body "+unit);
             if(index==1){
@@ -47,6 +47,7 @@ final class SmokePilot {
             }
             if(unit.elevation<lowest[index]){
                 if(loaded)descent[index]++;
+                if(index==0 && unit.vel.x<-.5f && unit.x<660f)steered++;
                 lowest[index]=unit.elevation;
             }
         }
@@ -58,7 +59,13 @@ final class SmokePilot {
         }
 
         boolean message(Object packet){
-            if(packet instanceof SetRulesCallPacket edit){
+            if(packet instanceof CommandUnitsCallPacket move){
+                move.handled();
+                if(move.unitIds.length!=1 || move.unitIds[0]!=flare || move.posTarget.x!=490f ||
+                   move.posTarget.y!=805f || !move.finalBatch || ordered)
+                    throw new AssertionError("unexpected flight command");
+                ordered=true;
+            }else if(packet instanceof SetRulesCallPacket edit){
                 edit.handled();
                 if(++changes>2 || edit.rules.env!=(changes==1?0:1))
                     throw new AssertionError("unexpected environment "+edit.rules.env);
@@ -452,9 +459,17 @@ final class SmokePilot {
         if(environment!=null){
             var env=environment;
             if(!env.loaded)throw new AssertionError("no world before flight");
+            meet("flight");
+            if(owner){
+                var move=new CommandUnitsCallPacket();
+                move.unitIds=new int[]{Environment.flare};
+                move.posTarget=new arc.math.geom.Vec2(490f,805f);
+                move.finalBatch=true;
+                client.sendTCP(move);
+            }else until("flight order",()->env.ordered);
             System.out.println("FALL_INITIAL");
             until("impact and two core avatars",()->env.initial>=5);
-            if(env.descent[0]<2 || env.descent[1]<2)
+            if(env.descent[0]<2 || env.descent[1]<2 || env.steered<2)
                 throw new AssertionError("missing flight updates "+java.util.Arrays.toString(env.descent));
             System.out.println("ENV_INITIAL "+env.before);
             until("both removed across a normal block sync",()->env.removed.equals(env.before)
@@ -465,7 +480,7 @@ final class SmokePilot {
             if(problem!=null||!client.isConnected())throw new AssertionError("environment change failed",problem);
             System.out.println("SMOKE_OK environment client="+Version.buildString()+" old="+env.before+
                 " new="+env.after+" waiting="+env.waiting+" ticks="+(int)elapsed+" blocks="+blocks+
-                " landings="+Environment.flare+","+Environment.oct+" descent="+env.descent[0]+","+env.descent[1]);
+                " landings="+Environment.flare+","+Environment.oct+" descent="+env.descent[0]+","+env.descent[1]+" steered="+env.steered);
             return;
         }
         until("first ship",()->started);

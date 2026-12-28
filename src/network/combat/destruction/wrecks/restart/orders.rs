@@ -1,0 +1,120 @@
+//! CommandAI can run after a native read resets the transient death flag.
+//! Drive only the descending aircraft so displaced targets and bullets
+//! cannot mask changes in the controller's steering.
+use super::*;
+use crate::network::decoders::{apply_command_units_for_team, CommandUnitsRequest};
+
+fn request(id: i32, foe: i32, path: u8) -> CommandUnitsRequest {
+    let attack = matches!(path, 1 | 2 | 5);
+    CommandUnitsRequest {
+        unit_ids: vec![id],
+        build_target: -1,
+        unit_target_type: if attack { 2 } else { 0 },
+        unit_target_id: if attack { foe } else { -1 },
+        pos_x: if path == 3 { 105. } else { 265.5 },
+        pos_y: if path == 3 { 164. } else { 233.25 },
+        queue_command: false,
+        final_batch: true,
+    }
+}
+
+fn run(dir: Option<&std::path::Path>, kind: i16, path: u8) -> usize {
+    let (mut base, _) = test_world();
+    base.floors.fill(33);
+    {
+        let mut r = base.wave_rules.write();
+        r.unit_cap = 100;
+        r.unit_cap_variable = false;
+        r.unit_crash_damage_multiplier = 0.;
+        r.damage_explosions = false;
+        r.env = 1;
+    }
+    let id = spawn_unit_world(&base, kind, 1, 80., 160., 90.).unwrap();
+    let x = if matches!(path, 2 | 6) { 170. } else { 275. };
+    let foe = spawn_unit_world(&base, 0, 2, x, 186., 0.).unwrap();
+    let mut order = request(id, foe, path);
+    if matches!(path, 4 | 5) {
+        assert!(apply_command_units_for_team(&base, 1, &order));
+    }
+    {
+        let mut u = base.enemies.get_mut(&id).unwrap();
+        u.health = -11.5;
+        u.elevation = 0.875;
+        u.velocity_x = 0.53125;
+        u.velocity_y = -0.125;
+    }
+    let native = save_msav_world(&base).unwrap();
+    let w = load_msav_world(&native, "last-orders").unwrap();
+    assert!(!w.enemies.contains_key(&id));
+    if path < 4 {
+        assert!(!apply_command_units_for_team(&w, 2, &order));
+        assert!(
+            apply_command_units_for_team(&w, 1, &order),
+            "kind={kind} path={path}"
+        );
+        if path == 3 {
+            order.queue_command = true;
+            order.pos_x = 240.;
+            order.pos_y = 55.;
+            assert!(apply_command_units_for_team(&w, 1, &order));
+        }
+    }
+    let mut data = Vec::new();
+    let mut t = 0;
+    loop {
+        if t > 0 {
+            // Start beyond the randomized targeting intervals.
+            *w.game_state.simulation_time.write() = 1000. + t as f32;
+            advance_destruction(&w, &NOOP, 1.);
+        }
+        let fired: Vec<_> = w
+            .active_unit_ids()
+            .into_iter()
+            .filter(|&actor| actor != foe && actor != id)
+            .collect();
+        data.write_b(fired.len() as u8).unwrap();
+        for missile in fired {
+            let (_, body) = w.enemies.remove(&missile).unwrap();
+            assert_eq!(body.entity_class, 39);
+            data.write_s(body.unit_type).unwrap();
+            data.write_b(body.team).unwrap();
+            w.unregister_unit_group(missile);
+        }
+        sample(&w, &mut data);
+        if w.synced_units().len() == 1 {
+            break;
+        }
+        let active = w.unit_orders.get(&id);
+        data.write_s(active.as_ref().map_or(0, |a| a.queue.len() as i16))
+            .unwrap();
+        data.write_i(
+            active
+                .as_ref()
+                .filter(|a| a.target_kind == 2)
+                .map_or(-1, |a| a.target_id),
+        )
+        .unwrap();
+        t += 1;
+        assert!(t < 120, "kind={kind} stuck in flight");
+    }
+    assert!(!w.unit_orders.contains_key(&id));
+    assert!(!w.game_state.extras.weapons.contains_key(&id));
+    if let Some(dir) = dir {
+        let name = format!("orders-{kind}-{path}");
+        fs::write(dir.join(format!("{name}.msav")), native).unwrap();
+        fs::write(dir.join(format!("{name}.bin")), data).unwrap();
+    }
+    t
+}
+
+#[test]
+fn native_falls_resume_position_and_attack_orders_until_impact() {
+    let dir = std::env::var_os("OXIDE_FALL_ORDER_FIXTURES").map(PathBuf::from);
+    let mut ticks = 0;
+    for kind in [15, 16, 18, 24, 52, 54] {
+        for path in 0..7 {
+            ticks += run(dir.as_deref(), kind, path);
+        }
+    }
+    assert_eq!(ticks, 2058);
+}

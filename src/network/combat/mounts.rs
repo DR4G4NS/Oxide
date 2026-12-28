@@ -370,6 +370,7 @@ pub(crate) fn advance_scheduled(world: &DynamicWorld, out: &dyn FrameEmit, delta
                 .get(&r.unit)
                 .map(|u| u.clone())
                 .or_else(|| super::avatar::body(world, r.unit))
+                .or_else(|| world.descending_controller(r.unit))
                 .filter(|u| u.unit_type == r.kind)
             else {
                 continue;
@@ -529,7 +530,13 @@ pub(super) fn update_with(
             }
         }
     }
-    if world.enemies.contains_key(&unit.id) || world.players.contains_key(&unit.id) {
+    // A native read can resume an AI on a descending aircraft. It is
+    // absent from the normal targeting table but owns its group slot
+    // and its mount timers until impact.
+    if world.enemies.contains_key(&unit.id)
+        || world.players.contains_key(&unit.id)
+        || (unit.health <= 0. && world.unit_group_order.lock().contains(&unit.id))
+    {
         states.insert(unit.id, state);
     }
     changed

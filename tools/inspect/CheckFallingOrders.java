@@ -1,0 +1,85 @@
+import arc.math.geom.Vec2;
+import arc.util.Time;
+import java.io.*;
+import java.nio.file.*;
+import mindustry.Vars;
+import mindustry.ai.types.CommandAI;
+import mindustry.core.Version;
+import mindustry.entities.EntityCollisions;
+import mindustry.game.Team;
+import mindustry.gen.*;
+import mindustry.input.InputHandler;
+
+/** Exercise saved and newly submitted orders during a native descent.
+ * Compare the controller and network-visible body on every tick. */
+public final class CheckFallingOrders {
+    static int cases,ticks,attacks,queued,missiles;
+    static void run(Path dir,int kind,int path)throws Exception{
+        String name="orders-"+kind+"-"+path;
+        Time.clear();
+        Time.time=0f;
+        CheckWorldSave.load(dir.resolve(name+".msav"));
+        var u=Groups.unit.index(0);
+        var foe=Groups.unit.index(1);
+        if(u.dead || u.health>0 || u.type.id!=kind || !(u.controller() instanceof CommandAI ai))
+            throw new AssertionError(name+" controller="+u.controller()+" hp="+u.health+" dead="+u.dead);
+        if(path<4){
+            var player=Player.create();
+            player.name="pilot";
+            player.team(Team.sharded);
+            var ids=new int[]{u.id};
+            var dest=path==3?new Vec2(105f,164f):new Vec2(265.5f,233.25f);
+            InputHandler.commandUnits(player,ids,null,path==1||path==2?foe:null,dest,false,true);
+            if(path==3)InputHandler.commandUnits(player,ids,null,null,new Vec2(240f,55f),true,true);
+        }
+        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(dir.resolve(name+".bin"))))){
+            for(int t=0; t<120; t++){
+                CheckFallingSave.context=name+" t="+t;
+                if(t>0){
+                    Vars.state.updateId++;
+                    Time.time=1000f+t;
+                    Vars.state.teams.updateTeamStats();
+                    CheckFallingSave.step();
+                    ticks++;
+                }
+                int launched=0;
+                int expected=in.readUnsignedByte();
+                for(var unit:Groups.unit.copy()){
+                    if(unit==u||unit==foe)continue;
+                    if(++launched>expected)throw new AssertionError(CheckFallingSave.context+" unexpected "+unit.type);
+                    CheckFallingSave.check("missile",in.readShort(),unit.type.id);
+                    CheckFallingSave.check("side",in.readUnsignedByte(),unit.team.id);
+                    unit.remove();
+                    missiles++;
+                }
+                CheckFallingSave.check("launch count",expected,launched);
+                CheckFallingSave.check("population",in.readUnsignedShort(),Groups.unit.size());
+                CheckFallingSave.check("kills",in.readInt(),Vars.state.stats.enemyUnitsDestroyed);
+                for(var unit:Groups.unit.copy())CheckFallingSave.body(in,unit);
+                CheckFallingSave.sync(in,true);
+                if(!u.isAdded())break;
+                CheckFallingSave.check("queued",in.readUnsignedShort(),ai.commandQueue.size);
+                CheckFallingSave.check("attack",in.readInt(),ai.attackTarget==null?-1:ai.attackTarget.id());
+                if(ai.attackTarget!=null)attacks++;
+                if(ai.commandQueue.any())queued++;
+            }
+            if(u.isAdded()||in.read()!=-1)throw new AssertionError(name+" incomplete flight");
+        }
+        cases++;
+    }
+
+    public static void main(String[] args)throws Exception{
+        var dir=Path.of(args[0]);
+        Version.init();
+        CheckWorldSave.setup(dir);
+        Vars.mods=new mindustry.mod.Mods();
+        Vars.collisions=new EntityCollisions();
+        for(int kind:new int[]{15,16,18,24,52,54}){
+            for(int path=0;path<7;path++)run(dir,kind,path);
+        }
+        System.out.println("OK falling orders build="+Version.buildString()+" cases="+cases+
+            " ticks="+ticks+" attacks="+attacks+" queued="+queued+
+            " missiles="+missiles+" bodies="+CheckFallingSave.bodies+" syncs="+CheckFallingSave.replicated+
+            " mounts="+CheckFallingSave.mounts+" shooting="+CheckFallingSave.shooting);
+    }
+}

@@ -408,25 +408,59 @@ pub(crate) fn drive(
     world: &DynamicWorld,
     out: &dyn FrameEmit,
     snapshot: &EnemyUnit,
-    mut order: UnitOrder,
+    order: UnitOrder,
     dt: f32,
 ) -> bool {
-    let Some(s) = unit_stats(snapshot.unit_type) else {
+    steer(world, out, &mut snapshot.clone(), order, dt, false)
+}
+
+/// Falling bodies have already moved, applied drag and updated their
+/// altitude. Keep them out of the live table during controller updates.
+pub(in crate::network::combat) fn descending(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    unit: &mut EnemyUnit,
+    dt: f32,
+) {
+    if !crate::network::units::unit_uses_command_ai(Some(world), unit) {
+        return;
+    }
+    let order = world
+        .unit_orders
+        .get(&unit.id)
+        .map(|o| o.clone())
+        .unwrap_or_else(|| crate::network::units::fresh_command_order(unit.id, 0));
+    steer(world, out, unit, order, dt, true);
+}
+
+fn steer(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    u: &mut EnemyUnit,
+    mut order: UnitOrder,
+    dt: f32,
+    descending: bool,
+) -> bool {
+    let Some(s) = unit_stats(u.unit_type) else {
         return false;
     };
     let weapons = &world.game_state.extras.weapons;
     let (mut tracking, mut away) = weapons
-        .get(&snapshot.id)
-        .filter(|w| w.kind == snapshot.unit_type)
+        .get(&u.id)
+        .filter(|w| w.kind == u.unit_type)
         .map(|w| (w.tracking, w.turning_away))
         .unwrap_or_default();
-    pursue(world, snapshot, &mut order, tracking.main, dt);
-    let mut u = snapshot.clone();
-    waypoint::begin(world, out, &mut u, dt);
-    let stepped = crate::network::units::terrain::resolve_footfalls(world, out, u.id, u.team, s);
+    let before = (u.x, u.y, u.velocity_x, u.velocity_y, u.rotation);
+    pursue(world, u, &mut order, tracking.main, dt);
+    let stepped = if descending {
+        false
+    } else {
+        waypoint::begin(world, out, u, dt);
+        crate::network::units::terrain::resolve_footfalls(world, out, u.id, u.team, s)
+    };
     let mut view = u.clone();
     (view.velocity_x, view.velocity_y) = velocity(world, u.id, dt);
-    let mut attack = Sight::ordered(world, &u, &order, dt);
+    let mut attack = Sight::ordered(world, u, &order, dt);
     let search = Search {
         world,
         unit: &view,
@@ -454,12 +488,12 @@ pub(crate) fn drive(
         if let Some(live) = world.unit_orders.get(&u.id) {
             order = live.clone();
         }
-        attack = Sight::ordered(world, &u, &order, dt);
+        attack = Sight::ordered(world, u, &order, dt);
     }
     let ram = order.stances & (1 << 4) != 0;
     let hold = order.stances & (1 << 1) != 0;
     let destination = if let Some(t) = attack {
-        let shared = t.destination(world, &u, ram);
+        let shared = t.destination(world, u, ram);
         if let Some(mut live) = world
             .unit_orders
             .get_mut(&u.id)
@@ -502,19 +536,19 @@ pub(crate) fn drive(
         let (point, moving, arrive, unreachable) = if grounded && engaged {
             (goal, true, order.queue.is_empty(), false)
         } else {
-            waypoint::route(world, &u, &order, goal, shared, !patrol_stop && !centered)
+            waypoint::route(world, u, &order, goal, shared, !patrol_stop && !centered)
         };
         let defending = crate::network::combat::rts::defense(world, &order);
         let rejected = grounded
             && !engaged
             && !ram
-            && crate::network::combat::rts::reject_path(world, &u, &order, goal, unreachable);
+            && crate::network::combat::rts::reject_path(world, u, &order, goal, unreachable);
         let mut facing = main;
         if !rejected && moving {
             if let Some(t) = attack.filter(|_| s.circle_target) {
                 tracking.main = Some(t.lock);
                 facing = Some(t);
-                attack_circle(world, &mut u, t.target, &mut away, dt);
+                attack_circle(world, u, t.target, &mut away, dt);
             } else {
                 let radius = if engaged || (!grounded && !ram && attack.is_some()) {
                     engage
@@ -524,7 +558,7 @@ pub(crate) fn drive(
                 let smooth = if u.elevation >= 0.09 { 40. } else { 100. };
                 steering::toward(
                     world,
-                    &mut u,
+                    u,
                     point,
                     steering::Approach {
                         radius,
@@ -556,25 +590,27 @@ pub(crate) fn drive(
                 && (reached || !within_target(s.range))
             {
                 let angle = arc_angle(goal.0 - u.x, goal.1 - u.y);
-                steering::look(&mut u, angle, dt);
+                steering::look(u, angle, dt);
             } else {
-                face(world, &view, &mut u, facing, dt);
+                face(world, &view, u, facing, dt);
             }
             let covered = matches!(defending, Some(Defense::Position(..)))
                 && within(u.x, u.y, goal.0, goal.1, engage * 0.9);
-            if covered || (attack.is_none() || reached) && waypoint::at_goal(&u, goal, false) {
+            if covered || (attack.is_none() || reached) && waypoint::at_goal(u, goal, false) {
                 advance_unit_order(world, u.id);
             }
         }
     } else if let Some(t) = main {
         if s.circle_target && !hold {
-            attack_circle(world, &mut u, t.target, &mut away, dt);
+            attack_circle(world, u, t.target, &mut away, dt);
         } else {
-            face(world, &view, &mut u, main, dt);
+            face(world, &view, u, main, dt);
         }
     }
-    waypoint::commit(world, &u);
-    let fired = search.fire(out, &u, scan, main, hold, tracking.idle);
+    if !descending {
+        waypoint::commit(world, u);
+    }
+    let fired = search.fire(out, u, scan, main, hold, tracking.idle);
     if let Some(mut w) = weapons.get_mut(&u.id) {
         w.tracking = tracking;
         w.turning_away = away;
@@ -584,11 +620,5 @@ pub(crate) fn drive(
         || destination.is_some()
         || main.is_some()
         || fired
-        || (
-            snapshot.x,
-            snapshot.y,
-            snapshot.velocity_x,
-            snapshot.velocity_y,
-            snapshot.rotation,
-        ) != (u.x, u.y, u.velocity_x, u.velocity_y, u.rotation)
+        || before != (u.x, u.y, u.velocity_x, u.velocity_y, u.rotation)
 }

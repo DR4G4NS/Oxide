@@ -1,6 +1,6 @@
-//! A dead aircraft leaves all command and targeting lists. During its fall
-//! it remains in the collision index until UnitDestroy, including the gap
-//! below flight altitude in which neither air nor ground rounds can hit.
+//! A dead aircraft stays in the collision index until UnitDestroy, including
+//! the gap below flight altitude where neither air nor ground rounds hit.
+//! Native reads can reset the death flag and restore its controller.
 use super::super::damage::{apply_unit_armor, segment_hitbox_entry};
 use super::{unit_movement, DynamicWorld, Wreck};
 use crate::{game::bullet_catalog::BulletCollision, network::world::ProjectileHit};
@@ -136,14 +136,16 @@ fn advance(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32, id: i32) -
             })
         });
     if !landed && !orphan {
-        // Native saves omit the transient death flag. A freshly read
-        // aircraft still receives the idle controller's visual movement
-        // after its payload, shield and descent steps.
+        // A native read resets the transient death flag. Its controller
+        // runs after the payload, shield and descent steps.
         if w.controller_active {
             w.unit.elevation = w.elevation;
             w.unit.velocity_x = w.vx;
             w.unit.velocity_y = w.vy;
             crate::network::units::steering::visuals(world, &mut w.unit, None, dt);
+            super::super::aim::command::descending(world, out, &mut w.unit, dt);
+            w.vx = w.unit.velocity_x;
+            w.vy = w.unit.velocity_y;
         }
         queue.lock().wrecks.push(w);
         return false;
@@ -164,7 +166,9 @@ fn advance(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32, id: i32) -
             out.broadcast(frame);
         }
     }
-    world.release_unit_slot(w.unit.id);
+    world.unit_orders.remove(&w.unit.id);
+    world.weapon_aims.remove(&(false, w.unit.id));
+    world.unregister_unit_group(w.unit.id);
     true
 }
 

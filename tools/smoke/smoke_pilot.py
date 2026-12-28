@@ -40,12 +40,14 @@ def main():
         template = json.loads((seeds / "smoke-unit-payload-world-1597.json").read_text())["enemies"][0]
         quasar = dict(template, id=0, unit_type=7, team=2, shield=-84.25, x=820., y=800.)
         world["enemies"] = [
-            dict(template, id=3005205, unit_type=15, team=2, x=670., y=800., velocity_x=.125,
+            dict(template, id=3005205, unit_type=15, team=1, x=670., y=800., velocity_x=.125,
                  health=-11.5, elevation=.79, items=[[3, 7]]),
             dict(template, id=3005207, unit_type=24, team=2, x=820., y=800., velocity_x=-.125,
                  health=-11.5, elevation=1., shield=4200., items=[[3, 7]], payloads=[quasar]),
         ]
-        world["falls"] = [dict(id=unit["id"], drag=.01) for unit in world["enemies"]]
+        # The Flare resumed through MSAV, the Oct was already dead at checkpoint.
+        world["falls"] = [dict(id=3005205, drag=.01, controller_active=True),
+                          dict(id=3005207, drag=.01)]
     if args.editor:
         world["rules_json"] = json.dumps(dict(editor=True, canGameOver=False, waveTimer=True, waves=True))
     if args.rounds or args.select:
@@ -165,9 +167,9 @@ stop"""
                 if args.environment:
                     m = re.search(rf"SMOKE_OK environment client={re.escape(build)} old=(\[-?\d+, -?\d+\]) "
                                   r"new=(\[-?\d+, -?\d+\]) waiting=(\d+) ticks=(\d+) blocks=(\d+) "
-                                  r"landings=3005205,3005207 descent=(\d+),(\d+)", text)
+                                  r"landings=3005205,3005207 descent=(\d+),(\d+) steered=(\d+)", text)
                     if (not m or m[1] == m[2] or int(m[3]) < 10 or int(m[4]) <= 360 or not int(m[5])
-                            or min(int(m[6]), int(m[7])) < 2):
+                            or min(int(m[6]), int(m[7]), int(m[8])) < 2):
                         raise RuntimeError(f"incomplete environment trace for {build}")
                     evidence.add((m[1], m[2]))
                     print(text.strip(), flush=True)

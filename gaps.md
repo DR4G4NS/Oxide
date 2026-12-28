@@ -15,15 +15,13 @@ Keep the remaining case if a test covers only part of a divergence.
 
 ## Remaining vanilla behaviour and validation gaps
 
-### Steering after a native mid-air save
+### Other controllers during a native descent
 
-A native load restores a falling aircraft's nonpositive health but resets
-its transient death flag. An official controller can steer during the
-remaining fall. [CheckFallingSave](tools/inspect/CheckFallingSave.java)
-checks the native controllers' idle movement and heading through impact.
-A controller given a target or explicit movement orders during this window
-has yet to be compared. Oxide keeps the falling unit outside its active
-command table.
+[CheckFallingOrders](tools/inspect/CheckFallingOrders.java) covers six
+aircraft with CommandAI, including saved and newly received destinations,
+attack targets and autonomous weapons. It uses a stationary target.
+Wave and specialist controllers during a native descent and the timing of
+fire across another JSON restart in mid-attack remain unverified.
 
 ### Unknown packet IDs
 

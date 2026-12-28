@@ -16,6 +16,8 @@ use crate::{
 };
 use std::{fs, path::PathBuf};
 
+mod orders;
+
 fn body(out: &mut Vec<u8>, u: &EnemyUnit) {
     out.write_i(u.id).unwrap();
     out.write_s(u.unit_type).unwrap();
@@ -143,6 +145,7 @@ fn falling_aircraft_restore_their_hold_and_group_slot_on_every_world_stream() {
     let json = restarted(&w, "in flight", &source);
     let checkpoint = save_msav_world(&json).unwrap();
     let via_native = load_msav_world(&native, "native-flight").unwrap();
+    assert_eq!(*via_native.game_state.core_health.read(), 0.);
     let run = continue_fall(&w);
     let from_json = continue_fall(&json);
     if let Some(index) = from_json.iter().zip(&run).position(|(a, b)| a != b) {

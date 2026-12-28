@@ -442,6 +442,20 @@ pub fn apply_command_units_for_team(
     apply_player_commands(world, -1, actor_team, request)
 }
 
+/// All three InputHandler calls require an allied CommandAI. A native
+/// world read resets the transient dead flag even on a descending body.
+/// Its controller can still receive orders until the aircraft lands.
+fn command_type(world: &DynamicWorld, team: u8, id: i32) -> Option<i16> {
+    let allowed = |unit: &crate::network::world::EnemyUnit| {
+        (unit.team == team && crate::network::units::unit_command_ai_reachable(world, unit))
+            .then_some(unit.unit_type)
+    };
+    if let Some(unit) = world.enemies.get(&id) {
+        return allowed(&unit);
+    }
+    world.descending_controller(id).as_ref().and_then(allowed)
+}
+
 pub(crate) fn apply_player_commands(
     world: &DynamicWorld,
     player_id: i32,
@@ -450,7 +464,7 @@ pub(crate) fn apply_player_commands(
 ) -> bool {
     use crate::network::units::{
         acquire_command_control, formation, queue_unit_target, set_order_active_target,
-        unit_command_ai_reachable, unit_order_has_active_rts_target,
+        unit_order_has_active_rts_target,
     };
 
     let target = command_target(world, request);
@@ -468,24 +482,12 @@ pub(crate) fn apply_player_commands(
         {
             continue;
         }
-        let Some(unit) = world
-            .enemies
-            .get(unit_id)
-            .filter(|unit| unit.team == actor_team)
-        else {
+        let Some(unit_type) = command_type(world, actor_team, *unit_id) else {
             continue;
         };
-        // P0-05: InputHandler gates every command on
-        // `unit.controller() instanceof CommandAI` (InputHandler.java:333)
-        // — a POSSESSED unit (Player controller) or a logic-bound unit
-        // (LogicAI) is skipped entirely. The authority field is the
-        // controller model.
-        if !unit_command_ai_reachable(world, &unit) {
-            continue;
-        }
         batch.ids.insert(*unit_id);
         batch.members.push(*unit_id);
-        let target = if team_target.allows(unit.unit_type) {
+        let target = if team_target.allows(unit_type) {
             target.clone()
         } else {
             UnitOrderTarget {
@@ -499,8 +501,7 @@ pub(crate) fn apply_player_commands(
             .unit_orders
             .get(unit_id)
             .map(|order| order.command)
-            .unwrap_or_else(|| default_unit_command(unit.unit_type));
-        drop(unit);
+            .unwrap_or_else(|| default_unit_command(unit_type));
         // InputHandler.java:334-337: commanding a unit implicitly orders it
         // to move ("if(ai.command == null || ai.command.switchToMove)
         // ai.command(moveCommand)"). `switchToMove` is false only for the
@@ -843,26 +844,17 @@ pub fn apply_set_unit_command_for_team(
 ) -> bool {
     let mut changed = false;
     for unit_id in unit_ids {
-        let Some(unit) = world
-            .enemies
-            .get(unit_id)
-            .filter(|unit| unit.team == actor_team && unit_allows_command(unit.unit_type, command))
-        else {
+        let Some(unit_type) = command_type(world, actor_team, *unit_id) else {
             continue;
         };
-        // P0-05: setUnitCommand also gates on
-        // `unit.controller() instanceof CommandAI` (InputHandler.java:422) —
-        // possessed and logic-bound units are skipped.
-        if !crate::network::units::unit_command_ai_reachable(world, &unit) {
+        if !unit_allows_command(unit_type, command) {
             continue;
         }
         let current = world
             .unit_orders
             .get(unit_id)
             .map(|order| order.command)
-            .unwrap_or_else(|| default_unit_command(unit.unit_type));
-        let unit_type = unit.unit_type;
-        drop(unit);
+            .unwrap_or_else(|| default_unit_command(unit_type));
         let reset_target = command_resets_target(command) || command_resets_target(current);
         let allowed = stance_mask(world, unit_type, command);
         reset_command_work(world, *unit_id, command != current);
@@ -986,26 +978,14 @@ pub fn apply_set_unit_stance_for_team(
 ) -> bool {
     let mut changed = false;
     for unit_id in unit_ids {
-        let Some(unit) = world
-            .enemies
-            .get(unit_id)
-            .filter(|unit| unit.team == actor_team)
-        else {
+        let Some(unit_type) = command_type(world, actor_team, *unit_id) else {
             continue;
         };
-        // P0-05: setUnitStance gates on
-        // `unit.controller() instanceof CommandAI` (InputHandler.java:456) —
-        // possessed and logic-bound units are skipped.
-        if !crate::network::units::unit_command_ai_reachable(world, &unit) {
-            continue;
-        }
         let command = world
             .unit_orders
             .get(unit_id)
             .map(|order| order.command)
-            .unwrap_or_else(|| default_unit_command(unit.unit_type));
-        let unit_type = unit.unit_type;
-        drop(unit);
+            .unwrap_or_else(|| default_unit_command(unit_type));
         if stance > 29 || stance_mask(world, unit_type, command) & (1 << stance) == 0 {
             continue;
         }
