@@ -830,6 +830,14 @@ objectives over 1,920 ticks with 16 complete block snapshots. The
 per-tick refund samples across five sets of campaign unlocks, including a
 material discovered while reversing a build. Regenerate the node table with `InspectCampaign research`.
 
+[CheckResourceEvents](tools/inspect/CheckResourceEvents.java) checks all 22 items
+and 11 liquids on both planets, with an enemy producer and in a standalone
+game. It compares production totals, both types of research objective, the
+60 reliable unlocks and 99 world writes after repeated production. The
+liquid cases start at the dump threshold and move one float above it.
+Gallium, fissile matter and dormant cyst can complete an objective but have
+no technology node to include in the joining player's research list.
+
 [CheckSectorDamage](tools/inspect/CheckSectorDamage.java) compares the 447
 static flags, 32 routed attacks on 2,920 buildings, 1,889 ordered plans
 and the exact health of 657 damaged survivors. The [loss test](src/network/wire/bootstrap/campaign/tests.rs)
@@ -994,7 +1002,8 @@ OXIDE_EXHAUSTIVE_SECTORS=1 bash tools/compat_jar_gate.sh --previous --shard numb
 [CheckStatusDiscovery](tools/inspect/CheckStatusDiscovery.java) exercises
 70 unit types and 23 effects in a standalone match and two sectors. It
 compares immunity, explicit removal, first application and repetition for
-4,830 combinations. The official reader consumes all 3,030 reliable
+4,830 combinations and checks the corresponding research objectives.
+The official reader consumes all 3,030 reliable
 notifications. Enemy wave spawns can discover an effect for the host.
 
 ### Campaign clients

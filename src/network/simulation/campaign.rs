@@ -131,8 +131,8 @@ pub(crate) fn produced(w: &DynamicWorld, team: u8, kind: u8, id: i16, amount: i3
                 freight.produce(id, amount);
             }
         }
-        if let Some(node) = campaign.discover(kind, id) {
-            campaign.notify.push((node.kind, node.id));
+        if campaign.discover(kind, id).is_some() {
+            campaign.notify.push((kind, id));
         }
     }
 }
@@ -235,14 +235,14 @@ pub(crate) fn discoveries(w: &DynamicWorld, out: &dyn FrameEmit) {
         return;
     }
     let team = w.wave_rules.read().default_team;
-    let amounts = items_for_team(w, team);
+    // Control only observes the registered core's inventory. Legacy
+    // storage can still hold old items after losing the last core.
+    let amounts = (core_size(w, team) != 0).then(|| items_for_team(w, team));
     let mut campaign = w.game_state.extras.campaign.lock();
     let mut grants = std::mem::take(&mut campaign.notify);
-    for (item, n) in amounts.into_iter().enumerate() {
-        if n > 0 {
-            if let Some(node) = campaign.discover(0, item as i16) {
-                grants.push((node.kind, node.id));
-            }
+    for (item, n) in amounts.into_iter().flatten().enumerate() {
+        if n > 0 && campaign.discover(0, item as i16).is_some() {
+            grants.push((0, item as i16));
         }
     }
     if grants.iter().any(|(kind, _)| *kind != 5) {

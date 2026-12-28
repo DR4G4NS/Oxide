@@ -194,7 +194,11 @@ impl Campaign {
             return Err(invalid("unknown campaign status"));
         }
         for name in &self.unlocked {
-            if tree::content(name).is_none() {
+            use crate::game::resources::{liquid_id_from_name, try_item_id_from_name};
+            if tree::content(name).is_none()
+                && try_item_id_from_name(name).is_none()
+                && liquid_id_from_name(name).is_none()
+            {
                 return Err(invalid("unknown campaign unlock"));
             }
         }

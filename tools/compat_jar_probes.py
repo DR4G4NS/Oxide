@@ -597,6 +597,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
             "campaign_status_discovery_obeys_immunity_and_ignores_the_affected_team",
         ], "CheckStatusDiscovery", f"OK status discovery build={target.build} cases=4830 packets=3030")
+        fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
+            "campaign_resource_events_cover_every_item_and_liquid_with_and_without_a_tech_node",
+        ], "CheckResourceEvents", f"OK resource events build={target.build} cases=132 samples=396 packets=60 worlds=99")
         fixture_probe(jar_path, tmp_path, "OXIDE_STATUS_FIXTURES", [
             "every_pair_of_status_effects_updates_shields_health_and_multipliers_in_order",
         ], "CheckStatusTicks", f"OK status ticks build={target.build} units=6 pairs=484 frames=130680")

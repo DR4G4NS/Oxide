@@ -14,6 +14,8 @@ use crate::{
 };
 use std::{cell::RefCell, collections::HashMap};
 
+mod resources;
+
 #[derive(Default)]
 struct Events(RefCell<Vec<Vec<u8>>>);
 
@@ -134,6 +136,8 @@ fn campaign_status_discovery_obeys_immunity_and_ignores_the_affected_team() {
                 };
                 apply(&mut unit);
                 campaign::discoveries(&w, &events);
+                let name = crate::game::status::status_name(id).unwrap();
+                data.write_bool(state.lock().has(name)).unwrap();
                 let frames = events.0.take();
                 data.write_b(frames.len() as u8).unwrap();
                 for frame in frames {

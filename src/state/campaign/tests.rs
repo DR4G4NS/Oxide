@@ -64,7 +64,7 @@ fn erekir_needs_production_and_capture_before_second_sector() {
     c.can_enter(live).unwrap();
     c.bases.insert(live.into(), base(16, 121, true));
     assert!(c.research(live, "duct").is_err());
-    assert_eq!(c.discover(0, 16).unwrap().name, "beryllium");
+    assert_eq!(c.discover(0, 16).unwrap(), "beryllium");
     assert!(c.discover(0, 16).is_none());
     for name in ["duct", "duct-router", "duct-bridge"] {
         assert!(c.research(live, name).unwrap().finished);

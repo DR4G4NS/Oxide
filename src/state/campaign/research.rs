@@ -14,7 +14,12 @@ pub(crate) struct Payment {
 
 impl Campaign {
     pub fn has(&self, name: &str) -> bool {
-        initially_unlocked(name) == Some(true) || self.unlocked.contains(name)
+        initially_unlocked(name) == Some(true)
+            || self.unlocked.contains(name)
+            || self
+                .effects
+                .iter()
+                .any(|&id| crate::game::status::status_name(id) == Some(name))
     }
 
     pub fn visible_research(&self) -> Vec<String> {
@@ -56,14 +61,20 @@ impl Campaign {
         result
     }
 
-    /// Server-side production and liquid discovery bypass the cost dialog.
-    pub fn discover(&mut self, kind: u8, id: i16) -> Option<&'static Node> {
-        let node = tree::by_id(kind, id)?;
-        if self.has(node.name) {
+    /// A production event can unlock a resource with no technology node.
+    /// Only the tree-backed subset belongs in NetworkIO's research list.
+    pub fn discover(&mut self, kind: u8, id: i16) -> Option<&'static str> {
+        use crate::game::resources::{item_name_from_id, liquid_name_from_id};
+        let name = match kind {
+            0 => item_name_from_id(id)?,
+            4 => liquid_name_from_id(id)?,
+            _ => tree::by_id(kind, id)?.name,
+        };
+        if self.has(name) {
             return None;
         }
-        self.unlocked.insert(node.name.into());
-        Some(node)
+        self.unlocked.insert(name.into());
+        Some(name)
     }
 
     fn contribute(&mut self, planet: &str, active: &str, item: usize, requested: i32) -> i32 {

@@ -19,6 +19,36 @@ public final class CheckStatusDiscovery {
         if (!ok) throw new AssertionError(context + " " + label);
     }
 
+    static void capture() {
+        Vars.net = new Net(null) {
+            public boolean active() { return true; }
+            public boolean server() { return true; }
+            public boolean client() { return false; }
+            public void send(Object message, boolean reliable) {
+                if (message instanceof ResearchedCallPacket packet) {
+                    check(reliable, "transport");
+                    sent.add(packet);
+                }
+            }
+        };
+    }
+
+    static void comparePackets(DataInputStream in, mindustry.ctype.UnlockableContent content) throws Exception {
+        int count = in.readUnsignedByte();
+        check(count == sent.size(), "Rust sent " + count + " JAR sent " + sent.size());
+        for (var expected : sent) {
+            var bytes = ByteBuffer.wrap(in.readNBytes(in.readUnsignedShort()));
+            var server = Vars.net;
+            Vars.net = CheckRoundState.recipient;
+            var call = (ResearchedCallPacket)CheckRoundState.codec.read(bytes);
+            Vars.net = server;
+            call.handled();
+            check(call.content == content && call.content == expected.content && !bytes.hasRemaining(),
+                "wrong TypeIO reference");
+            packets++;
+        }
+    }
+
     static void compare(DataInputStream in, int sample) throws Exception {
         Vars.state.rules.sector = switch (sample) {
             case 1 -> Planets.serpulo.sectors.get(170);
@@ -40,19 +70,9 @@ public final class CheckStatusDiscovery {
                     else unit.setDuration(effect, 60f);
                 };
                 apply.run();
-                int count = in.readUnsignedByte();
-                check(count == sent.size(), "Rust sent " + count + " JAR sent " + sent.size());
-                for (var expected : sent) {
-                    var bytes = ByteBuffer.wrap(in.readNBytes(in.readUnsignedShort()));
-                    var server = Vars.net;
-                    Vars.net = CheckRoundState.recipient;
-                    var call = (ResearchedCallPacket)CheckRoundState.codec.read(bytes);
-                    Vars.net = server;
-                    call.handled();
-                    check(call.content == effect && call.content == expected.content && !bytes.hasRemaining(),
-                        "wrong TypeIO reference");
-                    packets++;
-                }
+                check(in.readBoolean() == new mindustry.game.MapObjectives.ResearchObjective(effect).update(),
+                    "status objective");
+                comparePackets(in, effect);
                 sent.clear();
                 apply.run();
                 check(sent.isEmpty(), "repeat");
@@ -64,17 +84,7 @@ public final class CheckStatusDiscovery {
     public static void main(String[] args) throws Exception {
         var root = Path.of(args[0]);
         CheckRoundState.init(root);
-        Vars.net = new Net(null) {
-            public boolean active() { return true; }
-            public boolean server() { return true; }
-            public boolean client() { return false; }
-            public void send(Object message, boolean reliable) {
-                if (message instanceof ResearchedCallPacket packet) {
-                    check(reliable, "transport");
-                    sent.add(packet);
-                }
-            }
-        };
+        capture();
         try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(root.resolve("status-discovery.bin"))))) {
             for (int sample = 0; sample < 3; sample++) compare(in, sample);
             check(in.read() == -1 && packets > 0, "trace");
