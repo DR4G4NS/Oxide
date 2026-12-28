@@ -165,10 +165,9 @@ fn native_stock_above_capacity_survives_a_deposit_and_a_complete_checkpoint() {
     assert!((1..excess).contains(&capacity));
     for incinerate in [false, true] {
         loaded.wave_rules.write().core_incinerates = incinerate;
-        assert_eq!(
-            deposit_core_items(&loaded, 1, 0, 50),
-            if incinerate { 50 } else { 0 }
-        );
+        // Even with incineration, CoreBuild caps a stack offer at
+        // i32::MAX / 2. No call to handleStack may trim the imported stock.
+        assert_eq!(deposit_core_items(&loaded, 1, 0, 50), 0);
         assert_eq!(items_for_team(&loaded, 1)[0], excess);
     }
     normalize_loaded_inventories(&loaded, true);

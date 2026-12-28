@@ -1021,7 +1021,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_STORAGE_FIXTURES", [
             "attached_storage_joins_and_splits_when_cores_leave_or_switch_teams",
             "logistics_and_stack_transfers_distinguish_shared_storage_and_incineration",
-        ], "CheckCoreStorage", f"OK core storage build={target.build} cases=384 moved=192 items=42240 bodies=2880 deposits=8448")
+        ], "CheckCoreStorage", f"OK core storage build={target.build} cases=384 moved=192 items=42240 bodies=2880 deposits=12672")
         fixture_probe(jar_path, tmp_path, "OXIDE_PLACEMENT_FIXTURES", [
             "no_build_regions_use_actual_turret_range_team_flags_and_nearest_protected_core",
         ], "CheckCoreRegions", f"OK core regions build={target.build} cases=33264 allowed=20216")

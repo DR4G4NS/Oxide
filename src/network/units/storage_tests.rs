@@ -193,7 +193,7 @@ fn ingress(version: SimulationVersion, block: i16, team: u8, data: &mut Vec<u8>)
     w.game_state.extras.destruction.lock().rand.set_seed(7123);
     for burn in [false, true] {
         w.wave_rules.write().core_incinerates = burn;
-        for initial in [0, cap - 1, cap, cap + 3] {
+        for initial in [0, cap - 1, cap, cap + 3, i32::MAX / 2 - 3, i32::MAX / 2] {
             for item in 0..ITEM_COUNT as i16 {
                 for pos in [CENTER, container] {
                     for stack in [false, true] {

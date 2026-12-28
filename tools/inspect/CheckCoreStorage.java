@@ -125,7 +125,7 @@ public final class CheckCoreStorage {
         arc.math.Mathf.rand.setSeed(7123);
         for(boolean burn:new boolean[]{false,true}){
             Vars.state.rules.coreIncinerates=burn;
-            for(int initial:new int[]{0,cap-1,cap,cap+3}){
+            for(int initial:new int[]{0,cap-1,cap,cap+3,Integer.MAX_VALUE/2-3,Integer.MAX_VALUE/2}){
                 for(var item:Vars.content.items()){
                     for(var target:new Building[]{core,storage}){
                         for(boolean stack:new boolean[]{false,true}){

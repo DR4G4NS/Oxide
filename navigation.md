@@ -144,7 +144,8 @@ path. Preserve the JAR-derived input as the source of numeric facts.
 ### Core deposits and statistics
 
 [CheckCoreStorage](tools/inspect/CheckCoreStorage.java) covers 384 topology
-changes and 8,448 deposits to cores and linked containers. It compares
+changes and 12,672 deposits to cores and linked containers, including the exact
+incinerator stack limit and a three-item partial acceptance. It compares
 acceptance, stock, objective counts, campaign production deltas and the
 next random draw after a burn. Run
 `cargo test --locked --lib storage_tests:: -- --test-threads=1` for the
