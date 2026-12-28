@@ -604,16 +604,15 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 && (tile.payload_accum.is_empty()
                     || (tile.payload_accum.len()
                         == crate::game::content::block_requirements(current).len() * 3
-                        && tile
-                            .payload_accum
-                            .iter()
-                            .all(|v| v.is_finite() && (0.0..=1_000_000.0).contains(v))
-                        && tile
-                            .payload_accum
-                            .as_chunks::<3>()
-                            .0
-                            .iter()
-                            .all(|row| row[2].fract() == 0.0)))
+                        && tile.payload_accum.as_chunks::<3>().0.iter().all(|row| {
+                            // A refund can bring an overfilled core down to
+                            // capacity. Rule changes can also lower the price
+                            // below an already accrued amount.
+                            row[0].abs() <= 1_000_000.
+                                && (0.0..=1_000_000.0).contains(&row[1])
+                                && row[2].abs() <= 1_000_000.
+                                && row[2].fract() == 0.0
+                        })))
         } else if matches!(tile.block, 404 | 405) {
             tile.payload
                 .as_deref()

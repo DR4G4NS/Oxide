@@ -1477,6 +1477,9 @@ fn apply_construct_build_tail(
     use crate::network::codec::Reads;
     let mut cursor = std::io::Cursor::new(extra);
     tile.production_progress = cursor.read_f().unwrap_or(0.0);
+    tile.building_data = Some(Box::new(
+        crate::network::buildings::data::BuildingData::LoadedConstruction,
+    ));
     tile.stored_item = ids.block(cursor.read_s().unwrap_or(-1))?;
     tile.stored_amount = i32::from(ids.block(cursor.read_s().unwrap_or(0))?);
     let count = cursor.read_b().unwrap_or(0xFF) as i8;

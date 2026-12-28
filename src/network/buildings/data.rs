@@ -16,6 +16,9 @@ use std::io::{Cursor, Error, ErrorKind, Result};
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub enum BuildingData {
     Deconstruction,
+    /// Native ConstructBuild.read restores the ledger without the transient
+    /// wasConstructing and activeDeconstruct flags.
+    LoadedConstruction,
     BuildTower(super::build_tower::Tower),
     Radar {
         power: f32,
@@ -230,7 +233,7 @@ impl DynamicTile {
         self.memory.len() <= capacity
             && self.memory.iter().all(|n| n.is_finite())
             && match self.building_data.as_deref() {
-                Some(BuildingData::Deconstruction) => {
+                Some(BuildingData::Deconstruction | BuildingData::LoadedConstruction) => {
                     super::construction::is_construct_block(self.block)
                 }
                 Some(BuildingData::Incinerator { heat, efficiency }) => {

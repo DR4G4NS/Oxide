@@ -544,6 +544,17 @@ either the previous or the planned block has its static solid flag set.
 An unconfigured plan from old JSON needs an explicit TypeIO null in the
 world stream so the next plan and map markers remain readable.
 
+[CheckSiteLedger](tools/inspect/CheckSiteLedger.java) measures progress,
+stock, fractions, cumulative charges and remaining items over 5,184 steps.
+Players and autonomous builders alternate construction and demolition on
+18 sites, with three JSON restores per site. Starting from an MSAV keeps
+the balances but loses the preceding direction. Only a switch from
+construction to demolition clears the fractions. An overfilled core can
+produce a negative receipt. A final large build step can also consume
+more than the remaining bill. The compared wall leaves 88 metaglass and
+74 plastanium out of 100 each. Run
+`cargo test --locked --lib partial_build_tests:: -- --test-threads=1`.
+
 ### Projectiles and interceptions
 
 [CheckBulletInventory](tools/inspect/CheckBulletInventory.java) walks the

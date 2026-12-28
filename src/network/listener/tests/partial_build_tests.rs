@@ -289,8 +289,15 @@ fn partial_construct_stalls_then_survives_pause_reload_and_resume() {
     apply_build_plans(&mut builder, &[place], &world, &events, &admin, true).unwrap();
     simulate_constructions(&world, &events, 500.0);
     assert_eq!(world.tiles.get(&ORIGIN).unwrap().block, WALL);
-    assert_eq!(world.game_state.core_items.read()[2], 92);
-    assert_eq!(world.game_state.core_items.read()[10], 80);
+    // This one large step consumes more than the outstanding balance.
+    // ConstructBuild never credits a negative remainder at settlement.
+    let mut balances = Vec::new();
+    for (item, expected) in [(2, 88), (10, 74)] {
+        let actual = world.game_state.core_items.read()[item];
+        assert_eq!(actual, expected);
+        balances.extend_from_slice(&actual.to_be_bytes());
+    }
+    fixture("site-finish.bin", &balances);
     assert_eq!(
         events.0.borrow().as_slice(),
         &[BEGIN_PLACE_PACKET_ID, CONSTRUCT_FINISH_PACKET_ID]
@@ -698,3 +705,5 @@ fn paid_break_reloads_and_can_continue_or_change_direction_without_duplicate_ref
 }
 
 mod proxies;
+
+mod ledger;

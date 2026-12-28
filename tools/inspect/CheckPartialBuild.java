@@ -197,6 +197,7 @@ public final class CheckPartialBuild {
         build.deconstruct(builder, core, speed);
         if(origin.block()!=Blocks.air || build.progress!=0)throw new AssertionError("reverse build at 481");
         inventory(core, 98, 95);
+        CheckSiteLedger.compare(dir,builder,core);
         Vars.state.rules.sector=Planets.serpulo.sectors.get(170);
         try(var balances=new DataInputStream(Files.newInputStream(dir.resolve("campaign-refunds.bin")))){
             for(int mask=0;mask<5;mask++){

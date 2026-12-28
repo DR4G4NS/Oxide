@@ -91,7 +91,7 @@ pub(super) fn player_step(
     let (before, mut rows) = world
         .tiles
         .get(&p.position)
-        .map(|t| (t.production_progress, t.payload_accum.clone()))?;
+        .map(|t| resources::balances(&t, true))?;
     let next = (before - amount).clamp(0., 1.);
     credit(
         world,
@@ -104,7 +104,7 @@ pub(super) fn player_step(
     );
     let mut t = world.tiles.get_mut(&p.position)?;
     t.production_progress = next;
-    t.payload_accum = rows;
+    resources::store(&mut t, rows, true);
     world.persistence_dirty.store(true, Ordering::Relaxed);
     Some(next)
 }
@@ -137,7 +137,7 @@ pub(super) fn credit(
             continue;
         };
         let unlocked = crate::network::simulation::campaign::refund(world, item);
-        if !unlocked {
+        if !unlocked || capacity == 0 {
             if row[0] >= 1. && amount > 0. {
                 row[0] -= row[0].floor();
             }
@@ -147,7 +147,10 @@ pub(super) fn credit(
             continue;
         }
         if row[0] >= 1. && amount > 0. {
-            let n = (row[0] as i32).min(capacity.saturating_sub(*stock).max(0));
+            // A core can exceed its limit after losing linked storage.
+            // The first whole-item refund also corrects that excess, so
+            // the receipt and the outstanding balance can both be negative.
+            let n = (row[0] as i32).min(capacity.saturating_sub(*stock));
             if !free {
                 *stock += n;
             }
@@ -247,31 +250,16 @@ pub(super) fn advance(
         }
         site.block
     };
-    let Some((before, mut rows, reverse)) = world
+    let Some((before, mut rows)) = world
         .tiles
         .get(&pos)
         .filter(|t| {
             is_construct_block(t.block) && t.team == u.team && t.stored_amount == i32::from(block)
         })
-        .map(|t| {
-            (
-                t.production_progress,
-                t.payload_accum.clone(),
-                matches!(
-                    t.building_data.as_deref(),
-                    Some(BuildingData::Deconstruction)
-                ),
-            )
-        })
+        .map(|t| resources::balances(&t, true))
     else {
         return Progress::Invalid;
     };
-    if !reverse {
-        for row in rows.as_chunks_mut::<3>().0 {
-            row[0] = 0.;
-            row[1] = 0.;
-        }
-    }
     let rules = world.wave_rules.read().clone();
     let cost = block_build_time(block) * rules.build_cost_multiplier;
     let amount = if cost <= 0. {
@@ -296,10 +284,7 @@ pub(super) fn advance(
         return Progress::Invalid;
     };
     site.production_progress = next;
-    site.payload_accum = rows;
-    if !reverse {
-        site.building_data = Some(Box::new(BuildingData::Deconstruction));
-    }
+    resources::store(&mut site, rows, true);
     world.persistence_dirty.store(true, Ordering::Relaxed);
     if !done {
         return Progress::Building;

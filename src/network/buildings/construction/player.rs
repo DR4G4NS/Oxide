@@ -146,7 +146,6 @@ pub(super) fn resume(
         return false;
     };
     world.pending_breaks.remove(&plan.position);
-    resources::direction(world, plan.position, false);
     if let Some(mut t) = world.tiles.get_mut(&plan.position) {
         t.rotation = plan.rotation % 4;
         t.config = plan.config.clone();

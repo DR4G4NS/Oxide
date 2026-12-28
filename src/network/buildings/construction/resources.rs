@@ -4,9 +4,10 @@
 
 use super::{consume_requirements_for, is_construct_block};
 use crate::game::content::block_requirements;
+use crate::network::buildings::data::BuildingData;
 use crate::network::economy::inventory::items_for_team_mut;
 use crate::network::units::WaveRules;
-use crate::network::world::{DynamicWorld, PendingBuild};
+use crate::network::world::{DynamicTile, DynamicWorld, PendingBuild};
 use std::sync::atomic::Ordering;
 
 fn amounts(world: &DynamicWorld, pending: &PendingBuild) -> Option<Vec<f32>> {
@@ -17,27 +18,29 @@ fn amounts(world: &DynamicWorld, pending: &PendingBuild) -> Option<Vec<f32>> {
         .then(|| tile.payload_accum.clone())
 }
 
-/// Reset a fractional bill only on an actual direction change. Pausing
-/// and resuming the same plan must preserve the outstanding fraction.
-pub(super) fn direction(world: &DynamicWorld, position: i32, reverse: bool) {
-    use crate::network::buildings::data::BuildingData;
-    if let Some(mut tile) = world
-        .tiles
-        .get_mut(&position)
-        .filter(|t| is_construct_block(t.block))
-    {
-        if matches!(
-            tile.building_data.as_deref(),
-            Some(BuildingData::Deconstruction)
-        ) != reverse
-        {
-            for row in tile.payload_accum.as_chunks_mut::<3>().0 {
-                row[0] = 0.;
-                row[1] = 0.;
-            }
-            tile.building_data = reverse.then(|| Box::new(BuildingData::Deconstruction));
-            world.persistence_dirty.store(true, Ordering::Relaxed);
+/// Only the first deconstruction update after construction clears the
+/// accrued fractions. Switching back spends any credit left on the tile.
+/// A request that never gets a work turn must leave both values intact.
+pub(super) fn balances(tile: &DynamicTile, reverse: bool) -> (f32, Vec<f32>) {
+    let mut rows = tile.payload_accum.clone();
+    if reverse && tile.building_data.is_none() {
+        for row in rows.as_chunks_mut::<3>().0 {
+            row[0] = 0.;
+            row[1] = 0.;
         }
+    }
+    (tile.production_progress, rows)
+}
+
+pub(super) fn store(tile: &mut DynamicTile, rows: Vec<f32>, reverse: bool) {
+    tile.payload_accum = rows;
+    if !reverse {
+        tile.building_data = None;
+    } else if !matches!(
+        tile.building_data.as_deref(),
+        Some(BuildingData::Deconstruction)
+    ) {
+        tile.building_data = Some(Box::new(BuildingData::Deconstruction));
     }
 }
 
@@ -49,13 +52,14 @@ pub(super) fn advance(
     rules: &WaveRules,
     increment: f32,
 ) -> Option<f32> {
+    let reverse = pending.activity == super::BuildActivity::Deconstruct;
     let (mut progress, mut rows) = world
         .tiles
         .get(&pending.position)
         .filter(|t| is_construct_block(t.block) && t.stored_amount == i32::from(pending.block))
-        .map(|t| (t.production_progress, t.payload_accum.clone()))?;
+        .map(|t| balances(&t, reverse))?;
     if increment > 0. {
-        if pending.activity == super::BuildActivity::Deconstruct {
+        if reverse {
             let amount = progress.min(increment);
             progress = (progress - increment).clamp(0., 1.);
             super::dismantle::credit(
@@ -83,7 +87,7 @@ pub(super) fn advance(
             .get_mut(&pending.position)
             .filter(|t| is_construct_block(t.block) && t.stored_amount == i32::from(pending.block))
         {
-            t.payload_accum = rows;
+            store(&mut t, rows, reverse);
         }
     }
     Some(progress)
@@ -116,7 +120,7 @@ pub(super) fn settle(world: &DynamicWorld, pending: &PendingBuild, rules: &WaveR
     }
     for (&(item, _), row) in balances {
         if let Some(stock) = inventory.get_mut(item) {
-            *stock -= row[2] as i32;
+            *stock -= (row[2] as i32).max(0);
         }
     }
     true

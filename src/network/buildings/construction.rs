@@ -564,7 +564,6 @@ fn apply_authorized(
                     player.active_plans.insert(key);
                     pending.builder = player.clone();
                     pending.last_seen = Instant::now();
-                    resources::direction(world, pending.position, true);
                     pending.activity = BuildActivity::Deconstruct;
                     pending.applied_assist = pending.assist_progress;
                     world.pending_builds.insert(pending.position, pending);
@@ -600,7 +599,6 @@ fn apply_authorized(
                     }
                     removed_block = target;
                     resumed = true;
-                    resources::direction(world, t.position, true);
                 }
                 let origin = dynamic
                     .as_ref()
@@ -664,7 +662,6 @@ fn apply_authorized(
                 pending.builder = player.clone();
                 pending.activity = BuildActivity::Place;
                 drop(pending);
-                resources::direction(world, plan.position, false);
                 if let Some(mut tile) = world.tiles.get_mut(&plan.position) {
                     if is_construct_block(tile.block) {
                         tile.rotation = plan.rotation % 4;

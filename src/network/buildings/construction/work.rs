@@ -340,18 +340,6 @@ pub(crate) fn contribute(
     else {
         return Progress::Invalid;
     };
-    if let Some(mut t) = world.tiles.get_mut(&p.position).filter(|t| {
-        matches!(
-            t.building_data.as_deref(),
-            Some(crate::network::buildings::data::BuildingData::Deconstruction)
-        )
-    }) {
-        for r in rows.as_chunks_mut::<3>().0 {
-            r[0] = 0.;
-            r[1] = 0.;
-        }
-        t.building_data = None;
-    }
     let cost = block_build_time(p.block) * rules.build_cost_multiplier;
     let step = if cost > 0. {
         1. / cost * speed * u.multiplier * rate
@@ -377,7 +365,7 @@ pub(crate) fn contribute(
         return Progress::Invalid;
     };
     tile.production_progress = progress;
-    tile.payload_accum = rows;
+    resources::store(&mut tile, rows, false);
     world.persistence_dirty.store(true, Ordering::Relaxed);
     if !finish {
         return Progress::Building;
