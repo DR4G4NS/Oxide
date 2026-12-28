@@ -718,6 +718,24 @@ impl ExecutorState {
         }
     }
 
+    fn read_sensor(&self, world: Option<&WorldView>, target: &LVar, item: LAccess) -> SensorValue {
+        use LAccess::*;
+        match (item, &target.objval) {
+            (Size | BufferSize, LObject::Query(results)) => SensorValue::Num(results.len() as f64),
+            (Size | BufferSize, LObject::Str(text)) => {
+                SensorValue::Num(text.encode_utf16().count() as f64)
+            }
+            (Dead, LObject::Null) => SensorValue::Num(1.0),
+            (Counter, _) => SensorValue::Num(self.counter as f64),
+            (Links, _) => SensorValue::Num(self.links.len() as f64),
+            (Ipt, _) => SensorValue::Num(self.var_num(self.program.ipt_var)),
+            (CameraX | CameraY | CameraWidth | CameraHeight, _) if !self.privileged => {
+                SensorValue::Obj(LObject::Null)
+            }
+            _ => world.map_or(SensorValue::Obj(LObject::Null), |w| w.sensor(target, item)),
+        }
+    }
+
     fn write_sensor(&mut self, dest: usize, value: SensorValue) {
         let Some(v) = self.vars.get_mut(dest).filter(|v| !v.constant) else {
             return;
@@ -1001,22 +1019,7 @@ pub fn run_instruction(
         }
         Instr::Sensor(dest, target, item) => {
             let target = state.eval(target);
-            let value = match item {
-                LAccess::Size | LAccess::BufferSize
-                    if matches!(target.objval, LObject::Query(_)) =>
-                {
-                    let LObject::Query(results) = &target.objval else {
-                        unreachable!()
-                    };
-                    SensorValue::Num(results.len() as f64)
-                }
-                LAccess::Counter => SensorValue::Num(state.counter as f64),
-                LAccess::Links => SensorValue::Num(state.links.len() as f64),
-                LAccess::Ipt => SensorValue::Num(state.var_num(state.program.ipt_var)),
-                _ => world
-                    .map(|w| w.sensor(&target, *item))
-                    .unwrap_or(SensorValue::Num(0.0)),
-            };
+            let value = state.read_sensor(world, &target, *item);
             state.write_sensor(*dest, value);
         }
         Instr::SensorContent(dest, target, content) => {

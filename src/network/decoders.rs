@@ -20,6 +20,7 @@ use std::io::{Error, ErrorKind};
 #[derive(Debug, Clone)]
 pub struct ClientSnapshot {
     pub snapshot_id: i32,
+    pub viewport: [f32; 4],
     pub unit_id: i32,
     pub dead: bool,
     pub x: f32,
@@ -141,6 +142,7 @@ pub fn decode_client_snapshot(payload: &[u8]) -> std::io::Result<ClientSnapshot>
         ));
     }
     Ok(ClientSnapshot {
+        viewport: [view_x, view_y, view_width, view_height],
         snapshot_id,
         unit_id,
         dead,

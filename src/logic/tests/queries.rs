@@ -195,6 +195,7 @@ fn player_fetch_follows_possession_without_duplicating_the_core_avatar() {
         name: "user".into(),
         color: 0,
         last_snapshot: -1,
+        viewport: [0.; 4],
         x: 80.,
         y: 80.,
         mouse_x: 0.,

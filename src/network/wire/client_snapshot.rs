@@ -119,6 +119,7 @@ fn apply_movement(
     player.shooting = snapshot.shooting;
     player.building = snapshot.building;
     player.selection = snapshot.selection;
+    player.viewport = snapshot.viewport;
     if snapshot.dead || !client_snapshot_unit_matches(player, snapshot) {
         return None;
     }
@@ -244,6 +245,7 @@ pub(crate) fn apply_controlled_client_snapshot(
         }
         ControlledUnit::Building(position) => {
             player.selection = snapshot.selection;
+            player.viewport = snapshot.viewport;
             player.last_snapshot = snapshot.snapshot_id;
             player.mouse_x = snapshot.mouse_x;
             player.mouse_y = snapshot.mouse_y;

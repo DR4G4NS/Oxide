@@ -71,6 +71,9 @@ pub struct SessionPlayer {
     pub name: String,
     pub color: i32,
     pub last_snapshot: i32,
+    /// Most recent accepted view in world units. Private to the connection
+    /// and privileged logic, absent from the player sync body.
+    pub viewport: [f32; 4],
     pub x: f32,
     pub y: f32,
     pub mouse_x: f32,

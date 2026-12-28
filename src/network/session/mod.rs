@@ -700,6 +700,7 @@ pub async fn handle_tcp(
                     name: connect.name,
                     color: connect.color | 0xff,
                     last_snapshot: -1,
+                    viewport: [0.; 4],
                     x: combat.x,
                     y: combat.y,
                     mouse_x: spawn_x,
@@ -899,6 +900,7 @@ pub async fn handle_tcp(
                     } else {
                         player.last_snapshot = snapshot.snapshot_id;
                         player.selection = snapshot.selection;
+                        player.viewport = snapshot.viewport;
                         player.building = false;
                         player.shooting = false;
                         player.weapon_aim = None;

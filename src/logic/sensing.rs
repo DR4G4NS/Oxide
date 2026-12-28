@@ -17,6 +17,17 @@ fn num(value: impl Into<f64>) -> SensorValue {
     SensorValue::Num(value.into())
 }
 
+fn viewport(field: LAccess, session: Option<&crate::network::world::SessionPlayer>) -> SensorValue {
+    let index = match field {
+        LAccess::CameraX => 0,
+        LAccess::CameraY => 1,
+        LAccess::CameraWidth => 2,
+        LAccess::CameraHeight => 3,
+        _ => return NULL,
+    };
+    num(session.map_or(0., |p| p.viewport[index] / 8.))
+}
+
 fn absent(sensor: LAccess) -> SensorValue {
     if sensor == LAccess::Dead {
         num(1)
@@ -78,7 +89,8 @@ impl WorldView<'_> {
             Type => SensorValue::Obj(LObject::UnitType(unit.unit_type)),
             VelocityX => num(unit.velocity_x * 60.0 / 8.0),
             VelocityY => num(unit.velocity_y * 60.0 / 8.0),
-            ShootX | ShootY | Shooting | Name | Mining | MineX | MineY => {
+            CameraX | CameraY | CameraWidth | CameraHeight | ShootX | ShootY | Shooting | Name
+            | Mining | MineX | MineY => {
                 let player = if standard.is_none() {
                     self.world.player_sessions.get(&id).map(|s| s.clone())
                 } else if matches!(unit.authority, UnitAuthority::Player { .. }) {
@@ -87,6 +99,9 @@ impl WorldView<'_> {
                     None
                 };
                 match item {
+                    CameraX | CameraY | CameraWidth | CameraHeight => {
+                        viewport(item, player.as_ref())
+                    }
                     Name => player.map_or(NULL, |p| SensorValue::Obj(LObject::Str(p.name))),
                     Shooting => num(player.map_or_else(
                         || {

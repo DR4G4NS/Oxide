@@ -190,6 +190,7 @@ fn payload_player_for(carrier_id: i32) -> SessionPlayer {
         name: "payload".into(),
         color: 0,
         last_snapshot: -1,
+        viewport: [0.; 4],
         x: 0.0,
         y: 0.0,
         mouse_x: 0.0,

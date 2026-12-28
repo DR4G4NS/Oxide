@@ -42,6 +42,7 @@ fn compare_possession_fixture(fixture: &Value) -> Result<(), String> {
         name: "parity".into(),
         color: 0,
         last_snapshot: -1,
+        viewport: [0.; 4],
         x: 0.0,
         y: 0.0,
         mouse_x: 0.0,

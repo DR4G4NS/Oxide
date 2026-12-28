@@ -1093,6 +1093,7 @@ fn tile_config_uses_exact_typeio_object_and_server_forward_layout() {
         name: "config".into(),
         color: 0,
         last_snapshot: 0,
+        viewport: [0.; 4],
         x: 360.0,
         y: 800.0,
         mouse_x: 360.0,
@@ -1192,6 +1193,7 @@ fn rotate_block_uses_exact_client_and_server_layout() {
         name: "rotate".into(),
         color: 0,
         last_snapshot: 0,
+        viewport: [0.; 4],
         x: 360.0,
         y: 800.0,
         mouse_x: 360.0,
@@ -2062,6 +2064,7 @@ fn player() -> SessionPlayer {
         name: "test".into(),
         color: 0,
         last_snapshot: -1,
+        viewport: [0.; 4],
         x: 0.0,
         y: 0.0,
         mouse_x: 0.0,
@@ -3715,6 +3718,7 @@ fn generated_packet_id(frame: &[u8]) -> u8 {
 
 fn snapshot_with_break(snapshot_id: i32, unit_id: i32, position: i32) -> ClientSnapshot {
     ClientSnapshot {
+        viewport: [0.; 4],
         selection: Default::default(),
         snapshot_id,
         unit_id,
@@ -3819,6 +3823,7 @@ fn mismatched_unit_snapshot_still_begins_a_survival_place() {
     builder.x = (position >> 16) as i16 as f32 * 8.0;
     builder.y = (position as i16 as f32) * 8.0;
     let snapshot = ClientSnapshot {
+        viewport: [0.; 4],
         selection: Default::default(),
         snapshot_id: 11,
         unit_id: 20_000_020,
@@ -4044,6 +4049,7 @@ fn dead_combat_state_still_applies_survival_build_plans() {
     actor.last_snapshot = 10;
     let position = (44 << 16) | 104;
     let snapshot = ClientSnapshot {
+        viewport: [0.; 4],
         selection: Default::default(),
         snapshot_id: 11,
         unit_id: actor.unit_id,
@@ -20348,6 +20354,7 @@ fn p1_strict_anticheat_limits_client_movement_by_elapsed_time() {
     actor.x = 0.0;
     actor.y = 0.0;
     let snapshot = ClientSnapshot {
+        viewport: [0.; 4],
         selection: Default::default(),
         snapshot_id: 1,
         unit_id: actor.unit_id,
@@ -20404,6 +20411,7 @@ fn p1_strict_anticheat_limits_client_movement_by_elapsed_time() {
     near.x = 0.0;
     near.y = 0.0;
     let near_snapshot = ClientSnapshot {
+        viewport: [0.; 4],
         selection: Default::default(),
         snapshot_id: 3,
         unit_id: near.unit_id,
@@ -20435,6 +20443,7 @@ fn p1_strict_anticheat_limits_client_movement_by_elapsed_time() {
     let mut dead = player();
     dead.x = 5.0;
     let dead_snapshot = ClientSnapshot {
+        viewport: [0.; 4],
         selection: Default::default(),
         snapshot_id: 2,
         unit_id: dead.unit_id,

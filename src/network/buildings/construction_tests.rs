@@ -376,6 +376,7 @@ fn block_limit_rechecked_at_construct_finish() {
             name: "builder".into(),
             color: 0,
             last_snapshot: -1,
+            viewport: [0.; 4],
             x: 0.0,
             y: 0.0,
             mouse_x: 0.0,

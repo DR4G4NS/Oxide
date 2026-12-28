@@ -36,7 +36,7 @@ public final class CheckInputs {
         int prior=player.con.lastReceivedClientSnapshot;
         player.con.lastReceivedClientTime=Time.millis()-3000;
         NetServer.clientSnapshot(player,seq,who,dead,x,y,mx,my,angle,base,vx,vy,null,
-            boost,fire,chat,build,selected<0?null:Vars.content.block(selected),rotation,plans,0,0,64,64);
+            boost,fire,chat,build,selected<0?null:Vars.content.block(selected),rotation,plans,in.readFloat(),in.readFloat(),in.readFloat(),in.readFloat());
         player.unit().snapSync();
         if(player.con.lastReceivedClientSnapshot==seq){
             accepted++;
@@ -116,6 +116,9 @@ public final class CheckInputs {
             if(unit.dead)throw new AssertionError(CheckForce.label+" unexpectedly lost pilot");
             var site=cell.build instanceof ConstructBuild b?b:null;
             CheckForce.same("sequence",in.readInt(),p.con.lastReceivedClientSnapshot);
+            for(var key:new mindustry.logic.LAccess[]{mindustry.logic.LAccess.cameraX,mindustry.logic.LAccess.cameraY,mindustry.logic.LAccess.cameraWidth,mindustry.logic.LAccess.cameraHeight}){
+                CheckForce.same(key.name(),in.readFloat(),(float)unit.sense(key));
+            }
             CheckForce.same("x",in.readFloat(),unit.x);
             CheckForce.same("y",in.readFloat(),unit.y);
             CheckForce.same("vx",in.readFloat(),unit.vel.x);

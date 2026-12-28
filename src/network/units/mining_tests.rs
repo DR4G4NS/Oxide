@@ -50,6 +50,7 @@ fn packet(tick: i32, unit_id: i32, wall: bool) -> ClientSnapshot {
         Vec::new()
     };
     ClientSnapshot {
+        viewport: [0.; 4],
         snapshot_id: tick,
         unit_id,
         dead: false,

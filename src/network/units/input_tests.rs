@@ -35,6 +35,12 @@ fn input(tick: i32, block: i16, breaking: bool) -> ClientSnapshot {
     let dead = stage == 21;
     let ignored = stale || absent || mismatch || dead;
     ClientSnapshot {
+        viewport: [
+            450.25 + tick as f32,
+            480.5 - tick as f32,
+            512. + stage as f32,
+            384. - stage as f32,
+        ],
         snapshot_id: if stale {
             tick - 4
         } else if equal {
@@ -102,6 +108,9 @@ fn write_input(data: &mut Vec<u8>, s: &ClientSnapshot) {
     }
     data.write_s(s.selection.block.unwrap_or(-1)).unwrap();
     data.write_i(s.selection.rotation).unwrap();
+    for value in s.viewport {
+        data.write_f(value).unwrap();
+    }
 }
 
 #[test]
@@ -204,6 +213,25 @@ fn building_while_firing_respects_trigger_and_plans_when_motion_is_ignored() {
                 let site = w.tiles.get(&SITE).map(|t| t.clone());
                 let active = site.as_ref().filter(|t| is_construct_block(t.block));
                 data.write_i(player.last_snapshot).unwrap();
+                {
+                    use crate::logic::{LAccess, SensorValue, WorldView};
+                    let view = WorldView {
+                        world: &w,
+                        processor_pos: 0,
+                        out: &NOOP,
+                    };
+                    for item in [
+                        LAccess::CameraX,
+                        LAccess::CameraY,
+                        LAccess::CameraWidth,
+                        LAccess::CameraHeight,
+                    ] {
+                        let SensorValue::Num(n) = view.unit_sensor(UNIT, item) else {
+                            panic!("missing camera")
+                        };
+                        data.write_f(n as f32).unwrap();
+                    }
+                }
                 let u = w.enemies.get(&UNIT).unwrap().clone();
                 let aim = w.weapon_aims.get(&(false, UNIT)).map_or((0., 0.), |c| *c);
                 for f in [
