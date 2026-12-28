@@ -457,6 +457,9 @@ block snapshots after at least 360 ticks.
 
 [CheckFogWire](tools/inspect/CheckFogWire.java) sends the generated packets
 to the client over 180 steps and checks 246 hidden actors and 12 returns.
+The same probe reads 180 initial world streams and compares all 446 unit
+records with `inFogTo`. The 28 firing actors beyond sight appear only in
+subsequent snapshots, which use `isSyncHidden`.
 [CheckReplication](tools/inspect/CheckReplication.java) runs from the same
 fixture. ArcNet reads the compressed frames for ten groups of 1–100 players.
 `NetServer.writeEntitySnapshotsAll` serializes the same 482 actors to check

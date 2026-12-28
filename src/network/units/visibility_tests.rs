@@ -81,6 +81,7 @@ fn fog_wire_scouts_and_player_cross_sight_and_shoot_in_darkness() {
     let w = arena();
     let mut trace = Vec::new();
     let mut hidden = 0;
+    let mut loaded = 0;
     for tick in 0i32..180 {
         let x = 480. + (45 - (tick % 90 - 45).abs()) as f32 * 8.;
         let units = [
@@ -103,6 +104,10 @@ fn fog_wire_scouts_and_player_cross_sight_and_shoot_in_darkness() {
             trace.write_f(y).unwrap();
             trace.write_bool(shoot).unwrap();
         }
+        let stream = crate::engine::save_io::network_world_entities(&w, 1).unwrap();
+        loaded += i32::from_be_bytes(stream[..4].try_into().unwrap());
+        trace.write_i(stream.len() as i32).unwrap();
+        trace.extend(stream);
         let packets = frames(&w, Some(1), Scope::All).unwrap();
         trace.write_b(packets.len() as u8).unwrap();
         for (kind, bytes) in packets {
@@ -114,7 +119,7 @@ fn fog_wire_scouts_and_player_cross_sight_and_shoot_in_darkness() {
             trace.extend(bytes);
         }
     }
-    assert!(hidden > 180);
+    assert_eq!((hidden, loaded), (246, 446));
     if let Ok(dir) = std::env::var("OXIDE_FOG_FIXTURES") {
         std::fs::write(format!("{dir}/fog-wire.bin"), trace).unwrap();
     }

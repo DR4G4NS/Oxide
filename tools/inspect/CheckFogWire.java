@@ -12,7 +12,7 @@ import mindustry.net.*;
 
 /** Hand the exact Rust packets to the generated client code and track disappearing actors. */
 public final class CheckFogWire {
-    static int frames, hidden, reveals, shooting;
+    static int frames, hidden, reveals, shooting, loaded;
     static Set<Integer> old = new HashSet<>();
 
     static void init(Path dir) throws Exception {
@@ -60,6 +60,24 @@ public final class CheckFogWire {
             if(u.isSyncHidden(Team.sharded))concealed.add(id);
             if(u.isShooting && u.inFogTo(Team.sharded))shooting++;
         }
+        var wanted=new TreeSet<Integer>();
+        for(var e:units.entrySet()){
+            if(!e.getValue().inFogTo(Team.sharded))wanted.add(e.getKey());
+        }
+        var world=new DataInputStream(new ByteArrayInputStream(in.readNBytes(in.readInt())));
+        int size=world.readInt();
+        if(size!=wanted.size())throw new AssertionError("world "+tick+" size="+size+" expected="+wanted);
+        for(int i=0;i<size;i++){
+            var chunk=new DataInputStream(new ByteArrayInputStream(world.readNBytes(world.readInt())));
+            var u=(Unit)EntityMapping.map(chunk.readUnsignedByte()).get();
+            int id=chunk.readInt();
+            u.id=id;
+            u.read(Reads.get(chunk));
+            if(!wanted.remove(id) || chunk.available()!=0 || u.team!=units.get(id).team || u.type!=units.get(id).type)
+                throw new AssertionError("world actor "+id+" tick="+tick);
+            loaded++;
+        }
+        if(!wanted.isEmpty() || world.available()!=0)throw new AssertionError("world mismatch tick="+tick);
         var removed=new TreeSet<Integer>();
         var synced=new TreeSet<Integer>();
         int count=in.readUnsignedByte();
@@ -123,7 +141,7 @@ public final class CheckFogWire {
         }
         CheckReplication.check(Path.of(args[0]));
         if(reveals<12 || shooting<24)throw new AssertionError("missing cycles");
-        System.out.printf("OK fog network build=%s ticks=180 packets=%d hidden=%d returns=%d firing=%d%n",
-            Version.buildString(),frames,hidden,reveals,shooting);
+        System.out.printf("OK fog network build=%s ticks=180 packets=%d hidden=%d returns=%d firing=%d worlds=180 loaded=%d%n",
+            Version.buildString(),frames,hidden,reveals,shooting,loaded);
     }
 }

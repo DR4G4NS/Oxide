@@ -119,9 +119,8 @@ pub(crate) fn firing(
         .is_some_and(|w| w.mounts.iter().any(|m| m.command.shoot))
 }
 
-/// Full world transfers use the same per-team visibility as the subsequent
-/// snapshots. Avoid adding a player's core body while they pilot another
-/// unit, including during a reconnect.
+/// NetworkIO writes only units in view. Shooting in fog exposes the
+/// actor in subsequent sync packets, after the initial world stream.
 pub(crate) fn world_units(world: &DynamicWorld, team: u8) -> Vec<EnemyUnit> {
     snapshot_units(world, Some(team))
 }
@@ -129,17 +128,11 @@ pub(crate) fn world_units(world: &DynamicWorld, team: u8) -> Vec<EnemyUnit> {
 /// A native save also includes connected players' physical core units.
 /// Their session-local controllers need not exist when read back.
 pub(crate) fn snapshot_units(world: &DynamicWorld, team: Option<u8>) -> Vec<EnemyUnit> {
-    let mut view = View::new(world, team);
-    let mut units = Vec::new();
-    for unit in world.synced_units() {
-        let id = unit.id;
-        let controller = view.team.and_then(|_| {
-            crate::network::units::controller::controlling_session_for_unit(world, id)
-        });
-        if !view.hide_unit(world, &unit, controller.as_ref()) {
-            units.push(unit);
-        }
-    }
+    let view = View::new(world, team);
+    let included = |body: &EnemyUnit| {
+        !body.block_unit() && view.team.is_none_or(|team| fog::visible(world, team, body))
+    };
+    let mut units: Vec<_> = world.synced_units().into_iter().filter(included).collect();
     let mut players: Vec<_> = world
         .player_sessions
         .iter()
@@ -150,14 +143,7 @@ pub(crate) fn snapshot_units(world: &DynamicWorld, team: Option<u8>) -> Vec<Enem
         let Some(mut body) = crate::network::combat::avatar::body(world, player.unit_id) else {
             continue;
         };
-        if view.hide_avatar(
-            Some(world),
-            &player,
-            body.team,
-            body.unit_type,
-            (body.x, body.y),
-            player.shooting,
-        ) {
+        if !included(&body) {
             continue;
         }
         body.build_plans = encode::player_builder_plans(&player, Some(world));

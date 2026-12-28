@@ -441,7 +441,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_FOG_FIXTURES", [
             "fog_wire_scouts_and_player_cross_sight_and_shoot_in_darkness",
             "periodic_sync_chunks_complete_entities_and_keeps_arcnet_lengths",
-        ], "CheckFogWire", f"OK fog network build={target.build} ticks=180 packets=274 hidden=246 returns=12 firing=28")
+        ], "CheckFogWire", f"OK fog network build={target.build} ticks=180 packets=274 hidden=246 returns=12 firing=28 worlds=180 loaded=446")
         fixture_probe(jar_path, tmp_path, "OXIDE_PUMP_FIXTURES", [
             "pumping_tracks_fuel_terrain_power_capacity_and_item_clock_across_snapshots",
         ], "CheckPumps", f"OK pumps build={target.build} cases=60 ticks=32400 snapshots=360")
