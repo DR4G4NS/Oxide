@@ -710,8 +710,8 @@ pub async fn handle_tcp(
                     viewport: [0.; 4],
                     x: position.0,
                     y: position.1,
-                    mouse_x: spawn_x,
-                    mouse_y: spawn_y,
+                    mouse_x: 0.,
+                    mouse_y: 0.,
                     rotation: 90.0,
                     velocity_x: 0.0,
                     velocity_y: 0.0,
@@ -895,7 +895,7 @@ pub async fn handle_tcp(
                     let now = std::time::Instant::now();
                     let elapsed_ms = input::motion_budget(&mut last_client_snapshot_time, now);
                     if !joined {
-                        joining::sample_before_join(player, &snapshot);
+                        joining::sample_camera(player, &snapshot);
                         continue;
                     }
                     if alive {
@@ -942,15 +942,7 @@ pub async fn handle_tcp(
                             }
                         }
                     } else {
-                        player.last_snapshot = snapshot.snapshot_id;
-                        player.selection = snapshot.selection;
-                        player.viewport = snapshot.viewport;
-                        player.building = false;
-                        player.shooting = false;
-                        player.weapon_aim = None;
-                        player.boosting = false;
-                        player.mouse_x = snapshot.mouse_x;
-                        player.mouse_y = snapshot.mouse_y;
+                        joining::sample_while_dead(&world, player, &snapshot);
                     }
                     crate::network::wire::client_snapshot::publish_input(&world, player);
                     if alive

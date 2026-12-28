@@ -23,7 +23,7 @@ pub(crate) fn cancel_stream(world: &DynamicWorld, player: i32, unit: i32) {
 
 /// While there is only a Player, its camera can influence which of two
 /// equally large cores spawns the first ship. There is no unit to modify.
-pub(crate) fn sample_before_join(player: &mut SessionPlayer, snapshot: &ClientSnapshot) {
+pub(crate) fn sample_camera(player: &mut SessionPlayer, snapshot: &ClientSnapshot) {
     player.last_snapshot = snapshot.snapshot_id;
     player.viewport = snapshot.viewport;
     player.selection = snapshot.selection;
@@ -33,6 +33,25 @@ pub(crate) fn sample_before_join(player: &mut SessionPlayer, snapshot: &ClientSn
     player.mouse_y = snapshot.mouse_y;
     player.x = snapshot.x;
     player.y = snapshot.y;
+}
+
+/// A dead pilot still controls a camera. Its position selects the nearest
+/// eligible core, but must never move the old falling body.
+pub(crate) fn sample_while_dead(
+    world: &DynamicWorld,
+    player: &mut SessionPlayer,
+    snapshot: &ClientSnapshot,
+) {
+    sample_camera(player, snapshot);
+    player.building = false;
+    player.weapon_aim = None;
+    if let Some(mut p) = world
+        .players
+        .get_mut(&player.unit_id)
+        .filter(|p| p.player_id == player.id && p.dead)
+    {
+        (p.x, p.y) = (player.x, player.y);
+    }
 }
 
 /// Team assignment takes place at ConnectPacket. Spawn selection uses
@@ -68,12 +87,13 @@ pub(crate) fn activate_profile(
         origin,
     );
     let no_spawn = fresh.dead;
-    let mut profile = world
+    let existing = world
         .player_profiles
         .get(&player.uuid)
         .filter(|p| p.team == team)
-        .map(|profile| profile.clone())
-        .unwrap_or(fresh);
+        .map(|profile| profile.clone());
+    let launching = existing.is_none() && !no_spawn;
+    let mut profile = existing.unwrap_or(fresh);
     profile.player_id = player.id;
     profile.unit_id = player.unit_id;
     let kind = crate::network::combat::avatar::core_ship_type(world, &profile);
@@ -90,6 +110,9 @@ pub(crate) fn activate_profile(
     }
     if no_spawn {
         super::join_without_core(&mut profile);
+    }
+    if launching {
+        super::launch(world, profile.unit_id, Some(player), kind);
     }
     player.x = profile.x;
     player.y = profile.y;

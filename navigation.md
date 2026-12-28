@@ -281,7 +281,11 @@ confirmations on two teams, including 600 early camera and build inputs,
 repeating and stale sequence numbers, and two confirmations per player.
 The six core types cover a second base, loss, replacement and a new core
 during the transfer. The JARs and Oxide spawn 240 ships. The other 60
-arrivals wait for a core. Run
+arrivals wait for a core. Compare the player and ship bytes at confirmation
+and on two inputs that still report a missing body. The 900 packets cover
+the launch impulse, aim, triggers and movement of a dead player's camera.
+The comparison reads 1,452 mount timers separately because the normal
+unit snapshot omits reload. Run
 `cargo test --locked --lib the_first_ship -- --test-threads=1`.
 The reconnect smoke sends a plan before confirmation, then waits for
 a reliable ping reply before saving. It checks the discovery count,

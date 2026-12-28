@@ -3,8 +3,11 @@
 use super::*;
 use crate::network::{
     decoders::{BuildPlan, ClientSnapshot},
-    units::respawn::joining::{activate_profile, reserve_stream, sample_before_join},
-    wire::client_snapshot::client_snapshot_is_current,
+    units::respawn::joining::{activate_profile, reserve_stream, sample_camera, sample_while_dead},
+    wire::{
+        client_snapshot::{apply_controlled_client_snapshot, client_snapshot_is_current},
+        encode::encode_initial_entity_snapshot_in,
+    },
     world::PlayerSelection,
 };
 
@@ -20,6 +23,9 @@ fn the_first_ship_uses_the_camera_and_live_cores_at_confirmation() {
                     world.wave_rules.write().env = 1;
                     world.wave_rules.write().pvp = true;
                     let mut p = session(42);
+                    p.name = "downloading".into();
+                    p.color = -1;
+                    p.rotation = 90.;
                     let id = p.unit_id;
                     if change != 3 {
                         core(&world, team, MAIN, block);
@@ -65,7 +71,7 @@ fn the_first_ship_uses_the_camera_and_live_cores_at_confirmation() {
                             }],
                         };
                         if client_snapshot_is_current(&p, &request) {
-                            sample_before_join(&mut p, &request);
+                            sample_camera(&mut p, &request);
                         }
                         assert!(world.players.is_empty() && world.player_profiles.is_empty());
                         assert!(
@@ -100,8 +106,8 @@ fn the_first_ship_uses_the_camera_and_live_cores_at_confirmation() {
                     }
                     activate_profile(&world, &mut p).unwrap();
                     super::super::respawn::confirm_join(&world, &p);
-                    world.player_sessions.insert(id, p);
-                    let ship = world.players.get(&id).unwrap();
+                    world.player_sessions.insert(id, p.clone());
+                    let ship = world.players.get(&id).unwrap().clone();
                     rows.write_bool(ship.dead).unwrap();
                     if !ship.dead {
                         rows.write_s(ship.core_kind.unwrap()).unwrap();
@@ -109,6 +115,51 @@ fn the_first_ship_uses_the_camera_and_live_cores_at_confirmation() {
                         rows.write_f(ship.y).unwrap();
                         rows.write_f(ship.health).unwrap();
                         ships += 1;
+                    }
+                    assert_eq!(
+                        super::super::interpolation::awaiting_input(&world, &p),
+                        !ship.dead
+                    );
+                    if !ship.dead {
+                        assert!(p.velocity_y > 0.);
+                    }
+                    first_sync(&world, &p, &mut rows);
+                    for n in 0..2 {
+                        let request = ClientSnapshot {
+                            snapshot_id: 9 + n,
+                            x: 106. + n as f32,
+                            y: 120.,
+                            mouse_x: 320. - n as f32,
+                            mouse_y: 400.,
+                            viewport: [0.; 4],
+                            unit_id: -1,
+                            dead: true,
+                            boosting: true,
+                            shooting: n == 0,
+                            rotation: 90.,
+                            base_rotation: 0.,
+                            velocity_x: 2.,
+                            velocity_y: 0.,
+                            selection: PlayerSelection::default(),
+                            building: n == 1,
+                            mining_position: None,
+                            plans: Vec::new(),
+                        };
+                        if ship.dead {
+                            sample_while_dead(&world, &mut p, &request);
+                            assert_eq!(world.players.get(&id).unwrap().x, request.x);
+                        } else {
+                            apply_controlled_client_snapshot(
+                                &mut p,
+                                &request,
+                                &world,
+                                true,
+                                16,
+                                Some(std::time::Instant::now()),
+                            );
+                            assert!(!super::super::interpolation::awaiting_input(&world, &p));
+                        }
+                        first_sync(&world, &p, &mut rows);
                     }
                     cases += 1;
                 }
@@ -118,5 +169,31 @@ fn the_first_ship_uses_the_camera_and_live_cores_at_confirmation() {
     assert_eq!((cases, sent, ships), (300, 600, 240));
     if let Some(dir) = std::env::var_os("OXIDE_RESPAWN_FIXTURES") {
         std::fs::write(std::path::Path::new(&dir).join("joining.bin"), rows).unwrap();
+    }
+}
+
+fn first_sync(world: &DynamicWorld, p: &crate::network::world::SessionPlayer, rows: &mut Vec<u8>) {
+    let id = p.unit_id;
+    let ship = world.players.get(&id).unwrap().clone();
+    let raw = encode_initial_entity_snapshot_in(p, Some(&ship), Some(world)).unwrap();
+    rows.write_i(id).unwrap();
+    rows.write_s(raw.len() as i16).unwrap();
+    rows.extend(raw);
+    let guns = world.game_state.extras.weapons.get(&id);
+    let mounts = guns.as_ref().map_or(&[][..], |a| a.mounts.as_slice());
+    rows.write_b(mounts.len() as u8).unwrap();
+    if ship.dead {
+        assert!(guns.is_none());
+        return;
+    }
+    let specs = crate::game::mounts::weapon_mounts(ship.core_kind.unwrap());
+    assert_eq!(mounts.len(), specs.len());
+    for (gun, spec) in mounts.iter().zip(specs) {
+        assert_eq!(gun.reload, spec.reload);
+        if spec.controllable {
+            assert_eq!(gun.command.shoot, p.weapon_aim.is_some() && p.shooting);
+            assert_eq!(gun.command.aim, p.weapon_aim.unwrap_or_default());
+        }
+        rows.write_f(gun.reload).unwrap();
     }
 }

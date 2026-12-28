@@ -515,7 +515,7 @@ pub(crate) fn write_player_body(
     entities.write_typeio_string(Some(&player.name))?;
     entities.write_s(player.selection.block.unwrap_or(-1))?;
     entities.write_i(player.selection.rotation)?;
-    entities.write_bool(player.shooting && health > 0.0)?;
+    entities.write_bool(player.shooting)?;
     entities.write_b(team)?; // player team
     entities.write_bool(player.selection.typing)?;
     match player.controlled_unit {
@@ -609,6 +609,9 @@ pub(super) fn append_player(
     let entities = &mut batch.data;
 
     // UnitEntityLegacyAlpha/Beta/Gamma share UnitEntity.writeSync (ASTRA C07).
+    let waiting =
+        world.is_some_and(|w| crate::network::units::interpolation::awaiting_input(w, player));
+    let shooting = !waiting && player.shooting && health > 0.;
     let send_avatar = core_controlled
         && combat.is_none_or(|s| !s.dead)
         && !viewer.hide_avatar(
@@ -617,15 +620,19 @@ pub(super) fn append_player(
             team,
             core_content_id,
             (world_x, world_y),
-            player.shooting && health > 0.0,
+            shooting,
         );
     if send_avatar {
         entities.write_i(player.unit_id)?;
         entities.write_b(core_class_id)?;
         entities.write_b(0)?; // abilities
-        let aim = player
-            .weapon_aim
-            .unwrap_or((player.mouse_x, player.mouse_y));
+        let aim = if waiting {
+            (0., 0.)
+        } else {
+            player
+                .weapon_aim
+                .unwrap_or((player.mouse_x, player.mouse_y))
+        };
         entities.write_f(aim.0)?;
         entities.write_f(aim.1)?;
         entities.write_b(0)?; // player controller
@@ -633,7 +640,7 @@ pub(super) fn append_player(
         entities.write_f(1.0)?; // elevation
         entities.write_l(combat.map_or(0, |c| c.flag.to_bits() as i64))?;
         entities.write_f(health)?;
-        entities.write_bool(player.shooting && health > 0.0)?;
+        entities.write_bool(shooting)?;
         entities.write_i(player.mining_position.unwrap_or(-1))?;
         write_unit_mounts(
             entities,
@@ -641,7 +648,7 @@ pub(super) fn append_player(
             player.unit_id,
             core_content_id,
             aim,
-            player.shooting && health > 0.0,
+            shooting,
         )?;
         if core_class_id == PAYLOAD_UNIT_CLASS_ID {
             // PayloadUnit.writeSync carries complete building bodies after the mounts.

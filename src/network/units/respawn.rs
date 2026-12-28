@@ -293,6 +293,20 @@ enum Origin {
     Dock { x: f32, y: f32, rotation: f32 },
 }
 
+/// A ship leaving a core starts with an upward impulse and full reload
+/// timers. A pilot leaving a dock uses the normal unit defaults instead.
+fn launch(world: &DynamicWorld, id: i32, player: Option<&mut SessionPlayer>, kind: i16) {
+    if let Some(p) = player {
+        let size = unit_movement(kind).hit_size;
+        p.velocity_y = 3. / (size * size * std::f32::consts::PI);
+    }
+    let mut guns = Armament::new(kind);
+    for (mount, spec) in guns.mounts.iter_mut().zip(weapon_mounts(kind)) {
+        mount.reload = spec.reload;
+    }
+    world.game_state.extras.weapons.insert(id, guns);
+}
+
 fn install(
     world: &DynamicWorld,
     mut player: Option<&mut SessionPlayer>,
@@ -316,10 +330,6 @@ fn install(
         p.x = x;
         p.y = y;
         p.rotation = rotation;
-        if matches!(origin, Origin::Core(_)) {
-            let size = unit_movement(kind).hit_size;
-            p.velocity_y = 3. / (size * size * std::f32::consts::PI);
-        }
     }
     detach_player_plans(world, previous, state.player_id);
     world.game_state.extras.weapons.remove(&previous);
@@ -341,13 +351,15 @@ fn install(
     state.clear_statuses();
     state.dead = false;
     state.respawn_timer = 0.;
-    let mut guns = Armament::new(kind);
     if matches!(origin, Origin::Core(_)) {
-        for (mount, spec) in guns.mounts.iter_mut().zip(weapon_mounts(kind)) {
-            mount.reload = spec.reload;
-        }
+        launch(world, id, player.as_deref_mut(), kind);
+    } else {
+        world
+            .game_state
+            .extras
+            .weapons
+            .insert(id, Armament::new(kind));
     }
-    world.game_state.extras.weapons.insert(id, guns);
     world.players.insert(id, state.clone());
     if let Some(p) = player {
         super::interpolation::reset(world, p, std::time::Instant::now());

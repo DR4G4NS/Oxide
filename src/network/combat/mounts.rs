@@ -17,6 +17,35 @@ use crate::state::weapons::{Armament, Command, Mount, ScheduledRound, ScheduledS
 
 type Point = (f32, f32);
 
+/// Control changes are visible between two simulation steps, including
+/// during a pause. Do not advance reload, targeting or any shot timers.
+pub(crate) fn accept_input(world: &DynamicWorld, id: i32, kind: i16, aim: Point, shooting: bool) {
+    let specs = weapon_mounts(kind);
+    if !specs.iter().any(|w| w.controllable) {
+        return;
+    }
+    let mut guns = world
+        .game_state
+        .extras
+        .weapons
+        .entry(id)
+        .or_insert_with(|| Armament::new(kind));
+    if guns.kind != kind {
+        *guns = Armament::new(kind);
+    }
+    for (gun, spec) in guns.mounts.iter_mut().zip(specs) {
+        if spec.controllable {
+            gun.command = Command {
+                aim,
+                shoot: shooting,
+                rotate: shooting,
+            };
+            gun.target = None;
+            gun.lock = None;
+        }
+    }
+}
+
 pub(super) fn translate(origin: Point, degrees: f32, x: f32, y: f32) -> Point {
     let a = degrees.to_radians();
     let (sin, cos) = (arc_sin(a), arc_cos(a));

@@ -117,6 +117,15 @@ pub(crate) fn receive(
     live.target = target;
 }
 
+/// A remote player can send a cursor and trigger while still downloading
+/// the world. Its new body has no aim until it receives its own first input.
+/// Detached sessions without a remote body clock retain their direct controls.
+pub(crate) fn awaiting_input(world: &DynamicWorld, player: &SessionPlayer) -> bool {
+    player.weapon_aim.is_none()
+        && player.controlled_unit == ControlledUnit::Core
+        && observed(world, player).is_some()
+}
+
 pub(crate) fn observed(world: &DynamicWorld, player: &SessionPlayer) -> Option<(f32, f32)> {
     world
         .strategy

@@ -98,9 +98,14 @@ pub(crate) fn update(
     let Some(mut unit) = body(world, session.unit_id) else {
         return false;
     };
-    let aim = session
-        .weapon_aim
-        .unwrap_or_else(|| super::aim::pointer(&unit, (session.mouse_x, session.mouse_y)));
+    let waiting = crate::network::units::interpolation::awaiting_input(world, session);
+    let aim = if waiting {
+        (0., 0.)
+    } else {
+        session
+            .weapon_aim
+            .unwrap_or_else(|| super::aim::pointer(&unit, (session.mouse_x, session.mouse_y)))
+    };
     let builder = crate::game::mounts::weapon_mounts(unit.unit_type)
         .iter()
         .any(|m| m.no_attack && !m.repair_beam);
@@ -115,7 +120,7 @@ pub(crate) fn update(
             unit.update_building = q.updating;
         }
     }
-    let shooting = session.shooting && aim.0.is_finite() && aim.1.is_finite();
+    let shooting = !waiting && session.shooting && aim.0.is_finite() && aim.1.is_finite();
     if !shooting && !builder && !world.game_state.extras.weapons.contains_key(&unit.id) {
         return false;
     }

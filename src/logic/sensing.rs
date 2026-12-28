@@ -117,7 +117,7 @@ impl WorldView<'_> {
                                 .get(&id)
                                 .is_some_and(|control| control.shooting)
                         },
-                        |p| p.shooting,
+                        |p| p.shooting && !units::interpolation::awaiting_input(self.world, &p),
                     )),
                     ShootX | ShootY => {
                         let (x, y) = player.map_or_else(
@@ -127,7 +127,13 @@ impl WorldView<'_> {
                                     .get(&(false, id))
                                     .map_or((0.0, 0.0), |aim| *aim)
                             },
-                            |p| p.weapon_aim.unwrap_or((p.mouse_x, p.mouse_y)),
+                            |p| {
+                                if units::interpolation::awaiting_input(self.world, &p) {
+                                    (0., 0.)
+                                } else {
+                                    p.weapon_aim.unwrap_or((p.mouse_x, p.mouse_y))
+                                }
+                            },
                         );
                         num(if item == ShootX { x } else { y } / 8.0)
                     }

@@ -215,7 +215,46 @@ public final class CheckRespawn {
         for(var gun:ship.mounts)check("reload",in.readFloat(),gun.reload);
         docks++;
     }
-    static int arrivals, inputs, confirmedShips;
+    static int arrivals, inputs, confirmedShips, firstSyncs, firstMounts, different, clocks;
+
+    static void firstSync(DataInputStream in,Player p)throws IOException{
+        int translated=in.readInt();
+        var rust=in.readNBytes(in.readUnsignedShort());
+        var out=new ByteArrayOutputStream();
+        var data=new DataOutputStream(out);
+        var writes=Writes.get(data);
+        Unit u=p.unit();
+        int original=u==null ? -1 : u.id;
+        // The reliable joining stream sends the ship before its reference.
+        if(u!=null){
+            u.id=translated;
+            data.writeInt(u.id);
+            data.writeByte(u.classId());
+            u.writeSync(writes);
+        }
+        data.writeInt(p.id);
+        data.writeByte(p.classId());
+        p.writeSync(writes);
+        if(u!=null)u.id=original;
+        var raw=out.toByteArray();
+        var jar=java.nio.ByteBuffer.allocate(raw.length+4).putShort((short)(u==null?1:2))
+            .putShort((short)raw.length).put(raw).array();
+        int offset=Arrays.mismatch(rust,jar);
+        if(offset!=-1){
+            if(different<6)System.err.println(context+" mismatch at "+offset+" Rust="+
+                java.util.HexFormat.of().formatHex(rust)+" JAR="+java.util.HexFormat.of().formatHex(jar));
+            different++;
+        }
+        int guns=in.readUnsignedByte();
+        int expected=u==null?0:u.mounts.length;
+        if(guns!=expected)clocks++;
+        for(int i=0;i<guns;i++){
+            float reload=in.readFloat();
+            if(i>=expected || u.mounts[i].reload!=reload)clocks++;
+            firstMounts++;
+        }
+        firstSyncs++;
+    }
     static void join(DataInputStream in)throws Exception{
         Groups.clear();
         Time.clear();
@@ -232,7 +271,9 @@ public final class CheckRespawn {
         if(change!=3)core(team,8,8,block);
         if(change<2)core(team,29,28,block);
         var actor=Player.create();
+        actor.id=42;
         actor.name="downloading";
+        actor.color.set(arc.graphics.Color.white);
         actor.team(team);
         actor.con=new CheckPlayerMotion.Local();
         actor.con.player=actor;
@@ -276,6 +317,13 @@ public final class CheckRespawn {
             check("health",in.readFloat(),ship.health);
             confirmedShips++;
         }
+        firstSync(in,actor);
+        // During the first packets the client can still report no unit.
+        for(int i=0;i<2;i++){
+            NetServer.clientSnapshot(actor,9+i,-1,true,106+i,120,320-i,400,90,0,2,0,null,
+                true,i==0,false,i==1,null,0,null,0,0,0,0);
+            firstSync(in,actor);
+        }
         arrivals++;
     }
     public static void main(String[] args)throws Exception{
@@ -300,9 +348,11 @@ public final class CheckRespawn {
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"joining.bin"))))){
             while(in.available()>0)join(in);
         }
+        if(different+clocks>0)throw new AssertionError("initial packets "+different+"/"+firstSyncs+" mount differences "+clocks);
         if(spawns==0||second==0||dead==0||buildings==0)throw new AssertionError("missing transitions");
         System.out.println("OK respawn build="+Version.buildString()+" cases="+cases+" ticks="+steps+
             " buildings="+buildings+" spawns="+spawns+" waiting="+dead+" second="+second+" syncs="+syncs+" rejoins="+rejoins+" docks="+docks+
-            " arrivals="+arrivals+" inputs="+inputs+" ships="+confirmedShips);
+            " arrivals="+arrivals+" inputs="+inputs+" ships="+confirmedShips+
+            " packets="+firstSyncs+" mounts="+firstMounts);
     }
 }
