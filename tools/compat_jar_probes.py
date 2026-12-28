@@ -757,7 +757,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_PORT_FIXTURES", [
             "router_placement_native_reload_and_reopened_ports_keep_the_proximity_order",
         ], "CheckProximity", f"OK proximity build={target.build} placements=12 reloads=12 "
-            "replacements=24 ticks=11520 snapshots=96", readback_key="OXIDE_PORT_READBACK")
+            "replacements=24 rotations=48 ticks=11520 snapshots=96", readback_key="OXIDE_PORT_READBACK")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "all_duct_directions_track_filtered_blocked_and_powered_transfers_over_960_ticks",
         ], "CheckDucts", f"OK ducts build={target.build} ticks=31680 bodies=39360")
@@ -1116,6 +1116,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_RPC_FIXTURES", [
             "generated_forwarders_preserve_arguments_and_select_connections_not_players",
         ], "CheckForwarding", f"OK forwarding build={target.build} classes=13 recipients=35")
+        fixture_probe(jar_path, tmp_path, "OXIDE_RPC_FIXTURES", [
+            "configure_and_rotate_calls_check_ownership_before_filters_and_undo_private_predictions",
+        ], "CheckBuildingActions", f"OK building actions build={target.build} cases=608 filters=409 undos=351 forwarded=217")
         fixture_probe(jar_path, tmp_path, "OXIDE_RPC_FIXTURES", [
             "server_ingress_and_menu_limits_match_the_packet_registry",
         ], "CheckIngress", f"OK ingress build={target.build} decisions=346 callbacks=96 valid=20")

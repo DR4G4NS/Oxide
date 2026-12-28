@@ -45,7 +45,7 @@ public final class CheckForwarding {
         }
     }
 
-    static Net server(List<Peer> peers) {
+    static Net server(List<? extends NetConnection> peers) {
         var provider = (Net.NetProvider)Proxy.newProxyInstance(CheckForwarding.class.getClassLoader(),
             new Class<?>[]{Net.NetProvider.class}, (instance, method, params) -> {
                 if (method.isDefault()) return InvocationHandler.invokeDefault(instance, method, params);

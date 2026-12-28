@@ -15,14 +15,11 @@ use crate::network::economy::payload::{
     apply_request_build_payload, apply_request_drop_payload, apply_request_unit_payload,
 };
 use crate::network::listener::apply_client_snapshot;
-use crate::network::listener::apply_rotate_block;
-use crate::network::listener::apply_tile_config;
 use crate::network::listener::broadcast_player_snapshot;
 use crate::network::listener::broadcast_respawn;
 use crate::network::listener::deposit_player_inventory;
 use crate::network::listener::encode_block_snapshot;
 use crate::network::listener::encode_construct_finish;
-use crate::network::listener::encode_rotate_block_frame;
 use crate::network::listener::encode_take_items_frame;
 use crate::network::listener::encode_tile_config_frame;
 use crate::network::listener::encode_transfer_item_to_frame;
@@ -1099,42 +1096,6 @@ pub async fn handle_tcp(
                 id: REQUEST_BLOCK_SNAPSHOT_PACKET_ID,
                 payload,
             }) if joined => {
-                use crate::network::buildings::construction::apply_build_plans;
-                use crate::network::buildings::construction::encode_begin_break;
-                use crate::network::buildings::construction::encode_begin_place;
-                use crate::network::buildings::construction::remove_team_plan;
-                use crate::network::codec::{
-                    read_packet, write_tcp_packet, Reads, FRAMEWORK_MESSAGE_ID, MAX_PACKET_SIZE,
-                };
-                use crate::network::economy::compute_power_efficiency;
-                use crate::network::economy::payload::{
-                    apply_request_build_payload, apply_request_drop_payload,
-                    apply_request_unit_payload,
-                };
-                use crate::network::listener::apply_client_snapshot;
-                use crate::network::listener::apply_rotate_block;
-                use crate::network::listener::apply_tile_config;
-                use crate::network::listener::broadcast_player_snapshot;
-                use crate::network::listener::broadcast_respawn;
-                use crate::network::listener::deposit_player_inventory;
-                use crate::network::listener::encode_block_snapshot;
-                use crate::network::listener::encode_construct_block_snapshot_with_previous;
-                use crate::network::listener::encode_construct_finish;
-                use crate::network::listener::encode_rotate_block_frame;
-                use crate::network::listener::encode_take_items_frame;
-                use crate::network::listener::encode_tile_config_frame;
-                use crate::network::listener::encode_transfer_item_to_frame;
-                use crate::network::listener::player_team;
-                use crate::network::listener::request_block_snapshot_target;
-                use crate::network::listener::respawn_session_player;
-                use crate::network::listener::unit_control_allowed;
-                use crate::network::listener::valid_client_noop_payload;
-                use crate::network::listener::withdraw_items_to_player;
-                use crate::network::listener::SnapshotTarget;
-                use crate::network::packets::Packet;
-                use crate::network::protocol::*;
-                use crate::network::world::core_position_for_team;
-                use tracing::{debug, info, warn};
                 let mut input = std::io::Cursor::new(payload);
                 let position = input.read_i()?;
                 // Official NetServer.requestBlockSnapshot (158.1): the
@@ -1279,39 +1240,47 @@ pub async fn handle_tcp(
                 }
             }
             Ok(Packet::Unknown {
-                id: ROTATE_BLOCK_PACKET_ID,
+                id: ROTATE_BLOCK_PACKET_ID | TILE_CONFIG_PACKET_ID,
                 payload,
             }) if joined => {
+                use crate::network::wire::tile_config::interaction::{process, Action, Reply};
                 let player = session_player.as_ref().ok_or_else(|| {
-                    Error::new(ErrorKind::InvalidData, "RotateBlock before ConnectPacket")
+                    Error::new(
+                        ErrorKind::InvalidData,
+                        "building action before ConnectPacket",
+                    )
                 })?;
-                let (position, direction) = decode_rotate_block(&payload)?;
-                // Official InputHandler.rotateBlock runs
-                // `admins.allowAction(player, ActionType.rotate)` before the
-                // rotation (SOL-002/004/P0-4).
-                match session_action_allowed(
-                    &admin,
-                    player,
-                    &connections,
-                    crate::state::administration::ActionType::Rotate,
-                    Some(position),
-                    None,
-                    None,
-                ) {
-                    Ok(true) => {
-                        if let Some(origin) =
-                            apply_rotate_block(player, &world, position, direction)
-                        {
-                            forward_call(
-                                &connections,
-                                connection_id,
-                                encode_rotate_block_frame(player, origin, direction)?,
-                            );
+                let config;
+                let (position, action) = if id == ROTATE_BLOCK_PACKET_ID {
+                    let (position, direction) = decode_rotate_block(&payload)?;
+                    (position, Action::Rotate(direction))
+                } else {
+                    let Some((position, decoded)) = decode_tile_config(&payload)? else {
+                        continue;
+                    };
+                    config = decoded;
+                    (position, Action::Configure(&config))
+                };
+                match process(&world, player, position, action, |kind, origin| {
+                    session_action_allowed(
+                        &admin,
+                        player,
+                        &connections,
+                        kind,
+                        Some(origin),
+                        None,
+                        None,
+                    )
+                })? {
+                    Reply::Ignore => {}
+                    Reply::Undo(frame) => writer.write_all(&frame).await?,
+                    Reply::Forward { frame, changed } => {
+                        forward_call(&connections, connection_id, frame);
+                        if changed {
                             world.persistence_dirty.store(true, Ordering::Relaxed);
                         }
                     }
-                    Ok(false) => {}
-                    Err(frame) => {
+                    Reply::Kick(frame) => {
                         writer.write_all(&frame).await?;
                         return Err(Error::new(
                             ErrorKind::ConnectionAborted,
@@ -1429,48 +1398,6 @@ pub async fn handle_tcp(
                 } else {
                     broadcast_player_snapshot(player, &world, &connections)?;
                     world.persistence_dirty.store(true, Ordering::Relaxed);
-                }
-            }
-            Ok(Packet::Unknown {
-                id: TILE_CONFIG_PACKET_ID,
-                payload,
-            }) if joined => {
-                let player = session_player.as_ref().ok_or_else(|| {
-                    Error::new(ErrorKind::InvalidData, "TileConfig before ConnectPacket")
-                })?;
-                if let Some((position, config)) = decode_tile_config(&payload)? {
-                    debug!(
-                        "TileConfig from {}: pos={position} config={config:?}",
-                        player.name
-                    );
-                    // Official InputHandler.tapConfig runs
-                    // `admins.allowAction(player, ActionType.configure)`
-                    // before applying the config (P0-4).
-                    match session_action_allowed(
-                        &admin,
-                        player,
-                        &connections,
-                        crate::state::administration::ActionType::Configure,
-                        Some(position),
-                        None,
-                        None,
-                    ) {
-                        Ok(true) => {
-                            if apply_tile_config(player, &world, position, &config) {
-                                let frame = encode_tile_config_frame(player, position, &config)?;
-                                forward_call(&connections, connection_id, frame);
-                                world.persistence_dirty.store(true, Ordering::Relaxed);
-                            }
-                        }
-                        Ok(false) => {}
-                        Err(frame) => {
-                            writer.write_all(&frame).await?;
-                            return Err(Error::new(
-                                ErrorKind::ConnectionAborted,
-                                "kicked by anti-spam",
-                            ));
-                        }
-                    }
                 }
             }
             Ok(Packet::Unknown {

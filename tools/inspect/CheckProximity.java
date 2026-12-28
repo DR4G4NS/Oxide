@@ -68,10 +68,15 @@ public final class CheckProximity {
             for (int step = 1; step <= 480; step++) {
                 Time.time = 240 + phase * 480 + step;
                 Time.setInternalTime(Time.time);
+                if (step == 129 || step == 287) {
+                    mindustry.input.InputHandler.rotateBlock(null, center, step == 129);
+                    order(out, center, ports);
+                }
                 if (step == 160) {
                     int i = next[0];
                     ports[i].tile.setAir();
                     ports[i] = place(266, offsets[i][0], offsets[i][1]);
+                    out.writeInt(System.identityHashCode(ports[i]));
                     order(out, center, ports);
                 }
                 int open = in.readUnsignedByte();
@@ -110,6 +115,6 @@ public final class CheckProximity {
             if (in.read() != -1) throw new AssertionError("trailing schedule");
         }
         System.out.println("OK proximity build=" + Version.buildString()
-            + " placements=12 reloads=12 replacements=24 ticks=11520 snapshots=96");
+            + " placements=12 reloads=12 replacements=24 rotations=48 ticks=11520 snapshots=96");
     }
 }

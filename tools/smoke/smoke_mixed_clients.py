@@ -43,6 +43,13 @@ def main():
             world["tiles"].append(dict(tile, position=power, block=410, occupied=[power],
                                        inventory=[], power_links=[pos], enabled=True,
                                        health=10.0, config=[0]))
+        # One authorized and one foreign switch. The requester predicts
+        # both, then the server undoes only the second on that client.
+        for x, owner in [(88, 1), (92, 2)]:
+            pos = (x << 16) | 115
+            world["tiles"].append(dict(tile, position=pos, block=431, team=owner,
+                                       occupied=[pos], inventory=[], power_links=[],
+                                       enabled=True, health=10.0, config=[10, 1]))
         # Water selected after slag. A disabled void leaves a full source,
         # and a disabled source must preserve its pre-existing module.
         for x in (84, 90, 96):
@@ -85,6 +92,9 @@ def main():
                     raise RuntimeError(f"missing live router trace for {build}")
                 if args.mode == "survival" and f"SMOKE_OK mass driver client={build} cargo=35/18" not in text:
                     raise RuntimeError(f"missing live mass driver trace for {build}")
+                role = "undo" if build == current_build else "forward"
+                if args.mode == "survival" and f"SMOKE_OK switches client={build} received={role} " not in text:
+                    raise RuntimeError(f"missing switch prediction trace for {build}")
                 if args.mode == "survival" and f"SMOKE_OK source client={build} " not in text:
                     raise RuntimeError(f"missing live source trace for {build}")
                 print(text.strip())

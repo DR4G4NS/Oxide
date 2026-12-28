@@ -801,6 +801,46 @@ public final class SmokeJoin1597 {
         float requestedAt = Float.NEGATIVE_INFINITY;
         boolean periodic;
         Throwable failure;
+        static final int own = (88 << 16) | 115, foreign = (92 << 16) | 115;
+        final boolean requester;
+        int corrections;
+        float correctedAt = Float.NaN;
+        boolean switchChecked;
+
+        RouterTrace(boolean requester) { this.requester = requester; }
+
+        void predict(arc.net.Connection connection) {
+            for (int pos : new int[]{own, foreign}) {
+                var building = Vars.world.build(pos);
+                if (building == null || building.block.id != 431 || !building.enabled ||
+                        building.team.id != (pos == own ? 1 : 2))
+                    throw new AssertionError("initial switch at " + pos);
+                if (!requester) continue;
+                var packet = new mindustry.gen.TileConfigCallPacket();
+                packet.build = building;
+                packet.value = false;
+                connection.sendTCP(packet);
+                building.configured(null, false);
+                if (building.enabled) throw new AssertionError("prediction was not applied");
+            }
+        }
+
+        void correction(mindustry.gen.TileConfigCallPacket packet) {
+            try {
+                packet.handled();
+                if (packet.build == null || packet.build.pos() != own && packet.build.pos() != foreign) return;
+                if (++corrections != 1 || packet.build.pos() != (requester ? foreign : own)
+                        || !Boolean.valueOf(requester).equals(packet.value))
+                    throw new AssertionError("wrong switch reply or duplicate");
+                packet.handleClient();
+                if (Vars.world.build(own).enabled || !Vars.world.build(foreign).enabled)
+                    throw new AssertionError("switch predictions did not converge");
+                correctedAt = elapsed;
+            } catch (Throwable error) {
+                failure = error;
+                done.countDown();
+            }
+        }
 
         void state(arc.net.Connection connection, StateSnapshotCallPacket packet) {
             if (done.getCount() == 0) return;
@@ -808,8 +848,13 @@ public final class SmokeJoin1597 {
             if (Float.isNaN(first)) first = packet.waveTime;
             elapsed = first - packet.waveTime;
             rate = Byte.toUnsignedInt(packet.tps);
-            if (elapsed > 360 && sources != 7 && elapsed - requestedAt >= 60) {
+            if (elapsed - correctedAt > 360 && (!switchChecked || sources != 7) && elapsed - requestedAt >= 60) {
                 requestedAt = elapsed;
+                if (!switchChecked) {
+                    var check = new mindustry.gen.RequestBlockSnapshotCallPacket();
+                    check.pos = own;
+                    connection.sendTCP(check);
+                }
                 for (int i = 0; i < 3; i++) {
                     if ((sources & 1 << i) != 0) continue;
                     var request = new mindustry.gen.RequestBlockSnapshotCallPacket();
@@ -839,6 +884,13 @@ public final class SmokeJoin1597 {
                     var build = block.newBuilding().create(block, mindustry.game.Team.sharded);
                     build.readSync(arc.util.io.Reads.get(in), build.version());
                     int x = pos >> 16;
+                    if (pos == own && elapsed - correctedAt > 360) {
+                        if (block.id != 431 || build.enabled || Vars.world.build(own).enabled ||
+                                !Vars.world.build(foreign).enabled)
+                            throw new AssertionError("switch state changed after convergence");
+                        switchChecked = true;
+                        continue;
+                    }
                     if ((pos & 65535) == 109 && (x == 84 || x == 90 || x == 96)) {
                         if (block != mindustry.content.Blocks.liquidSource)
                             throw new AssertionError("missing liquid source at " + pos);
@@ -880,9 +932,9 @@ public final class SmokeJoin1597 {
                         throw new AssertionError("uneven or stalled distribution " + north + "/" + south);
                     prior = north + south;
                     samples++;
-                    if (elapsed > 360) periodic = true;
+                    if (elapsed - correctedAt > 360) periodic = true;
                 }
-                if (samples >= 2 && periodic && prior > 360 && sent > 0 && delivered > 0 && sources == 7)
+                if (samples >= 2 && periodic && prior > 360 && sent > 0 && delivered > 0 && sources == 7 && switchChecked)
                     done.countDown();
             } catch (Throwable error) {
                 failure = error;
@@ -893,7 +945,10 @@ public final class SmokeJoin1597 {
         void verify() throws Exception {
             if (!done.await(22, TimeUnit.SECONDS) || failure != null || rate == 0)
                 throw new AssertionError("router samples=" + samples + " elapsed=" + elapsed
-                    + " copper=" + north + "/" + south + " sources=" + sources, failure);
+                    + " copper=" + north + "/" + south + " sources=" + sources
+                    + " corrections=" + corrections + " verified=" + switchChecked, failure);
+            System.out.println("SMOKE_OK switches client=" + Version.buildString()
+                + " received=" + (requester ? "undo" : "forward") + " ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK source client=" + Version.buildString()
                 + " water=5000/10000/0 slag=320 ticks=" + elapsed);
             System.out.println("SMOKE_OK mass driver client=" + Version.buildString() + " cargo=35/18"
@@ -1069,7 +1124,7 @@ public final class SmokeJoin1597 {
         boolean mixed = builder || breaker;
         boolean sandbox=mixed && args[2].equals("sandbox");
         Mixed peers = mixed ? new Mixed(sandbox) : null;
-        RouterTrace router = mixed && !sandbox ? new RouterTrace() : null;
+        RouterTrace router = mixed && !sandbox ? new RouterTrace(builder) : null;
         SmokeContest contest = role.startsWith("contest-") ? new SmokeContest(args) : null;
         SmokePilot pilot = role.startsWith("pilot-") ? new SmokePilot(args) : null;
         boolean delayed = args.length>1 && args[1].equals("handoff");
@@ -1263,6 +1318,7 @@ public final class SmokeJoin1597 {
                             choose.results.values.put("name", "🪐");
                             connection.sendTCP(choose);
                         }
+                        if (router != null) router.predict(connection);
                         if(cargo!=null)return;
                         if(campaign!=null){campaign.loaded();return;}
                         if(resume!=null){
@@ -1365,6 +1421,8 @@ public final class SmokeJoin1597 {
                             && live.x == 328f && live.y == 800f) {
                         respawnMovement.countDown();
                     }
+                } else if (router != null && object instanceof mindustry.gen.TileConfigCallPacket packet) {
+                    router.correction(packet);
                 } else if (router != null && object instanceof mindustry.gen.BlockSnapshotCallPacket packet) {
                     if (confirmed.get() && !Float.isNaN(router.first)) router.blocks(packet);
                 } else if (object instanceof StateSnapshotCallPacket state) {

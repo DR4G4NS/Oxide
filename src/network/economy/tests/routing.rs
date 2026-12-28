@@ -247,14 +247,24 @@ fn router_placement_native_reload_and_reopened_ports_keep_the_proximity_order() 
                 }
                 let mut deliveries = 0;
                 for step in 1..=480 {
+                    if matches!(step, 129 | 287) {
+                        let live = w.tiles.get(&CENTER).unwrap().clone();
+                        let rotated = crate::network::wire::tile_config::rotate_authorized(
+                            &w,
+                            &live,
+                            step == 129,
+                        );
+                        assert_eq!(rotated, Some(CENTER));
+                    }
                     if step == 160 {
                         let key = ports[order[0]];
                         remove_building_from_world(&w, key).unwrap();
                         assert_eq!(proximity().len(), n - 1);
-                        place(&w, key, 266, None);
+                        let hash = oracle.as_mut().map(|r| r.read_i().unwrap() as u32 as u64);
+                        place(&w, key, 266, hash);
                         assert_eq!(proximity().last(), Some(&order[0]));
                     }
-                    if step == 1 || step == 160 {
+                    if matches!(step, 1 | 129 | 160 | 287) {
                         if let Some(r) = oracle.as_mut() {
                             for idx in proximity() {
                                 assert_eq!(

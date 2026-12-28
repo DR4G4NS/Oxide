@@ -5,7 +5,7 @@ fn put(data: &mut Vec<u8>, bytes: &[u8]) {
     data.extend(bytes);
 }
 
-fn profile(p: &SessionPlayer, team: u8) -> PlayerCombatState {
+pub(super) fn profile(p: &SessionPlayer, team: u8) -> PlayerCombatState {
     PlayerCombatState {
         core_kind: None,
         flag: 0.,

@@ -18,7 +18,7 @@ Keep the remaining case if a test covers only part of a divergence.
 ### Router identity across processes
 
 [CheckProximity](tools/inspect/CheckProximity.java) compares each output after
-placement, obstruction, reopening, removal and native reload. It supplies the
+placement, rotation, obstruction, reopening, removal and native reload. It supplies the
 JVM identities of neighbouring buildings to the Rust fixture before checking
 the resulting order, transfers and sync bytes. MSAV does not store those
 identities. [Oxide](src/network/buildings/router/proximity.rs) uses the local

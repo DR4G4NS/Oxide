@@ -69,7 +69,7 @@ fn replace_pixel(bytes: &mut [u8], start: usize, width: usize, value: u8) {
     }
 }
 
-fn blank_canvas(stats: LogicStats) -> Vec<u8> {
+pub(crate) fn blank_canvas(stats: LogicStats) -> Vec<u8> {
     let len = stats.canvas_bytes();
     let mut bytes = vec![0; 5 + len];
     bytes[0] = config::TYPEIO_BYTE_ARRAY;

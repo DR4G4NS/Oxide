@@ -143,6 +143,15 @@ forwarders with three connections through the default NetProvider delivery
 methods. It compares packet bytes and 35 recipients. Four calls exclude the
 requester. The [test](src/network/listener/tests/forwarding.rs) makes one
 socket ID equal to the sending player's entity ID.
+[CheckBuildingActions](tools/inspect/CheckBuildingActions.java) invokes
+the generated rotate and configure handlers 608 times. It checks the
+ownership gate before the rate limit, the 409 calls to the action filter,
+351 private corrections, 217 forwarded requests, and the current
+configuration for 56 block types. Cases include linked tiles, references
+to buildings, dead players, editor mode, repeated actions and a shared
+40-request window. The mixed survival clients predict two switch changes,
+compare which player gets each reply, then check a requested switch snapshot
+and a periodic storage snapshot over 360 ticks after the response.
 [CheckEditorTeams](tools/inspect/CheckEditorTeams.java) follows 144 team
 changes in editor, survival and administration. It compares the player,
 controlled body, 48 building transfers and two native saves. Run
@@ -404,7 +413,7 @@ After [verifying the JAR](#compatibility-evidence), choose the scenario:
 
 | Scenario | Command | Client implementation |
 |---|---|---|
-| Shared construction, idle builder, demolition and ordinary vault snapshots after 360 ticks of routing | `python3 tools/smoke/smoke_mixed_clients.py 6602 --mode survival` | [SmokeJoin1597.java](tools/smoke/SmokeJoin1597.java) |
+| Shared construction, idle builder, demolition, switch corrections and periodic vault snapshots after 360 ticks | `python3 tools/smoke/smoke_mixed_clients.py 6602 --mode survival` | [SmokeJoin1597.java](tools/smoke/SmokeJoin1597.java) |
 | Previous simulation with both versions | `python3 tools/smoke/smoke_mixed_clients.py 6603 --mode survival --simulation-version 160.5` | [SmokeJoin1597.java](tools/smoke/SmokeJoin1597.java) |
 | Full native save recovery without reconnecting | `python3 tools/smoke/smoke_resume.py 6618` | [Resume test](tools/smoke/smoke_resume.py) |
 | Replace an open or unconfirmed session across patches | `python3 tools/smoke/smoke_reconnect.py` | [Reconnect test](tools/smoke/smoke_reconnect.py) |
@@ -708,7 +717,10 @@ For 50 stored rotations the placement angle differs from the schematic
 byte. The test compares both values with `Tile.setBlock`. By contrast,
 [CheckProximity](tools/inspect/CheckProximity.java) reloads distributors
 with cursor 5 or 7 and checks the next 480 ticks and four snapshots
-for each restored layout. MSAV retains all seven rotation bits.
+for each restored layout. The test also rotates the center 48 times
+across new and reloaded layouts, removes a neighbouring building and
+checks routing when a blocked outlet reopens. MSAV retains all seven
+rotation bits.
 
 The numbered shard calls the Rust campaign transition and compares the
 resulting join stream and initial MSAV with `World.loadSector`. The default

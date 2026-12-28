@@ -52,7 +52,7 @@ impl Dummy {
             _ => Self::default(),
         }
     }
-    fn store(self, t: &mut DynamicTile) {
+    pub(crate) fn config(self, t: &DynamicTile) -> Vec<u8> {
         let mut config = Vec::with_capacity(23);
         config.extend_from_slice(&[21, 0, 5]);
         for word in [
@@ -64,7 +64,10 @@ impl Dummy {
         ] {
             config.extend_from_slice(&word.to_be_bytes());
         }
-        t.config = config;
+        config
+    }
+    fn store(self, t: &mut DynamicTile) {
+        t.config = self.config(t);
         let tally = Counter::get(t);
         t.building_data = Some(Box::new(BuildingData::TargetDummy(self, tally)));
     }

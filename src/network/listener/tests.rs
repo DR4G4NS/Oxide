@@ -2,6 +2,7 @@
 
 mod client_chat;
 mod forwarding;
+mod interactions;
 
 use crate::network::buildings::plans::{assist_visual_plan, rebuild_plan};
 

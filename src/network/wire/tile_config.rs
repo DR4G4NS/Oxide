@@ -1,6 +1,7 @@
 //! Block rotation / tile-config / factory-command wire application. The
 //! listener adapter re-exports these through crate::network::listener::*.
 
+pub(crate) mod interaction;
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 
@@ -17,6 +18,13 @@ use crate::network::protocol::*;
 use crate::network::wire::auth::player_team;
 use crate::network::wire::encode::frame_generated_packet;
 
+/// Units.canInteract permits an unowned building or an editor action.
+/// The player team is independent of the currently controlled body.
+fn can_interact(player: &SessionPlayer, w: &DynamicWorld, tile: &DynamicTile) -> bool {
+    tile.block != 0
+        && (tile.team == 0 || tile.team == player_team(w, player) || w.wave_rules.read().editor)
+}
+
 pub(crate) fn apply_rotate_block(
     player: &SessionPlayer,
     world: &DynamicWorld,
@@ -24,25 +32,33 @@ pub(crate) fn apply_rotate_block(
     direction: bool,
 ) -> Option<i32> {
     let tile = dynamic_at(world, requested_position)?;
-    // Official InputHandler.rotateBlock: the server gate is team ownership
-    // (Units.canInteract) + allowAction; there is NO server-side range check
-    // (the client enforces its interact range). The legacy port added a
-    // BUILD_RANGE gate that wrongly rejected legal rotations beyond it.
-    if tile.block == 0
-        || tile.team != player_team(world, player)
-        || world
-            .players
-            .get(&player.unit_id)
-            .is_some_and(|combat| combat.dead)
-    {
+    if !can_interact(player, world, &tile) {
         return None;
     }
-    let mut live = world.tiles.get_mut(&tile.position)?;
+    rotate_authorized(world, &tile, direction)
+}
+
+pub(crate) fn rotate_authorized(
+    world: &DynamicWorld,
+    tile: &DynamicTile,
+    direction: bool,
+) -> Option<i32> {
+    let mut live = world.tiles.get_mut(&tile.position).filter(|current| {
+        current.identity() == tile.identity()
+            && current.team == tile.team
+            && current.block == tile.block
+    })?;
     live.rotation = if direction {
         (live.rotation + 1) % 4
     } else {
         (live.rotation + 3) % 4
     };
+    drop(live);
+    // Rotation rebuilds this building's own proximity list. It must not
+    // detach and re-append an existing neighbour on adjacent routers.
+    if matches!(tile.block, 266 | 267) {
+        crate::network::buildings::router::proximity::initialize(world, tile, None);
+    }
     Some(tile.position)
 }
 
@@ -227,15 +243,7 @@ pub(crate) fn apply_tile_config(
     let Some(tile) = dynamic_at(world, requested_position) else {
         return false;
     };
-    // Official InputHandler.tileConfig: the server gate is team ownership
-    // (Units.canInteract) + allowAction + valid config; there is NO
-    // server-side range check (the client enforces its interact range).
-    if tile.team != player_team(world, player)
-        || world
-            .players
-            .get(&player.unit_id)
-            .is_some_and(|combat| combat.dead)
-    {
+    if !can_interact(player, world, &tile) {
         return false;
     }
     apply_authorized_config(world, &tile, config)
