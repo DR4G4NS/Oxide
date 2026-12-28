@@ -124,6 +124,7 @@ public final class SmokeJoin1597 {
      * weather and puddles. Every record must consume its own wire layout. */
     static final class Entities {
         final java.util.Map<Integer,Unit> units = new java.util.LinkedHashMap<>();
+        final java.util.Map<Integer,mindustry.entities.units.UnitController> controllers = new java.util.HashMap<>();
         final java.util.Map<Integer,Player> players = new java.util.LinkedHashMap<>();
 
         Entities(EntitySnapshotCallPacket packet) {
@@ -149,6 +150,9 @@ public final class SmokeJoin1597 {
                     entity.readSync(read);
                     entity.snapSync();
                     if (entity instanceof Unit unit) {
+                        // The next Player.readSync can rebind a registered unit to our
+                        // detached observer. Keep TypeIO's actual controller reference.
+                        controllers.put(id, unit.controller());
                         if (units.put(id, unit) != null) throw new AssertionError("duplicate unit " + id);
                         // Resolve Player.unit through the same registry as the client.
                         if (unit.spawnedByCore && mindustry.gen.Groups.unit.getByID(id) == null)
@@ -589,7 +593,8 @@ public final class SmokeJoin1597 {
                 if (unit == null) return;
                 var expected = mindustry.content.UnitTypes.dagger.create(mindustry.game.Team.sharded);
                 if (unit.classId() != expected.classId()) throw new AssertionError("unexpected unit class");
-                observed = unit.controller().getClass().getSimpleName() + " flag=" + unit.flag
+                var controller = entities.controllers.get(unit.id);
+                observed = controller.getClass().getSimpleName() + " flag=" + unit.flag
                     + " player=" + Vars.player.id + " team=" + unit.team + " x=" + unit.x;
                 if (unit.type != mindustry.content.UnitTypes.dagger)
                     throw new AssertionError("incomplete Dagger frame");
@@ -600,7 +605,7 @@ public final class SmokeJoin1597 {
                         throw new AssertionError("inventory changed "+observed);
                 }
                 if (!requested) {
-                    if (!(unit.controller() instanceof mindustry.ai.types.LogicAI) || unit.flag != 37d) return;
+                    if (!(controller instanceof mindustry.ai.types.LogicAI) || unit.flag != 37d) return;
                     System.out.println("SMOKE_OK logic-before-possession " + observed);
                     var rpc = new mindustry.gen.UnitControlCallPacket();
                     rpc.unit = unit;
@@ -609,13 +614,13 @@ public final class SmokeJoin1597 {
                         for (int id=1; id<=12; id++) input(connection,id,true,520f);
                     }
                     connection.sendTCP(rpc);
-                } else if (unit.controller() == Vars.player && unit.flag == 37d) {
+                } else if (controller == Vars.player && unit.flag == 37d) {
                     if (unit.stack.amount != 3 || unit.stack.item != mindustry.content.Items.lead)
                         throw new AssertionError("possessed stack changed");
                     playerFrames.countDown();
                     if (unit.x>392f && unit.x<416f) movingFrames++;
                     if (finalPosition && unit.x==416f) settled.countDown();
-                } else if (releasing && unit.controller() instanceof mindustry.ai.types.LogicAI
+                } else if (releasing && controller instanceof mindustry.ai.types.LogicAI
                            && unit.flag==37d && unit.x==416f) {
                     returned.countDown();
                 }

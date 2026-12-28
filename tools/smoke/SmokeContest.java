@@ -48,8 +48,9 @@ final class SmokeContest {
             if (!(unit.x>=368f && unit.x<=416f && unit.y==800f))
                 throw new AssertionError("stale input moved the Dagger to " + unit.x + "," + unit.y);
             String current = null;
-            if (unit.controller() instanceof LogicAI) current = LOGIC;
-            if (unit.controller() instanceof Player p) current = p.id == Vars.player.id ? me : other;
+            var controller = entities.controllers.get(DAGGER);
+            if (controller instanceof LogicAI) current = LOGIC;
+            if (controller instanceof Player p) current = p.id == Vars.player.id ? me : other;
             same = current!=null && current.equals(owner) && last!=null && last.x==unit.x ? same+1 : 1;
             last = unit;
             owner = current;
@@ -87,6 +88,18 @@ final class SmokeContest {
         client.sendUDP(packet);
     }
 
+    // A handoff can span 48 world units. At 0.5 units/tick the Dagger
+    // needs 96 ticks of input before the final hold, even without UDP loss.
+    private void drive(Client client, float x, float target, boolean driving) throws Exception {
+        int moves = Math.max(20, (int)Math.ceil(Math.abs(target-x) / (UnitTypes.dagger.speed*60f*0.040f)));
+        for (int n=1; n<=moves+12; n++) {
+            if (!driving && n%11==0) claim(client);
+            float next = x + (target-x)*Math.min(n,moves)/moves;
+            motion(client, ++seq, driving ? next : 512f);
+            Thread.sleep(40);
+        }
+    }
+
     void run(Client client) throws Exception {
         Files.writeString(folder.resolve(me + ".id"), String.valueOf(Vars.player.id));
         meet("joined");
@@ -117,12 +130,7 @@ final class SmokeContest {
             boolean driving = me.equals(pilot);
             float target = pilot.equals("target") ? 416f : 368f;
             int stale = seq + 1;
-            for (int n=1; n<=32; n++) {
-                if (!driving && n%11==0) claim(client);
-                float next = x + (target-x)*Math.min(n, 20)/20f;
-                motion(client, ++seq, driving ? next : 512f);
-                Thread.sleep(40);
-            }
+            drive(client,x,target,driving);
             for (int n=0; n<6; n++) motion(client, stale, 510f);
             settled(pilot, target);
             meet("moved-" + turn);
@@ -146,10 +154,7 @@ final class SmokeContest {
             settled(LOGIC, x);
             claim(client);
             settled(me, x);
-            for (int n=1; n<=24; n++) {
-                motion(client, ++seq, x+(392f-x)*Math.min(n, 12)/12f);
-                Thread.sleep(40);
-            }
+            drive(client,x,392f,true);
             settled(me, 392f);
             client.sendTCP(new UnitClearCallPacket());
             settled(LOGIC, 392f);
