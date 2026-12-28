@@ -332,6 +332,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_SAVED_PLANS", [
             "restored_team_plans_keep_large_queues_and_resolve_the_source_registry",
             "saved_orders_rebind_commands_and_apply_stances_in_stream_order",
+            "remap_building_records_and_recursive_cargo_before_sync",
         ], "CheckSavedPlans", f"OK saved plans build={target.build} cases=4 groups=12 plans=15843 configs=11681 saves=1 joins=1")
         fixture_probe(jar_path, tmp_path, "OXIDE_RESUME_FIXTURES", [
             "native_msav_keeps_clocks_resources_and_named_statistics_through_official_saves",

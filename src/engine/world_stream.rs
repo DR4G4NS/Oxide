@@ -511,6 +511,14 @@ pub fn inspect(compressed: &[u8]) -> std::io::Result<EmbeddedPlayer> {
 
 /// Extracts the authoritative block layer from a Mindustry 8 network world.
 pub fn inspect_map(compressed: &[u8]) -> std::io::Result<NetworkMap> {
+    inspect_map_with_content(compressed).map(|(map, _)| map)
+}
+
+/// Subclass tails, including recursive payloads, share the temporary
+/// content table used to restore the map and its storage modules.
+pub(crate) fn inspect_map_with_content(
+    compressed: &[u8],
+) -> std::io::Result<(NetworkMap, entity_content::EntityContent)> {
     let mut decoder = ZlibDecoder::new(compressed);
     let mut world = Vec::new();
     decoder
@@ -529,31 +537,17 @@ pub fn inspect_map(compressed: &[u8]) -> std::io::Result<NetworkMap> {
     cursor.set_position(offsets.name_end as u64);
     // selected block, selected rotation, shooting, team, typing, unit ref, x/y
     advance(&mut cursor, 2 + 4 + 1 + 1 + 1 + 5 + 8, world.len())?;
-    let selected_content = read_content_names(&mut cursor)?;
-    let canonical_blocks = canonical_block_names()?;
-    let block_remap = content_id_remap(&selected_content[1], &canonical_blocks)?;
-    let mut map = read_network_map_remapped(&mut cursor, Some(&block_remap))?;
-    // The same temporary content header applies to module entries. Resolve
-    // their names here, while saving the raw network table for clients.
+    let ids = entity_content::EntityContent::from_names(&read_content_names(&mut cursor)?);
+    let mut map = read_network_map_remapped(&mut cursor, Some(ids.blocks()))?;
     for building in &mut map.buildings {
         for (id, _) in &mut building.inventory {
-            if !selected_content[0].is_empty() {
-                *id = selected_content[0]
-                    .get(*id as usize)
-                    .and_then(|name| crate::logic::try_item_id_from_name(name))
-                    .ok_or_else(|| Error::new(ErrorKind::Unsupported, "unknown saved item"))?;
-            }
+            *id = ids.item(*id)?;
         }
         for (id, _) in &mut building.liquids {
-            if !selected_content[4].is_empty() {
-                *id = selected_content[4]
-                    .get(*id as usize)
-                    .and_then(|name| crate::logic::liquid_id_from_name(name))
-                    .ok_or_else(|| Error::new(ErrorKind::Unsupported, "unknown saved liquid"))?;
-            }
+            *id = ids.liquid(*id)?;
         }
     }
-    Ok(map)
+    Ok((map, ids))
 }
 
 pub fn inspect_metadata(compressed: &[u8]) -> std::io::Result<NetworkMetadata> {
@@ -1078,23 +1072,6 @@ fn read_content_names(cursor: &mut Cursor<&[u8]>) -> std::io::Result<Vec<Vec<Str
     Ok(names)
 }
 
-fn content_id_remap(saved: &[String], current: &[String]) -> std::io::Result<Vec<i16>> {
-    saved
-        .iter()
-        .map(|name| {
-            let name = block_name_fallback(name);
-            let id = current
-                .iter()
-                .position(|current| current == name)
-                .map_or(Ok(-1), |id| {
-                    i16::try_from(id)
-                        .map_err(|_| Error::new(ErrorKind::InvalidData, "content ID is too large"))
-                })?;
-            Ok(id)
-        })
-        .collect()
-}
-
 pub(super) fn block_name_fallback(name: &str) -> &str {
     match name {
         "dart-mech-pad" | "dart-ship-pad" | "javelin-ship-pad" | "trident-ship-pad"
@@ -1141,6 +1118,7 @@ pub(super) fn block_name_fallback(name: &str) -> &str {
     }
 }
 
+#[cfg(test)]
 fn canonical_block_names() -> std::io::Result<Vec<String>> {
     include_str!("../game/block_names.tsv")
         .lines()
@@ -2001,9 +1979,7 @@ fn read_network_map_remapped(
                     }
                     if version >= 3 {
                         let efficiency = [cursor.read_u8()?, cursor.read_u8()?];
-                        if matches!(block, 345..=348) {
-                            modifiers.storage_efficiency = efficiency;
-                        }
+                        modifiers.read_efficiency(block, efficiency);
                     }
                     if version == 4 {
                         modifiers.visible_flags = cursor.read_u64::<BigEndian>()?;

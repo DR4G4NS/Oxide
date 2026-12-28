@@ -46,7 +46,6 @@ pub use executor::{
     LogicRule, RadarSort, RadarSpec, RadarTarget, SetPropKey, SetPropSpec, SetRuleSpec, SpawnSpec,
     UcOp, UlocGroup, UlocKind, UlocSpec,
 };
-pub(crate) use ops::liquid_id_from_name;
 #[allow(unused_imports)]
 pub use ops::{
     item_id_from_name, item_name_from_id, liquid_name_from_id, try_item_id_from_name,

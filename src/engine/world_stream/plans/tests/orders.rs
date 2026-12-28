@@ -114,10 +114,7 @@ fn queues(out: &mut Vec<u8>) {
     assert_eq!(rows, 420);
 }
 
-fn remap_header(save: &[u8], names: &[(usize, usize, usize)]) -> Vec<u8> {
-    use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
-    let mut bytes = vec![];
-    ZlibDecoder::new(save).read_to_end(&mut bytes).unwrap();
+pub(super) fn permuted(names: &[(usize, usize, usize)]) -> Vec<u8> {
     let mut tables = NAMES.clone();
     for &(kind, a, b) in names {
         tables[kind].swap(a, b);
@@ -130,6 +127,14 @@ fn remap_header(save: &[u8], names: &[(usize, usize, usize)]) -> Vec<u8> {
             header.write_utf(name).unwrap();
         }
     }
+    header
+}
+
+pub(super) fn remap_header(save: &[u8], names: &[(usize, usize, usize)]) -> Vec<u8> {
+    use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
+    let mut bytes = vec![];
+    ZlibDecoder::new(save).read_to_end(&mut bytes).unwrap();
+    let header = permuted(names);
     let mut start = 8;
     for _ in 0..2 {
         // V12+ writes metadata and patches before content.

@@ -1,3 +1,4 @@
+mod buildings;
 mod orders;
 use super::*;
 use crate::{
@@ -119,6 +120,25 @@ fn legacy() -> Vec<u8> {
     raw
 }
 
+fn player_world(world: &crate::network::world::DynamicWorld) -> Vec<u8> {
+    let template = network_template_with_plans(world).unwrap();
+    world_stream::personalize_for_session(
+        &template,
+        world_stream::StreamPlayer {
+            id: 1_000_001,
+            name: "Builder",
+            color: 0,
+            position: Some((40., 60.)),
+            team: 1,
+            admin: false,
+        },
+        (1, 70., 500.),
+        (90, 23),
+        Some(world),
+    )
+    .unwrap()
+}
+
 #[test]
 fn restored_team_plans_keep_large_queues_and_resolve_the_source_registry() {
     let header = write_msav_content_region().unwrap();
@@ -203,22 +223,7 @@ fn restored_team_plans_keep_large_queues_and_resolve_the_source_registry() {
     let next = start(world_stream::replace_map_from_msav(embedded_template(), &save).unwrap());
     apply_msav_entities(&next, &save).unwrap();
     assert_eq!(*next.team_build_plans.read(), live);
-    let template = network_template_with_plans(&next).unwrap();
-    let join = world_stream::personalize_for_session(
-        &template,
-        world_stream::StreamPlayer {
-            id: 1_000_001,
-            name: "Builder",
-            color: 0,
-            position: Some((40., 60.)),
-            team: 1,
-            admin: false,
-        },
-        (1, 70., 500.),
-        (90, 23),
-        Some(&next),
-    )
-    .unwrap();
+    let join = player_world(&next);
     assert_eq!(world_stream::inspect_team_plans(&join).unwrap(), live);
     if let Some(dir) = std::env::var_os("OXIDE_SAVED_PLANS") {
         let dir = PathBuf::from(dir);

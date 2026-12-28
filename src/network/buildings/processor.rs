@@ -7,6 +7,7 @@ use super::{
     config,
     data::{BuildingData, Object},
 };
+use crate::engine::world_stream::entity_content::EntityContent;
 use crate::logic::{ExecutorState, Instr, LObject, LogicContainer, LOGIC_MAX_COMPRESSED};
 use crate::network::{
     codec::{Reads, Writes},
@@ -197,7 +198,12 @@ fn count(input: &mut Cursor<&[u8]>, max: usize) -> Result<usize> {
     Ok(n as usize)
 }
 
-pub(crate) fn read_tail(tile: &mut DynamicTile, raw: &[u8], revision: u8) -> Result<()> {
+pub(crate) fn read_tail(
+    tile: &mut DynamicTile,
+    raw: &[u8],
+    revision: u8,
+    ids: &EntityContent,
+) -> Result<()> {
     if revision > 5 || budget(tile.block) == 0 {
         return Err(invalid());
     }
@@ -230,9 +236,7 @@ pub(crate) fn read_tail(tile: &mut DynamicTile, raw: &[u8], revision: u8) -> Res
     let vars = count(&mut input, MAX_VARS)?;
     for _ in 0..vars {
         let name = input.read_utf()?;
-        let value = Object::try_from(crate::network::decoders::read_typeio_object_raw(
-            &mut input,
-        )?)?;
+        let value = Object::try_from(crate::engine::typeio::read_saved_object(&mut input, ids)?)?;
         p.variables.push((name, value));
     }
     let memory = count(&mut input, 65536)?;

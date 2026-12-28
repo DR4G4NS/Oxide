@@ -1,5 +1,6 @@
 //! Turret subclass state shared by item delivery, combat, saves and snapshots.
 //! Ammunition is an ordered stack, independent of the building's ItemModule.
+use crate::engine::world_stream::entity_content::EntityContent;
 use crate::game::turrets::{ammunition, turret, OrdnanceStats, TurretStats};
 use crate::network::{
     codec::{Reads, Writes},
@@ -471,6 +472,7 @@ pub(crate) fn read_tail(
     extra: &[u8],
     revision: u8,
     stats: &TurretStats,
+    ids: &EntityContent,
 ) -> Result<()> {
     let mut input = Cursor::new(extra);
     let mut state = TurretState::default();
@@ -497,6 +499,10 @@ pub(crate) fn read_tail(
                 input.read_s()?
             };
             let amount = input.read_s()?.min(stats.max_ammo);
+            let item = ids.item(item)?;
+            if ids.remapped() && item_ammo(tile.block, item).is_none() {
+                continue;
+            }
             state.magazine.push((item, amount));
         }
     }
@@ -596,12 +602,26 @@ mod tests {
                 block: tile.block,
                 ..Default::default()
             };
-            read_tail(&mut copy, &tail, revision(stats), stats).unwrap();
+            read_tail(
+                &mut copy,
+                &tail,
+                revision(stats),
+                stats,
+                &EntityContent::default(),
+            )
+            .unwrap();
             let mut again = Vec::new();
             write_tail(&mut again, &copy, stats).unwrap();
             assert_eq!(again, tail);
             for end in 0..tail.len() {
-                assert!(read_tail(&mut copy, &tail[..end], revision(stats), stats).is_err());
+                assert!(read_tail(
+                    &mut copy,
+                    &tail[..end],
+                    revision(stats),
+                    stats,
+                    &EntityContent::default()
+                )
+                .is_err());
             }
             assert!(chunk.ends_with(&tail) && sync.ends_with(&tail));
             let mut json: DynamicTile =
@@ -621,7 +641,14 @@ mod tests {
             ..Default::default()
         };
         let stats = turret(349).unwrap();
-        read_tail(&mut t, &[2, 0, 0, 4, 3, 0, 8], 0, stats).unwrap();
+        read_tail(
+            &mut t,
+            &[2, 0, 0, 4, 3, 0, 8],
+            0,
+            stats,
+            &EntityContent::default(),
+        )
+        .unwrap();
         assert_eq!((t.stored_item, t.ammo_units), (3, 12.0));
         for bad in [
             &[1, 1, 0, 2][..],
@@ -630,7 +657,7 @@ mod tests {
             &[1, 0, 0, 1, 2],
             &[255],
         ] {
-            assert!(read_tail(&mut t, bad, 0, stats).is_err());
+            assert!(read_tail(&mut t, bad, 0, stats, &EntityContent::default()).is_err());
             assert_eq!((t.stored_item, t.ammo_units), (3, 12.0));
         }
         assert!(insert(&mut t, 0));

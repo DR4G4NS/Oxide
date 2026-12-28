@@ -119,6 +119,16 @@ on deployment. Its placeholder ID can be zero while carried.
 Native saves and JSON follow the live unit group order, including the
 last member replacing a removed one. Both retain velocity for the next
 movement step. A detached snapshot without a live group uses ID order.
+A [temporary registry](src/engine/world_stream/entity_content.rs) resolves
+saved names before the simulation takes ownership of a map. This includes
+team plans, controller orders and stances, building tails, logic objects
+and [nested cargo](src/engine/save_io/nested.rs). Internal payloads have no
+length prefix. Decode them with the enclosing record’s depth limit and
+registry. Drop the cached body if it still contains foreign IDs or if
+a carried conveyor advanced while loading. Native conveyor reads use the
+saved consumption sample and boost for one step at the profile speed.
+JSON checkpoints resume the already decoded lane positions.
+
 MSAV stores connected core avatars alongside autonomous units. A body
 marked `spawnedByCore` without a player despawns on update. The six ship
 types also occur without this flag. JSON keeps player profiles separate

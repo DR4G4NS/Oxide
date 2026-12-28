@@ -4,6 +4,7 @@ use super::{
     data::BuildingData,
     distribution::{invalid, selection},
 };
+use crate::engine::world_stream::entity_content::EntityContent;
 use crate::{
     game::{
         building::{pad, PadStats},
@@ -113,13 +114,18 @@ pub(crate) fn initialize(world: &DynamicWorld, position: i32, raw: &[u8]) {
     }
 }
 
-pub(crate) fn read(t: &mut DynamicTile, raw: &[u8], revision: u8) -> Result<()> {
+pub(crate) fn read(
+    t: &mut DynamicTile,
+    raw: &[u8],
+    revision: u8,
+    ids: &EntityContent,
+) -> Result<()> {
     let mut c = Cursor::new(raw);
-    let item = selection(c.read_s()?, config::CONTENT_ITEM)?;
+    let item = selection(ids.item(c.read_s()?)?, config::CONTENT_ITEM)?;
     let mut state = Landing::idle(c.read_i()?);
     state.cooldown = c.read_f()?;
     if revision >= 1 {
-        state.arriving = c.read_s()?;
+        state.arriving = ids.item(c.read_s()?)?;
         state.timer = c.read_f()?;
         state.liquid_removed = c.read_f()?;
     }

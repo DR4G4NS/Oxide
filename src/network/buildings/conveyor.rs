@@ -2,6 +2,7 @@
 //! server keeps the front item at index zero. The Java arrays run in the
 //! opposite direction. Admission uses the preceding update's minimum Y.
 use super::data::BuildingData;
+use crate::engine::world_stream::entity_content::EntityContent;
 mod motion;
 use crate::network::{
     codec::{Reads, Writes},
@@ -213,7 +214,12 @@ pub(crate) fn write_tail(out: &mut Vec<u8>, t: &DynamicTile, items: &[(i16, f32)
 
 /// Read bounded arrays before committing the queue. Revision zero packed
 /// the 8-bit ID and both signed offsets into the first three bytes of an int.
-pub(crate) fn read_tail(tile: &mut DynamicTile, raw: &[u8], revision: u8) -> Result<()> {
+pub(crate) fn read_tail(
+    tile: &mut DynamicTile,
+    raw: &[u8],
+    revision: u8,
+    ids: &EntityContent,
+) -> Result<()> {
     let mut r = Cursor::new(raw);
     let n = r.read_i()?;
     if !(0..=CAPACITY as i32).contains(&n) || raw.len() != 4 + 4 * n as usize {
@@ -230,6 +236,7 @@ pub(crate) fn read_tail(tile: &mut DynamicTile, raw: &[u8], revision: u8) -> Res
         } else {
             r.read_s()?
         };
+        let id = ids.item(id)?;
         if crate::game::content::item_stats(id).is_none() {
             return Err(Error::new(ErrorKind::InvalidData, "unknown conveyor item"));
         }
@@ -241,7 +248,15 @@ pub(crate) fn read_tail(tile: &mut DynamicTile, raw: &[u8], revision: u8) -> Res
         items.push((id, y));
     }
     items.reverse();
-    belt.advance(&mut items, 0., 1., |_, _| false);
+    // ConveyorBuild.read ends with updateTile before the facing
+    // neighbour is available. The saved base sample and boost determine
+    // this one step. An isolated tail has no consumption sample.
+    let efficiency = std::mem::take(&mut tile.modifiers.storage_efficiency);
+    let speed = crate::game::building::transport_version(tile.block, ids.profile)
+        .unwrap()
+        .speed;
+    let step = speed * ((f32::from(efficiency[0]) / 255.) * tile.modifiers.time_scale);
+    belt.advance(&mut items, step, 1., |_, _| false);
     tile.config = vec![0];
     belt.store(tile, items);
     Ok(())

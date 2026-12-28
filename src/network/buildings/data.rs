@@ -5,7 +5,7 @@
 use crate::logic::{LAccess, LObject, LVar, SensorValue};
 use crate::network::{
     codec::{Reads, Writes},
-    decoders::{read_typeio_object_raw, skip_typeio_object},
+    decoders::skip_typeio_object,
     economy::memory_capacity,
     world::DynamicTile,
 };
@@ -391,7 +391,12 @@ pub(crate) fn write_memory(out: &mut Vec<u8>, tile: &DynamicTile) -> Result<()> 
 
 /// Revision 0 used a plain array of doubles. The following revision
 /// prepends a value tag to each slot. Decode off-tile before committing.
-pub(crate) fn read_memory(tile: &mut DynamicTile, raw: &[u8], revision: u8) -> Result<()> {
+pub(crate) fn read_memory(
+    tile: &mut DynamicTile,
+    raw: &[u8],
+    revision: u8,
+    ids: &crate::engine::world_stream::entity_content::EntityContent,
+) -> Result<()> {
     let capacity = memory_capacity(tile.block).ok_or_else(|| invalid("not a memory block"))?;
     let mut input = Cursor::new(raw);
     let count = usize::try_from(input.read_i()?).map_err(|_| invalid("negative memory size"))?;
@@ -410,7 +415,8 @@ pub(crate) fn read_memory(tile: &mut DynamicTile, raw: &[u8], revision: u8) -> R
                 *slot = value;
             }
         } else {
-            let object = Object::try_from(read_typeio_object_raw(&mut input)?)?;
+            let object =
+                Object::try_from(crate::engine::typeio::read_saved_object(&mut input, ids)?)?;
             if index < capacity {
                 objects.insert(index as u16, object);
             }

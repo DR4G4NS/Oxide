@@ -1,7 +1,7 @@
 //! A BuildPayload embeds Building.writeAll without an outer length. Follow
 //! the versioned counts up to the next field, keeping the exact original
 //! body for unmodified loads. A carried payload may itself carry another.
-use super::{apply_msav_building_tail_revision, read_write_base};
+use super::{read_saved_building_tail, read_write_base};
 use crate::{
     game::{
         content::{block_health, block_stats},
@@ -170,8 +170,12 @@ fn measure(r: &mut Bytes<'_>, block: i16, v: u8) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn read<R: Reads + Seek>(input: &mut R, depth: usize) -> Result<CarriedBuildPayload> {
-    let block = input.read_s()?;
+pub(super) fn read<R: Reads + Seek>(
+    input: &mut R,
+    depth: usize,
+    ids: &super::EntityContent,
+) -> Result<CarriedBuildPayload> {
+    let block = ids.block(input.read_s()?)?;
     let stats = block_stats(block);
     let version = input.read_b()?;
     if !stats.has_building || version > stats.revision {
@@ -186,33 +190,47 @@ pub(super) fn read<R: Reads + Seek>(input: &mut R, depth: usize) -> Result<Carri
         health: block_health(block),
         ..DynamicTile::default()
     };
-    read_write_base(&mut r, &mut tile)?;
+    read_write_base(&mut r, &mut tile, ids)?;
     let base = r.position() as usize;
     match block {
+        252 => crate::network::buildings::build_tower::read_embedded(&mut r, ids)?.store(&mut tile),
         377..=383 | 386..=396 => {
             crate::network::buildings::unit_block::read_embedded(
-                &mut tile, &mut r, version, depth,
+                &mut tile, &mut r, version, depth, ids,
             )?;
         }
         398..=409 | 416 | 417 => {
-            crate::network::buildings::payload::read(&mut tile, &mut r, version, depth)?
+            crate::network::buildings::payload::read(&mut tile, &mut r, version, depth, ids)?
         }
         _ => {
             measure(&mut r, block, version)?;
-            apply_msav_building_tail_revision(
-                &mut tile,
-                &bytes[base..r.position() as usize],
-                version,
-            )?;
+            read_saved_building_tail(&mut tile, &bytes[base..r.position() as usize], version, ids)?;
         }
     }
     crate::network::buildings::distribution::restore_inventory(&mut tile);
     let end = r.position();
     input.seek(SeekFrom::Start(start + end))?;
-    bytes.truncate(end as usize);
+    // A loaded conveyor advances its cargo during read. Invalidate
+    // cached parent bytes too, including parents behind a unit payload.
+    if ids.remapped()
+        || !tile.conveyor_items.is_empty()
+        || tile.payload.as_deref().is_some_and(rewritten)
+    {
+        bytes = Vec::new();
+    } else {
+        bytes.truncate(end as usize);
+    }
     Ok(CarriedBuildPayload {
         tile,
         version,
         sync: bytes,
     })
+}
+
+fn rewritten(payload: &crate::network::world::CarriedPayload) -> bool {
+    use crate::network::world::CarriedPayload;
+    match payload {
+        CarriedPayload::Build(b) => b.sync.is_empty(),
+        CarriedPayload::Unit(u) => u.payloads.iter().any(rewritten),
+    }
 }

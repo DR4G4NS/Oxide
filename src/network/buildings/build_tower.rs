@@ -19,7 +19,6 @@ use crate::{
     },
     network::{
         codec::{Reads, Writes},
-        decoders::read_typeio_object_raw,
         economy::{building_heal_suppressed, items_for_team, stored_liquid_amount},
         outbound::FrameEmit,
         simulation::units::finish_ai_reconstruction,
@@ -130,7 +129,7 @@ impl Tower {
         }
     }
 
-    fn store(self, tile: &mut DynamicTile) {
+    pub(crate) fn store(self, tile: &mut DynamicTile) {
         match tile.building_data.as_deref_mut() {
             Some(BuildingData::BuildTower(t)) => *t = self,
             _ => tile.building_data = Some(Box::new(BuildingData::BuildTower(self))),
@@ -224,11 +223,31 @@ pub(crate) fn write(out: &mut Vec<u8>, tile: &DynamicTile) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn read(tile: &mut DynamicTile, bytes: &[u8]) -> Result<()> {
+pub(crate) fn read(
+    tile: &mut DynamicTile,
+    bytes: &[u8],
+    ids: &crate::engine::world_stream::entity_content::EntityContent,
+) -> Result<()> {
     let mut input = Cursor::new(bytes);
+    let tower = read_embedded(&mut input, ids)?;
+    if input.position() != bytes.len() as u64 {
+        return Err(invalid());
+    }
+    tower.store(tile);
+    Ok(())
+}
+
+pub(crate) fn read_embedded(
+    input: &mut Cursor<&[u8]>,
+    ids: &crate::engine::world_stream::entity_content::EntityContent,
+) -> Result<Tower> {
+    let remaining = input
+        .get_ref()
+        .len()
+        .saturating_sub(input.position() as usize);
     let rotation = input.read_f()?;
     let count = input.read_s()?;
-    if count < 0 || count as usize > bytes.len().saturating_sub(6) / 5 || !rotation.is_finite() {
+    if count < 0 || count as usize > remaining.saturating_sub(6) / 5 || !rotation.is_finite() {
         return Err(invalid());
     }
     let mut plans = Vec::with_capacity(count as usize);
@@ -245,10 +264,10 @@ pub(crate) fn read(tile: &mut DynamicTile, bytes: &[u8]) -> Result<()> {
             ..Default::default()
         };
         if !breaking {
-            p.block = input.read_s()?;
+            p.block = ids.block(input.read_s()?)?;
             p.rotation = plan_rotation(p.block, input.read_b()?);
             let has_config = input.read_b()? == 1;
-            let config = read_typeio_object_raw(&mut input)?;
+            let config = crate::engine::typeio::read_saved_object(input, ids)?;
             if has_config {
                 p.config = config;
             }
@@ -258,17 +277,12 @@ pub(crate) fn read(tile: &mut DynamicTile, bytes: &[u8]) -> Result<()> {
         }
         plans.push(p);
     }
-    if input.position() as usize != bytes.len() {
-        return Err(invalid());
-    }
-    Tower {
+    Ok(Tower {
         rotation,
         facing: rotation,
         plans,
         ..Default::default()
-    }
-    .store(tile);
-    Ok(())
+    })
 }
 
 fn center(t: &DynamicTile) -> (f32, f32) {

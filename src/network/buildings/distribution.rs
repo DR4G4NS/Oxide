@@ -2,6 +2,7 @@
 //! Translate each field to the config or inventory used by the live server
 //! after validating the complete subclass body.
 use super::config::{CONTENT_ITEM, CONTENT_LIQUID, TYPEIO_CONTENT, TYPEIO_NULL};
+use crate::engine::world_stream::entity_content::EntityContent;
 use crate::{
     game::content::{item_stats, liquid_stats},
     network::{codec::Reads, world::DynamicTile},
@@ -48,7 +49,12 @@ pub(crate) fn skip_legacy_buffers(rd: &mut Cursor<&[u8]>) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn read_tail(t: &mut DynamicTile, extra: &[u8], revision: u8) -> Result<()> {
+pub(crate) fn read_tail(
+    t: &mut DynamicTile,
+    extra: &[u8],
+    revision: u8,
+    ids: &EntityContent,
+) -> Result<()> {
     let mut rd = Cursor::new(extra);
     match t.block {
         259 | 279 => {
@@ -79,6 +85,11 @@ pub(crate) fn read_tail(t: &mut DynamicTile, extra: &[u8], revision: u8) -> Resu
                 270 | 414 if revision == 0 => i16::from(rd.read_b()? as i8),
                 274 | 280 if revision == 0 => -1,
                 _ => rd.read_s()?,
+            };
+            let id = if t.block == 414 {
+                ids.liquid(id)?
+            } else {
+                ids.item(id)?
             };
             let config = selection(
                 id,

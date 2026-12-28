@@ -90,7 +90,7 @@ fn live_logic_builds_keep_execution_and_absolute_save_links_across_480_ticks() {
                 let mut restored = tile;
                 restored.config.clear();
                 restored.building_data = None;
-                processor::read_tail(&mut restored, &bytes, 5).unwrap();
+                processor::read_tail(&mut restored, &bytes, 5, &Default::default()).unwrap();
                 let restored: DynamicTile =
                     serde_json::from_slice(&serde_json::to_vec(&restored).unwrap()).unwrap();
                 assert_eq!(restored.config, config(program, &[("cell1", 4, 4)]));
@@ -524,7 +524,7 @@ fn access_constants_survive_variable_sync_sensing_and_native_reload() {
         data.extend_from_slice(&bytes);
         tile.config.clear();
         tile.building_data = None;
-        processor::read_tail(&mut tile, &bytes, 5).unwrap();
+        processor::read_tail(&mut tile, &bytes, 5, &Default::default()).unwrap();
         let tile: DynamicTile =
             serde_json::from_slice(&serde_json::to_vec(&tile).unwrap()).unwrap();
         let read = |key: &str| {

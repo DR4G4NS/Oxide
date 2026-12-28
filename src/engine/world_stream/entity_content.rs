@@ -55,12 +55,18 @@ static REGISTRY: LazyLock<[HashMap<&'static str, i16>; 18]> = LazyLock::new(|| {
 #[derive(Default)]
 pub(crate) struct EntityContent {
     tables: [Vec<i16>; 18],
+    remapped: bool,
+    pub(crate) profile: crate::compat_target::SimulationVersion,
 }
 
 impl EntityContent {
     pub(super) fn read(header: &[u8]) -> Result<Self> {
         let names = super::read_content_names(&mut Cursor::new(header))?;
-        let tables = std::array::from_fn(|kind| {
+        Ok(Self::from_names(&names))
+    }
+
+    pub(super) fn from_names(names: &[Vec<String>]) -> Self {
+        let tables: [Vec<i16>; 18] = std::array::from_fn(|kind| {
             names[kind]
                 .iter()
                 .map(|name| {
@@ -83,7 +89,24 @@ impl EntityContent {
                 })
                 .collect()
         });
-        Ok(Self { tables })
+        let remapped = tables
+            .iter()
+            .any(|ids| ids.iter().enumerate().any(|(i, &id)| id != i as i16));
+        Self {
+            tables,
+            remapped,
+            profile: Default::default(),
+        }
+    }
+
+    pub(super) fn blocks(&self) -> &[i16] {
+        &self.tables[1]
+    }
+
+    /// A byte-exact embedded building cannot be reused after its registry
+    /// changed. Its next write must use the decoded fields and live IDs.
+    pub(crate) fn remapped(&self) -> bool {
+        self.remapped
     }
 
     fn get(&self, kind: usize, id: i16, label: &str) -> Result<i16> {
@@ -109,7 +132,7 @@ impl EntityContent {
         self.get(0, id, "item")
     }
     pub(crate) fn block(&self, id: i16) -> Result<i16> {
-        self.get(1, id, "plan block")
+        self.get(1, id, "block")
     }
     pub(crate) fn liquid(&self, id: i16) -> Result<i16> {
         self.get(4, id, "liquid")

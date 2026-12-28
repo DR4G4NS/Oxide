@@ -1472,12 +1472,13 @@ fn write_construct_build_tail(
 fn apply_construct_build_tail(
     tile: &mut crate::network::world::DynamicTile,
     extra: &[u8],
+    ids: &EntityContent,
 ) -> std::io::Result<()> {
     use crate::network::codec::Reads;
     let mut cursor = std::io::Cursor::new(extra);
     tile.production_progress = cursor.read_f().unwrap_or(0.0);
-    tile.stored_item = cursor.read_s().unwrap_or(-1);
-    tile.stored_amount = i32::from(cursor.read_s().unwrap_or(0));
+    tile.stored_item = ids.block(cursor.read_s().unwrap_or(-1))?;
+    tile.stored_amount = i32::from(ids.block(cursor.read_s().unwrap_or(0))?);
     let count = cursor.read_b().unwrap_or(0xFF) as i8;
     tile.payload_accum.clear();
     if count >= 0 {
@@ -1608,6 +1609,15 @@ pub(crate) fn apply_msav_building_tail_revision(
     extra: &[u8],
     revision: u8,
 ) -> std::io::Result<()> {
+    read_saved_building_tail(tile, extra, revision, &EntityContent::default())
+}
+
+pub(crate) fn read_saved_building_tail(
+    tile: &mut crate::network::world::DynamicTile,
+    extra: &[u8],
+    revision: u8,
+    ids: &EntityContent,
+) -> std::io::Result<()> {
     if matches!(tile.block,325..=328|335..=338) {
         return crate::network::economy::drilling::read_tail(tile, extra, revision);
     }
@@ -1622,7 +1632,7 @@ pub(crate) fn apply_msav_building_tail_revision(
     }
     if let Some(stats) = crate::game::turrets::turret(tile.block) {
         use crate::network::buildings::turret;
-        return turret::read_tail(tile, extra, revision, stats);
+        return turret::read_tail(tile, extra, revision, stats, ids);
     }
     if crate::game::turrets::support(tile.block).is_some() {
         return crate::network::buildings::turret::read_rotation(tile, extra);
@@ -1635,22 +1645,28 @@ pub(crate) fn apply_msav_building_tail_revision(
     }
     match tile.block {
         419 => crate::network::buildings::dummy::read(tile, extra),
-        257 | 258 | 260 => crate::network::buildings::conveyor::read_tail(tile, extra, revision),
+        257 | 258 | 260 => {
+            crate::network::buildings::conveyor::read_tail(tile, extra, revision, ids)
+        }
         261 => crate::network::buildings::junction::read_tail(tile, extra, revision),
         271 => crate::network::buildings::driver::read_tail(tile, extra),
         262 | 263 | 293 | 294 => {
             crate::network::buildings::bridge::read_tail(tile, extra, revision)
         }
         259 | 264 | 265 | 268..=270 | 272..=274 | 278..=280 | 282 | 412 | 414 => {
-            crate::network::buildings::distribution::read_tail(tile, extra, revision)
+            crate::network::buildings::distribution::read_tail(tile, extra, revision, ids)
         }
         430 | 431 | 437..=442 | 445 | 446 => {
             crate::network::buildings::logic_io::read_tail(tile, extra, revision)
         }
-        435 | 436 | 444 => crate::network::buildings::data::read_memory(tile, extra, revision),
-        432..=434 | 443 => crate::network::buildings::processor::read_tail(tile, extra, revision),
+        435 | 436 | 444 => crate::network::buildings::data::read_memory(tile, extra, revision, ids),
+        432..=434 | 443 => {
+            crate::network::buildings::processor::read_tail(tile, extra, revision, ids)
+        }
         426 | 427 if revision >= 1 => crate::network::buildings::landing::read_launch(tile, extra),
-        428 if !extra.is_empty() => crate::network::buildings::landing::read(tile, extra, revision),
+        428 if !extra.is_empty() => {
+            crate::network::buildings::landing::read(tile, extra, revision, ids)
+        }
         315 | 316 | 323 | 324 => {
             crate::network::economy::generators::read_thermal(tile, extra, revision)
         }
@@ -1679,11 +1695,11 @@ pub(crate) fn apply_msav_building_tail_revision(
             Ok(())
         }
         377..=383 | 386..=396 => {
-            crate::network::buildings::unit_block::read_tail(tile, extra).map(|_| ())
+            crate::network::buildings::unit_block::read_tail(tile, extra, ids).map(|_| ())
         }
         398..=409 | 416 | 417 => {
             let mut input = std::io::Cursor::new(extra);
-            crate::network::buildings::payload::read(tile, &mut input, revision, 0)?;
+            crate::network::buildings::payload::read(tile, &mut input, revision, 0, ids)?;
             if input.position() != extra.len() as u64 {
                 return Err(Error::new(
                     ErrorKind::InvalidData,
@@ -1696,7 +1712,7 @@ pub(crate) fn apply_msav_building_tail_revision(
             tile.door_open = extra[0] != 0;
             Ok(())
         }
-        5..=20 => apply_construct_build_tail(tile, extra),
+        5..=20 => apply_construct_build_tail(tile, extra, ids),
         244 => {
             if extra.len() >= 4 {
                 tile.shield = f32::from_be_bytes(extra[..4].try_into().unwrap_or([0; 4]));
@@ -1733,7 +1749,7 @@ pub(crate) fn apply_msav_building_tail_revision(
             tile.mass_driver_rotation = heat;
             Ok(())
         }
-        252 => crate::network::buildings::build_tower::read(tile, extra),
+        252 => crate::network::buildings::build_tower::read(tile, extra, ids),
         281 => {
             if extra.len() >= 4 {
                 tile.stored_amount = i32::from_be_bytes(extra[..4].try_into().unwrap_or([0; 4]));
@@ -1745,10 +1761,11 @@ pub(crate) fn apply_msav_building_tail_revision(
 }
 
 /// Payload.read / TypeIO.readPayload. All nested readers share the depth budget.
+#[cfg(test)]
 pub(crate) fn read_carried_payload<R: crate::network::codec::Reads + std::io::Seek>(
     input: &mut R,
 ) -> std::io::Result<Option<crate::network::world::CarriedPayload>> {
-    read_payload_at_depth(input, 0)
+    read_saved_payload(input, 0, &EntityContent::default())
 }
 
 // Nested payload records have no inner length delimiter. A malformed count
@@ -1757,14 +1774,7 @@ const MAX_PAYLOAD_DEPTH: usize = 8;
 /// The same count bounds network-compatible nested units and JSON saves.
 pub(crate) const MAX_CARRIED_PAYLOADS: usize = 256;
 
-pub(crate) fn read_payload_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
-    input: &mut R,
-    depth: usize,
-) -> std::io::Result<Option<crate::network::world::CarriedPayload>> {
-    read_saved_payload(input, depth, &EntityContent::default())
-}
-
-fn read_saved_payload<R: crate::network::codec::Reads + std::io::Seek>(
+pub(crate) fn read_saved_payload<R: crate::network::codec::Reads + std::io::Seek>(
     input: &mut R,
     depth: usize,
     ids: &EntityContent,
@@ -1785,7 +1795,11 @@ fn read_saved_payload<R: crate::network::codec::Reads + std::io::Seek>(
             let (unit, _) = read_saved_unit(input, class_id, 0, depth + 1, ids)?;
             Ok(Some(CarriedPayload::Unit(unit)))
         }
-        1 => Ok(Some(CarriedPayload::Build(nested::read(input, depth + 1)?))),
+        1 => Ok(Some(CarriedPayload::Build(nested::read(
+            input,
+            depth + 1,
+            ids,
+        )?))),
         _ => Err(Error::new(ErrorKind::InvalidData, "invalid payload type")),
     }
 }
@@ -1793,6 +1807,7 @@ fn read_saved_payload<R: crate::network::codec::Reads + std::io::Seek>(
 fn read_write_base<R: crate::network::codec::Reads>(
     input: &mut R,
     tile: &mut crate::network::world::DynamicTile,
+    ids: &EntityContent,
 ) -> std::io::Result<()> {
     use crate::network::codec::Reads;
     tile.health = input.read_f()?;
@@ -1822,7 +1837,7 @@ fn read_write_base<R: crate::network::codec::Reads>(
     if bits & 1 != 0 {
         let count = usize::from(input.read_us()?);
         for _ in 0..count {
-            let item = input.read_s()?;
+            let item = ids.item(input.read_s()?)?;
             let amount = input.read_i()?;
             if item >= 0 && amount > 0 {
                 tile.inventory.push((item, amount));
@@ -1843,7 +1858,7 @@ fn read_write_base<R: crate::network::codec::Reads>(
     if bits & 4 != 0 {
         let count = usize::from(input.read_us()?);
         for _ in 0..count {
-            let liquid = input.read_s()?;
+            let liquid = ids.liquid(input.read_s()?)?;
             let amount = input.read_f()?;
             if liquid >= 0 && amount.is_finite() && amount > 0.0 {
                 tile.liquid_inventory.push((liquid, amount));
@@ -1874,9 +1889,7 @@ fn read_write_base<R: crate::network::codec::Reads>(
     }
     if version >= 3 {
         let efficiency = [input.read_b()?, input.read_b()?];
-        if matches!(tile.block, 345..=348) {
-            tile.modifiers.storage_efficiency = efficiency;
-        }
+        tile.modifiers.read_efficiency(tile.block, efficiency);
         if bits & 2 != 0 {
             // A freshly read payload has no previous consumption pass.
             tile.modifiers.carried = Some(crate::game::building::CarriedConsumption {
@@ -2065,7 +2078,7 @@ pub(crate) fn read_saved_unit<R: crate::network::codec::Reads + std::io::Seek>(
             }
             let rotation = crate::game::content::plan_rotation(block, input.read_b()?);
             let has_config = input.read_b()? == 1;
-            let config = super::typeio::read_plan_config(input, ids)?;
+            let config = super::typeio::read_saved_object(input, ids)?;
             (block, rotation, if has_config { config } else { vec![0] })
         };
         build_plans.push(crate::network::world::UnitBuildPlan {

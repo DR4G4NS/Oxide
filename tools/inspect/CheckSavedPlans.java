@@ -32,7 +32,7 @@ public final class CheckSavedPlans {
                     out.writeShort(plan.y);
                     out.writeShort(plan.rotation);
                     out.writeShort(plan.block.id);
-                    TypeIO.writeObject(Writes.get(out), plan.config);
+                    TypeIO.writeObject(new Writes(out), plan.config);
                 }
                 var encoded = bytes.toByteArray();
                 var rust = expected.readNBytes(encoded.length);
@@ -86,17 +86,25 @@ public final class CheckSavedPlans {
         CheckWorldSave.load(dir.resolve("plans.msav"));
         verifyWorld(dir,"MSAV");
         CheckSavedOrders.check(dir);
+        CheckSavedBuildings.check(dir);
         Vars.netClient = new NetClient();
         Vars.net.setClientConnected();
         Vars.fogControl = new FogControl();
         Core.files = new arc.mock.MockFiles();
-        try (var stream = new InflaterInputStream(Files.newInputStream(dir.resolve("plans.net")))) {
+        loadWorld(dir.resolve("mapped.net"));
+        CheckSavedBuildings.verify("NetworkIO");
+        System.out.println("OK saved buildings records="+CheckSavedBuildings.records+" worlds="+CheckSavedBuildings.worlds+" belts="+CheckSavedBuildings.belts);
+        loadWorld(dir.resolve("plans.net"));
+        verifyWorld(dir,"NetworkIO");
+        System.out.println("OK saved plans build="+Version.buildString()+" cases="+cases+
+            " groups="+groups+" plans="+plans+" configs="+configs+" saves=1 joins=1");
+    }
+
+    static void loadWorld(Path file) throws IOException {
+        try (var stream = new InflaterInputStream(Files.newInputStream(file))) {
             var input = new ByteArrayInputStream(stream.readAllBytes());
             NetworkIO.loadWorld(input);
             if (input.available()!=0) throw new AssertionError("trailing world stream");
         }
-        verifyWorld(dir,"NetworkIO");
-        System.out.println("OK saved plans build="+Version.buildString()+" cases="+cases+
-            " groups="+groups+" plans="+plans+" configs="+configs+" saves=1 joins=1");
     }
 }

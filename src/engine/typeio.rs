@@ -144,9 +144,9 @@ pub fn read_object_bytes<R: Read + Seek>(cursor: &mut R) -> std::io::Result<Vec<
     read_object_bytes_nested(cursor, 0, None)
 }
 
-/// Team plans and saved unit plans are written back under the live content
-/// header. Resolve their references, including those inside Object[].
-pub(super) fn read_plan_config<R: Read + Seek>(
+/// Plans and processor variables return to the live content header.
+/// Resolve their references, including those inside Object[].
+pub(crate) fn read_saved_object<R: Read + Seek>(
     cursor: &mut R,
     ids: &EntityContent,
 ) -> std::io::Result<Vec<u8>> {

@@ -25,7 +25,7 @@ use crate::state::game_state::{GameMode, GameState};
 use dashmap::DashMap;
 use tracing::{debug, info, warn};
 
-use crate::network::decoders::read_typeio_object_raw;
+use crate::engine::world_stream::entity_content::EntityContent;
 use crate::network::outbound::enqueue_outbound;
 use crate::network::session::world_stream_frames;
 use crate::network::wire::encode::frame_generated_packet;
@@ -65,12 +65,13 @@ pub(crate) fn network_building_tile(
     building: &crate::engine::world_stream::NetworkBuilding,
     occupied: Vec<i32>,
 ) -> DynamicTile {
-    network_building_state(building, occupied).0
+    network_building_state(building, occupied, &EntityContent::default()).0
 }
 
 fn network_building_state(
     building: &crate::engine::world_stream::NetworkBuilding,
     occupied: Vec<i32>,
+    ids: &EntityContent,
 ) -> (
     DynamicTile,
     Option<crate::network::buildings::unit_block::UnitBlockLinks>,
@@ -93,7 +94,7 @@ fn network_building_state(
             // not parse as TypeIO stay out of config instead of leaking raw
             // bytes into snapshots/serializers.
             let mut tail_cursor = std::io::Cursor::new(building.extra_data.as_slice());
-            match read_typeio_object_raw(&mut tail_cursor)
+            match crate::engine::typeio::read_saved_object(&mut tail_cursor, ids)
                 .ok()
                 .filter(|_| tail_cursor.position() == building.extra_data.len() as u64)
             {
@@ -153,17 +154,22 @@ fn network_building_state(
     crate::network::buildings::base::read_battery(&mut tile, building.power_status);
     if matches!(tile.block, 377..=383 | 386..=396) {
         let mut decoded = tile.clone();
-        match crate::network::buildings::unit_block::read_tail(&mut decoded, &building.extra_data) {
+        match crate::network::buildings::unit_block::read_tail(
+            &mut decoded,
+            &building.extra_data,
+            ids,
+        ) {
             Ok(links) => return (decoded, Some(links)),
             Err(err) => warn!(
                 "Ignored invalid unit building data at {}: {}",
                 tile.position, err
             ),
         }
-    } else if let Err(err) = crate::engine::save_io::apply_msav_building_tail_revision(
+    } else if let Err(err) = crate::engine::save_io::read_saved_building_tail(
         &mut tile,
         &building.extra_data,
         building.revision,
+        ids,
     ) {
         warn!(
             "Ignored invalid building data at {}: {}",
@@ -385,7 +391,9 @@ fn prepare_selected_round(
     launch: Option<&campaign::Launch>,
     generation: Generation,
 ) -> std::io::Result<DynamicWorld> {
-    let mut base_map = crate::engine::world_stream::inspect_map(&network_template)?;
+    let (mut base_map, mut content_ids) =
+        crate::engine::world_stream::inspect_map_with_content(&network_template)?;
+    content_ids.profile = state.simulation_version;
     let metadata = crate::engine::world_stream::inspect_metadata(&network_template)?;
     let width = i32::from(base_map.width);
     let height = i32::from(base_map.height);
@@ -557,7 +565,7 @@ fn prepare_selected_round(
     for building in &base_map.buildings {
         let occupied = block_footprint_in(width, height, building.position, building.block)
             .unwrap_or_else(|| vec![building.position]);
-        let (tile, links) = network_building_state(building, occupied);
+        let (tile, links) = network_building_state(building, occupied, &content_ids);
         initial_tiles.insert(building.position, tile);
         if let Some(links) = links {
             unit_links.push((building.position, links));

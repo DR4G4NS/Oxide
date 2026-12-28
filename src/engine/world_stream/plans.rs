@@ -1,7 +1,7 @@
 //! Translate a raw team table into the queues visible to builders. Raw
 //! extraction and splicing keep the source header and bytes together.
 use super::entity_content::EntityContent;
-use crate::engine::typeio::{read_plan_config, TeamBlocks, TeamPlans};
+use crate::engine::typeio::{read_saved_object, TeamBlocks, TeamPlans};
 use std::{
     collections::HashSet,
     io::{Cursor, Error, ErrorKind, Result},
@@ -40,7 +40,7 @@ pub(super) fn restore(bytes: &[u8], ids: &EntityContent, legacy: bool) -> Result
                 .content(1, plan.block)
                 .ok_or_else(|| Error::new(ErrorKind::InvalidData, "invalid team plan block"))?;
             if matches!(plan.config.first(), Some(4 | 5 | 9 | 10 | 15 | 22 | 23)) {
-                plan.config = read_plan_config(&mut Cursor::new(plan.config), ids)?;
+                plan.config = read_saved_object(&mut Cursor::new(plan.config), ids)?;
             }
             plans.push(plan);
         }

@@ -19,6 +19,7 @@ pub struct BuildingModifiers {
     pub visible_flags: u64,
     /// A stationary storage block has no update loop. Its base module
     /// retains the last efficiency sampled while inside a transporter.
+    /// Conveyors consume these same base bytes once in their read step.
     pub storage_efficiency: [u8; 2],
     #[serde(skip_serializing_if = "Option::is_none")]
     pub carried: Option<CarriedConsumption>,
@@ -38,6 +39,12 @@ impl Default for BuildingModifiers {
 }
 
 impl BuildingModifiers {
+    pub(crate) fn read_efficiency(&mut self, block: i16, efficiency: [u8; 2]) {
+        if matches!(block, 257 | 258 | 260 | 345..=348) {
+            self.storage_efficiency = efficiency;
+        }
+    }
+
     pub fn is_default(&self) -> bool {
         *self == Self::default()
     }

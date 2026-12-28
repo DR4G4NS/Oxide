@@ -2,8 +2,9 @@
 //! held payload belongs to the carrier. Deconstruction has a second slot
 //! once the cargo reaches the centre of the building.
 use super::{data::BuildingData, distribution::invalid, driver};
+use crate::engine::world_stream::entity_content::EntityContent;
 use crate::{
-    engine::save_io::read_payload_at_depth,
+    engine::save_io::read_saved_payload,
     game::content::valid_content_id,
     network::{
         codec::{Reads, Writes},
@@ -99,11 +100,16 @@ impl Motion {
     }
 }
 
-fn selection(kind: u8, id: i16) -> Result<Vec<u8>> {
-    if id == -1 {
+fn selection(kind: u8, id: i16, ids: &EntityContent) -> Result<Vec<u8>> {
+    if id == -1 || kind == u8::MAX {
         return Ok(vec![0]);
     }
-    if !matches!(kind, 1 | 6) || !valid_content_id(kind, id) {
+    let id = match kind {
+        1 => ids.block(id)?,
+        6 => ids.unit(id)?,
+        _ => return Err(invalid("invalid payload kind")),
+    };
+    if !valid_content_id(kind, id) {
         return Err(invalid("unknown payload content"));
     }
     let [h, l] = id.to_be_bytes();
@@ -122,6 +128,7 @@ pub(crate) fn read(
     r: &mut Cursor<&[u8]>,
     v: u8,
     depth: usize,
+    ids: &EntityContent,
 ) -> Result<()> {
     let conveyor = matches!(tile.block, 398..=401);
     let mut state = Motion::default();
@@ -132,11 +139,11 @@ pub(crate) fn read(
         state.y = finite(r)?;
     }
     tile.payload_rotation = finite(r)?;
-    tile.payload = read_payload_at_depth(r, depth)?.map(Box::new);
+    tile.payload = read_saved_payload(r, depth, ids)?.map(Box::new);
     match tile.block {
         399 | 401 if v >= 1 => {
             let kind = r.read_b()?;
-            tile.config = selection(kind, r.read_s()?)?;
+            tile.config = selection(kind, r.read_s()?, ids)?;
             let dir = r.read_b()?;
             if dir >= 4 {
                 return Err(invalid("invalid payload router direction"));
@@ -169,7 +176,7 @@ pub(crate) fn read(
                 tile.payload_accum.push(finite(r)?);
             }
             state.inbound = tile.payload.is_some();
-            if let Some(payload) = read_payload_at_depth(r, depth)? {
+            if let Some(payload) = read_saved_payload(r, depth, ids)? {
                 if state.inbound {
                     return Err(invalid("simultaneous inbound and active deconstruction"));
                 }
@@ -178,16 +185,16 @@ pub(crate) fn read(
         }
         406 | 407 => {
             tile.production_progress = finite(r)?;
-            tile.config = selection(1, r.read_s()?)?;
+            tile.config = selection(1, r.read_s()?, ids)?;
         }
         408 | 409 if v >= 1 => tile.production_progress = if r.read_bool()? { 1. } else { 0. },
         416 => {
             let unit = r.read_s()?;
             let block = r.read_s()?;
             tile.config = if unit >= 0 {
-                selection(6, unit)?
+                selection(6, unit, ids)?
             } else {
-                selection(1, block)?
+                selection(1, block, ids)?
             };
             if v >= 1 {
                 let x = r.read_f()?;

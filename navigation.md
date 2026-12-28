@@ -100,6 +100,15 @@ on the initial join, the same queue in PvP and an empty queue on Maze.
 420 sync previews with the string and byte-array budgets, and an MSAV
 with a mining order, two item stances and a configured sorter before
 and after Oxide normalizes the content tables.
+[CheckSavedBuildings](tools/inspect/CheckSavedBuildings.java) decodes 52
+building records against a shuffled registry, assembles processor code,
+then writes each payload with current IDs. It also compares 864 packed
+conveyor loads per profile at the default one-tick read step. The full
+MSAV, resave and client stream check ten installations, including a
+filter nested inside two carriers, two resource modules, a memory cell
+and a pad with a delivery in flight. Run the three Rust exporters with
+`cargo test --locked --lib engine::world_stream::plans -- --test-threads=1`.
+The comparison runs in the same JAR shard as CheckSavedPlans.
 
 The `terrain` shard runs [CheckFilters](tools/inspect/CheckFilters.java) in the
 official `World.FilterContext` with a fixed random seed per load. It checks

@@ -357,10 +357,10 @@ fn build_tower_rejects_incomplete_plans_and_preserves_queue_during_reload() {
     tail.write_b(1).unwrap();
     tail.write_i(POS + 10).unwrap();
     for end in 0..tail.len() {
-        assert!(tower::read(&mut t, &tail[..end]).is_err());
+        assert!(tower::read(&mut t, &tail[..end], &Default::default()).is_err());
         assert!(t.building_data.is_none());
     }
-    tower::read(&mut t, &tail).unwrap();
+    tower::read(&mut t, &tail, &Default::default()).unwrap();
     assert!(t.valid_building_data());
     assert_eq!(tower::plan_position(&t), Some(POS + 5));
     let restored: DynamicTile = serde_json::from_slice(&serde_json::to_vec(&t).unwrap()).unwrap();
@@ -373,15 +373,15 @@ fn build_tower_rejects_incomplete_plans_and_preserves_queue_during_reload() {
     rotated[11..13].copy_from_slice(&257i16.to_be_bytes());
     rotated[13] = 255;
     let mut belt = t.clone();
-    tower::read(&mut belt, &rotated).unwrap();
+    tower::read(&mut belt, &rotated, &Default::default()).unwrap();
     let mut canonical = Vec::new();
     tower::write(&mut canonical, &belt).unwrap();
     rotated[13] = 3;
     assert_eq!(canonical, rotated);
     let mut broken = tail.clone();
     broken.extend_from_slice(&[3]);
-    assert!(tower::read(&mut t, &broken).is_err());
-    assert!(tower::read(&mut t, &[0, 0, 0, 0, 127, 255]).is_err());
+    assert!(tower::read(&mut t, &broken, &Default::default()).is_err());
+    assert!(tower::read(&mut t, &[0, 0, 0, 0, 127, 255], &Default::default()).is_err());
     let mut still_good = Vec::new();
     tower::write(&mut still_good, &t).unwrap();
     assert_eq!(still_good, tail);
@@ -420,7 +420,12 @@ fn build_tower_native_save_reopens_active_construction_and_queued_configuration(
     queue.write_typeio_string(Some("obra")).unwrap();
     queue.write_b(1).unwrap();
     queue.write_i(other + 14).unwrap();
-    tower::read(&mut w.tiles.get_mut(&other).unwrap(), &queue).unwrap();
+    tower::read(
+        &mut w.tiles.get_mut(&other).unwrap(),
+        &queue,
+        &Default::default(),
+    )
+    .unwrap();
     queue[13] = 0;
     let save = save_msav_world(&w).unwrap();
     if let Some(dir) = std::env::var_os("OXIDE_TOWER_SAVE_FIXTURES") {
