@@ -11,7 +11,7 @@ use crate::network::economy::spec::{
     factory_recipe, inventory_count, inventory_total, offset_position,
 };
 use crate::network::world::*;
-use crate::state::game_state::GameState;
+use crate::state::{game_state::GameState, power::Reading};
 use dashmap::DashMap;
 
 use super::*;
@@ -435,6 +435,16 @@ pub(crate) fn apply_power_diode_transfers(world: &DynamicWorld) {
         let target_percentage = (front_stored + back_stored) / (front_capacity + back_capacity);
         let amount = (target_percentage * front_capacity - front_stored) / 2.0;
         let amount = amount.clamp(0., (front_capacity - front_stored).max(0.));
+        let mut meter = world.game_state.extras.power_meter.write();
+        *meter
+            .transfers
+            .entry((back_tile.position, back_tile.generation))
+            .or_default() -= amount;
+        *meter
+            .transfers
+            .entry((front_tile.position, front_tile.generation))
+            .or_default() += amount;
+        drop(meter);
         back_bank.transfer(Some(world), -amount);
         front_bank.transfer(Some(world), amount);
     }
@@ -491,7 +501,13 @@ pub(crate) fn calculate_power_network(
             sample_role(world, &tile, role_delta, base).map(|role| (tile, role))
         })
         .collect();
-    let mut efficiency = std::collections::HashMap::new();
+    let mut efficiency = HashMap::with_capacity(vertices.len());
+    let mut measured = delta_ticks.map(|_| HashMap::with_capacity(vertices.len()));
+    let transferred = if measured.is_some() {
+        std::mem::take(&mut world.game_state.extras.power_meter.write().transfers)
+    } else {
+        HashMap::new()
+    };
     for mut component in graph::components(world, &vertices) {
         let start = component[0];
         let delta = delta_ticks.unwrap_or(1.);
@@ -505,7 +521,21 @@ pub(crate) fn calculate_power_network(
             })
         {
             for i in component {
-                efficiency.insert(vertices[i].0.position, 1.);
+                let tile = &vertices[i].0;
+                efficiency.insert(tile.position, 1.);
+                if let Some(values) = &mut measured {
+                    let mut value = world
+                        .game_state
+                        .extras
+                        .power_meter
+                        .read()
+                        .values
+                        .get(&(tile.position, tile.generation))
+                        .copied()
+                        .unwrap_or_default();
+                    value.status = 1.;
+                    values.insert((tile.position, tile.generation), value);
+                }
             }
             continue;
         }
@@ -523,6 +553,15 @@ pub(crate) fn calculate_power_network(
             .map(|&i| vertices[i].1.demand * (delta * vertices[i].0.modifiers.time_scale))
             .sum();
         let bank = Bank::collect(world, component.iter().map(|&i| &vertices[i]));
+        let mut incoming = 0.;
+        if !transferred.is_empty() {
+            for &index in &component {
+                let t = &vertices[index].0;
+                if let Some(energy) = transferred.get(&(t.position, t.generation)) {
+                    incoming += energy;
+                }
+            }
+        }
         let supply = Supply::resolve(produced_energy, demanded_energy, bank.stored, |diff| {
             bank.transfer(delta_ticks.map(|_| world), diff)
         });
@@ -537,7 +576,22 @@ pub(crate) fn calculate_power_network(
                 supplied = supply.estimate(extra);
             }
             efficiency.insert(tile.position, supplied);
+            if let Some(values) = &mut measured {
+                values.insert(
+                    (tile.position, tile.generation),
+                    Reading {
+                        input: (produced_energy + incoming) / role_delta * 60.,
+                        output: demanded_energy / role_delta * 60.,
+                        capacity: bank.capacity,
+                        stored: bank.stored,
+                        status: supplied,
+                    },
+                );
+            }
         }
+    }
+    if let Some(values) = measured {
+        world.game_state.extras.power_meter.write().values = values;
     }
     efficiency
 }

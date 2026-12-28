@@ -16,6 +16,21 @@ import mindustry.world.blocks.power.PowerGraph;
  * two batteries of different capacities. Compare levels and wire floats. */
 public final class CheckGrid {
     static int cases,ticks,active,partial,unpowered,snapshots;
+    static int sensors;
+    static final mindustry.logic.LAccess[] fields={
+        mindustry.logic.LAccess.powerNetIn, mindustry.logic.LAccess.powerNetOut,
+        mindustry.logic.LAccess.powerNetStored, mindustry.logic.LAccess.powerNetCapacity,
+        mindustry.logic.LAccess.totalPower
+    };
+
+    static void sensor(DataInputStream in,Building b)throws IOException{
+        for(var field:fields){
+            float rust=in.readFloat(), actual=(float)b.sense(field);
+            if(rust!=actual)CheckForce.mismatch("meter "+b.block+" "+field,Float.toString(rust),Float.toString(actual));
+            sensors++;
+        }
+    }
+
     static Building place(int x,int id){
         var tile=Vars.world.tile(x,20);
         tile.setBlock(Vars.content.block(id),Team.sharded,0);
@@ -81,6 +96,7 @@ public final class CheckGrid {
             if(demand>0)active++;
             if(tower.power.status>0&&tower.power.status<1)partial++;
             if(tower.power.status==0)unpowered++;
+            for(var b:new Building[]{panel,small,large,tower})sensor(in,b);
             for(var b:new Building[]{small,large}){
                 CheckForce.same("level "+b.block.id,in.readFloat(),b.power.status);
                 CheckForce.same("energy "+b.block.id,in.readFloat(),b.power.status*b.block.consPower.capacity);
@@ -123,6 +139,7 @@ public final class CheckGrid {
                 d.rotation=in.readUnsignedByte();
                 d.enabled=in.readBoolean();
             }
+            for(int i=0;i<6;i+=2)batteries[i].power.graph.update();
             diodes[reverse?1:0].update();
             diodes[reverse?0:1].update();
             for(int i=0;i<batteries.length;i++){
@@ -130,6 +147,7 @@ public final class CheckGrid {
                 if(before[i]!=b.power.status)changes++;
                 CheckForce.same("level "+i,in.readFloat(),b.power.status);
                 CheckForce.same("energy "+i,in.readFloat(),b.power.status*b.block.consPower.capacity);
+                sensor(in,b);
                 if(tick%120==0)body(in,b);
             }
             diodeTicks++;
@@ -149,7 +167,7 @@ public final class CheckGrid {
             if(in.read()!=-1)throw new AssertionError("trailing diode data");
         }
         if(CheckForce.errors!=0)throw new AssertionError("grid mismatches "+CheckForce.errors);
-        System.out.printf("OK grid build=%s cases=%d ticks=%d active=%d partial=%d unpowered=%d snapshots=%d diodeTicks=%d changes=%d%n",
-            Version.buildString(),cases,ticks,active,partial,unpowered,snapshots,diodeTicks,changes);
+        System.out.printf("OK grid build=%s cases=%d ticks=%d active=%d partial=%d unpowered=%d snapshots=%d diodeTicks=%d changes=%d sensors=%d%n",
+            Version.buildString(),cases,ticks,active,partial,unpowered,snapshots,diodeTicks,changes,sensors);
     }
 }

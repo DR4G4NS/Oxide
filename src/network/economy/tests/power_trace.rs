@@ -38,6 +38,28 @@ fn place(w: &DynamicWorld, key: i32, block: i16, generation: u64) {
     w.tiles.insert(key, t);
 }
 
+fn readings(w: &DynamicWorld, key: i32, data: &mut Vec<u8>) {
+    use crate::logic::{LAccess, LObject, LVar, SensorValue, WorldView};
+    let view = WorldView {
+        world: w,
+        processor_pos: 0,
+        out: &NOOP,
+    };
+    let target = LVar::new_obj("node", LObject::Building(key));
+    for field in [
+        LAccess::PowerNetIn,
+        LAccess::PowerNetOut,
+        LAccess::PowerNetStored,
+        LAccess::PowerNetCapacity,
+        LAccess::TotalPower,
+    ] {
+        let SensorValue::Num(n) = view.sensor(&target, field) else {
+            panic!("missing {field:?}")
+        };
+        data.write_f(n as f32).unwrap();
+    }
+}
+
 fn snapshot(w: &DynamicWorld, key: i32, power: &HashMap<i32, f32>, data: &mut Vec<u8>) {
     let mut t = w.tiles.get(&key).unwrap().clone();
     let mut body = vec![];
@@ -122,6 +144,9 @@ fn solar_and_projector_demand_share_partially_charged_banks_across_ticks() {
             for f in [demand, power[&TOWER], health] {
                 data.write_f(f).unwrap();
             }
+            for key in [PANEL, SMALL, LARGE, TOWER] {
+                readings(&w, key, &mut data);
+            }
             for key in [SMALL, LARGE] {
                 let t = w.tiles.get(&key).unwrap().clone();
                 data.write_f(battery_status(&t)).unwrap();
@@ -141,7 +166,6 @@ fn solar_and_projector_demand_share_partially_charged_banks_across_ticks() {
 
 #[test]
 fn chained_diodes_follow_placement_order_and_keep_disabled_buffers_isolated() {
-    use crate::network::economy::apply_power_diode_transfers;
     let mut data = vec![];
     let mut counts = [0usize; 3];
     for case in 0..12usize {
@@ -195,7 +219,7 @@ fn chained_diodes_follow_placement_order_and_keep_disabled_buffers_isolated() {
                 data.write_b(diode.rotation).unwrap();
                 data.write_bool(diode.enabled).unwrap();
             }
-            apply_power_diode_transfers(&w);
+            update_power_network(&w, 1.);
             counts[0] += 1;
             for (i, x) in cells.into_iter().enumerate() {
                 let cell = w.tiles.get(&at(x)).unwrap().clone();
@@ -206,6 +230,7 @@ fn chained_diodes_follow_placement_order_and_keep_disabled_buffers_isolated() {
                 counts[1] += usize::from(level != before[i]);
                 data.write_f(level).unwrap();
                 data.write_f(cell.power_stored).unwrap();
+                readings(&w, at(x), &mut data);
                 if tick % 120 == 0 {
                     snapshot(&w, at(x), &HashMap::new(), &mut data);
                     counts[2] += 1;

@@ -603,7 +603,28 @@ impl WorldView<'_> {
                     .map_or(0, |commands| commands.len()) as f64)
             }
             MemoryCapacity => economy::memory_capacity(block).map_or(NULL, |n| num(n as f64)),
-            TotalPower => num(tile.power_stored),
+            PowerNetIn | PowerNetOut | PowerNetStored | PowerNetCapacity | TotalPower => {
+                let reading = self
+                    .world
+                    .game_state
+                    .extras
+                    .power_meter
+                    .read()
+                    .values
+                    .get(&(tile.position, tile.generation))
+                    .copied();
+                match item {
+                    TotalPower if stats.buffered_power => num(tile.power_stored),
+                    TotalPower if stats.unbuffered_consumer => {
+                        num(reading.map_or(tile.power_stored, |r| r.status))
+                    }
+                    PowerNetIn => num(reading.unwrap_or_default().input),
+                    PowerNetOut => num(reading.unwrap_or_default().output),
+                    PowerNetStored => num(reading.unwrap_or_default().stored),
+                    PowerNetCapacity => num(reading.unwrap_or_default().capacity),
+                    _ => num(0.),
+                }
+            }
             PayloadCount => num(tile.payload_inventory.iter().map(|&(_, n)| n).sum::<i32>()
                 + i32::from(tile.payload.is_some())),
             PayloadType => tile
