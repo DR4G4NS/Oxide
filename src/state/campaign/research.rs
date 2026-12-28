@@ -86,7 +86,7 @@ impl Campaign {
                 .iter_mut()
                 .filter_map(|(key, base)| {
                     let (p, sector) = playable(key)?;
-                    (p == planet && base.available(key == active) && base.items[item] > 0)
+                    (p == planet && base.available(key == active) && base.amount(item) > 0)
                         .then_some((key == active, sector, base))
                 })
                 .collect();
@@ -95,18 +95,20 @@ impl Campaign {
         let off_map = donors
             .iter()
             .filter(|(active, _, _)| !*active)
-            .map(|(_, _, s)| i64::from(s.items[item]))
+            .map(|(_, _, s)| i64::from(s.amount(item)))
             .sum::<i64>();
         let mut remaining = requested;
         for (current, _, base) in donors {
-            let have = base.items[item];
+            let have = base.amount(item);
             let share = if current || i64::from(requested) >= off_map {
                 have
             } else {
                 (f64::from(requested) / off_map as f64 * f64::from(have)).ceil() as i32
             };
             let used = remaining.min(share).min(have);
-            base.items[item] -= used;
+            if used > 0 {
+                base.adjust(item, -used);
+            }
             remaining -= used;
             if remaining == 0 {
                 break;

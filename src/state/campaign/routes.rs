@@ -43,7 +43,7 @@ impl Campaign {
                 fixed.is_none_or(|cargo| {
                     cargo
                         .iter()
-                        .zip(&b.items)
+                        .zip(&b.stock())
                         .all(|(cost, stock)| cost <= stock)
                 })
             })

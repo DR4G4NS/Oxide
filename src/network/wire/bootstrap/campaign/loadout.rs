@@ -199,15 +199,9 @@ impl Deployment {
 
     fn debit(&self, progress: &mut Campaign) -> Result<()> {
         let account = progress.bases.get_mut(&self.from).unwrap();
-        let mut remaining = account.items;
-        for (i, amount) in remaining.iter_mut().enumerate() {
-            *amount = amount
-                .checked_sub(self.cost[i])
-                .and_then(|n| n.checked_sub(self.cargo[i]))
-                .filter(|n| *n >= 0)
-                .ok_or_else(|| invalid("insufficient stock for the launch core and cargo"))?;
+        if !account.pay_launch(&self.cost, &self.cargo) {
+            return Err(invalid("insufficient stock for the launch core and cargo"));
         }
-        account.items = remaining;
         Ok(())
     }
 

@@ -20,7 +20,7 @@ const CENTER: i32 = (16 << 16) | 16;
 const EAST: i32 = 1 << 16;
 const MATERIALS: [i16; 3] = [0, 1, 4];
 
-fn place(w: &DynamicWorld, position: i32, id: i16, generation: u64) {
+pub(super) fn place(w: &DynamicWorld, position: i32, id: i16, generation: u64) {
     let mut t = erekir_tile(position, id, 0);
     t.occupied = block_footprint(w, position, id).unwrap();
     t.generation = generation;
@@ -28,7 +28,7 @@ fn place(w: &DynamicWorld, position: i32, id: i16, generation: u64) {
         t.power_stored = 1.;
     }
     w.tiles.insert(position, t);
-    if matches!(id, 339 | 342) {
+    if (339..=344).contains(&id) {
         cores::register(w, 1, position, id);
     }
     after_placement(w, position, &[]);

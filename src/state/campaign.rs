@@ -8,6 +8,7 @@ mod research;
 mod routes;
 pub(crate) mod settings;
 pub(crate) mod shipping;
+mod stock;
 #[cfg(test)]
 mod tests;
 
@@ -44,6 +45,9 @@ pub(crate) struct Base {
     pub attack: bool,
     pub capacity: i32,
     pub items: Stock,
+    // Keep the existing bounded item vector valid for older readers.
+    #[serde(skip_serializing_if = "stock::empty")]
+    pub overflow: Stock,
     pub destination: Option<String>,
     pub freight: shipping::Freight,
 }
@@ -72,23 +76,13 @@ impl Base {
         self.minutes_captured = 0;
         self.core_size = 0;
         self.items.fill(0);
+        self.overflow.fill(0);
         self.capacity = 0;
         self.freight = shipping::Freight::default();
     }
 
     pub fn available(&self, active: bool) -> bool {
         self.has_core && (active || self.captured())
-    }
-
-    pub fn update_storage(&mut self, capacity: i32, items: &[i32]) {
-        self.capacity = capacity.max(0);
-        for (index, stored) in self.items.iter_mut().enumerate() {
-            *stored = items
-                .get(index)
-                .copied()
-                .unwrap_or(0)
-                .clamp(0, self.capacity);
-        }
     }
 }
 
@@ -177,7 +171,7 @@ impl Campaign {
             if base.core_size > 6 {
                 return Err(invalid("invalid launch core size"));
             }
-            if base.capacity < 0 || base.items.iter().any(|&n| n < 0 || n > base.capacity) {
+            if !base.valid_stock() {
                 return Err(invalid("invalid sector inventory"));
             }
             for target in base.destination.iter().chain(&base.launched_from) {

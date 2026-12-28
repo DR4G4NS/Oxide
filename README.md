@@ -150,6 +150,9 @@ one world. Other sector balances, research and routes live in the JSON
 checkpoint. Older slots can still reference earlier MSAV generations.
 On restart the server rebuilds the 60-second production history from
 the saved rates. Restoring a named slot keeps its individual samples.
+If linked storage receives more than the core can hold, the checkpoint
+keeps the excess. A delivery or payment can reduce that item's balance
+to capacity. Returning to the sector applies the limit to all items.
 
 ## Verify
 
@@ -300,6 +303,10 @@ investigaciones y las rutas. Las partidas anteriores pueden seguir usando
 versiones anteriores de los MSAV. Al reiniciar el servidor se reconstruye
 el historial de producción de 60 segundos a partir de las medias guardadas.
 Al cargar una partida con nombre se conservan las muestras individuales.
+Si un almacén enlazado recibe más de lo que admite el núcleo, el JSON
+conserva el excedente. Una entrega o un pago puede reducir el saldo de
+ese material hasta el límite. Al volver al sector, el límite se aplica
+a todos los materiales.
 
 ## Verificar los dos clientes
 

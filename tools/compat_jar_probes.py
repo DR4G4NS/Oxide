@@ -832,6 +832,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "overlapping_fields_apply_in_unit_order_while_injured_targets_cross_ranges",
         ], "CheckOverlap", f"OK overlapping fields build={target.build} layouts=4 ticks=5760 bodies=126720 healed=1044 shielded=7182 boosted=72482 reloads=72388 clocks=86400 repairs=34560")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "linked_storage_excess_survives_sector_departure_until_a_specific_item_changes",
+        ], "CheckSectorStock", f"OK sector stock build={target.build} cases=48 restarts=24 readings=6336")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "freight_cold_and_warm_sector_windows_preserve_cooldowns_and_fractional_rates",
         ], "CheckFreightRestore", f"OK freight restore build={target.build} ticks=5400 switches=8 cold=2 observations=108000")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [

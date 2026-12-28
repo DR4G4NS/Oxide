@@ -51,9 +51,13 @@ in MSAV. In legacy mode, leaving a live sector credits the destination when
 the entity group resets. Resuming the saved flight can credit it again at
 expiry. A cold read alone credits it once. Pending landing-pad requests are
 transient on sector changes. [Cold starts and in-process travel](tools/inspect/CheckFreightRestore.java)
-match the compared rates and import cooldowns. The accounting of every
-item ingress path has yet to be verified. A normal multiplayer `host`
-command starts a standalone match.
+match the compared rates and import cooldowns.
+[Transport routes](tools/inspect/CheckCoreRoutes.java) and
+[linked storage](tools/inspect/CheckSectorStock.java) cover individual
+paths, overflow, payments and sector changes. These comparisons do not
+establish the outcome when multiple production lines compete for the
+last slot during a sector change. A normal multiplayer `host` command
+starts a standalone match.
 
 [Research](tools/inspect/CheckCampaign.java) draws from unfrozen off-map
 bases first. When rounding changes which of several bases pays the final

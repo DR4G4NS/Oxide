@@ -162,6 +162,14 @@ on failure. Older slots can still refer to previously published generations.
 The local campaign JAR supplies verified-version map and schematic entries
 through a bounded ZIP reader. No Java process runs on the host.
 
+[Sector stock](src/state/campaign/stock.rs) keeps the original bounded
+`items` vector. A linked container can take stacks above the nominal core
+capacity while incineration is enabled. The optional `overflow` vector in
+revision 15 stores that excess only on full slots. A transfer or payment
+clamps the affected slots, and a return clamps the entire balance to the
+current core capacity. A production turn also clamps zero-rate slots once
+the sector has taken a production sample. Attacked sectors skip production.
+
 [Launch payloads](src/state/launch.rs) are world entities (class 15).
 The MSAV and initial NetworkIO streams use [one codec](src/engine/msav_roundtrip/launch.rs).
 The host JSON also stores the transient smoke timer. During a live sector

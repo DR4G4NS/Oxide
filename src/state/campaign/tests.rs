@@ -90,6 +90,30 @@ fn erekir_needs_production_and_capture_before_second_sector() {
 }
 
 #[test]
+fn sector_storage_preserves_legacy_balances_and_rejects_impossible_excess() {
+    let mut c = Campaign::default();
+    let id = "serpulo-170";
+    c.bases.insert(id.into(), base(0, 200, false));
+    let plain = serde_json::to_string(&c).unwrap();
+    assert!(!plain.contains("overflow"));
+    let restored: Campaign = serde_json::from_str(&plain).unwrap();
+    assert_eq!(restored, c);
+    for (stored, excess) in [(170, 1), (500, -1), (500, i32::MAX)] {
+        let b = c.bases.get_mut(id).unwrap();
+        b.items[0] = stored;
+        b.overflow[0] = excess;
+        assert!(c.validate().is_err());
+    }
+    let b = c.bases.get_mut(id).unwrap();
+    b.update_storage(500, &[900, 40]);
+    assert_eq!(b.on_return(800)[0], 800);
+    assert_eq!(b.on_return(1000)[0], 900);
+    b.lose();
+    assert_eq!(b.stock(), Stock::default());
+    c.validate().unwrap();
+}
+
+#[test]
 fn reject_invalid_checkpoint_sectors_balances_and_payments() {
     let mut c = Campaign::default();
     c.validate().unwrap();

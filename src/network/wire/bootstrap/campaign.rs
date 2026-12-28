@@ -457,7 +457,7 @@ pub(super) fn transition(
     let mut items = items_for_team_mut(world, team);
     if resume {
         // Off-map spending and deliveries supersede archived ItemModules.
-        *items = base.items.to_vec();
+        *items = base.on_return(capacity).to_vec();
     } else if id.starts_with("serpulo-") && !preset(&id).is_some_and(|p| p.add_starting_items) {
         *items = cargo.unwrap_or_default().to_vec();
     }

@@ -336,7 +336,7 @@ pub(crate) fn command(
                 text,
                 "\n{key} core={} captured={} captures={} losses={} wave={} destination={} from={} attempts={} core_size={} hostile_neighbors={} items={:?} invaded={} minutes={} win_wave={}",
                 base.has_core, base.captured(), base.captures, base.losses, base.wave,
-                base.destination.as_deref().unwrap_or("none"), base.launched_from.as_deref().unwrap_or("none"), base.attempts, base.core_size, campaign.enemy_neighbors(key),base.items, base.invaded, base.minutes_captured, base.win_wave
+                base.destination.as_deref().unwrap_or("none"), base.launched_from.as_deref().unwrap_or("none"), base.attempts, base.core_size, campaign.enemy_neighbors(key),base.stock(), base.invaded, base.minutes_captured, base.win_wave
             );
             if base.destination.is_some() {
                 let _ = write!(text, " per_second={:?}", base.freight.exports());
@@ -362,7 +362,7 @@ pub(crate) fn command(
         CampaignCommand::Research(name) => {
             let team = w.wave_rules.read().default_team;
             let mut items = items_for_team_mut(w, team);
-            let before = campaign.bases[&id].items;
+            let before = campaign.bases[&id].stock();
             // An ingress path from a client can run between the snapshot
             // and this lock. Remove only the amount this operation spent.
             if before
@@ -374,7 +374,7 @@ pub(crate) fn command(
             }
             let payment = campaign.research(&id, &name)?;
             for (i, n) in items.iter_mut().enumerate().take(before.len()) {
-                *n -= before[i] - campaign.bases[&id].items[i];
+                *n -= before[i] - campaign.bases[&id].amount(i);
             }
             (
                 format!(

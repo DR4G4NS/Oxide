@@ -1132,6 +1132,16 @@ must leave them alone. Three [relaunches](src/network/wire/bootstrap/campaign/te
 check the initial landing point, the other cores and all 22 resource counts
 in the hosted world, a recovered archive and a resized map.
 
+[CheckSectorStock](tools/inspect/CheckSectorStock.java) places a linked
+container on each of the six cores and deposits stacks above capacity.
+It compares 6,336 balances through `SectorInfo.prepare`, 24 settings
+reloads, material deliveries, research, launch charges, a universe turn
+and `SectorInfo.write`. Run
+`cargo test --locked --lib overstock:: -- --test-threads=1` for the
+[fixture and live inventory tests](src/network/economy/tests/campaign/overstock.rs).
+The two launch charges are separate. A payment can consume only part of
+the excess and still bring the remaining stock down to capacity.
+
 [CheckShipping](tools/inspect/CheckShipping.java) drives real launch payloads,
 landing pads, SectorInfo and Universe.runTurn. Replay
 `cargo test --locked --lib sector_shipments_redirect -- --test-threads=1`

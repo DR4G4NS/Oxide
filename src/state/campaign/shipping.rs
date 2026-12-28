@@ -92,6 +92,9 @@ pub(crate) struct Request {
 #[serde(default)]
 pub(crate) struct Freight {
     sampled_at: f32,
+    /// The first SectorInfo update allocates a production entry for every
+    /// item, including those with zero production. These survive loadInfo.
+    sampled_production: bool,
     // Early revision 15 campaign checkpoints stored the active age only.
     #[serde(rename = "elapsed", skip_serializing_if = "Option::is_none")]
     carried: Option<f32>,
@@ -195,8 +198,10 @@ impl Freight {
 
 impl Base {
     fn credit(&mut self, amounts: &Stock) {
-        for (stored, &n) in self.items.iter_mut().zip(amounts) {
-            *stored = stored.saturating_add(n).clamp(0, self.capacity);
+        for (index, &n) in amounts.iter().enumerate() {
+            if n != 0 {
+                self.adjust(index, n);
+            }
         }
     }
 }
@@ -330,11 +335,18 @@ impl Campaign {
             let arrivals = incoming.remove(key).unwrap_or_default();
             base.credit(&arrivals);
             if base.captured() {
-                for (&i, flow) in &mut base.freight.flows {
-                    let n = (flow.mean[CORE] * seconds) as i32;
-                    base.items[i] = base.items[i].saturating_add(n).clamp(0, base.capacity);
-                    if legacy && base.items[i] == 0 && flow.mean[CORE] < 0. {
-                        flow.mean[SENT] = flow.mean[SENT].min(arrivals[i] as f32 / seconds);
+                for (i, &arrived) in arrivals.iter().enumerate() {
+                    let rate = base
+                        .freight
+                        .flows
+                        .get(&i)
+                        .map_or(0., |flow| flow.mean[CORE]);
+                    if rate != 0. || (base.freight.sampled_production && base.overflow[i] > 0) {
+                        base.adjust(i, (rate * seconds) as i32);
+                    }
+                    if legacy && rate < 0. && base.items[i] == 0 {
+                        let flow = base.freight.flows.get_mut(&i).unwrap();
+                        flow.mean[SENT] = flow.mean[SENT].min(arrived as f32 / seconds);
                     }
                 }
             }
@@ -355,6 +367,7 @@ impl Campaign {
             let rates = self.imports();
             let current = self.freight().unwrap();
             current.sampled_at = now;
+            current.sampled_production = true;
             current.carried = None;
             for (&i, flow) in &mut current.flows {
                 flow.refresh(rates[i]);
