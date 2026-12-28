@@ -45,7 +45,10 @@ bash tools/compat_jar_gate.sh --previous --server-jar "$previous"
 
 [CI](.github/workflows/ci.yml) builds one Rust test executable for the JAR jobs.
 For each release it separates the manifest and tables, the complete map catalog,
-fresh terrain generation and four groups of fixtures. Each fixture goes through both official editions.
+fresh terrain generation, sector generation and six groups of fixtures.
+The [scheduler](tools/compatlib/probe_shards.py) balances the longer tests across those
+groups. The `sectors` job combines `geography`, `landscape` and `numbered`,
+which also work as individual replay options. Each fixture goes through both official editions.
 To repeat one failing group, use `python3 tools/compat_jar_probes.py --list-shards`
 and append `--shard` with the group name to the matching gate command above.
 Omitting `--shard` runs every group. Keep Rust test execution serial within a job.

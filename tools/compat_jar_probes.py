@@ -10,12 +10,12 @@ import subprocess
 import sys
 import tempfile
 import zipfile
-from itertools import cycle
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 
+from compatlib.probe_shards import CI_SHARDS, SECTOR_PARTS, fixture_shards, includes
 from compatlib.rpc import call_transports
 from compatlib.release_jar import ReleaseResolutionError, target_from_file, verify_current_jar
 
@@ -24,8 +24,6 @@ PATCH_SAVE13_EMPTY = bytes([0, 0, 0, 2, 0, 0, 0, 0])
 FIXTURE_DIR = REPO_ROOT / "tests" / "fixtures" / "official-159.7"
 INSPECT = REPO_ROOT / "tools" / "inspect"
 TOOLS_CLASSES = REPO_ROOT / "target" / "tools-classes"
-FIXTURE_SHARDS = ("fixtures-1", "fixtures-2", "fixtures-3", "fixtures-4")
-SHARDS = ("tables", "maps", "terrain", "geography", "landscape", "numbered", *FIXTURE_SHARDS)
 
 
 def fail(msg: str) -> None:
@@ -127,10 +125,10 @@ def main() -> int:
     parser.add_argument("--check-manifest", action="store_true")
     parser.add_argument("--server-jar", type=Path, help="also replay fixture tests on server-release.jar")
     parser.add_argument("--list-shards", action="store_true", help="print the complete CI matrix as JSON")
-    parser.add_argument("--shard", choices=SHARDS, help="run one part of the suite (default: all)")
+    parser.add_argument("--shard", choices=CI_SHARDS + SECTOR_PARTS, help="run one part of the suite (default: all)")
     args = parser.parse_args()
     if args.list_shards:
-        print(json.dumps(SHARDS))
+        print(json.dumps(CI_SHARDS))
         return 0
     section = "previous" if args.previous else "target"
     release = REPO_ROOT / "compat/current.toml"
@@ -321,19 +319,13 @@ def check_tables(jar_path: Path, previous: bool) -> None:
 
 
 def check_fixtures(jar_path, target, args, server) -> None:
-    # The full catalog alone replays 114 worlds. Keep it on its own worker.
-    groups = cycle(FIXTURE_SHARDS)
+    fixtures = {}
     selected = 0
 
     def fixture_probe(jar, directory, key, tests, probe, marker, **kwargs):
-        nonlocal selected
-        group = {
-            "CheckCatalog": "maps", "CheckFilters": "terrain",
-            "CheckGeography": "geography", "CheckSectorWaves": "geography", "CheckLandscape": "landscape", "CheckNumbered": "numbered",
-        }.get(probe) or next(groups)
-        if args.shard is None or args.shard == group:
-            check_fixture(jar, directory, key, tests, probe, marker, server=server, build=target.build, **kwargs)
-            selected += 1
+        if probe in fixtures:
+            fail(f"duplicate fixture probe {probe}")
+        fixtures[probe] = ((jar, directory, key, tests, probe, marker), kwargs)
 
     with tempfile.TemporaryDirectory(prefix="jar-probes-") as tmp:
         tmp_path = Path(tmp)
@@ -1188,6 +1180,14 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "live_additions_post_rejections_for_waves_children_and_reinforcements",
         ], "CheckLiveCap", f"OK live caps build={target.build} cases=280 bodies=1240 "
            "rejected=352 destroyed=352 effects=1000")
+        # Decide the groups after registration. Preserve declaration order
+        # and perform both official readbacks before the following fixture.
+        schedule = fixture_shards(fixtures)
+        for probe, (params, kwargs) in fixtures.items():
+            if includes(args.shard, schedule[probe]):
+                check_fixture(*params, **kwargs, server=server, build=target.build)
+                selected += 1
+
     if not selected:
         fail(f"no probes selected for {args.shard}")
     print(f"OK {selected} Rust fixture probes")

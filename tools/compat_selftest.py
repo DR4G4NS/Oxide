@@ -840,10 +840,54 @@ def test_transports() -> None:
             check(name, False)
 
 
+def test_jar_shards() -> None:
+    """Replay only the registry. The JAR gate still runs every actual export."""
+    import contextlib
+    import io
+    import zipfile
+    from collections import Counter
+    from types import SimpleNamespace
+
+    import compat_jar_probes as probes
+    from compatlib.probe_shards import CI_SHARDS, COST, MAP_PROBES, SECTOR_PARTS, fixture_shards
+
+    with tempfile.TemporaryDirectory() as tmp:
+        jar = Path(tmp) / "catalog.zip"
+        with zipfile.ZipFile(jar, "w") as output:
+            output.writestr("maps/default/canyon.msav", b"")
+        server = Path(tmp) / "server.jar"
+
+        def registry(shard, previous):
+            target = probes.target_from_file(REPO_ROOT / "compat/current.toml", "previous" if previous else "target")
+            args = SimpleNamespace(shard=shard, previous=previous)
+            with patch.object(probes, "check_fixture") as run, contextlib.redirect_stdout(io.StringIO()):
+                probes.check_fixtures(jar, target, args, server)
+            return [(c.args[4], tuple(c.args[3]), c.args[5], c.args[0], c.kwargs["server"],
+                     c.kwargs.get("readback_key")) for c in run.call_args_list]
+
+        for previous in (False, True):
+            expected = registry(None, previous)
+            by_group = {s: registry(s, previous) for s in CI_SHARDS if s != "tables"}
+            combined = [probe for group in by_group.values() for probe in group]
+            names = [row[0] for row in expected]
+            profile = "previous" if previous else "current"
+            check(f"{profile} gate assigns every export and readback once", (
+                len(set(names)) == len(names) and all(by_group.values()) and
+                all(row[3:5] == (jar, server) for row in expected) and Counter(expected) == Counter(combined)
+            ))
+            check(f"{profile} sector replay options match the job",
+                  Counter(p for part in SECTOR_PARTS for p in registry(part, previous)) == Counter(by_group["sectors"]))
+            check(f"{profile} shard hints refer to registered comparisons",
+                  set(COST).union(MAP_PROBES).issubset(names))
+            check(f"{profile} shard placement ignores registration order",
+                  fixture_shards(names) == fixture_shards(reversed(names)))
+
+
 def main() -> int:
     print("== compat self-tests ==")
     test_supported_clients()
     test_smoke_cache()
+    test_jar_shards()
     test_transports()
     test_classifier()
     test_packets_shift()
