@@ -90,9 +90,9 @@ pub(crate) use liquids::{
 mod factories;
 pub(crate) use factories::count_unit_type_with_payloads;
 pub(crate) use factories::{
-    admit as admit_commanded_unit, apply_move_in, can_create_unit, core_unit_modifier,
-    create_unit_for_block, default_unit_command, dump_factory_output,
-    encode_unit_block_spawn_frame, encode_unit_despawn_frame_legacy,
+    accepts_upgrade, admit as admit_commanded_unit, apply_move_in, can_create_unit,
+    choose_initial_plan, core_unit_modifier, create_unit_for_block, default_unit_command,
+    dump_factory_output, encode_unit_block_spawn_frame, encode_unit_despawn_frame_legacy,
     encode_unit_entered_payload_frame, entry_destination, front_accepts_payload,
     initialize_received_unit_payload, liquid_factory_recipe, move_out_payload,
     reconstructor_item_capacity, reconstructor_recipe, reconstructor_upgrade, separator_spec,

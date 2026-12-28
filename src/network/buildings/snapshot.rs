@@ -1287,12 +1287,18 @@ fn unit_block_snapshot_efficiency(
     }
     let ready = if let Some(world) = world {
         unit_block_consumption_ready(
+            Some(world),
             tile,
             &world.wave_rules.read(),
             *world.game_state.simulation_time.read(),
         )
     } else {
-        unit_block_consumption_ready(tile, &crate::network::units::WaveRules::default(), 0.0)
+        unit_block_consumption_ready(
+            None,
+            tile,
+            &crate::network::units::WaveRules::default(),
+            0.0,
+        )
     };
     if ready {
         power_status

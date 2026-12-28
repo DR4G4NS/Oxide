@@ -43,7 +43,11 @@ pub fn after_placement(
             }
         }
     }
-    attach(world, position, initial_config)
+    let changes = attach(world, position, initial_config);
+    if let Some(block @ (377..=379 | 386..=388)) = block {
+        crate::network::economy::choose_initial_plan(world, position, block);
+    }
+    changes
 }
 
 /// A newly constructed weapon or build tower creates a BlockUnit. Its

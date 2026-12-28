@@ -646,6 +646,13 @@ impl<'a> WorldView<'a> {
         };
         if !crate::network::economy::payload_fits_limit(&payload, limit)
             || !crate::network::economy::payload_block_accepts(tile.block, &payload)
+            || (matches!(tile.block, 380..=383|389..=392)
+                && !crate::network::economy::accepts_upgrade(
+                    self.world,
+                    &tile,
+                    unit.unit_type,
+                    true,
+                ))
         {
             return;
         }

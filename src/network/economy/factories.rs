@@ -16,6 +16,8 @@ use crate::network::world::*;
 use dashmap::DashMap;
 
 use super::*;
+mod technology;
+pub(crate) use technology::{accepts_upgrade, choose_initial_plan};
 
 use crate::game::{building::payload as payload_stats, offset_degrees, turn};
 use crate::network::buildings::payload::Motion;
@@ -276,10 +278,7 @@ pub(crate) fn front_accepts_payload(
             if input_face == Some(front.rotation % 4) {
                 return false;
             }
-            let Some(output) = reconstructor_upgrade(front.block, unit.unit_type) else {
-                return false;
-            };
-            return !world.wave_rules.read().unit_banned(output);
+            return accepts_upgrade(world, front, unit.unit_type, false);
         }
     }
     false
@@ -513,6 +512,7 @@ pub(super) fn stocked(tile: &DynamicTile, rules: &WaveRules, dt: f32) -> bool {
 /// Shared consumption gate for the power graph and client prediction. The
 /// held payload is authoritative; `stored_amount` is only a legacy marker.
 pub(crate) fn unit_block_consumption_ready(
+    world: Option<&DynamicWorld>,
     tile: &DynamicTile,
     rules: &WaveRules,
     tick: f32,
@@ -527,8 +527,7 @@ pub(crate) fn unit_block_consumption_ready(
         let Some(CarriedPayload::Unit(unit)) = tile.payload.as_deref() else {
             return false;
         };
-        return reconstructor_upgrade(tile.block, unit.unit_type).is_some()
-            && !rules.unit_banned(unit.unit_type);
+        return technology::held_upgrade(world, rules, tile, unit.unit_type).is_some();
     }
     tile.payload.is_none()
         && unit_factory_recipe(tile.block, &tile.config)
@@ -1106,6 +1105,8 @@ pub(crate) fn admit(
     };
     if !entry_destination(&t, &unit)
         || t.payload.is_some()
+        || (reconstructor_recipe(t.block).is_some()
+            && !accepts_upgrade(world, &t, unit.unit_type, true))
         || !unit_allowed_in_payloads(unit.unit_type)
         || unit_spawned_by_core(unit.unit_type)
         || !within_entry_range(world, &unit, &t)
@@ -1209,8 +1210,7 @@ pub(crate) fn simulate_reconstructors(
         let delta = delta_ticks.max(0.0) * time_scale;
         // acceptPayload checks the output ban at insertion. A payload
         // already in the machine uses hasUpgrade, which checks the input.
-        let upgrade = reconstructor_upgrade(snapshot.block, input_type)
-            .filter(|_| !rules.unit_banned(input_type));
+        let upgrade = technology::held_upgrade(Some(world), &rules, &snapshot, input_type);
         let Some(output_type) = upgrade else {
             drop(rules);
             if let Some(mut tile) = world.tiles.get_mut(&key) {

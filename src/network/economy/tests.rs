@@ -3,6 +3,7 @@ mod campaign;
 mod fire_tests;
 #[path = "spill_tests.rs"]
 mod spill_tests;
+mod technology;
 mod unit_entry;
 use super::*;
 

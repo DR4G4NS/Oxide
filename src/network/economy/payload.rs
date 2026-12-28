@@ -234,11 +234,12 @@ pub(crate) fn insert_into_payload_conveyor(
         return false;
     };
     if tile.team != carrier.team
-        || (!tile.enabled && !matches!(tile.block, 393..=396))
+        || (!tile.enabled && !matches!(tile.block, 380..=383 | 389..=396))
         || tile.payload.is_some()
         || !payload_fits_limit(payload, limit)
         || !payload_block_accepts(tile.block, payload)
-        || (matches!(tile.block, 393..=396) && !front_accepts_payload(world, &tile, &tile, payload))
+        || (matches!(tile.block, 380..=383 | 389..=396)
+            && !front_accepts_payload(world, &tile, &tile, payload))
     {
         return false;
     }

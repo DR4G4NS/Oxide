@@ -202,6 +202,17 @@ Balance/content inputs live in `src/game/*.tsv`. Find the table's Rust consumer
 and any exporter in `tools/inspect/`; not every table uses the same generation
 path. Preserve the JAR-derived input as the source of numeric facts.
 
+[CheckUnitTechnology](tools/inspect/CheckUnitTechnology.java) builds the
+six factories under every combination of researched plans. It reads 1,056
+complete snapshots at creation, the first tick, a research change and a
+manual selection. In 1,088 cases covering all 34 upgrades it distinguishes
+belt delivery, direct entry and an already held unit. Run
+`cargo test --locked --lib production_uses_host -- --test-threads=1`
+to check unlocked recipes, AI teams, PvP and bans on both the passenger
+and the product. The [host gates](src/network/economy/factories/technology.rs)
+use saved campaign progress. A named standalone map keeps the regular
+multiplayer defaults.
+
 ### Logic source and execution
 
 [CheckLogicSource](tools/inspect/CheckLogicSource.java) compares 1,546

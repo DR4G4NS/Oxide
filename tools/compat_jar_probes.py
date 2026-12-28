@@ -400,6 +400,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "reconstructor_supply_limits_inputs_and_liquids_across_480_ticks",
             "f03_unit_factory_plan_minus_one_deselects",
         ], "CheckReconstructorSnapshots", "OK reconstructor complete snapshots")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "production_uses_host_technology_at_placement_and_at_each_upgrade_gate",
+        ], "CheckUnitTechnology", f"OK unit technology build={target.build} factories=264 syncs=1056 upgrades=1088")
         fixture_probe(jar_path, tmp_path, "OXIDE_RECONSTRUCTOR_FIXTURE_DIR", [
             "factory_ban_survives_snapshot_checkpoint_and_msav",
             "puddles_survive_the_json_checkpoint_round_trip",

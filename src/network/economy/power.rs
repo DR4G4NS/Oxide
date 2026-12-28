@@ -201,6 +201,7 @@ pub(crate) fn should_consume_power(world: &DynamicWorld, tile: &DynamicTile) -> 
         429 => inputs_ready(world, tile, 1.),
         393..=395 => super::assembly::requests_power(world, tile),
         377..=383 | 386..=392 => unit_block_consumption_ready(
+            Some(world),
             tile,
             &world.wave_rules.read(),
             *world.game_state.simulation_time.read(),
