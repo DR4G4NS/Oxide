@@ -78,18 +78,13 @@ fn defenses(w: &DynamicWorld) {
 #[test]
 fn defeat_preserves_the_order_of_ruins_power_links_and_interrupted_plans() {
     let archive = std::env::var_os("OXIDE_RECOVERY_CASES").map(PathBuf::from);
-    let version =
-        std::env::var_os("OXIDE_CAMPAIGN_JAR").map_or(SimulationVersion::Current, |path| {
-            [SimulationVersion::Current, SimulationVersion::Previous]
-                .into_iter()
-                .find(|&v| {
-                    crate::engine::campaign_maps::CampaignArchive::open(Path::new(&path), v).is_ok()
-                })
-                .unwrap()
-        });
+    let version = profile();
     let scratch = PathBuf::from(format!("target/recovery-{}", std::process::id()));
     fs::create_dir_all(&scratch).unwrap();
-    for (i, terrain) in ["groundZero", "maze"].into_iter().enumerate() {
+    for (i, terrain) in ["groundZero", "maze", "groundZero", "maze"]
+        .into_iter()
+        .enumerate()
+    {
         let round = |stage: &str| {
             let path = scratch.join(format!("{i}-{stage}.json"));
             let state = initial(path, version);
@@ -111,9 +106,29 @@ fn defeat_preserves_the_order_of_ruins_power_links_and_interrupted_plans() {
         assert_eq!(team_core_snapshot(&fresh, 1)[0].position, core);
         defenses(&lost);
         replacement::set_block(&lost, core, 0, 0, 0).unwrap();
+        if i >= 2 {
+            for (index, overlay) in lost.overlays.iter().enumerate() {
+                if *overlay == 1 {
+                    let x = index as i32 % lost.width;
+                    let y = index as i32 / lost.width;
+                    lost.game_state
+                        .extras
+                        .overlay_overrides
+                        .insert((x << 16) | y, 0);
+                }
+            }
+        }
         dump("lost", &lost);
         dump("fresh", &fresh);
         progress::ruins::restore(&lost, &fresh, core);
+        let survivors = fresh
+            .tiles
+            .iter()
+            .filter(|t| t.team == 0 && t.block == 5)
+            .count();
+        assert_eq!(survivors > 0, i >= 2);
+        restore_pending_from_construct(&fresh);
+        assert!(fresh.pending_builds.iter().all(|t| t.team != 0));
         dump("result", &fresh);
         let restored: Vec<_> = fresh
             .tiles
@@ -139,6 +154,103 @@ fn defeat_preserves_the_order_of_ruins_power_links_and_interrupted_plans() {
         let queue = &plans.teams.iter().find(|t| t.team == 1).unwrap().plans;
         assert!(queue.len() > 3);
         assert_eq!(queue.last().unwrap().x, 4);
+    }
+    fs::remove_dir_all(scratch).unwrap();
+}
+
+fn profile() -> SimulationVersion {
+    std::env::var_os("OXIDE_CAMPAIGN_JAR").map_or(SimulationVersion::Current, |path| {
+        [SimulationVersion::Current, SimulationVersion::Previous]
+            .into_iter()
+            .find(|&v| {
+                crate::engine::campaign_maps::CampaignArchive::open(Path::new(&path), v).is_ok()
+            })
+            .unwrap()
+    })
+}
+
+#[test]
+fn relaunch_uses_the_original_landing_site_only_when_preset_and_size_match() {
+    let root = std::env::var_os("OXIDE_RECOVERY_CASES").map(PathBuf::from);
+    let scratch = PathBuf::from(format!("target/relaunch-{}", std::process::id()));
+    fs::create_dir_all(&scratch).unwrap();
+    let clients = DashMap::new();
+    let mut results = Vec::new();
+    for i in 0..3 {
+        let store = initial(scratch.join(format!("{i}.json")), profile());
+        play(&store, &clients, "groundZero", None).unwrap();
+        let lost = store.load();
+        let original = team_core_snapshot(&lost, 1)[0].position;
+        replacement::set_block(&lost, original, 0, 0, 0).unwrap();
+        let changed = scratch.join("alternate.msav");
+        let others = [112 << 16 | 40, 112 << 16 | 80];
+        let restart = if i == 2 {
+            "maze"
+        } else {
+            for key in others {
+                assert_ne!(key, original);
+                replacement::set_block(&lost, key, 339, 1, 0).unwrap();
+            }
+            assert_eq!(team_core_snapshot(&lost, 1).len(), 2);
+            let bytes = export_msav_world(&lost).unwrap();
+            fs::write(&changed, &bytes).unwrap();
+            if let Some(root) = &root {
+                fs::write(root.join("alternate.msav"), bytes).unwrap();
+            }
+            for key in others {
+                replacement::set_block(&lost, key, 0, 0, 0).unwrap();
+            }
+            changed.to_str().unwrap()
+        };
+        add_team_plan(
+            &lost,
+            1,
+            TeamBlockPlan {
+                x: 4,
+                y: 4,
+                rotation: 0,
+                block: 216,
+                config: vec![0],
+            },
+        );
+        outcome::check(&lost, &NOOP, Some(0));
+        assert!(!progress::snapshot(&lost).bases["serpulo-170"].has_core);
+        if i == 1 {
+            host_map(&store, &clients, "maze", "survival", None).unwrap();
+        }
+        play(&store, &clients, "groundZero", Some(restart)).unwrap();
+        let w = store.load();
+        let cores = team_core_snapshot(&w, 1);
+        let carried = w.team_build_plans.read().teams.iter().any(|t| {
+            t.team == 1
+                && t.plans
+                    .iter()
+                    .any(|p| p.x == 4 && p.y == 4 && p.block == 216)
+        });
+        assert_eq!(carried, i != 2);
+        assert_eq!(cores.len(), 1);
+        assert_eq!(cores[0].position == original, i != 2);
+        let state = progress::snapshot(&w);
+        assert_eq!(
+            state.bases["serpulo-170"].origin.as_ref().unwrap().core,
+            cores[0].position
+        );
+        assert!(w.game_state.extras.destruction.lock().lost_cores.is_empty());
+        for v in [
+            lost.width,
+            lost.height,
+            original,
+            cores[0].position,
+            i32::from(cores[0].block),
+        ] {
+            results.extend_from_slice(&v.to_be_bytes());
+        }
+        for amount in &items_for_team(&w, 1)[..crate::state::campaign::ITEMS] {
+            results.extend_from_slice(&amount.to_be_bytes());
+        }
+    }
+    if let Some(root) = root {
+        fs::write(root.join("relaunch.bin"), results).unwrap();
     }
     fs::remove_dir_all(scratch).unwrap();
 }

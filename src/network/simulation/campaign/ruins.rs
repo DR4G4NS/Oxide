@@ -179,7 +179,7 @@ fn collect(w: &DynamicWorld, spawn: i32) -> Option<Remains> {
     for id in neutral.into_iter().chain(owned) {
         let damaged = &field.structures[id];
         let mut tile = std::mem::take(&mut tiles[id]);
-        if !damaged.core && damaged.health >= 0. && !is_construct_block(tile.block) {
+        if !damaged.core && damaged.health >= 0. {
             tile.health = damaged.health;
             if tile.team == owner {
                 tile.power_links.clear();
@@ -231,7 +231,10 @@ pub(crate) fn restore(previous: &DynamicWorld, w: &DynamicWorld, spawn: i32) {
         if !work::ruin_fits(w, tile.team, &proposal) {
             continue;
         }
-        let blueprint = (tile.team == owner).then(|| plan(&tile));
+        // Native saves retain work progress, but not ConstructBuild's
+        // transient wasConstructing flag. Existing plans are merged below.
+        let blueprint =
+            (tile.team == owner && !is_construct_block(tile.block)).then(|| plan(&tile));
         if replacement::restore_ruin(w, tile) {
             rebuild.extend(blueprint);
         }

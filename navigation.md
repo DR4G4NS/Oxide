@@ -493,11 +493,15 @@ terrain under Erekir rules restarts without any of these walls or plans.
 
 [CheckRecovery](tools/inspect/CheckRecovery.java) invokes the official
 `Control.playSector` callback on the lost world and fresh terrain.
-It compares all 155,536 cells across two maps, including the plan order,
-TypeIO configurations, health, enabled flags and links. The lost maps
-include constructions and deconstructions at 37.5% progress. The indexer
-fills removed slots from the end of the list. This determines the next
-plan that a rebuilding unit can receive.
+It compares all 311,072 cells across Ground Zero and Maze with and without
+enemy spawns. Checks include 1,110 ordered plans, 312 power links, TypeIO
+configurations, health and enabled flags. Removing a site fills its slot from
+the end of the list, which affects the next plan assigned to a builder.
+Of 316 construction and deconstruction sites at 37.5% progress, 158 survive
+as neutral structures. Their native progress bytes must match and builders
+must leave them alone. Three [relaunches](src/network/wire/bootstrap/campaign/tests/recovery.rs)
+check the initial landing point, the other cores and all 22 resource counts
+in the hosted world, a recovered archive and a resized map.
 
 [CheckShipping](tools/inspect/CheckShipping.java) drives real launch payloads,
 landing pads, SectorInfo and Universe.runTurn. Replay

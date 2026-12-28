@@ -122,7 +122,9 @@ pub(crate) fn restore_pending_from_construct(world: &DynamicWorld) {
     let constructs: Vec<DynamicTile> = world
         .tiles
         .iter()
-        .filter(|tile| (5..=20).contains(&tile.block))
+        // Neutral construction sites retained after a sector defeat have
+        // no builder. Keep the native progress without resuming work.
+        .filter(|tile| tile.team != 0 && (5..=20).contains(&tile.block))
         .map(|tile| tile.clone())
         .collect();
     for tile in constructs {

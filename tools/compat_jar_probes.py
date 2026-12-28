@@ -604,7 +604,8 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckLaunch", f"OK launch build={target.build} deployments=5 blocks=7 requirements=39405 cargo=1418 environments=894 shields=16 routes=2912")
         fixture_probe(jar_path, tmp_path, "OXIDE_RECOVERY_CASES", [
             "defeat_preserves_the_order_of_ruins_power_links_and_interrupted_plans",
-        ], "CheckRecovery", f"OK recovery build={target.build} maps=2 cells=155536")
+            "relaunch_uses_the_original_landing_site_only_when_preset_and_size_match",
+        ], "CheckRecovery", f"OK recovery build={target.build} maps=4 cells=311072 relaunch=3")
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
             "sector_loss_tracks_defense_corridors_damage_and_blueprint_order",
         ], "CheckSectorDamage", f"OK sector damage build={target.build} layouts=32 sites=2920 plans=1889 damaged=657")

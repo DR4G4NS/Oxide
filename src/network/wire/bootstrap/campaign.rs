@@ -3,6 +3,7 @@
 //! named slot remains restorable after leaving and revisiting a sector.
 mod generated;
 mod loadout;
+mod recovery;
 use super::{
     resolve_host_map, switch_match, DynamicWorld, GameMode, HostMapResult, HostMapSource,
     PendingConnection, WaveRules, WorldStore,
@@ -357,18 +358,30 @@ pub(super) fn transition(
     if rules.details.sector.as_ref() != Some(&id) || rules.planet != playable(&id).unwrap().0 {
         return Err(invalid("wrong planet or sector in archive"));
     }
+    let mode = rules.effective_mode();
+    drop(rules);
+    let restore = if !resume && planet == "serpulo" && !options.clear_on_loss {
+        recovery::prepare(
+            old,
+            world,
+            &campaign,
+            &id,
+            team,
+            previous.as_deref() == Some(&id),
+        )?
+    } else {
+        None
+    };
     if !team_core_snapshot(world, team)
         .iter()
         .any(|core| core.health > 0.)
     {
         return Err(invalid("the selected map has no living default team core"));
     }
-    let mode = rules.effective_mode();
     let location = Origin {
         core: team_core_snapshot(world, team)[0].position,
         preset: preset(&id).map(|p| p.name.to_owned()),
     };
-    drop(rules);
     let cargo = if let Some(design) = deployment {
         *world.game_state.extras.campaign.lock() = campaign.clone();
         Some(design.deploy(&mut campaign, &id, world, team, location.core)?)
@@ -380,12 +393,6 @@ pub(super) fn transition(
         base.attempts = base.attempts.saturating_add(1);
     }
     let rules = world.wave_rules.read();
-    let recover = !resume
-        && id.starts_with("serpulo-")
-        && !options.clear_on_loss
-        && !base.has_core
-        && base.losses > 0
-        && base.origin.as_ref() == Some(&location);
     base.has_core = true;
     base.core_size = progress::core_size(world, team);
     base.attack = rules.attack_mode;
@@ -398,13 +405,8 @@ pub(super) fn transition(
         1
     };
     drop(rules);
-    if recover {
-        if previous.as_deref() == Some(&id) {
-            progress::ruins::restore(old, world, location.core);
-        } else {
-            let ruins = ruins_world(world, &id, base)?;
-            progress::ruins::restore(&ruins, world, location.core);
-        }
+    if let Some(source) = restore {
+        progress::ruins::restore(source.world(), world, location.core);
     }
     if !resume || base.origin.is_none() {
         base.origin = Some(location);
