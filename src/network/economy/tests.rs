@@ -2,6 +2,7 @@ mod campaign;
 mod disposal;
 #[path = "fire_tests.rs"]
 mod fire_tests;
+mod reactions;
 mod rebuilt;
 #[path = "spill_tests.rs"]
 mod spill_tests;

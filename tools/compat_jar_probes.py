@@ -436,6 +436,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "all_liquid_modules_check_inlet_filter_capacity_and_residual_stock",
             "liquid_tanks_dump_across_every_edge_with_order_and_junctions",
         ], "CheckLiquidRouting", f"OK liquid routing build={target.build} inputs=4708 layouts=30 ticks=14400 snapshots=120")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "pressure_reactions_compare_all_pairs_and_coalesced_damage",
+        ], "CheckLiquidReactions", f"OK reactions build={target.build} layouts=49 ticks=6288 snapshots=8 damage=630 steam=120")
         fixture_probe(jar_path, tmp_path, "OXIDE_CRAFT_FIXTURES", [
             "crafters_match_item_stacks_liquid_rates_attribute_output_and_mid_cycle_snapshots",
         ], "CheckCrafters", f"OK crafters build={target.build} cases=90 ticks=64800 snapshots=540 reloads=90")

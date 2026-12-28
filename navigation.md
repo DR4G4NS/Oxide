@@ -346,6 +346,14 @@ restores the outlet order. Native loads share the
 
 Run `cargo test --locked --lib economy::tests::tanks -- --test-threads=1`.
 
+[CheckLiquidReactions](tools/inspect/CheckLiquidReactions.java) tries every
+ordered pair of the 11 liquids on four conduits, a reinforced bridge
+and a passive router. The 6,288 updates include 630 damage events,
+120 steam losses and a 480-tick blocked line with eight snapshot bodies.
+It compares inlet identity, amounts, both buildings' health and the
+next random draw. Run
+`cargo test --locked --lib economy::tests::reactions -- --test-threads=1`.
+
 ### Incineration
 
 [CheckDisposal](tools/inspect/CheckDisposal.java) compares the two

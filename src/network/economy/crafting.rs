@@ -273,7 +273,7 @@ pub(super) fn dump_liquid(
         {
             continue;
         }
-        let dest = resolve_liquid_destination(w, t.position, next);
+        let dest = resolve_liquid_destination(w, t.position, next, id);
         let Some(other) =
             dynamic_at(w, dest).filter(|q| q.position != t.position && q.team == t.team)
         else {

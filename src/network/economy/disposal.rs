@@ -68,10 +68,7 @@ pub(super) fn accepts_liquid(t: &DynamicTile, id: i16) -> bool {
     hot(t) && liquid_stats(id).is_some_and(|s| s.incinerable)
 }
 
-pub(super) fn receive(w: &DynamicWorld, t: &DynamicTile, id: i16, amount: f32) -> f32 {
-    if amount <= 0. || !accepts_liquid(t, id) {
-        return 0.;
-    }
+pub(super) fn receive(w: &DynamicWorld, amount: f32) -> f32 {
     w.game_state.extras.destruction.lock().rand.next_float();
     amount
 }

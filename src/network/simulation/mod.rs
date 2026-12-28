@@ -86,7 +86,6 @@ use crate::network::economy::simulate_erekir_ducts;
 use crate::network::economy::simulate_factories;
 use crate::network::economy::simulate_heat_network;
 use crate::network::economy::simulate_liquid_factories;
-use crate::network::economy::simulate_liquids;
 use crate::network::economy::simulate_menders;
 use crate::network::economy::simulate_navanax_suppression;
 use crate::network::economy::simulate_overdrives;
@@ -103,6 +102,7 @@ use crate::network::economy::spec::{
     inventory_remove, inventory_total, move_toward_angle, offset_position, storage_capacity,
     valid_mass_driver_link,
 };
+use crate::network::economy::update_liquid_network;
 use crate::network::economy::update_power_network;
 use crate::network::outbound::broadcast;
 use crate::network::protocol::*;
@@ -698,7 +698,8 @@ pub fn spawn_world_simulation(
             }
             dirty |= simulate_overdrives(&world, delta, &power);
             dirty |= crate::network::economy::simulate_shield_walls(&world, delta, &power);
-            dirty |= simulate_liquids(&world, &connections, delta, &power);
+            dirty |=
+                update_liquid_network(&world, &connections, delta, &power, &mut pending_health);
             // P1: authoritative puddles (evaporation/spread/reactions) —
             // classId 13 writeSync is emitted separately; this tick is the
             // amount/spread pass. P1-14 then applies status/fire.
