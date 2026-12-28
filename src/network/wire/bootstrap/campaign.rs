@@ -289,6 +289,15 @@ fn ruins_world(w: &DynamicWorld, id: &str, base: &Base) -> Result<DynamicWorld> 
     super::prepare_round(&state, template, id.to_owned(), path, None)
 }
 
+pub(super) fn has_powered_launch_pad(w: &DynamicWorld) -> bool {
+    let team = w.wave_rules.read().default_team;
+    w.tiles.iter().any(|t| {
+        t.team == team
+            && matches!(t.block, 426 | 427)
+            && crate::network::buildings::landing::sample(&t, 0.) > 0.
+    })
+}
+
 pub(super) fn transition(
     old: &DynamicWorld,
     world: &DynamicWorld,
@@ -310,13 +319,7 @@ pub(super) fn transition(
     if let Some(id) = previous.as_deref() {
         let base = campaign.bases.get_mut(id).unwrap();
         if base.has_core {
-            let team = old.wave_rules.read().default_team;
-            let active_pads = old.tiles.iter().any(|t| {
-                t.team == team
-                    && matches!(t.block, 426 | 427)
-                    && crate::network::buildings::landing::sample(&t, 0.) > 0.
-            });
-            base.freight.depart(active_pads);
+            base.freight.depart(has_powered_launch_pad(old));
             base.archive = Some(pending.archive(old, id)?);
         } else if id.starts_with("serpulo-")
             && base.origin.is_some()

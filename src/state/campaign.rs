@@ -101,6 +101,9 @@ pub(crate) struct Campaign {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub settings: BTreeMap<String, settings::Settings>,
     pub turn_time: f32,
+    /// Arc time used by each sector's statistics interval. It advances
+    /// across map changes, independently of the per-planet day cycle.
+    pub freight_time: f64,
     /// Universe time is shared across the player's planets. It is
     /// independent of the current world's tick and pauses outside sectors.
     pub seconds: i32,
@@ -156,6 +159,9 @@ impl Campaign {
         }
         if self.seconds < 0 || !(0. ..1.).contains(&self.fraction) {
             return Err(invalid("invalid campaign clock"));
+        }
+        if !(0. ..=f64::from(f32::MAX)).contains(&self.freight_time) {
+            return Err(invalid("invalid freight clock"));
         }
         if !(0. ..shipping::TURN).contains(&self.turn_time) {
             return Err(invalid("invalid campaign turn time"));

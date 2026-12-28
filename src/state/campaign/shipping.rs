@@ -19,6 +19,10 @@ pub(crate) struct Flow {
     samples: Vec<Counts>,
     cursor: usize,
     mean: Rates,
+    // After Sector.loadInfo, all 60 slots initially hold the stored
+    // fractional mean. Only persist the fill until every slot is replaced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fill: Option<Rates>,
 }
 
 impl Flow {
@@ -34,8 +38,18 @@ impl Flow {
         } else {
             self.samples.push(frame);
         }
+        if self.samples.len() == WINDOW {
+            self.fill = None;
+        }
         for (channel, mean) in self.mean.iter_mut().enumerate() {
-            *mean = self.samples.iter().map(|s| s[channel] as f32).sum::<f32>() / WINDOW as f32;
+            let mut sum = self.samples.iter().map(|s| s[channel] as f32).sum::<f32>();
+            if let Some(fill) = self.fill {
+                // WindowedMean sums in array order, rounding each addition.
+                for _ in self.samples.len()..WINDOW {
+                    sum += fill[channel];
+                }
+            }
+            *mean = sum / WINDOW as f32;
         }
         self.mean[CORE] = self.mean[CORE].min(self.mean[MADE]);
         self.mean[SENT] = self.mean[SENT].min(self.mean[MADE] + (-self.mean[CORE]).max(0.));
@@ -46,11 +60,13 @@ impl Flow {
         self.samples.len() <= WINDOW
             && self.cursor < WINDOW
             && (self.cursor == 0 || self.samples.len() == WINDOW)
-            && self
-                .mean
-                .iter()
-                .all(|v| v.is_finite() && v.abs() <= i32::MAX as f32)
-            && self.mean[MADE..].iter().all(|v| *v >= 0.)
+            && (self.fill.is_none() || self.samples.len() < WINDOW)
+            && self.fill.iter().chain([&self.mean]).all(|rates| {
+                rates
+                    .iter()
+                    .all(|v| v.is_finite() && v.abs() <= i32::MAX as f32)
+                    && rates[MADE..].iter().all(|v| *v >= 0.)
+            })
             && self
                 .samples
                 .iter()
@@ -75,7 +91,10 @@ pub(crate) struct Request {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub(crate) struct Freight {
-    elapsed: f32,
+    sampled_at: f32,
+    // Early revision 15 campaign checkpoints stored the active age only.
+    #[serde(rename = "elapsed", skip_serializing_if = "Option::is_none")]
+    carried: Option<f32>,
     flows: BTreeMap<usize, Flow>,
     // Older host checkpoints stored only cargo and age on the base.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -86,7 +105,9 @@ pub(crate) struct Freight {
 
 impl Freight {
     pub fn validate(&self) -> Result<()> {
-        if !(0. ..=120.).contains(&self.elapsed)
+        if !self.sampled_at.is_finite()
+            || self.sampled_at < 0.
+            || self.carried.is_some_and(|n| !(0. ..=120.).contains(&n))
             || self
                 .flows
                 .iter()
@@ -123,12 +144,19 @@ impl Freight {
         self.flights.clear();
         self.waiting.clear();
         if !active_pads {
-            for flow in self.flows.values_mut() {
-                flow.mean[SENT] = 0.;
-                flow.counters[SENT] = 0;
-                for frame in &mut flow.samples {
-                    frame[SENT] = 0;
-                }
+            self.clear_exports();
+        }
+    }
+
+    fn clear_exports(&mut self) {
+        for flow in self.flows.values_mut() {
+            flow.mean[SENT] = 0.;
+            flow.counters[SENT] = 0;
+            if let Some(fill) = &mut flow.fill {
+                fill[SENT] = 0.;
+            }
+            for frame in &mut flow.samples {
+                frame[SENT] = 0;
             }
         }
     }
@@ -174,6 +202,29 @@ impl Base {
 }
 
 impl Campaign {
+    /// The sector JSON persists rates and import cooldowns. Sample
+    /// buffers, unreported deltas and landing requests are process-local.
+    /// Named checkpoints and in-process travel keep their live histories.
+    pub fn restart_freight(&mut self, active_pads: bool) {
+        self.freight_time = 0.;
+        for (id, base) in &mut self.bases {
+            let freight = &mut base.freight;
+            freight.sampled_at = 0.;
+            freight.carried = None;
+            freight.waiting.clear();
+            if !active_pads && self.active.as_ref() == Some(id) {
+                freight.clear_exports();
+            }
+            for flow in freight.flows.values_mut() {
+                *flow = Flow {
+                    mean: flow.mean,
+                    fill: (flow.mean != [0.; 4]).then_some(flow.mean),
+                    ..Default::default()
+                };
+            }
+        }
+    }
+
     pub fn freight(&mut self) -> Option<&mut Freight> {
         self.bases
             .get_mut(self.active.as_ref()?)
@@ -294,17 +345,22 @@ impl Campaign {
     /// Sample the previous frame before advancing time. Payloads already
     /// in the entity group expire before this frame's buildings update.
     pub fn advance(&mut self, dt: f32) -> (Stock, bool) {
+        let now = self.freight_time as f32;
         let Some(freight) = self.freight() else {
             return ([0; ITEMS], false);
         };
-        if freight.elapsed >= 60. {
+        if now - freight.sampled_at + freight.carried.unwrap_or(0.) >= 60.
+            || now < freight.sampled_at
+        {
             let rates = self.imports();
             let current = self.freight().unwrap();
-            current.elapsed = 0.;
+            current.sampled_at = now;
+            current.carried = None;
             for (&i, flow) in &mut current.flows {
                 flow.refresh(rates[i]);
             }
         }
+        self.freight_time += f64::from(dt);
         self.turn_time += dt;
         let due = self.turn_time >= TURN;
         let live = if due {
@@ -314,7 +370,6 @@ impl Campaign {
             [0; ITEMS]
         };
         let base = self.bases.get_mut(self.active.as_ref().unwrap()).unwrap();
-        base.freight.elapsed += dt;
         if !base.freight.flights.is_empty() {
             let cargo = base.freight.advance(dt, base.destination.is_some());
             let destination = base.destination.clone();
@@ -345,3 +400,6 @@ impl Freight {
         flow.mean = [core, core.max(0.) + export, export, 0.];
     }
 }
+
+#[cfg(test)]
+mod tests;

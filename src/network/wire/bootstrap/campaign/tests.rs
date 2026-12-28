@@ -134,6 +134,74 @@ fn campaign_play_preserves_sector_state_and_rejects_bad_transitions() {
 }
 
 #[test]
+fn startup_reseeds_sector_rates_while_named_slots_retain_the_partial_window() {
+    use crate::{
+        engine::world_stream,
+        network::wire::bootstrap::checkpoint,
+        state::{administration::Administration, campaign::shipping::Request},
+    };
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        let dir = PathBuf::from(format!(
+            "target/freight-{}-{}",
+            version.name(),
+            rand::random::<u32>()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let save = dir.join("world.json");
+        let admin = Administration::with_file(dir.join("admin.json"));
+        let store = initial(save.clone(), version);
+        play(&store, &DashMap::new(), "groundZero", None).unwrap();
+        let (id, archive) = restart(&save).unwrap().unwrap();
+        let mut progress = load_tiles(&save, None).unwrap().campaign;
+        let f = progress.freight().unwrap();
+        f.source(0, 2., 1.);
+        f.produce(0, 72);
+        f.waiting.push(Request {
+            pos: 3,
+            generation: 5,
+            item: 0,
+        });
+        f.timers[0] = 0.625;
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&fs::read(&save).unwrap()).unwrap();
+        json["campaign"] = serde_json::to_value(&progress).unwrap();
+        let slot = dir.join("other.json");
+        fs::write(&slot, serde_json::to_vec(&json).unwrap()).unwrap();
+        checkpoint::slot(&store, &slot, &admin).unwrap();
+        let resumed = store.load();
+        assert_eq!(*resumed.game_state.extras.campaign.lock(), progress);
+        let source = fs::read(archive).unwrap();
+        let template =
+            world_stream::replace_map_from_msav(world_stream::embedded_template(), &source)
+                .unwrap();
+        let cold = checkpoint::startup(
+            &resumed.game_state,
+            template,
+            id.clone(),
+            &save,
+            Some(&source),
+            &admin,
+        )
+        .unwrap();
+        let mut restarted = cold.game_state.extras.campaign.lock();
+        let f = restarted.freight().unwrap();
+        assert_eq!(f.timers[0], 0.625);
+        assert!(f.waiting.is_empty());
+        assert_eq!(f.production_delta(0), 0);
+        assert_eq!(f.rates(0), [2., 3., 0., 0.]);
+        for _ in 0..61 {
+            restarted.advance(1.);
+        }
+        assert_eq!(
+            restarted.bases[&id].freight.rates(0),
+            [118. / 60., 177. / 60., 0., 0.]
+        );
+        drop(restarted);
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
 fn saved_pad_credits_departure_and_again_on_expiry_only_after_live_unload() {
     use crate::state::launch::Flight;
     const GROUND: &str = "serpulo-170";

@@ -40,10 +40,10 @@ pad modes. [Launch payloads](tools/inspect/CheckLaunchPayload.java) survive
 in MSAV. In legacy mode, leaving a live sector credits the destination when
 the entity group resets. Resuming the saved flight can credit it again at
 expiry. A cold read alone credits it once. Pending landing-pad requests are
-transient on sector changes. The host JSON checkpoint retains the rolling
-production samples. Equivalence
-of every item ingress path and of transient averages after a native reload
-remains open. A normal multiplayer `host` command starts a standalone match.
+transient on sector changes. [Cold starts and in-process travel](tools/inspect/CheckFreightRestore.java)
+match the compared rates and import cooldowns. The accounting of every
+item ingress path has yet to be verified. A normal multiplayer `host`
+command starts a standalone match.
 
 [Research](tools/inspect/CheckCampaign.java) draws from unfrozen off-map
 bases first. When rounding changes which of several bases pays the final

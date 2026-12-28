@@ -71,7 +71,17 @@ pub(crate) fn startup(
             crate::engine::msav_roundtrip::apply_msav_entities(&world, msav)?;
         }
     }
+    let restart = !loaded.campaign.bases.is_empty();
     restore(&world, loaded, has_checkpoint, admin);
+    if restart {
+        let active_pads = super::campaign::has_powered_launch_pad(&world);
+        world
+            .game_state
+            .extras
+            .campaign
+            .lock()
+            .restart_freight(active_pads);
+    }
     Ok(world)
 }
 

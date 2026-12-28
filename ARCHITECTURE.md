@@ -80,6 +80,12 @@ group's freight. The restored sector can therefore deliver a saved legacy
 flight again. The checkpoint reader distinguishes objects and legacy tile
 arrays before deserializing numeric keys in sector statistics.
 
+[Sector statistics](src/state/campaign/shipping.rs) use one clock for all
+active campaign maps and a sampling timestamp per sector. In-process travel
+and named slots retain the rolling windows. On startup the saved fractional
+means seed the 60 slots, preserving import cooldowns and discarding pending
+requests and counters. Each subsequent sample replaces one slot in order.
+
 [Serpulo generation](src/engine/serpulo/mod.rs) projects the sector grid,
 carves paths and rivers, deposits resources and places damaged designs in
 schematic order. [Generated campaigns](src/network/wire/bootstrap/campaign/generated.rs)

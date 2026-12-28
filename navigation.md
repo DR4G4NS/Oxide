@@ -605,6 +605,14 @@ modes of Serpulo freight and reloads JSON during flight and at a turn boundary.
 Twelve turns cover production, shortages, storage ceilings, frozen bases and
 the other planet. The [sector balances](src/state/campaign/shipping.rs) and
 [pad queue](src/network/buildings/landing/shipping.rs) have separate owners.
+
+[CheckFreightRestore](tools/inspect/CheckFreightRestore.java) calls
+`Sector.saveInfo` and `Sector.loadInfo` with the stock JSON serializers.
+It compares 108,000 float values across 5,400 ticks, eight sector changes,
+two cold starts and a full 60-sample rollover. Run
+`cargo test --locked --lib startup_reseeds -- --test-threads=1` for the
+host checkpoint and named-slot paths.
+
 [CheckLaunchPayload](tools/inspect/CheckLaunchPayload.java) compares 2,304
 ticks, 12 class 15 records in MSAV and NetworkIO, and six native reloads.
 It checks expiry, both destinations, launch team, export rate and the shared

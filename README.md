@@ -142,6 +142,8 @@ directory and `admin-data.json` together.** Restart with the same arguments
 and no explicit map to resume the active sector. A single MSAV contains
 one world. Other sector balances, research and routes live in the JSON
 checkpoint. Older slots can still reference earlier MSAV generations.
+On restart the server rebuilds the 60-second production history from
+the saved rates. Restoring a named slot keeps its individual samples.
 
 ## Verify
 
@@ -282,7 +284,9 @@ El comando habitual `host` inicia una partida independiente.
 arranca con los mismos argumentos y sin indicar un mapa. Cada MSAV guarda
 un mundo. El JSON conserva los inventarios de otros sectores, las
 investigaciones y las rutas. Las partidas anteriores pueden seguir usando
-versiones anteriores de los MSAV.
+versiones anteriores de los MSAV. Al reiniciar el servidor se reconstruye
+el historial de producción de 60 segundos a partir de las medias guardadas.
+Al cargar una partida con nombre se conservan las muestras individuales.
 
 ## Verificar los dos clientes
 
