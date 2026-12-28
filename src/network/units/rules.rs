@@ -437,6 +437,39 @@ fn parse_attributes(
 }
 
 impl WaveRules {
+    /// The planet computes weather from the final map after editor filters.
+    /// Loaded saves keep their saved schedules and remaining time instead.
+    pub(crate) fn preset_weather(
+        &self,
+        map: &crate::engine::world_stream::NetworkMap,
+        seed: i64,
+    ) -> Vec<crate::game::weather::Schedule> {
+        let width = i32::from(map.width);
+        let (left, bottom, w, h) = if self.limit_map_area {
+            (
+                self.limit_x,
+                self.limit_y,
+                self.limit_width,
+                self.limit_height,
+            )
+        } else {
+            (0, 0, width, i32::from(map.height))
+        };
+        let terrain = map.floors.iter().enumerate().filter_map(|(i, &floor)| {
+            let (x, y) = (i as i32 % width, i as i32 / width);
+            if self.border_darkness
+                && (x <= left
+                    || y <= bottom
+                    || x >= left.saturating_add(w).saturating_sub(1)
+                    || y >= bottom.saturating_add(h).saturating_sub(1))
+            {
+                return None;
+            }
+            Some((floor, map.overlays[i], map.blocks[i]))
+        });
+        crate::game::weather::climate(terrain, &mut crate::engine::arc_rand::ArcRand::new(seed))
+    }
+
     pub(crate) fn attribute(&self, name: &str) -> f32 {
         self.attributes.get(name).copied().unwrap_or_default()
     }

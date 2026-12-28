@@ -402,7 +402,7 @@ fn prepare_selected_round(
     // waveTeam are map configuration, not fixed sharded/crux IDs.
     // P0-7: unsupported spawn groups warn in normal mode but reject the map
     // in strict mode with the full diagnostic list.
-    let (wave_rules, spawn_diagnostics, mode, saved) = match mode {
+    let (mut wave_rules, spawn_diagnostics, mode, saved) = match mode {
         Some(_) if launch.is_some() => {
             let (rules, warnings) = campaign::rules(&metadata.rules, &map_name);
             let mode = rules.effective_mode();
@@ -457,6 +457,12 @@ fn prepare_selected_round(
                 }
             }
         }
+    }
+    if launch.is_some()
+        && matches!(generation, Generation::Fresh)
+        && crate::game::campaign::preset(&map_name).is_some()
+    {
+        wave_rules.weather = wave_rules.preset_weather(&base_map, rand::random());
     }
     let sharded_unit_cap = sharded_unit_cap(&metadata.rules, &base_map.buildings);
     // Coreless custom maps are valid in the official server; retain the

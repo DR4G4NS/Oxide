@@ -131,7 +131,7 @@ impl Exposure {
             unit.velocity_x += dx;
             unit.velocity_y += dy;
             if self.affects(unit.elevation) {
-                apply_status_in_world(&mut *unit, w, self.spec.status, self.spec.duration);
+                apply_status_in_world(&mut *unit, w, self.spec.status, self.spec.status_duration);
             }
         }
         // Controlled units already have a body above. Core avatars are
@@ -148,7 +148,7 @@ impl Exposure {
             }
             if self.affects(u.elevation) {
                 if let Some(mut p) = w.players.get_mut(&id) {
-                    apply_status_in_world(&mut *p, w, self.spec.status, self.spec.duration);
+                    apply_status_in_world(&mut *p, w, self.spec.status, self.spec.status_duration);
                 }
             }
         }
@@ -177,7 +177,7 @@ pub(crate) fn advance(w: &DynamicWorld, delta: f32) -> bool {
         let speed = spec.force * entry.intensity * delta;
         let apply = spec.status != 0 && entry.effect_time <= 0.;
         if apply {
-            entry.effect_time = spec.duration - 5.;
+            entry.effect_time = spec.status_duration - 5.;
         } else if spec.status != 0 {
             entry.effect_time -= delta;
         }

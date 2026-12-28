@@ -546,6 +546,16 @@ inadequate core sizes, one missing silicon, frozen bases and archived donors.
 Regenerate the [grid](src/game/sector_grid.tsv) with `InspectCampaign grid`.
 Run the campaign tests above or the four-JAR comparison.
 
+### Campaign weather
+
+The terrain shard compares the weather derived from each of the 95 filtered
+preset maps with the official planet generator. [CheckFilters](tools/inspect/CheckFilters.java)
+checks the 96 resulting events, including frequencies, durations and
+seeded cooldowns. Play resets the schedule with a shuffled copy. The
+[weather replay](tools/inspect/CheckWeather.java) then compares the world
+ticks, effect refreshes, packets and native reloads. A status can expire
+long before the weather event ends.
+
 ### Numbered sectors
 
 The geography shard uses [CheckGeography](tools/inspect/CheckGeography.java)

@@ -88,6 +88,17 @@ fn fresh_maps_apply_filters_in_registration_order_and_keep_packed_tile_data() {
             [team("defaultTeam", 1), team("waveTeam", 2)],
             seed,
         );
+        let sector = include_str!("../../game/sectors.tsv")
+            .lines()
+            .skip(1)
+            .filter_map(|line| crate::game::campaign::preset(line.split_once('\t')?.0))
+            .find(|p| format!("maps/{}.msav", p.map_path()) == name);
+        if let Some(part) = sector {
+            let rules = crate::network::units::parse_wave_rules(&meta.rules);
+            let climate = rules.preset_weather(&map, seed);
+            let json = serde_json::json!({"weather":climate.iter().map(|w|w.json()).collect::<Vec<_>>(),"sector":part.sector});
+            std::fs::write(root.join(format!("{index}.climate")), json.to_string()).unwrap();
+        }
         recipes.push_str(&format!(
             "{index}\t{name}\t{seed}\t{}\t{}\t{}\t{custom}\n",
             generated.filters, generated.random.0 as i64, generated.random.1 as i64

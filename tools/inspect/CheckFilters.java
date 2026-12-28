@@ -11,7 +11,7 @@ import mindustry.io.SaveIO;
 
 /** Replay the fresh map loader at a specified random state, before play starts. */
 public final class CheckFilters {
-    static int cases, filters, errors, changes, checks;
+    static int cases, filters, errors, changes, checks, climates, events;
     static long cells, stock;
     static void check(Path root, String[] row) throws Exception {
         var file = new Fi(root.resolve(row[0] + ".msav").toFile());
@@ -67,6 +67,23 @@ public final class CheckFilters {
             }
         };
         SaveIO.load(file, context);
+        var trace=root.resolve(row[0]+".climate");
+        if (row[6].isEmpty() && Files.exists(trace)) {
+            var rust=mindustry.io.JsonIO.read(mindustry.game.Rules.class,Files.readString(trace));
+            var previous=Vars.state.rules.sector;
+            var part=Vars.state.rules.sector=rust.sector;
+            Mathf.rand.setSeed(Long.parseLong(row[2]));
+            part.planet.generator.addWeather(part, Vars.state.rules);
+            String generated=mindustry.io.JsonIO.write(Vars.state.rules.weather);
+            String imported=mindustry.io.JsonIO.write(rust.weather);
+            if(!generated.equals(imported)){
+                System.err.println(row[1]+" weather JAR "+generated+" Rust "+imported);
+                errors++;
+            }
+            events+=rust.weather.size;
+            climates++;
+            Vars.state.rules.sector=previous;
+        }
         cases++;
     }
 
@@ -79,9 +96,9 @@ public final class CheckFilters {
         Vars.mods = new mindustry.mod.Mods();
         Vars.netClient = new mindustry.core.NetClient();
         for (String line : Files.readAllLines(root.resolve("filters.tsv"))) check(root, line.split("\t", -1));
-        System.out.printf("OK filters build=%s cases=%d stock=%d tiles=%d filters=%d changed=%d%n",
-            Version.buildString(),cases,stock,cells,filters,changes);
-        if (checks != 118 || cases != checks || stock != 19586152 || filters < 1000 || changes < 10000 || errors != 0)
+        System.out.printf("OK filters build=%s cases=%d stock=%d tiles=%d filters=%d changed=%d climates=%d events=%d%n",
+            Version.buildString(),cases,stock,cells,filters,changes,climates,events);
+        if (checks != 118 || climates != 95 || cases != checks || stock != 19586152 || filters < 1000 || changes < 10000 || errors != 0)
             throw new AssertionError("terrain mismatches " + errors);
     }
 }
