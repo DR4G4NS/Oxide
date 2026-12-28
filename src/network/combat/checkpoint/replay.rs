@@ -98,7 +98,10 @@ fn json_resumes_a_volley_alongside_a_driver_without_rebroadcasting_the_first_rou
     let mut other = restarted(&w, "volley", &native);
     assert_eq!(snapshot(&w), snapshot(&other));
     let mut emitted = 0usize;
-    for tick in 2..=100 {
+    // There is deliberately no receiving barrel. The driver keeps the
+    // cargo in flight until the full initialized lifetime elapses.
+    let life = crate::game::building::driver(271).unwrap().bullet_lifetime as i32;
+    for tick in 2..=life + 2 {
         if tick == 5 || tick == 22 {
             other = restarted(&other, "second volley", &native);
         }
@@ -114,6 +117,12 @@ fn json_resumes_a_volley_alongside_a_driver_without_rebroadcasting_the_first_rou
         };
         let step = trace(&w);
         assert_eq!(step, trace(&other), "tick {tick}");
+        if tick == 100 {
+            assert_eq!(other.projectiles.len(), 1);
+            let last = other.projectiles.iter().next().unwrap().value().clone();
+            assert_eq!(last.bullet_id, bolts::ID);
+            assert_eq!(last.remaining_ticks, (life - tick) as f32);
+        }
         emitted += step
             .0
             .iter()
