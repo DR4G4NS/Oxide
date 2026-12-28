@@ -989,6 +989,11 @@ fn read_network_metadata(world: &[u8]) -> std::io::Result<NetworkMetadata> {
     })
 }
 
+#[cfg(test)]
+pub(crate) fn msav_metadata(bytes: &[u8]) -> std::io::Result<NetworkMetadata> {
+    metadata_from_msav_meta(&extract_msav_regions(bytes)?.meta)
+}
+
 fn metadata_from_msav_meta(meta: &[u8]) -> std::io::Result<NetworkMetadata> {
     let tags = read_string_map(&mut Cursor::new(meta))?;
     let rules = tags

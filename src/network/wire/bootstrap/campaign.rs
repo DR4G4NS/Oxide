@@ -175,10 +175,17 @@ fn select(
     } else {
         let preset =
             preset(&id).ok_or_else(|| invalid("supply a map path for an unnamed sector"))?;
-        let (planet, _) = playable(&id).unwrap();
-        resolve_host_map(&format!("{planet}/{}", preset.name))
-            .or_else(|_| resolve_host_map(preset.name))?
-            .0
+        match resolve_host_map(&preset.map_path()) {
+            Ok((map, _)) => map,
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                if let Some(jar) = &old.game_state.campaign_archive {
+                    HostMapSource::Msav(jar.read(preset)?)
+                } else {
+                    resolve_host_map(preset.name)?.0
+                }
+            }
+            Err(e) => return Err(e),
+        }
     };
     let resume = saved.is_some();
     let mode = (!resume).then_some(GameMode::Survival);

@@ -4,8 +4,6 @@ import argparse
 from contextlib import ExitStack
 import json
 import os
-from pathlib import Path
-from zipfile import ZipFile
 
 from client_smoke import prepare_clients, running, wait_ready
 
@@ -17,16 +15,10 @@ def main():
     args = parser.parse_args()
     binary, trial, clients = prepare_clients("campaign", args.port)
     profile = "target" if args.simulation_version == "160.9" else "previous"
-    # Use the pinned assets in this throwaway trial only. Neither a server
-    # installation nor an exported fixture depends on redistributing maps.
-    with ZipFile(clients[profile][0][2].split(os.pathsep)[0]) as jar:
-        for name in ["serpulo/groundZero", "serpulo/frozenForest", "erekir/onset"]:
-            path = Path("maps", name + ".msav")
-            (trial / path).parent.mkdir(exist_ok=True, parents=True)
-            (trial / path).write_bytes(jar.read(path.as_posix()))
+    archive = clients[profile][0][2].split(os.pathsep)[0]
     save = trial / "checkpoints/world.json"
     cmd = [binary, "--no-tui", "--port", str(args.port), "--save-file", save,
-           "--simulation-version", args.simulation_version]
+           "--simulation-version", args.simulation_version, "--campaign-jar", archive]
 
     for phase in ["start", "restart"]:
         log = trial / f"server-{phase}.log"

@@ -310,8 +310,13 @@ before initializing presets. [InspectCampaign](tools/inspect/InspectCampaign.jav
 exports the 95 active [sector assignments](src/game/sectors.tsv).
 
 [CheckCampaign](tools/inspect/CheckCampaign.java) compares both normal-difficulty
-planet rule sets on each preset in attack and wave mode. Both sides pass
-through the JAR's JSON reader. The inspector forces lazy team defaults on both
+planet rule sets on each preset in attack mode, wave mode and from the
+original map metadata. All 95 built-in files, including 46 numeric names
+under `serpulo/hidden/`, are read directly from the installed archive by
+[CampaignArchive](src/engine/campaign_maps.rs). The inspector compares
+the map CRC, each complete rules object through the JAR's JSON reader and
+570 effective unit caps. These cases include signed offsets, empty team
+records, null weather entries and Arc's wrapped sets of building bans. The inspector forces lazy team defaults on both
 sides and checks [all 375 tree nodes](src/game/technologies.tsv), then reads
 their `Researched` packets and applies them to the receiving game state.
 [CheckResearchView](tools/inspect/CheckResearchView.java) uses the test JDK 17
@@ -366,7 +371,8 @@ both clients, observes research and sector capture, streams Ground Zero,
 Frozen Forest and Onset, and decodes the 126 copper and 45 lead sent by
 `campaign launch` from the destination's first StateSnapshot. The test exits
 the process and checks two more world loads on each client after restart. The harness uses a shortened win
-wave and maps from the pinned client JAR under a temporary trial directory.
+wave and the pinned local client JAR via `--campaign-jar`. No maps are
+extracted by this test.
 
 ## Tool troubleshooting
 

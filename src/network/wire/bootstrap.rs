@@ -826,6 +826,7 @@ fn switch_match(
     let previous = &old_world.game_state;
     let state = GameState {
         simulation_version: previous.simulation_version,
+        campaign_archive: previous.campaign_archive.clone(),
         base_parts: previous.base_parts.clone(),
         strict_mode: previous.strict_mode.clone(),
         ..GameState::new()

@@ -83,6 +83,9 @@ impl Schedule {
         };
         // Arc omits fields equal to those of the empty WeatherEntry.
         let id = match obj.get("weather") {
+            // Explicit null survives the initial world packet. Logic
+            // removes it on the first active weather update.
+            Some(Value::Null) => Some(-1),
             None => find("rain"),
             Some(v) => v.as_str().and_then(find),
         }
@@ -121,7 +124,7 @@ impl Schedule {
             Value::from(self.cooldown)
         };
         serde_json::json!({
-            "weather":get(self.id).expect("validated weather").name,
+            "weather":get(self.id).map(|weather|weather.name),
             "minFrequency":self.min_frequency, "maxFrequency":self.max_frequency,
             "minDuration":self.min_duration, "maxDuration":self.max_duration,
             "cooldown":cooldown, "intensity":self.intensity, "always":self.always

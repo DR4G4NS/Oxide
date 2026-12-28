@@ -76,6 +76,8 @@ def check_fixture(jar: Path, directory: Path, env_key: str, tests: list[str],
     env = dict(os.environ, CARGO_TERM_COLOR="never", **{env_key: str(directory)})
     if env_key == "OXIDE_BASE_FIXTURES":
         env["OXIDE_BASE_JAR"] = str(jar)
+    if probe == "CheckCampaign":
+        env["OXIDE_CAMPAIGN_JAR"] = str(jar.resolve())
 
     def run_test(test: str) -> None:
         generated = subprocess.run(
@@ -561,7 +563,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
             "campaign_rules_payments_and_content_packets_match_both_builds",
             "only_campaign_owners_discover_produced_items_and_dumped_liquids",
-        ], "CheckCampaign", f"OK campaign build={target.build} presets=190 packets=375 payments=8 items=326 completions=6 production=1920 syncs=16")
+        ], "CheckCampaign", f"OK campaign build={target.build} presets=285 maps=95 caps=570 packets=375 payments=8 items=326 completions=6 production=1920 syncs=16")
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
             "server_outcomes_use_live_rules_and_distinguish_sector_capture_from_game_over",
         ], "CheckRoundState", f"OK round state build={target.build} sectors=95 steps=328 winners=140 captures=48 secondPhase=16")

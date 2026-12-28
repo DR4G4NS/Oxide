@@ -923,9 +923,11 @@ pub(crate) fn sharded_unit_cap(
     if parsed.disable_unit_cap {
         return i32::MAX;
     }
-    let rule_cap = parsed.unit_cap.max(0);
+    // Signed offsets on campaign maps reduce the core bonus. Clamp
+    // only the combined cap, matching the live team calculation.
+    let rule_cap = parsed.unit_cap;
     if !parsed.unit_cap_variable {
-        return rule_cap;
+        return rule_cap.max(0);
     }
     let core_modifier = buildings
         .iter()

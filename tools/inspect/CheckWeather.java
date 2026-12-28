@@ -101,6 +101,7 @@ public final class CheckWeather {
             Vars.state.envAttrs.add(Vars.state.rules.attributes);
             Groups.weather.each(w->Vars.state.envAttrs.add(w.weather.attrs,w.opacity));
             for(var attr:attributes)check("attribute "+attr,in.readFloat(),Vars.state.envAttrs.get(attr));
+            check("schedules",in.readUnsignedByte(),Vars.state.rules.weather.size);
             if(mode!=2&&mode!=3)check("cooldown",in.readFloat(),Vars.state.rules.weather.first().cooldown);
             if(type.isActive())type.instance().update();
             boolean present=in.readBoolean();

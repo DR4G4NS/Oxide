@@ -150,6 +150,14 @@ fn campaign_rules_payments_and_content_packets_match_both_builds() {
     trace
         .write_utf(include_str!("../../../../game/technologies.tsv"))
         .unwrap();
+    let builtins = std::env::var_os("OXIDE_CAMPAIGN_JAR").map(|path| {
+        use crate::engine::campaign_maps::CampaignArchive;
+        CampaignArchive::open(Path::new(&path), SimulationVersion::Current)
+            .or_else(|_| CampaignArchive::open(Path::new(&path), SimulationVersion::Previous))
+            .unwrap()
+    });
+    let store = initial("target/sector-caps.json".into(), SimulationVersion::Current);
+    let view = store.load();
     let sectors = include_str!("../../../../game/sectors.tsv");
     let mut scenarios = 0;
     for line in sectors.lines().skip(1) {
@@ -170,8 +178,38 @@ fn campaign_rules_payments_and_content_packets_match_both_builds() {
                 .unwrap();
             scenarios += 1;
         }
+        if let Some(jar) = &builtins {
+            let entry = preset(id).unwrap();
+            let bytes = jar.read(entry).unwrap();
+            let meta = crate::engine::world_stream::msav_metadata(&bytes).unwrap();
+            let (rules, warnings) = rules(&meta.rules, id);
+            assert!(warnings.is_empty(), "{id} {warnings:?}");
+            let encoded = serialize_live_rules_json(&meta.rules, &rules);
+            trace.write_utf(&entry.map_path()).unwrap();
+            trace.write_i(crc32fast::hash(&bytes) as i32).unwrap();
+            trace.write_i(encoded.len() as i32).unwrap();
+            trace.extend_from_slice(encoded.as_bytes());
+            *view.wave_rules.write() = rules;
+            for block in 339..=344 {
+                use crate::network::world::{register_team_core, TeamCore};
+                register_team_core(
+                    &view,
+                    19,
+                    TeamCore {
+                        block,
+                        position: (5 << 16) | 5,
+                        health: 100.,
+                        max_health: 100.,
+                    },
+                );
+                trace
+                    .write_i(crate::network::economy::team_unit_cap(&view, 19))
+                    .unwrap();
+            }
+            scenarios += 1;
+        }
     }
-    assert_eq!(scenarios, 190);
+    assert_eq!(scenarios, if builtins.is_some() { 285 } else { 190 });
 
     for n in &*NODES {
         let frame = encode_researched_frame(n.kind, n.id).unwrap();

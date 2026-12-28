@@ -48,6 +48,11 @@ pub struct ServerConfig {
     #[arg(long)]
     pub base_parts_jar: Option<PathBuf>,
 
+    /// Read built-in campaign maps from a local desktop or server JAR.
+    /// Defaults to the selected version if present in .cache/mindustry.
+    #[arg(long)]
+    pub campaign_jar: Option<PathBuf>,
+
     /// Round 74d: develop mode dumps real-time runtime diagnostics every
     /// `develop_interval_ms` (tick stats, per-connection ping RTT, outbound
     /// drops, pending builds, power graph health, host events and save

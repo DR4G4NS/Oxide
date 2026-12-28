@@ -2,6 +2,7 @@
 
 pub mod arc_rand;
 pub mod base_parts;
+pub mod campaign_maps;
 pub mod entities;
 pub mod map_catalog;
 pub mod map_generate;

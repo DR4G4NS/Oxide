@@ -18,7 +18,7 @@ import mindustry.world.Tile;
  * behavior for both vanilla trees. No render loop or local game files. */
 public final class CheckCampaign {
     static String step;
-    static int paid, payments, unlocks, scenarios;
+    static int paid, payments, unlocks, scenarios, maps;
     static void eq(String key,Object rust,Object jar){
         if(!Objects.equals(rust,jar))throw new AssertionError(step+" "+key+" Rust="+rust+" JAR="+jar);
     }
@@ -27,17 +27,31 @@ public final class CheckCampaign {
         Vars.waves=new Waves();
         for(var preset:Vars.content.sectors()){
             if(preset.sector==null || preset.sector.preset!=preset)continue;
-            for(int i=0;i<2;i++){
+            for(int i=0;i<3;i++){
                 step=preset.name+" variant "+i;
                 var save=new SaveReadState(Vars.world.makeSectorContext(preset.sector));
-                save.ruleString=input.readUTF();
+                if(i==2){
+                    var path="/maps/"+input.readUTF()+".msav";
+                    byte[] bytes;
+                    try(var stream=CheckCampaign.class.getResourceAsStream(path)){
+                        bytes=Objects.requireNonNull(stream,path).readAllBytes();
+                    }
+                    var crc=new java.util.zip.CRC32();
+                    crc.update(bytes);
+                    eq("map body",input.readInt(),(int)crc.getValue());
+                    try(var stream=new DataInputStream(new java.util.zip.InflaterInputStream(new ByteArrayInputStream(bytes)))){
+                        save.ruleString=SaveIO.getMeta(stream).tags.get("rules","{}");
+                    }
+                    maps++;
+                }else save.ruleString=input.readUTF();
                 SaveIO.getSaveWriter().readRules(save);
                 Rules official=Vars.state.rules;
                 preset.rules.get(official);
                 Events.fire(new WorldLoadEvent());
                 official.cloudColor=preset.planet.landCloudColor;
                 preset.planet.applyRules(official);
-                var rust=JsonIO.read(Rules.class,input.readUTF());
+                var encoded=i==2?new String(input.readNBytes(input.readInt()),java.nio.charset.StandardCharsets.UTF_8):input.readUTF();
+                var rust=JsonIO.read(Rules.class,encoded);
                 // Compare the receiving side on both connections. Reading
                 // a missing SpawnGroup.effect materializes StatusEffects.none.
                 var received=JsonIO.read(Rules.class,JsonIO.write(official));
@@ -48,6 +62,14 @@ public final class CheckCampaign {
                     rust.teams.get(team);
                 }
                 CheckLiveRules.match(step,received,rust);
+                if(i==2){
+                    var team=Team.get(19);
+                    for(int block=339;block<=344;block++){
+                        team.data().unitCap=Vars.content.block(block).unitCapModifier;
+                        eq("cap "+block,input.readInt(),mindustry.entities.Units.getCap(team));
+                    }
+                    team.data().unitCap=0;
+                }
                 scenarios++;
             }
         }
@@ -219,7 +241,7 @@ public final class CheckCampaign {
             eq("trailing bytes",input.read(),-1);
         }
         discoveries(dir);
-        System.out.println("OK campaign build="+Version.buildString()+" presets="+scenarios+" packets="+TechTree.all.size
+        System.out.println("OK campaign build="+Version.buildString()+" presets="+scenarios+" maps="+maps+" caps="+(maps*6)+" packets="+TechTree.all.size
             +" payments="+payments+" items="+paid+" completions="+unlocks+" production=1920 syncs=16");
     }
 }

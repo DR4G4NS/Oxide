@@ -88,6 +88,7 @@ pub(crate) fn schedule(w: &DynamicWorld, delta: f32) -> bool {
     }
     let mut rules = w.wave_rules.write();
     let mut state = w.game_state.extras.weather.write();
+    rules.weather.retain(|event| get(event.id).is_some());
     for event in &mut rules.weather {
         event.cooldown -= delta;
         if (event.cooldown < 0. || event.always) && !state.active(event.id) {

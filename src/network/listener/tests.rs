@@ -5265,6 +5265,10 @@ fn official_sharded_unit_cap_uses_rules_and_core_modifier() {
         extra_data: Vec::new(),
     };
     assert_eq!(sharded_unit_cap("{}", std::slice::from_ref(&core)), 8);
+    for (offset, cap) in [(-4, 4), (-10, 0)] {
+        let json = format!("{{unitCap:{offset}}}");
+        assert_eq!(sharded_unit_cap(&json, std::slice::from_ref(&core)), cap);
+    }
     assert_eq!(
         sharded_unit_cap(
             r#"{"unitCap":12,"unitCapVariable":true}"#,

@@ -70,7 +70,11 @@ fn weather_schedule_logic_sensors_wind_opacity_and_native_bodies() {
         for mode in 0..7 {
             counts[0] += 1;
             let mut w = erekir_test_world();
-            let json = event(id, mode);
+            let mut json = event(id, mode);
+            if mode == 6 {
+                // Two stock Serpulo maps include this obsolete entry.
+                json = json.replace("[{", "[{\"weather\":null},{");
+            }
             *w.wave_rules.get_mut() = parse_wave_rules(&json);
             let seed = 246801i64 + i64::from(id) * 7 + mode as i64;
             w.game_state.extras.weather.write().random = ArcRand::new(seed).state();
@@ -122,9 +126,12 @@ fn weather_schedule_logic_sensors_wind_opacity_and_native_bodies() {
                 for attr in [1, 2, 4] {
                     trace.write_f(ambient(&w, attr)).unwrap();
                 }
-                if let Some(rule) = w.wave_rules.read().weather.first() {
+                let schedules = w.wave_rules.read();
+                trace.write_b(schedules.weather.len() as u8).unwrap();
+                if let Some(rule) = schedules.weather.first() {
                     trace.write_f(rule.cooldown).unwrap();
                 }
+                drop(schedules);
                 advance(&w, dt);
                 let state = w.game_state.extras.weather.read();
                 let current = state.entries.first();
@@ -326,4 +333,26 @@ fn weather_rule_changes_are_atomic_and_staggered_only_at_play() {
         world.wave_rules.read().weather[1].cooldown,
         scheduled[1].cooldown - 0.25
     );
+}
+
+#[test]
+fn null_weather_is_preserved_at_join_then_removed_on_the_first_weather_update() {
+    let raw = "{weather:[{weather:null,cooldown:45},{cooldown:351}]}";
+    let parsed = parse_wave_rules(raw);
+    let json = serialize_live_rules_json(raw, &parsed);
+    let world = erekir_test_world();
+    *world.wave_rules.write() = parse_wave_rules(&json);
+    assert_eq!(world.wave_rules.read().weather, parsed.weather);
+    assert_eq!(parsed.weather.len(), 2);
+    assert_eq!(parsed.weather[0].id, -1);
+    world.wave_rules.write().editor = true;
+    assert!(!schedule(&world, 1.));
+    assert_eq!(world.wave_rules.read().weather.len(), 2);
+    world.wave_rules.write().editor = false;
+    schedule(&world, 1.);
+    let live = world.wave_rules.read();
+    assert_eq!(live.weather.len(), 1);
+    assert_eq!(live.weather[0].id, 1);
+    assert_eq!(live.weather[0].cooldown, 350.);
+    assert!(world.game_state.extras.weather.read().entries.is_empty());
 }

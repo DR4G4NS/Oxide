@@ -55,6 +55,17 @@ pub(crate) struct Preset {
     pub(crate) shields: Vec<&'static str>,
 }
 
+impl Preset {
+    pub(crate) fn map_path(&self) -> String {
+        let (planet, index) = playable(self.sector).unwrap();
+        if self.name.starts_with("sector-serpulo-") {
+            format!("{planet}/hidden/{index}")
+        } else {
+            format!("{planet}/{}", self.name)
+        }
+    }
+}
+
 static PRESETS: LazyLock<HashMap<&str, Preset>> = LazyLock::new(|| {
     include_str!("sectors.tsv")
         .lines()

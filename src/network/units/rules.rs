@@ -189,10 +189,7 @@ pub(crate) struct WaveRules {
     /// Rules.teams (Rules.java:411 `TeamRules`): per-team rules keyed by
     /// team id. The official map JSON writes them as `teams:{1:{...},2:{...}}`.
     pub(crate) team_rules: std::collections::HashMap<u8, TeamRule>,
-    /// Rules.fog (Rules.java): fog of war. The world stream already carries
-    /// the map's original value; the authority parses it so overrides and
-    /// strict-mode gates can act on it (single-player campaign fields like
-    /// weather/capture/objectives are out of scope for the vanilla server).
+    /// Rules.fog controls visibility to teams on both multiplayer and sector maps.
     pub(crate) fog: bool,
     /// Rules.loadout (Rules.java): starting inventory as `(item, amount)`
     /// pairs parsed from the map's ItemStack array.
@@ -769,7 +766,7 @@ impl WaveRules {
                 .and_then(|n| u8::try_from(n).ok())
                 .ok_or("expected a team ID")
         };
-        let names = || value.as_array().ok_or("expected an array of content names");
+        let names = || content_names(value).ok_or("expected an array of content names");
         match key {
             "waveSpacing" => {
                 self.wave_spacing = number()
@@ -1783,6 +1780,12 @@ pub(crate) fn parse_wave_rules(rules_json: &str) -> WaveRules {
     parse_wave_rules_report(rules_json).0
 }
 
+fn content_names(value: &serde_json::Value) -> Option<&Vec<serde_json::Value>> {
+    // Arc writes ObjectSet<T> as {values:[...]}. Older host commands
+    // and maps use a bare array, which the vanilla reader also accepts.
+    value.get("values").unwrap_or(value).as_array()
+}
+
 /// P0-7: parses the map's `Rules` JSON and returns the effective rules plus
 /// every spawn group the server cannot simulate (unknown unit types, missing
 /// specs). The non-strict path keeps the historical behavior (skip the group,
@@ -1909,7 +1912,7 @@ pub(crate) fn parse_wave_rules_with_defaults(
             possession_allowed: flag("possessionAllowed", true),
             banned_blocks: value
                 .get("bannedBlocks")
-                .and_then(serde_json::Value::as_array)
+                .and_then(content_names)
                 .map(|bans| {
                     bans.iter()
                         .filter_map(|ban| {
@@ -1921,7 +1924,7 @@ pub(crate) fn parse_wave_rules_with_defaults(
                 .unwrap_or_default(),
             revealed_blocks: value
                 .get("revealedBlocks")
-                .and_then(serde_json::Value::as_array)
+                .and_then(content_names)
                 .map(|bans| {
                     bans.iter()
                         .filter_map(|ban| {
@@ -1935,7 +1938,7 @@ pub(crate) fn parse_wave_rules_with_defaults(
             block_whitelist: flag("blockWhitelist", false),
             banned_units: value
                 .get("bannedUnits")
-                .and_then(serde_json::Value::as_array)
+                .and_then(content_names)
                 .map(|bans| {
                     bans.iter()
                         .filter_map(|ban| ban.as_str().and_then(parse_unit_type))
@@ -1972,7 +1975,10 @@ pub(crate) fn parse_wave_rules_with_defaults(
                         .iter()
                         .filter_map(|(team_id, rule)| {
                             let id = team_id.parse::<u8>().ok()?;
-                            if rule.as_object().is_some_and(serde_json::Map::is_empty) {
+                            // TeamRules.read creates an ordinary TeamRule for
+                            // explicit {}. An absent derelict team instead
+                            // receives two different lazy placement defaults.
+                            if id != 0 && rule.as_object().is_some_and(serde_json::Map::is_empty) {
                                 return None;
                             }
                             Some((id, TeamRule::from_json(rule)))
@@ -1984,8 +1990,7 @@ pub(crate) fn parse_wave_rules_with_defaults(
                 .get("unitCap")
                 .and_then(serde_json::Value::as_i64)
                 .and_then(|cap| i32::try_from(cap).ok())
-                .unwrap_or(0)
-                .max(0),
+                .unwrap_or(0),
             disable_unit_cap: flag("disableUnitCap", false),
             unit_factory_activation_delay: mult("unitFactoryActivationDelay", 0.0),
             editor: flag("editor", defaults.editor),

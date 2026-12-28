@@ -411,6 +411,7 @@ impl GameStats {
 #[derive(Clone)]
 pub struct GameState {
     pub simulation_version: crate::compat_target::SimulationVersion,
+    pub campaign_archive: Option<crate::engine::campaign_maps::CampaignArchive>,
     pub base_parts: Arc<crate::engine::base_parts::BaseParts>,
     pub is_hosting: Arc<AtomicBool>,
     pub is_paused: Arc<AtomicBool>,
@@ -511,6 +512,7 @@ impl GameState {
     pub fn new() -> Self {
         Self {
             simulation_version: crate::compat_target::SimulationVersion::default(),
+            campaign_archive: None,
             base_parts: Arc::default(),
             is_hosting: Arc::new(AtomicBool::new(false)),
             is_paused: Arc::new(AtomicBool::new(false)),

@@ -58,6 +58,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let installed = std::path::Path::new(".cache/mindustry")
         .join(format!("{}.jar", config.simulation_version.name()));
     if let Some(path) = config
+        .campaign_jar
+        .as_deref()
+        .or_else(|| installed.is_file().then_some(installed.as_path()))
+    {
+        match oxide::engine::campaign_maps::CampaignArchive::open(path, config.simulation_version) {
+            Ok(maps) => {
+                info!("Using local campaign maps from {}", path.display());
+                state.campaign_archive = Some(maps);
+            }
+            Err(e) if config.campaign_jar.is_none() => {
+                warn!("Cannot read campaign archive {} ({e})", path.display());
+            }
+            Err(e) => {
+                return Err(
+                    std::io::Error::new(e.kind(), format!("{} ({e})", path.display())).into(),
+                )
+            }
+        }
+    }
+    if let Some(path) = config
         .base_parts_jar
         .as_deref()
         .or_else(|| installed.is_file().then_some(installed.as_path()))

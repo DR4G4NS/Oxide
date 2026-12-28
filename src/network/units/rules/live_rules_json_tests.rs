@@ -135,3 +135,50 @@ fn old_effect_numbers_only_recognize_historical_boss() {
         assert_eq!(rules.spawn_groups[0].effect, expected);
     }
 }
+
+#[test]
+fn derelict_placement_distinguishes_omitted_and_explicit_empty_team() {
+    for (map, enabled) in [
+        ("{}", false),
+        ("{teams:{1:{}}}", false),
+        ("{teams:{0:{},1:{}}}", true),
+        (
+            "{teams:{0:{protectCores:false,checkPlacement:false}}}",
+            false,
+        ),
+    ] {
+        let (parsed, warnings) = parse_wave_rules_report(map);
+        assert!(warnings.is_empty());
+        let json = serialize_live_rules_json(map, &parsed);
+        let (restored, _) = parse_wave_rules_report(&json);
+        for rules in [parsed, restored] {
+            assert_eq!(rules.team_rule(0).protect_cores, enabled, "{map}");
+            assert_eq!(rules.team_rule(0).check_placement, enabled, "{map}");
+            assert_eq!(rules.enemy_core_radius_for(0) > 0., enabled, "{map}");
+        }
+    }
+}
+
+#[test]
+fn campaign_sets_and_signed_cap_offsets_round_trip() {
+    let raw = "{bannedBlocks:{values:[ship-fabricator,tank-fabricator]},bannedUnits:{values:[dagger]},revealedBlocks:{values:[power-source]},unitCap:-4}";
+    let (rules, warnings) = parse_wave_rules_report(raw);
+    assert!(warnings.is_empty());
+    let mut live = WaveRules::default();
+    for (name, set) in serde_json::from_str::<serde_json::Value>(&arc_json_to_strict(raw))
+        .unwrap()
+        .as_object()
+        .unwrap()
+    {
+        live.set_global_rule(name, set).unwrap();
+    }
+    let restored = parse_wave_rules(&serialize_live_rules_json("{}", &rules));
+    for r in [rules, live, restored] {
+        assert_eq!(r.unit_cap, -4);
+        assert_eq!(r.banned_units, [0]);
+        for block in ["ship-fabricator", "tank-fabricator"] {
+            assert!(r.block_banned(crate::game::block_names::block_id_from_name(block).unwrap()));
+        }
+        assert_eq!(r.revealed_blocks.len(), 1);
+    }
+}
