@@ -207,6 +207,22 @@ test](src/network/listener/discovery.rs) also changes the source port per
 request and verifies two matches can bind the same LAN discovery port.
 Run `cargo test --locked --lib listener::discovery -- --test-threads=1`.
 
+[CheckAdminRequests](tools/inspect/CheckAdminRequests.java) sends 256 generated
+calls to the official handler and compares the results with the
+[session handler](src/network/session/operator.rs). It covers grants,
+revocations, self, absent and protected targets, trace and kick packets,
+team changes with typed parameters, and two consecutive manual wave skips.
+The two clients in `python3 tools/smoke/smoke_rules.py` each obtain one
+private trace and skip one wave during a pause. After revocation their
+requests have no effect. A console command advances the game to wave four.
+
+[CheckWaveClock](tools/inspect/CheckWaveClock.java) compares 640 updates of
+the automatic timer, including 74 wave starts. Pausing prevents an update.
+Waiting for enemies, reaching the winning wave or ending the game can stop
+the countdown. If the timer has already reached zero, an unpaused update
+still starts a wave when waves are enabled. Run
+`cargo test --locked --lib wave_dispatch -- --test-threads=1`.
+
 [CheckRegistry](tools/inspect/CheckRegistry.java) checks the 82 unregistered
 IDs, 2,048 combinations of framework type and length and all 256 ping
 reply flag values. The JAR starts an ArcNet server on ephemeral loopback

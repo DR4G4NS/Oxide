@@ -94,8 +94,11 @@ def check_operator_commands(binary, trial, clients, port):
         for index, verb, expected in [(0, None, "false"), (1, "add", "true"), (2, "remove", "false")]:
             if verb:
                 send("\n".join(f"admin {verb} oxide-{build}" for _, _, build in active))
-            for process, client_log, _ in active:
+            for process, client_log, build in active:
                 wait_ready(process, client_log, f"ROLE_MATCH {index} admin={expected}")
+                if index == 1:
+                    wait_ready(process, client_log, f"OPERATOR_TRACE {build}")
+                    wait_ready(process, client_log, f"OPERATOR_SKIP {build}")
         send("fillitems derelict\nrunwve\nyes\nyes")
         for process, client_log, build in active:
             wait_ready(process, client_log, f"OPERATOR_WAVE {build}")

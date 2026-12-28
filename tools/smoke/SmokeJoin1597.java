@@ -354,12 +354,51 @@ public final class SmokeJoin1597 {
         int[] original;
         int roleStage;
 
-        void roles(Entities entities) {
+        boolean traced;
+
+        void request(Connection connection, Packets.AdminAction action, Object params) {
+            var request = new mindustry.gen.AdminRequestCallPacket();
+            request.other = Vars.player;
+            request.action = action;
+            request.params = params;
+            connection.sendTCP(request);
+        }
+
+        void trace(mindustry.gen.TraceInfoCallPacket packet, String uuid) {
+            try {
+                packet.handled();
+                var info = packet.info;
+                if (traced || packet.player != Vars.player || !info.uuid.equals(uuid)
+                        || !info.ip.equals("127.0.0.1") || !info.locale.equals("en")
+                        || info.mobile || info.modded || info.timesJoined != 1 || info.timesKicked != 0
+                        || !java.util.Arrays.equals(info.names, new String[]{Vars.player.name})
+                        || !java.util.Arrays.equals(info.ips, new String[]{info.ip})) {
+                    throw new AssertionError("unexpected trace for " + info.uuid + " joins=" + info.timesJoined);
+                }
+                traced = true;
+                System.out.println("OPERATOR_TRACE " + Version.buildString());
+            } catch (Throwable error) {
+                failure = error;
+                done.countDown();
+            }
+        }
+
+        void roles(Connection connection, Entities entities) {
             if (roleStage == 3 || failure != null) return;
             try {
                 var player = entities.players.get(Vars.player.id);
                 if (player == null || entities.ship(player) == null) return;
+                if (player.team() != mindustry.game.Team.sharded) throw new AssertionError("unexpected transfer");
                 if (player.admin == (roleStage == 1)) {
+                    if (roleStage == 1) {
+                        // A valid TypeIO object of the wrong kind must leave the
+                        // team and connection intact. Exercise both senders.
+                        request(connection, Packets.AdminAction.switchTeam, 5);
+                    }
+                    if (roleStage >= 1) {
+                        request(connection, Packets.AdminAction.trace, null);
+                        request(connection, Packets.AdminAction.wave, null);
+                    }
                     System.out.println("ROLE_MATCH " + roleStage + " admin=" + player.admin);
                     roleStage++;
                 }
@@ -389,14 +428,14 @@ public final class SmokeJoin1597 {
                     }
                     System.out.println("OPERATOR_READY " + Version.buildString());
                     stage = 1;
-                } else if (stage == 1 && packet.wave == 2) {
+                } else if (stage <= 2 && packet.wave == stage + 2) {
                     if (packet.waveTime != Vars.state.rules.waveSpacing || !java.util.Arrays.equals(original, items)) {
                         throw new AssertionError("wave reset=" + packet.waveTime + " core=" + java.util.Arrays.toString(items));
                     }
-                    System.out.println("OPERATOR_WAVE " + Version.buildString());
-                    stage = 2;
-                } else if (stage == 2 && !java.util.Arrays.equals(original, items)) {
-                    if (packet.wave != 2 || java.util.Arrays.stream(items).anyMatch(x -> x != capacity)) {
+                    System.out.println((stage == 1 ? "OPERATOR_SKIP " : "OPERATOR_WAVE ") + Version.buildString());
+                    stage++;
+                } else if (stage == 3 && !java.util.Arrays.equals(original, items)) {
+                    if (packet.wave != 4 || java.util.Arrays.stream(items).anyMatch(x -> x != capacity)) {
                         throw new AssertionError("wave=" + packet.wave + " capacity=" + capacity
                             + " core=" + java.util.Arrays.toString(items));
                     }
@@ -1550,7 +1589,7 @@ public final class SmokeJoin1597 {
                             resume.loaded();
                             return;
                         }
-                        if ((possession != null || contest != null || pilot != null) && mindustry.gen.Groups.player.getByID(Vars.player.id) == null) {
+                        if ((possession != null || contest != null || pilot != null || operator != null) && mindustry.gen.Groups.player.getByID(Vars.player.id) == null) {
                             mindustry.gen.Groups.player.add(Vars.player);
                         }
                         if (pilot != null) pilot.worldLoaded();
@@ -1608,7 +1647,7 @@ public final class SmokeJoin1597 {
                     if (trace != null || campaign!=null) return;
                     var entities = new Entities(packet);
                     if (operator != null && confirmed.get()) {
-                        operator.roles(entities);
+                        operator.roles(connection, entities);
                         return;
                     }
                     if (pilot != null) {pilot.entity(entities);return;}
@@ -1661,6 +1700,8 @@ public final class SmokeJoin1597 {
                     if (router != null && confirmed.get()) router.state(connection, state);
                     if (operator != null && confirmed.get()) operator.check(state);
                     joinedTraffic.countDown();
+                } else if (operator != null && object instanceof mindustry.gen.TraceInfoCallPacket traceInfo) {
+                    operator.trace(traceInfo, oldClient ? "CAcGBQQDAgE=" : "AQIDBAUGBwg=");
                 } else if (object instanceof PingResponseCallPacket) {
                     interactionResponses.countDown();
                 } else if(mining!=null && object instanceof mindustry.gen.TransferItemToCallPacket item){
@@ -1858,11 +1899,11 @@ public final class SmokeJoin1597 {
             }
             if (operator != null) {
                 if (!operator.done.await(60, TimeUnit.SECONDS) || operator.failure != null
-                        || operator.roleStage != 3 || !client.isConnected()) {
+                        || operator.roleStage != 3 || !operator.traced || !client.isConnected()) {
                     throw new AssertionError("operator stage=" + operator.stage, operator.failure);
                 }
                 System.out.println("SMOKE_OK operator client=" + Version.buildString()
-                    + " paused=true wave=2 items=22 capacity=" + operator.capacity);
+                    + " paused=true wave=4 items=22 capacity=" + operator.capacity);
                 if (!rejected.await(15, TimeUnit.SECONDS) || !disconnected.await(5, TimeUnit.SECONDS)
                         || !correctReason.get()) {
                     throw new AssertionError("expected kick and TCP close after fillitems");
