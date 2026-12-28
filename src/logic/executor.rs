@@ -1581,7 +1581,8 @@ pub fn run_instruction(
             };
             let index = state.eval(index).num() as i32;
             let filter = state.eval(extra);
-            state.write_sensor(*result, w.fetch(*kind, team, index, &filter.objval));
+            let value = w.fetch(state, *kind, team, index, &filter.objval);
+            state.write_sensor(*result, value);
         }
         Instr::Format(value) => {
             // Official FormatI.run (JAR offsets 0-292): scan the runtime

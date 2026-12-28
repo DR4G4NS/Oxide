@@ -163,7 +163,9 @@ pub(super) fn unit_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &Enemy
 }
 
 pub(super) fn avatar_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUnit) {
-    fall(world, out, unit, true);
+    if !fall(world, out, unit, true) {
+        world.release_unit_slot(unit.id);
+    }
 }
 
 /// Core aircraft still fall and destroy their cargo, but cause neither

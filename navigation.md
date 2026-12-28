@@ -509,6 +509,12 @@ demolition. [CheckLogicBuilders](tools/inspect/CheckLogicBuilders.java)
 follows 120 builds and demolitions through 57,600 simulation ticks.
 Run `cargo test --locked --lib logic_build_tests -- --test-threads=1`.
 
+[CheckLogicRoster](tools/inspect/CheckLogicRoster.java) follows six pilots,
+new units, disconnections and falling aircraft for 5,640 instructions.
+Indexed `fetch` and `ubind` use the lists sampled before unit updates.
+`fetch player` resolves the current body of the indexed pilot.
+Run `cargo test --locked --lib logic::tests::roster -- --test-threads=1`.
+
 ### Logic properties and live measurements
 
 [CheckLogicAccess](tools/inspect/CheckLogicAccess.java) sends all 77

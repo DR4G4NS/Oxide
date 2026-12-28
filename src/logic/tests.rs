@@ -12,6 +12,7 @@ mod messages;
 mod processor;
 mod queries;
 mod radars;
+mod roster;
 mod source;
 mod terrain_save;
 use super::view::{mathf_range_from_unit, spawn_world_position, SPAWN_POSITION_JITTER};
@@ -1570,10 +1571,7 @@ fn ubind_object_does_not_takeover_ucontrol_still_does() {
 }
 
 #[test]
-fn ubind_rebinds_when_bound_unit_dies() {
-    // Adversarial: the bound unit dies mid-cycle; the dead unit leaves
-    // the candidate list (Java's unit cache only holds live units) and
-    // the cursor stays consistent: cursor 1 over [2,3,4,5] -> unit 3.
+fn ubind_retains_a_downed_body_until_it_leaves_the_group() {
     let (world, pos) = ubind_world(1);
     for i in 1..=5 {
         ubind_insert_unit(&world, 3_000_000 + i, 1, 0, f64::from(i));
@@ -1590,11 +1588,11 @@ fn ubind_rebinds_when_bound_unit_dies() {
     assert_eq!(state.bound_unit, Some(3_000_001));
     world.enemies.get_mut(&3_000_001).unwrap().health = 0.0;
     state.run_tick(Some(&view), 1);
-    assert_eq!(
-        state.bound_unit,
-        Some(3_000_003),
-        "dead unit skipped: cursor 1 over [2,3,4,5]"
-    );
+    assert_eq!(state.bound_unit, Some(3_000_002));
+    ubind_remove_unit(&world, 3_000_001);
+    // The last member moves into the vacated slot. The next index is 2.
+    state.run_tick(Some(&view), 1);
+    assert_eq!(state.bound_unit, Some(3_000_003));
     assert_eq!(unit_var_value(&state), LObject::Unit(3_000_003));
 }
 

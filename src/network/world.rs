@@ -1019,6 +1019,9 @@ impl DynamicWorld {
     /// Keep the entity group's update order stable across DashMap shard layouts.
     /// Older saves and detached fixtures may lack registration metadata.
     pub(crate) fn active_unit_ids(&self) -> Vec<i32> {
+        if self.enemies.is_empty() {
+            return Vec::new();
+        }
         let mut ids = self.unit_group_order.lock().clone();
         ids.retain(|id| self.enemies.contains_key(id));
         if ids.len() != self.enemies.len() {

@@ -20,6 +20,7 @@ pub(crate) struct Strategy {
     pub core_order: CoreOrder,
     /// A once-populated map cannot fall back to a fictitious legacy core.
     pub map_has_cores: bool,
+    pub logic_roster: parking_lot::RwLock<Option<crate::logic::roster::Roster>>,
     pub frame_hostiles: parking_lot::Mutex<Option<u32>>,
     pub winner: parking_lot::Mutex<Option<u8>>,
     pub activity: parking_lot::Mutex<super::administration::hosting::Activity>,

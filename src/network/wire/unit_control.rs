@@ -157,6 +157,7 @@ pub(crate) fn apply_unit_control(
         player.docked_type = None;
         crate::network::units::respawn::take_control(world, player);
     } else if previous == ControlledUnit::Core {
+        world.release_unit_slot(player.unit_id);
         player.docked_type = Some(crate::network::combat::avatar::session_kind(
             world, player, team,
         ));

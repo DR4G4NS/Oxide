@@ -1,7 +1,5 @@
 //! World access for logic side effects.
 
-use std::collections::HashSet;
-
 use super::executor::{ExecutorState, LObject, LVar, LogicRule, SetPropKey, MAX_DISPLAY_BUFFER};
 use super::ops::LAccess;
 
@@ -305,72 +303,25 @@ impl<'a> WorldView<'a> {
         self.world.tiles.get(&pos).is_some_and(|t| access.valid(&t))
     }
 
-    /// Official `UnitBindI.run` for a UnitType operand (desktop 158.1
-    /// offsets 177-206): bind the NEXT unit of the EXECUTOR's team in the
-    /// team's unit cache for this type (round-robin, one candidate per
-    /// executed `ubind`), or null when the cache is empty.
-    ///
-    /// - Team: the processor tile's team (`exec.team`, which LogicBuild
-    ///   assigns from its own team every tick) — never a fixed team.
-    /// - Candidates: Java rebuilds `TeamData.unitCache` in `updateTeamStats`
-    ///   by iterating `Groups.unit`. That group is an unordered Seq
-    ///   (`EntityGroup` constructs `Seq(false, 32, class)`): add appends,
-    ///   remove is swap-remove. The port mirrors that with
-    ///   `DynamicWorld.unit_group_order`. Units never registered (older
-    ///   tests that only `enemies.insert`) fall back to ascending id, which
-    ///   matches first-insert spawn order. DashMap iteration is never the
-    ///   observable order.
-    /// - Cursor: `state.bind_cursors[type]` mirrors `exec.binds[type.id]`
-    ///   after list changes and survives in-place code or link edits.
-    /// - `ubind` alone never acquires Logic authority (that is ucontrol's
-    ///   `checkLogicAI`); this method changes no unit.
-    /// - Non-logic-controllable types (missiles, manifold, assembly-drone —
-    ///   `type.logicControllable == false`) bind null.
+    /// Resolve against the team's start-of-frame type list. Neither form of
+    /// ubind takes control until a subsequent instruction acquires LogicAI.
     pub fn bind_unit(&self, state: &mut ExecutorState, unit_type: i16) {
         if !crate::game::unit_types::unit_type_logic_controllable(unit_type) {
-            // Official: the type gate fails before the cache is consulted.
             state.bound_unit = None;
             return;
         }
         let team = self.processor_team();
-        let mut in_order = HashSet::new();
-        let mut candidates: Vec<i32> = {
-            let order = self.world.unit_group_order.lock();
-            let mut listed = Vec::new();
-            for &id in order.iter() {
-                in_order.insert(id);
-                let Some(unit) = self.world.enemies.get(&id) else {
-                    continue;
-                };
-                if unit.team == team && unit.unit_type == unit_type && unit.health > 0.0 {
-                    listed.push(id);
-                }
+        super::roster::units(self.world, team, Some(unit_type), |units| {
+            if units.is_empty() {
+                state.bound_unit = None;
+                return;
             }
-            listed
-        };
-        let mut leftovers: Vec<i32> = self
-            .world
-            .enemies
-            .iter()
-            .filter(|unit| {
-                unit.team == team
-                    && unit.unit_type == unit_type
-                    && unit.health > 0.0
-                    && !in_order.contains(&unit.id)
-            })
-            .map(|unit| unit.id)
-            .collect();
-        leftovers.sort_unstable();
-        candidates.extend(leftovers);
-        if candidates.is_empty() {
-            // No units of this type found: @unit = null.
-            state.bound_unit = None;
-            return;
-        }
-        let index = state.bind_cursor(unit_type) % candidates.len();
-        state.record_binding(unit_type, index);
-        state.bound_unit = Some(candidates[index]);
-        state.remember_binding(candidates[index], team, unit_type);
+            let index = state.bind_cursor(unit_type) % units.len();
+            let id = units[index].id;
+            state.record_binding(unit_type, index);
+            state.bound_unit = Some(id);
+            state.remember_binding(id, team, unit_type);
+        });
     }
 
     /// Binding an object also works for player-controlled bodies. Control

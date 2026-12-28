@@ -14,6 +14,7 @@ pub(crate) struct Step {
 pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> Step {
     let editing = world.wave_rules.read().editor;
     let mut dirty = world.persistence_dirty.swap(false, Ordering::Relaxed);
+    crate::logic::roster::begin(world);
     let initial_hostiles = hostile_unit_count(world);
     *world.strategy.frame_hostiles.lock() = Some(initial_hostiles);
     dirty |= crate::network::fog::update(world, delta);
@@ -100,6 +101,7 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
     dirty |= simulate_unit_elevation(world, delta);
     campaign::discoveries(world, out);
     *world.strategy.frame_hostiles.lock() = None;
+    crate::logic::roster::end(world);
     outcome::check(world, out, Some(initial_hostiles));
     for (position, _) in health_updates {
         world.strategy.health.mark_building(position);

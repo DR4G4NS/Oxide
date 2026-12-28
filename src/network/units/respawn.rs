@@ -216,6 +216,9 @@ pub(crate) fn confirm_join(world: &DynamicWorld, player: &SessionPlayer) {
             DELAY,
         );
     } else if state.player_id == player.id && !state.dead {
+        if player.controlled_unit == ControlledUnit::Core {
+            world.register_unit_group(player.unit_id);
+        }
         super::interpolation::reset(world, player, std::time::Instant::now());
     }
 }
@@ -309,6 +312,11 @@ fn install(
     world.game_state.extras.weapons.remove(&previous);
     world.player_sessions.remove(&previous);
     world.players.remove(&previous);
+    // A dead ship can still be descending in the old slot.
+    if !state.dead {
+        world.release_unit_slot(previous);
+    }
+    world.register_unit_group(id);
     state.unit_id = id;
     state.x = x;
     state.y = y;
@@ -415,6 +423,9 @@ pub(crate) fn request_at(
             Origin::Core(core),
             kind,
         ));
+    }
+    if player.controlled_unit == ControlledUnit::Core {
+        world.release_unit_slot(player.unit_id);
     }
     // UnitClear leaves the controller even when there is no viable core.
     // Its immediate spawn request remains due on the first eligible tick.

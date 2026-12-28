@@ -22,6 +22,7 @@ mod player_properties;
 mod properties;
 mod query;
 mod radar;
+pub(crate) mod roster;
 mod sensing;
 mod view;
 

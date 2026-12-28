@@ -97,11 +97,13 @@ pub(crate) fn release_player(
         }
     }
     // A client can disconnect during the world stream, before ConnectConfirm.
-    if world
+    if let Some((_, profile)) = world
         .players
         .remove_if(&unit_id, |_, player| player.player_id == player_id)
-        .is_some()
     {
+        if !profile.dead && !world.enemies.contains_key(&unit_id) {
+            world.release_unit_slot(unit_id);
+        }
         world.game_state.extras.weapons.remove(&unit_id);
         world.persistence_dirty.store(true, Ordering::Relaxed);
     }

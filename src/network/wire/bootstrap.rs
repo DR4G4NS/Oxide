@@ -1015,6 +1015,9 @@ fn switch_match(
             session.uuid.clone(),
         );
         respawn::reset_for_round(session, &combat);
+        if !combat.dead {
+            world.register_unit_group(session.unit_id);
+        }
         world.players.insert(session.unit_id, combat.clone());
         world.player_profiles.insert(session.uuid.clone(), combat);
         world
