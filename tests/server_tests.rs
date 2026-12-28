@@ -390,8 +390,11 @@ fn test_discovery_response_matches_network_io_layout() {
         let actual = encode_server_info(&ServerInfo::from(&admin), &state, &admin, 7123);
         let mut expected = vec![100];
         expected.extend("Ω".repeat(50).bytes());
-        expected.push(63);
+        // The final byte is the first UTF-8 byte of the crab. Java exposes
+        // a replacement character, then reads the remaining fields normally.
+        expected.push(64);
         expected.extend([b'a'; 63]);
+        expected.push(0xf0);
         for number in [3_i32, 123, 160] {
             expected.extend(number.to_be_bytes());
         }

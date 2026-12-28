@@ -3,6 +3,8 @@ use crate::network::decoders::menu::{valid_builder_result, valid_text_input_resu
 use crate::network::packets::{KickReason, Packet};
 use crate::state::administration::Administration;
 mod chat;
+mod discovery;
+pub use discovery::encode_server_info;
 mod votes;
 use crate::network::wire::encode::player_message_frame;
 use crate::state::game_state::{GameMode, GameState};
@@ -226,7 +228,9 @@ impl DiscoveryWindow {
     }
 
     fn allow(&mut self, ip: IpAddr, now: std::time::Instant) -> bool {
-        if now.duration_since(self.started) > std::time::Duration::from_secs(1) {
+        if self.replies.is_empty()
+            || now.duration_since(self.started) > std::time::Duration::from_secs(1)
+        {
             self.started = now;
             self.replies.clear();
         }
@@ -414,71 +418,14 @@ impl NetworkListener {
     }
 
     fn spawn_multicast_discovery(&self, discovery: Arc<parking_lot::Mutex<DiscoveryWindow>>) {
-        const MULTICAST_GROUP: std::net::Ipv4Addr = std::net::Ipv4Addr::new(227, 2, 7, 7);
-        const MULTICAST_PORT: u16 = 20151;
-
-        let state = self.state.clone();
-        let admin = self.admin.clone();
-        let port = self.port;
-        tokio::spawn(async move {
-            let std_socket = match std::net::UdpSocket::bind(format!("0.0.0.0:{}", MULTICAST_PORT))
-            {
-                Ok(s) => s,
-                Err(e) => {
-                    warn!(
-                        "Could not bind multicast discovery on port {}: {}",
-                        MULTICAST_PORT, e
-                    );
-                    return;
-                }
-            };
-            let _ = std_socket.set_broadcast(true);
-            let _ =
-                std_socket.join_multicast_v4(&MULTICAST_GROUP, &std::net::Ipv4Addr::UNSPECIFIED);
-            for ip in local_ipv4_interfaces() {
-                let _ = std_socket.join_multicast_v4(&MULTICAST_GROUP, &ip);
-            }
-            if let Err(e) = std_socket.set_nonblocking(true) {
-                warn!("Could not set multicast socket nonblocking: {}", e);
-                return;
-            }
-            let tokio_socket = match UdpSocket::from_std(std_socket) {
-                Ok(s) => s,
-                Err(e) => {
-                    warn!("Could not convert multicast socket to tokio: {}", e);
-                    return;
-                }
-            };
-            info!(
-                "Multicast LAN discovery listening on {}:{}",
-                MULTICAST_GROUP, MULTICAST_PORT
-            );
-
-            let mut buf = [0u8; 1024];
-            loop {
-                let (len, source) = match tokio_socket.recv_from(&mut buf).await {
-                    Ok(res) => res,
-                    Err(err) => {
-                        error!("Multicast receive error: {}", err);
-                        continue;
-                    }
-                };
-                if len > 0
-                    && discovery
-                        .lock()
-                        .allow(source.ip(), std::time::Instant::now())
-                {
-                    let response =
-                        encode_server_info(&ServerInfo::from(&admin), &state, &admin, port);
-                    if let Err(err) = tokio_socket.send_to(&response, source).await {
-                        warn!(
-                            "Could not answer multicast discovery from {}: {}",
-                            source, err
-                        );
-                    }
-                }
-            }
-        });
+        if self.port != discovery::PORT {
+            tokio::spawn(discovery::serve(
+                self.state.clone(),
+                self.admin.clone(),
+                self.port,
+                discovery,
+            ));
+        }
     }
 
     fn spawn_udp(
@@ -891,86 +838,6 @@ pub(crate) fn parse_framework_ping(packet_data: &[u8]) -> Option<(i32, bool)> {
     } else {
         None
     }
-}
-
-impl From<&Administration> for ServerInfo {
-    fn from(admin: &Administration) -> Self {
-        Self {
-            name: admin.server_name(),
-            description: admin.server_description(),
-            build: admin.server_build(),
-            version_type: admin.server_version_type(),
-        }
-    }
-}
-
-pub fn encode_server_info(
-    info: &ServerInfo,
-    state: &GameState,
-    admin: &Administration,
-    port: u16,
-) -> Vec<u8> {
-    let mut out = Vec::with_capacity(500);
-    write_discovery_string(&mut out, &info.name, 100);
-    write_discovery_string(&mut out, &state.map_name.read(), 64);
-    out.extend_from_slice(&(state.players_count.load(Ordering::Relaxed) as i32).to_be_bytes());
-    out.extend_from_slice(&(state.wave.load(Ordering::Relaxed) as i32).to_be_bytes());
-    out.extend_from_slice(&info.build.to_be_bytes());
-    write_discovery_string(&mut out, &info.version_type, 32);
-    let (mode, mode_name) = state
-        .discovery_mode
-        .read()
-        .clone()
-        .unwrap_or_else(|| (*state.mode.read(), String::new()));
-    out.push(match mode {
-        GameMode::Survival => 0,
-        GameMode::Sandbox => 1,
-        GameMode::Attack => 2,
-        GameMode::Pvp => 3,
-        GameMode::Editor => 4,
-    });
-    out.extend_from_slice(&(admin.get_player_limit() as i32).to_be_bytes());
-    let description = if info.description == "off" {
-        ""
-    } else {
-        &info.description
-    };
-    write_discovery_string(&mut out, description, 100);
-    write_discovery_string(&mut out, &mode_name, 50);
-    out.extend_from_slice(&(port as i16).to_be_bytes());
-    out
-}
-
-fn write_discovery_string(out: &mut Vec<u8>, value: &str, max: usize) {
-    let mut end = value.len().min(max).min(u8::MAX as usize);
-    while !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    out.push(end as u8);
-    out.extend_from_slice(&value.as_bytes()[..end]);
-}
-
-fn local_ipv4_interfaces() -> Vec<std::net::Ipv4Addr> {
-    let mut addrs = Vec::new();
-    #[cfg(target_os = "linux")]
-    {
-        if let Ok(content) = std::fs::read_to_string("/proc/net/fib_trie") {
-            let lines: Vec<_> = content.lines().collect();
-            for (i, line) in lines.iter().enumerate() {
-                if line.contains("/32 host LOCAL") && i > 0 {
-                    let prev = lines[i - 1].trim();
-                    if let Some(ip_str) = prev.strip_prefix("|-- ") {
-                        if let Ok(ip) = ip_str.parse::<std::net::Ipv4Addr>() {
-                            if !ip.is_loopback() && !ip.is_unspecified() && !addrs.contains(&ip) {
-                                addrs.push(ip);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    addrs
 }
 
 #[cfg(test)]

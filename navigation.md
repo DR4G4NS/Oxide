@@ -194,6 +194,19 @@ outside negotiation. The test fails on any reply or closed connection.
 Run
 `cargo test --locked --lib session::ingress -- --test-threads=1`
 for datagram isolation, packet direction and input limits.
+
+[CheckDiscovery](tools/inspect/CheckDiscovery.java) compares 35 listings in
+all five modes. On the game port, each response ends after the advertised
+port. The LAN receiver sends all 500 bytes of the buffer, with zero padding.
+Each text limit counts UTF-8 bytes. If a limit cuts the final character, the
+client displays a replacement character. The test alternates six local requests
+between both ports. In 160.9 they share five replies per source address per
+second. The 160.5 JAR answers all six. Oxide keeps the 160.9 limit on both
+profiles to reduce UDP amplification. The [Rust
+test](src/network/listener/discovery.rs) also changes the source port per
+request and verifies two matches can bind the same LAN discovery port.
+Run `cargo test --locked --lib listener::discovery -- --test-threads=1`.
+
 [CheckRegistry](tools/inspect/CheckRegistry.java) checks the 82 unregistered
 IDs, 2,048 combinations of framework type and length and all 256 ping
 reply flag values. The JAR starts an ArcNet server on ephemeral loopback
