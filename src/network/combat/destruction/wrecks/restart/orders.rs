@@ -1,4 +1,4 @@
-//! CommandAI can run after a native read resets the transient death flag.
+//! Unit controllers can run after a native read resets the transient death flag.
 //! Drive only the descending aircraft so displaced targets and bullets
 //! cannot mask changes in the controller's steering.
 use super::*;
@@ -20,6 +20,8 @@ fn request(id: i32, foe: i32, path: u8) -> CommandUnitsRequest {
 
 fn run(dir: Option<&std::path::Path>, kind: i16, path: u8) -> usize {
     let (mut base, _) = test_world();
+    let wave = path >= 7;
+    let team = if wave { 2 } else { 1 };
     base.floors.fill(33);
     {
         let mut r = base.wave_rules.write();
@@ -28,10 +30,21 @@ fn run(dir: Option<&std::path::Path>, kind: i16, path: u8) -> usize {
         r.unit_crash_damage_multiplier = 0.;
         r.damage_explosions = false;
         r.env = 1;
+        if wave {
+            r.waves_enabled = true;
+            r.wave_team = team;
+        }
     }
-    let id = spawn_unit_world(&base, kind, 1, 80., 160., 90.).unwrap();
-    let x = if matches!(path, 2 | 6) { 170. } else { 275. };
-    let foe = spawn_unit_world(&base, 0, 2, x, 186., 0.).unwrap();
+    let id = spawn_unit_world(&base, kind, team, 80., 160., 90.).unwrap();
+    let x = if matches!(path, 2 | 6 | 7 | 9) {
+        170.
+    } else {
+        275.
+    };
+    let foe = spawn_unit_world(&base, 0, 3 - team, x, 186., 0.).unwrap();
+    if path == 9 {
+        spawn_unit_world(&base, 0, team, 154., 98., 0.).unwrap();
+    }
     let order = request(id, foe, path);
     if matches!(path, 4 | 5) {
         assert!(apply_command_units_for_team(&base, 1, &order));
@@ -71,6 +84,12 @@ fn trace(native: &[u8], id: i32, foe: i32, kind: i16, path: u8, resume: bool) ->
     w.game_state.extras.destruction.lock().rand.set_seed(854);
 
     assert!(!w.enemies.contains_key(&id));
+    let falling = w.descending_controller(id).unwrap();
+    assert_eq!(
+        crate::network::units::unit_uses_command_ai(Some(&w), &falling),
+        path < 7
+    );
+    let ally = (path == 9).then(|| w.synced_units()[2].id);
     if path < 4 {
         assert!(!apply_command_units_for_team(&w, 2, &order));
         assert!(
@@ -98,7 +117,7 @@ fn trace(native: &[u8], id: i32, foe: i32, kind: i16, path: u8, resume: bool) ->
         let fired: Vec<_> = w
             .active_unit_ids()
             .into_iter()
-            .filter(|&actor| actor != foe && actor != id)
+            .filter(|&actor| actor != foe && actor != id && Some(actor) != ally)
             .collect();
         data.write_b(fired.len() as u8).unwrap();
         for missile in fired {
@@ -109,7 +128,7 @@ fn trace(native: &[u8], id: i32, foe: i32, kind: i16, path: u8, resume: bool) ->
             w.unregister_unit_group(missile);
         }
         sample(&w, &mut data);
-        if w.synced_units().len() == 1 {
+        if w.synced_units().len() == 1 + usize::from(ally.is_some()) {
             break;
         }
         let active = w.unit_orders.get(&id);
@@ -140,4 +159,11 @@ fn native_falls_resume_position_and_attack_orders_until_impact() {
         }
     }
     assert_eq!(ticks, 2058);
+    let mut wave = 0;
+    for kind in [15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 50, 51, 52, 54] {
+        for path in 7..10 {
+            wave += run(dir.as_deref(), kind, path);
+        }
+    }
+    assert_eq!(wave, 2058);
 }

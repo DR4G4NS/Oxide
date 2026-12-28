@@ -405,8 +405,9 @@ pub(in crate::network::combat) fn descending(
     dt: f32,
 ) {
     if !crate::network::units::unit_uses_command_ai(Some(world), unit) {
-        return;
+        return wave::descending(world, out, unit, dt);
     }
+    steering::visuals(world, unit, None, dt);
     let order = world
         .unit_orders
         .get(&unit.id)

@@ -21,8 +21,16 @@ public final class CheckFallingOrders {
         CheckWorldSave.load(dir.resolve(name+".msav"));
         var u=Groups.unit.index(0);
         var foe=Groups.unit.index(1);
-        if(u.dead || u.health>0 || u.type.id!=kind || !(u.controller() instanceof CommandAI ai))
+        var ally=path==9?Groups.unit.index(2):null;
+        var expectedController=path<7?"CommandAI":switch(kind){
+            case 24 -> "DefenderAI";
+            case 52,54 -> "FlyingFollowAI";
+            default -> "FlyingAI";
+        };
+        if(u.dead || u.health>0 || u.type.id!=kind ||
+            !u.controller().getClass().getSimpleName().equals(expectedController))
             throw new AssertionError(name+" controller="+u.controller()+" hp="+u.health+" dead="+u.dead);
+        CommandAI ai=path<7?(CommandAI)u.controller():null;
         if(path<4){
             var player=Player.create();
             player.name="pilot";
@@ -45,7 +53,7 @@ public final class CheckFallingOrders {
                 int launched=0;
                 int expected=in.readUnsignedByte();
                 for(var unit:Groups.unit.copy()){
-                    if(unit==u||unit==foe)continue;
+                    if(unit==u||unit==foe||unit==ally)continue;
                     if(++launched>expected)throw new AssertionError(CheckFallingSave.context+" unexpected "+unit.type);
                     CheckFallingSave.check("missile",in.readShort(),unit.type.id);
                     CheckFallingSave.check("side",in.readUnsignedByte(),unit.team.id);
@@ -58,10 +66,10 @@ public final class CheckFallingOrders {
                 for(var unit:Groups.unit.copy())CheckFallingSave.body(in,unit);
                 CheckFallingSave.sync(in,true);
                 if(!u.isAdded())break;
-                CheckFallingSave.check("queued",in.readUnsignedShort(),ai.commandQueue.size);
-                CheckFallingSave.check("attack",in.readInt(),ai.attackTarget==null?-1:ai.attackTarget.id());
-                if(ai.attackTarget!=null)attacks++;
-                if(ai.commandQueue.any())queued++;
+                CheckFallingSave.check("queued",in.readUnsignedShort(),ai==null?0:ai.commandQueue.size);
+                CheckFallingSave.check("attack",in.readInt(),ai==null||ai.attackTarget==null?-1:ai.attackTarget.id());
+                if(ai!=null && ai.attackTarget!=null)attacks++;
+                if(ai!=null && ai.commandQueue.any())queued++;
             }
             if(u.isAdded()||in.read()!=-1)throw new AssertionError(name+" incomplete flight");
         }
@@ -76,6 +84,13 @@ public final class CheckFallingOrders {
         Vars.collisions=new EntityCollisions();
         for(int kind:new int[]{15,16,18,24,52,54}){
             for(int path=0;path<7;path++)run(dir,kind,path);
+        }
+        if(cases!=42||ticks!=2058||attacks!=882||queued!=44||missiles!=7||
+            CheckFallingSave.bodies!=4158||CheckFallingSave.replicated!=4158||
+            CheckFallingSave.mounts!=4459||CheckFallingSave.shooting!=2285)
+            throw new AssertionError("incomplete command trace");
+        for(int kind:new int[]{15,16,17,18,19,20,21,22,23,24,50,51,52,54}){
+            for(int path=7;path<10;path++)run(dir,kind,path);
         }
         System.out.println("OK falling orders build="+Version.buildString()+" cases="+cases+
             " ticks="+ticks+" attacks="+attacks+" queued="+queued+

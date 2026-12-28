@@ -134,6 +134,32 @@ pub(crate) fn drive(
     mut u: EnemyUnit,
     dt: f32,
 ) -> bool {
+    update(world, out, lanes, &mut u, dt, false)
+}
+
+/// The native save restores the provider even when the aircraft has
+/// negative health. It already moved once under the wreck's own drag.
+pub(super) fn descending(world: &DynamicWorld, out: &dyn FrameEmit, u: &mut EnemyUnit, dt: f32) {
+    if unit_stats(u.unit_type).is_some_and(|s| {
+        matches!(
+            s.wave_ai,
+            WaveAI::Flying | WaveAI::FlyingFollow | WaveAI::Defender
+        )
+    }) {
+        update(world, out, &mut Lanes::new(world), u, dt, true);
+    } else {
+        steering::visuals(world, u, None, dt);
+    }
+}
+
+fn update(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    lanes: &mut Lanes,
+    u: &mut EnemyUnit,
+    dt: f32,
+    descending: bool,
+) -> bool {
     let Some(stats) = unit_stats(u.unit_type) else {
         return false;
     };
@@ -168,20 +194,22 @@ pub(crate) fn drive(
         away = false;
     }
     if matches!(ai, WaveAI::Ground | WaveAI::Hug | WaveAI::Suicide) {
-        lanes.prepare(world, &u);
+        lanes.prepare(world, u);
     }
-    let drag = terrain_drag(world, &u);
-    integrate_world_velocity(world, out, &mut u, dt, drag);
-    crate::network::units::terrain::resolve_footfalls(world, out, u.id, u.team, stats);
-    if !crate::network::units::terrain::ensure_passable(world, out, &mut u) {
-        return false;
+    if !descending {
+        let drag = terrain_drag(world, u);
+        integrate_world_velocity(world, out, u, dt, drag);
+        crate::network::units::terrain::resolve_footfalls(world, out, u.id, u.team, stats);
+        if !crate::network::units::terrain::ensure_passable(world, out, u) {
+            return false;
+        }
     }
     if ai == WaveAI::FlyingFollow
-        && flight::should_face(world, &u, &guidance, tracking.main, stats, dt)
+        && flight::should_face(world, u, &guidance, tracking.main, stats, dt)
     {
-        crate::network::units::update_flight_wobble(&mut u, now, dt);
+        crate::network::units::update_flight_wobble(u, now, dt);
     } else if ai != WaveAI::Suicide {
-        steering::visuals(world, &mut u, None, dt);
+        steering::visuals(world, u, None, dt);
     }
     let mut view = u.clone();
     (view.velocity_x, view.velocity_y) = velocity(world, u.id, dt);
@@ -202,32 +230,34 @@ pub(crate) fn drive(
     let mut detonate = false;
     let mut unload = main;
     match ai {
-        WaveAI::Flying => flight::fly(world, lanes, &mut u, stats, main, &mut away, dt),
-        WaveAI::FlyingFollow => flight::follow(world, &mut u, stats, main, &mut guidance, now, dt),
+        WaveAI::Flying => flight::fly(world, lanes, u, stats, main, &mut away, dt),
+        WaveAI::FlyingFollow => flight::follow(world, u, stats, main, &mut guidance, now, dt),
         WaveAI::Defender => {
-            unload = flight::defend(world, lanes, &mut u, &mut tracking, &mut guidance, now, dt);
+            unload = flight::defend(world, lanes, u, &mut tracking, &mut guidance, now, dt);
         }
         WaveAI::Suicide => {
-            detonate = ground::suicide(&search, lanes, &mut u, stats, &mut tracking, now);
+            detonate = ground::suicide(&search, lanes, u, stats, &mut tracking, now);
         }
         WaveAI::Ground | WaveAI::Hug => {
-            override_core = ground::advance(&search, lanes, &mut u, stats, main, &mut guidance);
+            override_core = ground::advance(&search, lanes, u, stats, main, &mut guidance);
             if let Some(t) = override_core {
                 tracking.main = Some(t.lock);
             }
         }
         _ => unreachable!(),
     }
-    waypoint::commit(world, &u);
+    if !descending {
+        waypoint::commit(world, u);
+    }
     if matches!(ai, WaveAI::Flying | WaveAI::Defender | WaveAI::FlyingFollow) {
         // Unload at the new location but with the heading from before
         // updateMovement turns the carrier towards its target.
         flight::drop_passenger(world, out, &view, stats, unload);
     }
     if !matches!(ai, WaveAI::Suicide | WaveAI::Defender) {
-        search.fire(out, &u, scan, main, false, tracking.idle);
+        search.fire(out, u, scan, main, false, tracking.idle);
     }
-    if !world.enemies.contains_key(&u.id) {
+    if !descending && !world.enemies.contains_key(&u.id) {
         return false;
     }
     let mut w = states

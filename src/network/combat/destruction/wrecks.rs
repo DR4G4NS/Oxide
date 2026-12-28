@@ -139,7 +139,6 @@ fn advance(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32, id: i32) -
             w.unit.elevation = w.elevation;
             w.unit.velocity_x = w.vx;
             w.unit.velocity_y = w.vy;
-            crate::network::units::steering::visuals(world, &mut w.unit, None, dt);
             super::super::aim::command::descending(world, out, &mut w.unit, dt);
             w.vx = w.unit.velocity_x;
             w.vy = w.unit.velocity_y;

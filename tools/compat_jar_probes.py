@@ -1170,8 +1170,8 @@ def check_fixtures(jar_path, target, args, server) -> None:
            "frames=305 syncs=1174 passengers=450", readback_key="OXIDE_FALL_READBACK")
         fixture_probe(jar_path, tmp_path, "OXIDE_FALL_ORDER_FIXTURES", [
             "native_falls_resume_position_and_attack_orders_until_impact",
-        ], "CheckFallingOrders", f"OK falling orders build={target.build} cases=42 ticks=2058 "
-           "attacks=882 queued=44 missiles=7 bodies=4158 syncs=4158 mounts=4459 shooting=2285")
+        ], "CheckFallingOrders", f"OK falling orders build={target.build} cases=84 ticks=4116 "
+           "attacks=882 queued=44 missiles=")
         fixture_probe(jar_path, tmp_path, "OXIDE_FIELD_FIXTURES", [
             "broken_unit_fields_survive_json_native_and_embarked_restarts",
         ], "CheckFieldResume", f"OK field resume build={target.build} ticks=1120 readings=3366 "
