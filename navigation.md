@@ -319,6 +319,14 @@ the map CRC, each complete rules object through the JAR's JSON reader and
 records, null weather entries and Arc's wrapped sets of building bans. The inspector forces lazy team defaults on both
 sides and checks [all 375 tree nodes](src/game/technologies.tsv), then reads
 their `Researched` packets and applies them to the receiving game state.
+The [planet settings fixture](src/network/simulation/campaign/settings.rs)
+also sends 640 SetRules packets across five difficulties, both planets,
+attack and survival, fog, hidden spawns, random wave AI, RTS AI and pause
+control. [CheckDeployment](tools/inspect/CheckDeployment.java) compares
+32 waves and 3,076 bodies. All five difficulties include regular enemies
+and bosses, whose fractional spawn counts round differently. A live
+difficulty change preserves the current timer and scales subsequent waves.
+
 [CheckResearchView](tools/inspect/CheckResearchView.java) uses the test JDK 17
 serialization constructor to skip graphical initialization. It calls the
 official resource cache, spend, unlock, save and objective methods. Eight
@@ -372,7 +380,8 @@ Run the campaign tests above or the four-JAR comparison.
 
 The current and previous client groups run
 [smoke_campaign.py](tools/smoke/smoke_campaign.py). Each group connects
-both clients, observes research and sector capture, streams Ground Zero,
+both clients, observes difficulty changes, research and sector capture,
+streams Ground Zero,
 Frozen Forest and Onset, and decodes the 126 copper and 45 lead sent by
 `campaign launch` from the destination's first StateSnapshot. The test exits
 the process and checks two more world loads on each client after restart. The harness uses a shortened win

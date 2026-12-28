@@ -547,7 +547,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "wave_origins_group_loadouts_controller_timers_and_spawn_effect_packets",
             "wave_shockwave_clears_every_hostile_cell_before_the_next_tick",
             "latum_death_places_renale_with_independent_heading_and_controller_clocks",
-        ], "CheckDeployment", f"OK wave deployment build={target.build} cases=22 units=2612 children=160 puddles=882 cleared=73")
+        ], "CheckDeployment", f"OK wave deployment build={target.build} cases=32 units=3076 children=160 puddles=882 cleared=73")
         fixture_probe(jar_path, tmp_path, "OXIDE_BASE_FIXTURES", [
             "base_designs_sort_anchors_rotate_multiblocks_and_transform_relative_links",
         ], "CheckBaseParts", f"OK base designs build={target.build} parts=168 tiles=50680")
@@ -563,8 +563,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckSectorDamage", f"OK sector damage build={target.build} layouts=32 sites=2920 plans=1889 damaged=657")
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
             "campaign_rules_payments_and_content_packets_match_both_builds",
+            "planet_difficulties_and_rule_packets_match_official_campaign_options",
             "only_campaign_owners_discover_produced_items_and_dumped_liquids",
-        ], "CheckCampaign", f"OK campaign build={target.build} presets=285 maps=95 caps=570 packets=375 payments=8 items=326 completions=6 production=1920 syncs=16")
+        ], "CheckCampaign", f"OK campaign build={target.build} presets=285 maps=95 caps=570 packets=375 payments=8 items=326 completions=6 production=1920 syncs=16 options=640")
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
             "server_outcomes_use_live_rules_and_distinguish_sector_capture_from_game_over",
         ], "CheckRoundState", f"OK round state build={target.build} sectors=95 steps=328 winners=140 captures=48 secondPhase=16")

@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Error, ErrorKind, Result};
 mod research;
 mod routes;
+pub(crate) mod settings;
 pub(crate) mod shipping;
 #[cfg(test)]
 mod tests;
@@ -90,6 +91,8 @@ pub(crate) struct Campaign {
     /// Only an explicit campaign launch selects an automatic restart map.
     pub active: Option<String>,
     pub legacy_pads: bool,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub settings: BTreeMap<String, settings::Settings>,
     pub turn_time: f32,
     pub bases: BTreeMap<String, Base>,
     pub unlocked: BTreeSet<String>,
@@ -107,6 +110,7 @@ fn invalid(reason: &str) -> Error {
 impl Campaign {
     pub fn empty(&self) -> bool {
         self.active.is_none()
+            && self.settings.is_empty()
             && self.bases.is_empty()
             && self.unlocked.is_empty()
             && self.paid.is_empty()
@@ -119,6 +123,13 @@ impl Campaign {
             .is_some_and(|id| self.bases.get(id).and_then(|s| s.archive).is_none())
         {
             return Err(invalid("campaign has no archive for the active sector"));
+        }
+        for (planet, options) in &self.settings {
+            if !matches!(planet.as_str(), "serpulo" | "erekir")
+                || (planet == "erekir" && (options.clear_on_loss || options.invasions))
+            {
+                return Err(invalid("invalid campaign planet settings"));
+            }
         }
         if !(0. ..7200.).contains(&self.turn_time) {
             return Err(invalid("invalid campaign turn time"));
@@ -228,6 +239,10 @@ pub enum CampaignCommand {
     Launch {
         sector: String,
         selection: LaunchSelection,
+    },
+    Rule {
+        key: String,
+        value: String,
     },
     Research(String),
     Export(String),

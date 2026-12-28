@@ -235,6 +235,26 @@ public final class SmokeJoin1597 {
 
         CampaignTrace(boolean restart){ this.restart=restart; }
 
+        void difficulty(mindustry.game.Rules rules, boolean hard, boolean hidden){
+            var team=rules.teams.get(rules.waveTeam);
+            if(team.blockHealthMultiplier!=(hard?1.25f:1f) || team.unitHealthMultiplier!=(hard?1.25f:1f)
+                || team.unitBuildSpeedMultiplier!=(hard?1.5f:1f) || team.unitCostMultiplier!=(hard?1f/1.5f:1f)
+                || rules.objectiveTimerMultiplier!=(hard?0.8f:1f) || rules.hideSpawns!=hidden)
+                throw new AssertionError("campaign settings at "+stage+" hard="+hard+" hidden="+hidden);
+        }
+
+        void edit(mindustry.gen.SetRulesCallPacket packet){
+            packet.handled();
+            if(restart || packet.rules.sector==null)return;
+            if(stage==1 && packet.rules.objectiveTimerMultiplier==0.8f){
+                difficulty(packet.rules,true,false);
+                System.out.println("CAMPAIGN_DIFFICULTY "+Version.buildString());
+            }else if(stage==2 && packet.rules.hideSpawns){
+                difficulty(packet.rules,true,true);
+                System.out.println("CAMPAIGN_HIDDEN "+Version.buildString());
+            }
+        }
+
         void loaded(){
             var rules=Vars.state.rules;
             var sector=rules.sector;
@@ -251,6 +271,8 @@ public final class SmokeJoin1597 {
                 throw new AssertionError("Serpulo phase or team");
             }
             boolean progressed=restart||stage>0;
+            boolean serpulo=id.startsWith("serpulo");
+            difficulty(rules,serpulo && progressed,serpulo && restart);
             for(String key:new String[]{"conveyor","junction","router","frozenForest"}){
                 var node=mindustry.content.TechTree.all.find(n->n.content.name.equals(key));
                 if(rules.researched.contains(node.content)!=progressed)
@@ -1215,6 +1237,8 @@ public final class SmokeJoin1597 {
                 } else if (campaign!=null && (object instanceof mindustry.gen.ResearchedCallPacket
                          || object instanceof mindustry.gen.SectorCaptureCallPacket)) {
                     campaign.message(object);
+                } else if (campaign!=null && object instanceof mindustry.gen.SetRulesCallPacket rpc) {
+                    campaign.edit(rpc);
                 } else if (trace != null && object instanceof mindustry.gen.SetRulesCallPacket rpc) {
                     rpc.handled();
                     trace.check(rpc.rules);

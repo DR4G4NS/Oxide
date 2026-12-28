@@ -173,7 +173,12 @@ pub(crate) fn spawn_wave(world: &DynamicWorld, out: &dyn FrameEmit) {
         .store((now + 121.).to_bits(), Ordering::Relaxed);
     let (ground, flyers) = origins(world, Some(out));
     let mut spawned = 0;
-    for group in groups(world) {
+    let difficulty = world.game_state.extras.campaign.lock().difficulty();
+    for mut group in groups(world) {
+        group.amount = difficulty.count(
+            group.amount,
+            group.status_effect == crate::game::status::STATUS_BOSS,
+        );
         let air = unit_movement(group.spec.unit_type).flying;
         let sites = if air { &flyers } else { &ground };
         for origin in sites {
@@ -185,7 +190,8 @@ pub(crate) fn spawn_wave(world: &DynamicWorld, out: &dyn FrameEmit) {
     }
     let wave = world.game_state.wave.fetch_add(1, Ordering::Relaxed);
     world.game_state.game_stats.write().waves_lasted += 1;
-    *world.game_state.wave_time.write() = world.wave_rules.read().wave_spacing;
+    *world.game_state.wave_time.write() =
+        world.wave_rules.read().wave_spacing * difficulty.multipliers().2;
     refresh_count(world);
     tracing::info!("Spawned wave {wave} with {spawned} units");
 }

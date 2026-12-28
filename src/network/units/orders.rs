@@ -425,7 +425,7 @@ fn clear_controller_memory(world: &DynamicWorld, unit_id: i32) {
     clear_transient_logic_orders(world, unit_id);
 }
 
-pub(super) fn clear_replaced_controller(world: &DynamicWorld, unit_id: i32) {
+pub(crate) fn clear_replaced_controller(world: &DynamicWorld, unit_id: i32) {
     clear_controller_memory(world, unit_id);
     let default_command = world
         .enemies

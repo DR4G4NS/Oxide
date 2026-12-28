@@ -49,6 +49,8 @@ def main():
 
             watch("CAMPAIGN_READY 0")
             if phase == "start":
+                send("campaign rules difficulty hard", "campaign rules serpulo difficulty=hard")
+                watch("CAMPAIGN_DIFFICULTY")
                 send("fillitems", "Core filled.")
                 for tech in ["conveyor", "junction", "router"]:
                     send(f"campaign research {tech}", f"campaign research {tech} finished=true")
@@ -59,6 +61,8 @@ def main():
                 watch("CAMPAIGN_READY 1")
                 send("campaign export groundZero", "campaign export serpulo-64 -> serpulo-170")
                 send("campaign pads legacy", "campaign pads legacy")
+                send("campaign rules hideSpawns true", "campaign rules serpulo hideSpawns=true")
+                watch("CAMPAIGN_HIDDEN")
                 send("campaign play onset", "campaign playing erekir-10 clients=2")
             else:
                 send("campaign play groundZero", "campaign playing serpulo-170 clients=2")
@@ -81,6 +85,9 @@ def main():
                 or progress["bases"]["serpulo-64"]["attempts"] != 1
                 or progress["bases"]["serpulo-64"]["items"][:2] != [126, 45]
                 or progress["bases"]["serpulo-64"]["destination"] != "serpulo-170"
+                or progress["settings"]["serpulo"]["difficulty"] != "hard"
+                or not progress["settings"]["serpulo"]["hide_spawns"]
+                or "erekir" in progress["settings"]
                 or not progress["legacy_pads"]
                 or len(progress["bases"]) != 3
                 or not {"conveyor", "junction", "router", "frozenForest"} <= set(progress["unlocked"])):

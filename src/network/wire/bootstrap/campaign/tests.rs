@@ -398,9 +398,14 @@ fn lost_serpulo_sector_preserves_neutral_ruins_and_ghosts_but_erekir_resets() {
         world::UnitBuildPlan,
     };
     for version in [SimulationVersion::Current, SimulationVersion::Previous] {
-        for (name, detour) in [("groundZero", false), ("groundZero", true), ("onset", true)] {
+        for (name, detour, clear) in [
+            ("groundZero", false, false),
+            ("groundZero", true, false),
+            ("groundZero", true, true),
+            ("onset", true, false),
+        ] {
             let dir = PathBuf::from(format!(
-                "target/ruins-{}-{}-{name}-{detour}",
+                "target/ruins-{}-{}-{name}-{detour}-{clear}",
                 std::process::id(),
                 version.name()
             ));
@@ -414,6 +419,17 @@ fn lost_serpulo_sector_preserves_neutral_ruins_and_ghosts_but_erekir_resets() {
             play(&store, &clients, name, terrain).unwrap();
             let w = store.load();
             let id = resolve_sector(name).unwrap();
+            if clear {
+                progress::command(
+                    &w,
+                    &NOOP,
+                    CampaignCommand::Rule {
+                        key: "clearSectorOnLose".into(),
+                        value: "true".into(),
+                    },
+                )
+                .unwrap();
+            }
             let owner = w.wave_rules.read().default_team;
             let spawn = team_core_snapshot(&w, owner)[0].position;
             let block = if name == "onset" { 235 } else { 216 };
@@ -470,7 +486,7 @@ fn lost_serpulo_sector_preserves_neutral_ruins_and_ghosts_but_erekir_resets() {
                     })
                     .count();
             }
-            if name == "onset" {
+            if name == "onset" || clear {
                 assert_eq!((survivors, blueprints), (0, 0));
             } else {
                 assert!(survivors > 0);

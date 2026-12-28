@@ -329,6 +329,10 @@ impl ServerCommand {
                             selection,
                         }
                     }
+                    ["rules", key, value] => Rule {
+                        key: (*key).into(),
+                        value: (*value).into(),
+                    },
                     ["research", name] => Research((*name).to_owned()),
                     ["export", name] => Export((*name).to_owned()),
                     ["pads", "legacy"] => Pads { legacy: true },
@@ -640,6 +644,13 @@ mod tests {
             ("campaign pads legacy", Pads { legacy: true }),
             ("campaign pads modern", Pads { legacy: false }),
             (
+                "campaign rules difficulty hard",
+                Rule {
+                    key: "difficulty".into(),
+                    value: "hard".into(),
+                },
+            ),
+            (
                 "campaign launch frozenForest lead=15 --schematic Starter Base.msch",
                 Launch {
                     sector: "frozenForest".to_owned(),
@@ -682,6 +693,8 @@ mod tests {
             "campaign play",
             "campaign status all",
             "campaign export",
+            "campaign rules difficulty",
+            "campaign rules fog true false",
             "campaign launch",
             "campaign launch onset lead=-1",
             "campaign launch frozenForest --schematic",

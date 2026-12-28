@@ -226,12 +226,9 @@ pub(super) fn rules(json: &str, id: &str) -> (WaveRules, Vec<String>) {
     }
     r.core_destroy_clear = true;
     r.place_range_check = false;
-    r.fog = erekir;
-    r.static_fog = erekir;
+
     r.wave_team = if erekir { 3 } else { 2 };
-    r.random_wave_ai = false;
-    r.pause_disabled = false;
-    r.objective_timer_multiplier = 1.;
+
     r.core_incinerates = true;
     r.infinite_resources = false;
     r.can_game_over = true;
@@ -241,23 +238,18 @@ pub(super) fn rules(json: &str, id: &str) -> (WaveRules, Vec<String>) {
     let cloud = if erekir { "ed6542ff" } else { "7457ce7f" };
     r.set_global_rule("cloudColor", &serde_json::json!(cloud))
         .unwrap();
-    r.set_global_rule("hideSpawns", &serde_json::json!(false))
-        .unwrap();
+    progress::settings::apply(
+        &mut r,
+        planet,
+        crate::state::campaign::settings::Settings::defaults(planet),
+    );
     let enemy = r.team_rules.entry(r.wave_team).or_default();
     enemy.infinite_resources = true;
     enemy.fill_items = true;
-    enemy.block_health_multiplier = 1.;
-    enemy.unit_health_multiplier = 1.;
-    enemy.unit_build_speed_multiplier = 1.;
-    enemy.unit_cost_multiplier = 1.;
     if erekir {
         enemy.build_speed_multiplier *= 0.4;
-    } else {
-        enemy.rts_ai = false;
-        enemy.rts_max_squad = 15;
-        if enemy.unit_factory_activation_delay == 0. {
-            enemy.unit_factory_activation_delay = 7200.;
-        }
+    } else if enemy.unit_factory_activation_delay == 0. {
+        enemy.unit_factory_activation_delay = 7200.;
     }
     (r, warnings)
 }
@@ -317,6 +309,16 @@ pub(super) fn transition(
         *world.game_state.extras.campaign.lock() = campaign;
         return Ok(None);
     };
+    let planet = playable(&id).unwrap().0;
+    let options = campaign.settings_for(planet);
+    let swapped = progress::settings::apply(&mut world.wave_rules.write(), planet, options);
+    if swapped {
+        let enemy = world.wave_rules.read().wave_team;
+        progress::settings::refresh_controllers(world, enemy);
+    }
+    if !resume {
+        *world.game_state.wave_time.write() *= options.difficulty.multipliers().2;
+    }
     let rules = world.wave_rules.read();
     let team = rules.default_team;
     if rules.details.sector.as_ref() != Some(&id) || rules.planet != playable(&id).unwrap().0 {
@@ -347,6 +349,7 @@ pub(super) fn transition(
     let rules = world.wave_rules.read();
     let recover = !resume
         && id.starts_with("serpulo-")
+        && !options.clear_on_loss
         && !base.has_core
         && base.losses > 0
         && base.origin.as_ref() == Some(&location);

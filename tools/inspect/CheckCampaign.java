@@ -229,6 +229,36 @@ public final class CheckCampaign {
         }
     }
 
+    static int settings(Path dir) throws Exception {
+        int checked=0;
+        Vars.net=CheckRoundState.recipient;
+        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(dir.resolve("campaign-settings.bin"))))){
+            for(;checked<640;checked++){
+                var options=new CampaignRules();
+                options.difficulty=Difficulty.all[in.readUnsignedByte()];
+                int flags=in.readUnsignedByte();
+                options.fog=(flags&1)!=0;
+                options.hideSpawns=(flags&2)!=0;
+                options.randomWaveAI=(flags&4)!=0;
+                options.pauseDisabled=(flags&8)!=0;
+                options.rtsAI=(flags&16)!=0;
+                var r=JsonIO.read(Rules.class,in.readUTF());
+                step=r.planet+" settings "+checked;
+                var team=r.teams.get(r.waveTeam);
+                boolean previous=team.rtsAi;
+                options.apply(r.planet,r);
+                eq("controller changed",in.readBoolean(),previous!=team.rtsAi);
+                var stream=ByteBuffer.wrap(in.readNBytes(in.readUnsignedShort()));
+                var packet=(mindustry.gen.SetRulesCallPacket)CheckRoundState.codec.read(stream);
+                packet.handled();
+                eq("remaining",stream.remaining(),0);
+                CheckLiveRules.match(step,r,packet.rules);
+            }
+            if(in.read()!=-1)throw new AssertionError("extra planet settings");
+        }
+        return checked;
+    }
+
     public static void main(String[] args)throws Exception{
         Path dir=Path.of(args[0]);
         CheckRoundState.init(dir);
@@ -242,6 +272,6 @@ public final class CheckCampaign {
         }
         discoveries(dir);
         System.out.println("OK campaign build="+Version.buildString()+" presets="+scenarios+" maps="+maps+" caps="+(maps*6)+" packets="+TechTree.all.size
-            +" payments="+payments+" items="+paid+" completions="+unlocks+" production=1920 syncs=16");
+            +" payments="+payments+" items="+paid+" completions="+unlocks+" production=1920 syncs=16 options="+settings(dir));
     }
 }

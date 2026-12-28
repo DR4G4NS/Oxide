@@ -194,3 +194,69 @@ fn server_outcomes_use_live_rules_and_distinguish_sector_capture_from_game_over(
         std::fs::write(std::path::Path::new(&path).join("rounds.bin"), trace).unwrap();
     }
 }
+
+#[test]
+fn campaign_rts_changes_only_reset_non_player_wave_controllers() {
+    use crate::network::units::authority_tests::unit;
+    use crate::{
+        network::{simulation::campaign, world::UnitAuthority},
+        state::{campaign::Base, CampaignCommand},
+    };
+    let mut w = authority_world();
+    w.network_template = Arc::new(crate::engine::world_stream::embedded_template().to_vec());
+    let id = "serpulo-170".to_string();
+    {
+        let mut r = w.wave_rules.write();
+        r.attack_mode = true;
+        r.details.sector = Some(id.clone());
+        r.wave_team = 2;
+        r.default_team = 1;
+        let mut c = w.game_state.extras.campaign.lock();
+        c.active = Some(id.clone());
+        c.bases.insert(
+            id,
+            Base {
+                has_core: true,
+                archive: Some(10),
+                ..Default::default()
+            },
+        );
+    }
+    let controller = UnitAuthority::Player { player_id: 43 };
+    let auto = UnitAuthority::DefaultAi;
+    for (i, team, authority) in [
+        (1, 2, auto),
+        (2, 2, controller),
+        (3, 1, UnitAuthority::Command),
+    ] {
+        w.enemies.insert(i, unit(i, team, authority));
+    }
+    let packets = Packets::default();
+    let edit = |key: &str, value: &str| {
+        campaign::command(
+            &w,
+            &packets,
+            CampaignCommand::Rule {
+                key: key.into(),
+                value: value.into(),
+            },
+        )
+    };
+    let before = w.wave_rules.read().clone();
+    for (name, value) in [
+        ("rtsAI", "yes"),
+        ("difficulty", "unknown"),
+        ("unsupported", "1"),
+    ] {
+        assert!(edit(name, value).is_err());
+        assert_eq!(*w.wave_rules.read(), before);
+    }
+    assert!(packets.0.borrow().is_empty());
+    for (choice, expected) in [("true", UnitAuthority::Command), ("false", auto)] {
+        edit("rtsAI", choice).unwrap();
+        assert_eq!(w.enemies.get(&1).unwrap().authority, expected);
+        assert_eq!(w.enemies.get(&2).unwrap().authority, controller);
+        assert_eq!(w.enemies.get(&3).unwrap().authority, UnitAuthority::Command);
+    }
+    assert_eq!(packets.0.borrow().len(), 2);
+}

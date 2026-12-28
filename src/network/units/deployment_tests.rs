@@ -99,9 +99,21 @@ fn scenario(mode: u8, wave: u32) -> DynamicWorld {
                     scaling: 1000.,
                     shields: 17.,
                     shield_scaling: 1.5,
-                    unit_amount: if mode < 2 { 1 } else { 2 },
+                    unit_amount: if mode >= 8 {
+                        (kind % 4) as u32 + 1
+                    } else if mode < 2 {
+                        1
+                    } else {
+                        2
+                    },
                     spawn: filter,
-                    effect: if kind % 3 == 0 { 13 } else { -1 },
+                    effect: if mode >= 8 && kind % 2 == 0 {
+                        16
+                    } else if kind % 3 == 0 {
+                        13
+                    } else {
+                        -1
+                    },
                     team: (kind == 1).then_some(4),
                     items: vec![(3, 9999)],
                     payloads: if matches!(kind, 22 | 23 | 1) {
@@ -112,6 +124,24 @@ fn scenario(mode: u8, wave: u32) -> DynamicWorld {
                 });
             }
         }
+    }
+    if mode >= 8 {
+        use crate::state::campaign::settings::{Difficulty::*, Settings};
+        let (planet, id) = if mode < 13 {
+            ("serpulo", "serpulo-170")
+        } else {
+            ("erekir", "erekir-10")
+        };
+        let mut options = Settings::defaults(planet);
+        options.difficulty = [Casual, Easy, Normal, Hard, Eradication][usize::from(mode - 8) % 5];
+        let mut campaign = w.game_state.extras.campaign.lock();
+        campaign.active = Some(id.into());
+        campaign.settings.insert(planet.into(), options);
+        drop(campaign);
+        let mut rules = w.wave_rules.write();
+        rules.details.sector = Some(id.into());
+        rules.planet = planet.into();
+        crate::network::simulation::campaign::settings::apply(&mut rules, planet, options);
     }
     w.game_state
         .extras
@@ -128,7 +158,7 @@ fn wave_origins_group_loadouts_controller_timers_and_spawn_effect_packets() {
     assert!(packet_unreliable(SPAWN_EFFECT_PACKET_ID));
     let mut total = 0;
     let mut cases = 0;
-    for (mode, wave) in (0..6).chain([7]).map(|m| (m, 18)).chain(
+    for (mode, wave) in (0..6).chain(7..18).map(|m| (m, 18)).chain(
         [
             1, 8, 14, 29, 36, 43, 47, 61, 75, 121, 146, 181, 211, 320, 451,
         ]
@@ -141,7 +171,9 @@ fn wave_origins_group_loadouts_controller_timers_and_spawn_effect_packets() {
             assert_eq!(*world.game_state.wave_time.read(), 345.);
         } else {
             spawn_wave(&world, &out);
-            assert_eq!(*world.game_state.wave_time.read(), 602.5);
+            if mode < 8 {
+                assert_eq!(*world.game_state.wave_time.read(), 602.5);
+            }
         }
         assert_eq!(
             world.game_state.wave.load(Ordering::Relaxed),
@@ -149,6 +181,7 @@ fn wave_origins_group_loadouts_controller_timers_and_spawn_effect_packets() {
         );
         data.write_b(mode).unwrap();
         data.write_i(wave as i32).unwrap();
+        data.write_f(*world.game_state.wave_time.read()).unwrap();
         let ids = world.active_unit_ids();
         let effects = out.0.into_inner();
         assert_eq!(ids.len(), effects.len());
@@ -195,7 +228,7 @@ fn wave_origins_group_loadouts_controller_timers_and_spawn_effect_packets() {
         data.write_f(world.game_state.extras.destruction.lock().rand.next_float())
             .unwrap();
     }
-    assert_eq!((cases, total), (22, 2612));
+    assert_eq!((cases, total), (32, 3076));
     eprintln!("Wave deployment cases={cases} units={total}");
     if let Some(path) = std::env::var_os("OXIDE_WAVE_FIXTURES") {
         std::fs::write(

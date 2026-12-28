@@ -1,6 +1,7 @@
 //! Host-owned progress is opt-in and scoped to a checkpoint. Ordinary maps
 //! can use Rules.sector or Rules.researched without granting technologies.
 pub(crate) mod ruins;
+pub(crate) mod settings;
 use crate::{
     game::campaign::{resolve_sector, tree::Node},
     network::{
@@ -208,6 +209,25 @@ pub(crate) fn command(
                 "modern"
             }
         );
+        for planet in ["serpulo", "erekir"] {
+            let s = campaign.settings_for(planet);
+            let _ = write!(
+                text,
+                "\n{planet} difficulty={} fog={} hideSpawns={} randomWaveAI={} pauseDisabled={}",
+                format!("{:?}", s.difficulty).to_lowercase(),
+                s.fog,
+                s.hide_spawns,
+                s.random_wave_ai,
+                s.pause_disabled
+            );
+            if planet == "serpulo" {
+                let _ = write!(
+                    text,
+                    " rtsAI={} sectorInvasion={} clearSectorOnLose={}",
+                    s.rts_ai, s.invasions, s.clear_on_loss
+                );
+            }
+        }
         for (key, base) in &campaign.bases {
             let _ = write!(
                 text,
@@ -229,6 +249,13 @@ pub(crate) fn command(
         .clone()
         .ok_or_else(|| invalid("start a campaign sector first"))?;
     let (message, grants) = match request {
+        CampaignCommand::Rule { key, value } => {
+            let (planet, _) = crate::game::campaign::playable(&id).unwrap();
+            (
+                settings::change(w, out, &mut campaign, planet, &key, &value)?,
+                vec![],
+            )
+        }
         CampaignCommand::Research(name) => {
             let team = w.wave_rules.read().default_team;
             let mut items = items_for_team_mut(w, team);

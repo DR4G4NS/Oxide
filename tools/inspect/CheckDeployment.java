@@ -80,15 +80,23 @@ public final class CheckDeployment {
                 if((rules.attackMode && id==1) || (mode==5 && id==9))g.spawn = Point2.pack(8,11);
                 if(mode==5 && (id==1 || id==15))g.spawn = Point2.pack(42,51);
                 g.unitScaling = 1000;
-                g.unitAmount = mode < 2 ? 1 : 2;
+                g.unitAmount = mode>=8 ? id%4+1 : mode < 2 ? 1 : 2;
                 g.shields = 17;
                 g.shieldScaling = 1.5f;
-                if(id%3==0)g.effect = Vars.content.statusEffects().get(13);
+                if(mode>=8 && id%2==0)g.effect=mindustry.content.StatusEffects.boss;
+                else if(id%3==0)g.effect = Vars.content.statusEffects().get(13);
                 if(id==1)g.team = Team.get(4);
                 g.items = new ItemStack(Vars.content.item(3),9999);
                 if(id==22 || id==23 || id==1)g.payloads = Seq.with(Vars.content.unit(0),Vars.content.unit(11));
                 rules.spawns.add(g);
             }
+        }
+        if(mode>=8){
+            var planet=mode<13 ? mindustry.content.Planets.serpulo:mindustry.content.Planets.erekir;
+            rules.sector=planet.sectors.get(planet.startSector);
+            rules.planet=planet;
+            planet.campaignRules.difficulty=Difficulty.all[(mode-8)%5];
+            planet.campaignRules.apply(planet,rules);
         }
         Mathf.rand.setSeed(4910 + mode + wave);
         if(mode == 5) {
@@ -103,7 +111,7 @@ public final class CheckDeployment {
         } else {
             Vars.logic.runWave();
         }
-        if(Vars.state.wave != wave + (mode==5?0:1) || Vars.state.wavetime != (mode==5?345f:602.5f))
+        if(Vars.state.wave != wave + (mode==5?0:1))
             throw new AssertionError("wave clock");
     }
 
@@ -121,8 +129,11 @@ public final class CheckDeployment {
     }
 
     static void run(DataInputStream data) throws Exception {
-        int mode=data.readUnsignedByte(), wave=data.readInt(), n=data.readInt();
+        int mode=data.readUnsignedByte(), wave=data.readInt();
+        float remaining=data.readFloat();
+        int n=data.readInt();
         setup(mode, wave);
+        if(Vars.state.wavetime!=remaining)throw new AssertionError("mode="+mode+" countdown "+remaining+" vs "+Vars.state.wavetime);
         String name="mode="+mode+" wave="+wave;
         if(Groups.unit.size()!=n)
             throw new AssertionError(name+" count Oxide="+n+" JAR="+Groups.unit.size());
