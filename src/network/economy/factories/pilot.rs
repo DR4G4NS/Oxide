@@ -9,11 +9,51 @@ pub(crate) fn embark(world: &DynamicWorld, p: &mut SessionPlayer, t: &DynamicTil
     let Some(body) = world.enemies.get(&id).map(|u| u.clone()) else {
         return false;
     };
-    let driver = UnitAuthority::Player { player_id: p.id };
-    if body.authority != driver || body.health <= 0. || !can_enter(world, t, &body) {
+    if body.authority != (UnitAuthority::Player { player_id: p.id })
+        || !select(world, t, body, Some(p))
+    {
         return false;
     }
-    let authority = default_unit_authority(world, &body);
+    if let Some(current) = world
+        .player_sessions
+        .get(&p.unit_id)
+        .filter(|v| v.id == p.id)
+    {
+        *p = current.clone();
+    }
+    true
+}
+
+/// A processor issues the same control selection as a pilot. Its LogicAI
+/// stays attached to the passenger. The call refers to the outgoing ID.
+pub(crate) fn logic_enter(world: &DynamicWorld, id: i32) -> Option<Vec<u8>> {
+    let unit = world.enemies.get(&id)?.clone();
+    if !matches!(unit.authority, UnitAuthority::Logic { .. }) {
+        return None;
+    }
+    let target = dynamic_at(world, unit_tile_position(&unit))?;
+    if !select(world, &target, unit, None) {
+        return None;
+    }
+    entry_frame(UNIT_BUILDING_CONTROL_SELECT_PACKET_ID, id, target.position).ok()
+}
+
+fn select(
+    world: &DynamicWorld,
+    t: &DynamicTile,
+    body: EnemyUnit,
+    pilot: Option<&SessionPlayer>,
+) -> bool {
+    let id = body.id;
+    let driver = body.authority;
+    if body.health <= 0. || !can_enter(world, t, &body) {
+        return false;
+    }
+    let authority = if pilot.is_some() {
+        default_unit_authority(world, &body)
+    } else {
+        driver
+    };
     let (team, kind, x, y, elevation) = (body.team, body.unit_type, body.x, body.y, body.elevation);
     if !front_accepts_payload(world, t, t, &CarriedPayload::Unit(body)) {
         return false;
@@ -33,7 +73,7 @@ pub(crate) fn embark(world: &DynamicWorld, p: &mut SessionPlayer, t: &DynamicTil
         return false;
     };
     let previous = original.restored_activity.clone();
-    original.pack_activity(world, Some(p));
+    original.pack_activity(world, pilot);
     let Some(mut target) = world.tiles.get_mut(&t.position).filter(|v| {
         v.identity() == t.identity()
             && v.team == t.team
@@ -51,8 +91,8 @@ pub(crate) fn embark(world: &DynamicWorld, p: &mut SessionPlayer, t: &DynamicTil
     held.id = world.next_entity_id();
     let passenger = held.id;
     if held.authority == UnitAuthority::Command {
-        let command = p
-            .last_command
+        let command = pilot
+            .and_then(|p| p.last_command)
             .filter(|&c| crate::network::decoders::unit_allows_command(held.unit_type, c))
             .unwrap_or_else(|| default_unit_command(held.unit_type));
         held.stored_order = Some(Box::new(fresh_command_order(held.id, command)));
@@ -81,15 +121,8 @@ pub(crate) fn embark(world: &DynamicWorld, p: &mut SessionPlayer, t: &DynamicTil
         }
     }
     drop(target);
-    crate::network::combat::guidance::carried(world, kind, id, passenger, Some(p));
+    crate::network::combat::guidance::carried(world, kind, id, passenger, pilot);
     world.unregister_unit_group(id);
     detach_unit_control(world, id);
-    if let Some(current) = world
-        .player_sessions
-        .get(&p.unit_id)
-        .filter(|v| v.id == p.id)
-    {
-        *p = current.clone();
-    }
     true
 }

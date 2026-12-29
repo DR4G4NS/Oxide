@@ -20,7 +20,7 @@ pub(super) mod production;
 #[cfg(test)]
 pub(crate) use production::{simulate_reconstructors, simulate_unit_factories};
 mod pilot;
-pub(crate) use pilot::embark;
+pub(crate) use pilot::{embark, logic_enter};
 mod technology;
 pub(crate) use technology::{accepts_upgrade, choose_initial_plan};
 
@@ -1034,13 +1034,17 @@ pub(crate) fn encode_unit_entered_payload_frame(
     unit_id: i32,
     position: i32,
 ) -> std::io::Result<Vec<u8>> {
+    entry_frame(UNIT_ENTERED_PAYLOAD_PACKET_ID, unit_id, position)
+}
+
+fn entry_frame(packet: u8, unit_id: i32, position: i32) -> std::io::Result<Vec<u8>> {
     use crate::network::codec::Writes;
 
     let mut payload = Vec::with_capacity(9);
     payload.write_b(2)?; // TypeIO Unit: ordinary synced unit
     payload.write_i(unit_id)?;
     payload.write_i(position)?;
-    frame_generated_packet(UNIT_ENTERED_PAYLOAD_PACKET_ID, &payload, false)
+    frame_generated_packet(packet, &payload, false)
 }
 
 /// `UnitBlockSpawnCallPacket` (id 146): TypeIO.writeTile — packed i32 position.

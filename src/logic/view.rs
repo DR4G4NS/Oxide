@@ -30,12 +30,13 @@ pub(crate) fn spawn_world_position(
 
 /// Official `LogicAI.transferDelay` (LogicAI.java:23): minimum delay between
 /// item/payload transfers, in game ticks (60 * 1.5).
-const LOGIC_TRANSFER_DELAY: f64 = 90.0;
+const LOGIC_TRANSFER_DELAY: f32 = 90.0;
 
 /// LExecutor.unitTimeouts is static, so changing processor or program does
 /// not bypass the timeout. Use the simulation clock on a hosted map.
-fn transfer_clock(world: &crate::network::world::DynamicWorld, state: &ExecutorState) -> f64 {
-    f64::from(*world.game_state.simulation_time.read()).max(state.exec_time)
+fn transfer_clock(world: &crate::network::world::DynamicWorld, state: &ExecutorState) -> f32 {
+    let now = *world.game_state.simulation_time.read();
+    now.max(state.exec_time as f32)
 }
 
 fn transfer_timeout_done(
@@ -49,7 +50,9 @@ fn transfer_timeout_done(
         .logic_transfer_times
         .get(&unit_id)
         .map_or(0.0, |t| *t);
-    transfer_clock(world, state) >= last + LOGIC_TRANSFER_DELAY
+    // Both Time.time and the sum in timeoutDone are single precision.
+    // Even at 90.00001 ticks, the next deadline rounds down to 180.
+    transfer_clock(world, state) >= last as f32 + LOGIC_TRANSFER_DELAY
 }
 
 fn update_transfer_timeout(
@@ -61,7 +64,7 @@ fn update_transfer_timeout(
         .game_state
         .extras
         .logic_transfer_times
-        .insert(unit_id, transfer_clock(world, state));
+        .insert(unit_id, f64::from(transfer_clock(world, state)));
 }
 
 /// Sensor result (number or building object).
@@ -531,70 +534,13 @@ impl<'a> WorldView<'a> {
         }
     }
 
-    /// Official `ucontrol payEnter` (desktop 159.7 LExecutor.java:450-456):
-    /// `build.onControlSelect(unit)` on the same-team building under the
-    /// unit. For logic units `canControlSelect` is only true on payload
-    /// blocks/conveyors (CoreBlock demands a player): entering means the
-    /// unit becomes that block's payload. No transfer timeout applies.
+    /// Selection uses the tile under the unit and has no transfer cooldown.
     pub fn ucontrol_payenter(&self, state: &ExecutorState) {
-        let Some(unit_id) = state.bound_unit else {
-            return;
-        };
-        let Some(unit) = self.world.enemies.get(&unit_id).map(|unit| unit.clone()) else {
-            return;
-        };
-        let position =
-            (((unit.x / 8.0).floor() as i32) << 16) | ((unit.y / 8.0).floor() as i32 & 0xffff);
-        let Some(tile) = crate::network::buildings::construction::dynamic_at(self.world, position)
-        else {
-            return;
-        };
-        // Same team (Java: unit.team() == build.team) and an empty payload
-        // slot that accepts this unit (canControlSelect + acceptUnitPayload).
-        if tile.team != unit.team || tile.payload.is_some() {
-            return;
-        }
-        let payload = crate::network::world::CarriedPayload::Unit(unit.clone());
-        let Some(limit) = crate::network::economy::payload_block_limit(tile.block) else {
-            return;
-        };
-        if !crate::network::economy::payload_fits_limit(&payload, limit)
-            || !crate::network::economy::payload_block_accepts(tile.block, &payload)
-            || (matches!(tile.block, 380..=383|389..=392)
-                && !crate::network::economy::accepts_upgrade(
-                    self.world,
-                    &tile,
-                    unit.unit_type,
-                    true,
-                ))
+        if let Some(frame) = state
+            .bound_unit
+            .and_then(|id| crate::network::economy::logic_enter(self.world, id))
         {
-            return;
-        }
-        let rotation = unit.rotation;
-        let tile_position = tile.position;
-        let Some(mut live) = self.world.tiles.get_mut(&tile_position) else {
-            return;
-        };
-        live.payload = Some(Box::new(payload));
-        live.payload_progress = 0.0;
-        live.payload_rotation = rotation;
-        drop(live);
-        // The unit is now inside the block: remove it from the world exactly
-        // like a payload pickup does.
-        self.world.enemies.remove(&unit_id);
-        self.world.unregister_unit_group(unit_id);
-        crate::network::units::detach_unit_control(self.world, unit_id);
-        // Reuse the standard despawn wire so clients remove the entered unit.
-        use crate::network::codec::Writes;
-        let mut despawn = Vec::with_capacity(5);
-        if despawn.write_b(2).is_ok() && despawn.write_i(unit_id).is_ok() {
-            if let Ok(frame) = crate::network::wire::frame_generated_packet(
-                crate::network::protocol::UNIT_DESPAWN_PACKET_ID,
-                &despawn,
-                false,
-            ) {
-                self.out.broadcast(frame);
-            }
+            self.out.broadcast(frame);
         }
     }
 

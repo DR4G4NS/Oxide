@@ -210,3 +210,5 @@ fn entry_routes(legacy: bool) -> Vec<u8> {
     assert_eq!(total, 1907);
     data
 }
+mod freight;
+mod logic;

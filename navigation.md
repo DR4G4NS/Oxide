@@ -1614,6 +1614,18 @@ A second Rust pass supplies the receiver ID used by older saves and checks
 every byte of the movement trace against the snapped position order.
 Rust reloads the transport controller just after selecting the receiver.
 
+The same probe runs [CheckLogicEntry](tools/inspect/CheckLogicEntry.java).
+It executes 4,860 `ucontrol payEnter` instructions at the footprint edges
+of 30 destinations, compares 690 control selections byte for byte and
+checks 328 nonzero arrival offsets. Every accepted unit faces a second
+attempt while the slot is occupied. The selection packet identifies the
+outgoing body. The passenger uses its new identity on subsequent turns.
+[CheckLogicFreight](tools/inspect/CheckLogicFreight.java) compares 9,000
+`payTake` and `payDrop` calls including 394 pickups and 394 drop attempts.
+Each operation uses a separate executor. Both the timer and the deadline
+are rounded as Arc floats, including the tick immediately after 90 and
+a simulated clock 68 million ticks into the match.
+
 [CheckAssemblyCycle](tools/inspect/CheckAssemblyCycle.java) exercises all six
 plans over 11,520 ticks, including 72 completions and 1,512 block snapshots.
 In 168 seeded releases it checks the position offsets, leg timing and next
