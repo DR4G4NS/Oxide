@@ -8,7 +8,7 @@ unset MINDUSTRY_GITHUB_TOKEN
 export MINDUSTRY_CURRENT_JAR="$current" MINDUSTRY_PREVIOUS_JAR="$previous"
 export OXIDE_SMOKE_PROFILE=debug
 
-# Compile the three Java entry points once per JAR, scoped to this invocation.
+# Compile the four Java entry points once per JAR, scoped to this invocation.
 classes="$(mktemp -d)"
 trap 'rm -rf -- "$classes"' EXIT
 export OXIDE_SMOKE_CLASSES="$classes"

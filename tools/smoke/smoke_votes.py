@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Use the official packet serializer with distinct local addresses for one ballot."""
 import argparse
-import subprocess
 import sys
 
 from client_smoke import prepare_clients, running, wait_ready
@@ -13,9 +12,8 @@ def main():
     args = parser.parse_args()
     binary, trial, clients = prepare_clients("votes", args.port)
     for java, log, build in clients.values():
-        subprocess.run(["javac", "-cp", java[2], "-d", trial / build,
-                        "tools/smoke/SmokeVotes.java"], check=True)
         server_log = trial / build / "server.log"
+        server_log.parent.mkdir(exist_ok=True)
         command = [binary, "--port", str(args.port), "--no-tui", "--save-file",
                    trial / build / "world.json", "--simulation-version", build]
         try:
