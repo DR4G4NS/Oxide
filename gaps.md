@@ -40,6 +40,17 @@ Oxide accepts the empty stack and completes the removal.
 examples at the read boundary and exercises the complete lifecycle
 on 12 saves with initialized stacks.
 
+### Repeated replacements during a building update
+
+A processor replacing an earlier building can move the update cursor back
+to the processor. [CheckLogicEdits](tools/inspect/CheckLogicEdits.java)
+compares terminating edits. To bound a cycle of repeated replacements,
+[Oxide](src/network/buildings/activity.rs) stops a building pass after
+the initial number of buildings eligible for updates plus one visit
+per map cell. The
+[cycle regression](src/logic/tests/processor/edits.rs) reaches that limit.
+This guard can defer work in a frame with very many edits.
+
 ### Building identity across processes
 
 [CheckProximity](tools/inspect/CheckProximity.java) compares each output after

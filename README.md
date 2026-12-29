@@ -208,6 +208,8 @@ See [the client harness](navigation.md#client-in-the-loop-harness) for additiona
 
 Oxide runs an authoritative multiplayer world with mining, production, transport, power, building, player and unit control, logic processors, waves, combat, chat, moderation and voting. The tests cover individual mechanics and complete sessions. They cannot prove identical behaviour for every layout, frame sequence or combination of entities.
 
+A world processor can replace earlier buildings and make the update loop revisit the same entries. Oxide limits each building pass to the initial number of buildings eligible for updates plus one extra visit per map cell. A processor that keeps rewriting the same positions can reach that limit. See the [cursor regression](src/logic/tests/processor/edits.rs).
+
 ### Gaps — Serpulo
 
 Order-sensitive decisions can differ, including a router placed between existing neighbours. See [gaps.md](gaps.md) for specific cases and their regression tests.
@@ -380,6 +382,8 @@ Con Python 3.11 o posterior y JDK 17, sigue [los comandos de verificación](#ver
 ## Estado de la versión alfa
 
 La simulación cubre minería, producción, transporte, energía, construcción, control de unidades, procesadores lógicos, oleadas y combate. También hay chat, moderación y votaciones. Las pruebas comparan mecánicas concretas y partidas completas. Pueden quedar diferencias en combinaciones de entidades, órdenes de actualización y tiempos de fotograma.
+
+Un procesador de mundo puede sustituir edificios ya actualizados y hacer que se vuelvan a visitar durante el mismo tick. Para que el tick pueda terminar, Oxide limita cada pasada al número inicial de edificios que admiten actualizaciones más una visita adicional por celda del mapa. La [prueba de regresión](src/logic/tests/processor/edits.rs) reproduce un ciclo de sustituciones.
 
 Al colocar un enrutador entre vecinos ya existentes, el orden de salida puede diferir del elegido por la JVM. La [tabla de unidades](src/game/unit_inventory.tsv) y las [comparaciones reproducibles](navigation.md#unit-inventory-evidence) acotan la cobertura de controladores, misiles y unidades de apoyo. Quedan casos por verificar en la producción de sectores inactivos y la recuperación de bases. Los clientes con listas de mods incompatibles se rechazan. Los plugins Java, los paquetes personalizados y la distribución de recursos de mods quedan fuera del alcance.
 
