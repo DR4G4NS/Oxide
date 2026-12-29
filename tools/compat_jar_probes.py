@@ -1251,6 +1251,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "moving_entry_matches_flight_boost_and_direct_ground_approaches",
             "logic_entry_compares_control_select_and_payload_motion_at_edges",
             "logic_freight_selects_passengers_across_reach_and_clock_boundaries",
+            "boarding_a_loaded_carrier_releases_its_nested_hold_only_on_success",
         ], "CheckUnitEntry", f"OK unit entry build={target.build} tests=26448 entered=1757 steps=1907")
         fixture_probe(jar_path, tmp_path, "OXIDE_TETHER_FIXTURES", [
             "cargo_tether_consumption_and_spawn_records",

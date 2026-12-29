@@ -98,7 +98,7 @@ fn select(
         held.stored_order = Some(Box::new(fresh_command_order(held.id, command)));
     }
     let angle = held.rotation;
-    target.payload = Some(Box::new(CarriedPayload::Unit(held)));
+    target.payload = Some(Box::new(held.into_passenger()));
     if matches!(t.block, 398..=401) {
         if matches!(t.block, 399 | 401) {
             target.stored_amount = i32::from(target.rotation) + 1;

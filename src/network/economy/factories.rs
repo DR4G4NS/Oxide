@@ -1012,7 +1012,7 @@ pub(crate) fn admit(
 
 fn store_direct(world: &DynamicWorld, t: &DynamicTile, unit: EnemyUnit) -> bool {
     let (x, y, angle) = (unit.x, unit.y, unit.rotation);
-    let cargo = CarriedPayload::Unit(unit);
+    let cargo = unit.into_passenger();
     if !front_accepts_payload(world, t, t, &cargo) {
         return false;
     }

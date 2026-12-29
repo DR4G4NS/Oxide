@@ -1630,6 +1630,14 @@ boards a Mace near the edge of a disabled payload conveyor. Both peers
 apply the selection and check the passenger against a later building
 snapshot after more than 360 ticks and a scheduled storage update.
 
+[CheckCarrierRemoval](tools/inspect/CheckCarrierRemoval.java) starts eight
+carrier types with a wall in the hold. It compares commands, player
+selection, `payEnter` and `payTake`. Removing the live carrier clears the
+hold on 30 admissions. All 34 rejections retain the original wall. This
+callback only runs when leaving the world. Saved passengers keep their
+nested cargo. Run the Rust filters `boarding_a_loaded_carrier` and
+`nested_and_multiblock_payloads` with a single test thread.
+
 [CheckAssemblyCycle](tools/inspect/CheckAssemblyCycle.java) exercises all six
 plans over 11,520 ticks, including 72 completions and 1,512 block snapshots.
 In 168 seeded releases it checks the position offsets, leg timing and next

@@ -5,7 +5,7 @@ use crate::{
     game::mounts::weapon_mounts,
     network::{
         combat::{aim, checkpoint},
-        world::{DynamicWorld, EnemyUnit, SessionPlayer, UnitAuthority},
+        world::{CarriedPayload, DynamicWorld, EnemyUnit, SessionPlayer, UnitAuthority},
     },
     state::weapons::Armament,
 };
@@ -70,6 +70,14 @@ impl EnemyUnit {
                     && w.focus.1.is_finite()
                     && checkpoint::valid_armament(&w.armament)
             })
+    }
+
+    /// PayloadComp.remove releases a live carrier's own hold. Only use
+    /// this transition for new entries. A saved passenger can still
+    /// contain cargo which must survive loading and further transfers.
+    pub(crate) fn into_passenger(mut self) -> CarriedPayload {
+        self.payloads.clear();
+        CarriedPayload::Unit(self)
     }
 
     /// Capture before detaching the old controller and runtime indexes.

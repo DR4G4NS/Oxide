@@ -666,7 +666,7 @@ fn take_passenger(world: &DynamicWorld, carrier_id: i32, target_id: i32) -> Opti
         passenger.stored_order = Some(Box::new(command));
     }
     if let Some(mut live) = world.enemies.get_mut(&carrier_id) {
-        live.payloads.push(CarriedPayload::Unit(passenger));
+        live.payloads.push(passenger.into_passenger());
     } else {
         if let Some(order) = passenger.stored_order.take() {
             world.unit_orders.insert(target_id, *order);
