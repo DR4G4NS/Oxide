@@ -92,7 +92,13 @@ fn trace(version: SimulationVersion) {
                     for &(key, _) in &keys {
                         let mut t = w.tiles.get_mut(&key).unwrap();
                         t.enabled = enabled;
-                        t.modifiers.time_scale = if (41..80).contains(&tick) { 1.5 } else { 1. };
+                        // Keep the boost through Building.update's duration
+                        // check, just as the live Java fixture does.
+                        if (41..80).contains(&tick) {
+                            t.modifiers.apply_boost(1.5, dt + 0.001);
+                        } else {
+                            t.modifiers.apply_slowdown(1., 0.);
+                        }
                     }
                     collision::sample_motion(&w, dt);
                     let drag = terrain_drag(&w, &u);
