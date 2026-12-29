@@ -82,7 +82,15 @@ fn encode_world(
         "wavetime".into(),
         world.game_state.wave_time.read().to_string(),
     );
-    meta.insert("mapname".into(), world.game_state.map_name.read().clone());
+    // A public match records the title a Java client would see. Managed
+    // sector archives use the sector key to locate the exact generation.
+    let state = &world.game_state;
+    let standalone = state.extras.map_base.lock().is_some();
+    let title = standalone
+        .then(|| state.map_title.read().clone())
+        .flatten()
+        .unwrap_or_else(|| state.map_name.read().clone());
+    meta.insert("mapname".into(), title);
     meta.insert(
         "stats".into(),
         resume::write_stats(&world.game_state.game_stats.read())?,

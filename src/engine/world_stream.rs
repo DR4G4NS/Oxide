@@ -642,7 +642,18 @@ pub fn replace_map_from_msav(
     let extracted = extract_msav_regions(compressed_msav)?;
     let map = extracted.map;
     let msav_content = extracted.content;
-    let metadata = metadata_from_msav_meta(&extracted.meta)?;
+    let mut metadata = metadata_from_msav_meta(&extracted.meta)?;
+    // SaveVersion records the title in mapname. NetworkIO sends a Map
+    // with a name tag, even if the save has no matching installed editor map.
+    if !metadata.tags.iter().any(|(key, _)| key == "name") {
+        if let Some((_, title)) = metadata
+            .tags
+            .iter()
+            .find(|(k, v)| k == "mapname" && !v.is_empty())
+        {
+            metadata.tags.push(("name".into(), title.clone()));
+        }
+    }
     let encoded_metadata = encode_network_metadata(&metadata)?;
 
     let mut map_cursor = Cursor::new(map.as_slice());

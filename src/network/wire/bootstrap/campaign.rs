@@ -63,6 +63,11 @@ impl PendingArchives {
         let bytes = crate::engine::msav_roundtrip::export_msav_world(world)?;
         let generation = rand::random::<u64>();
         let path = archive_path(&world.save_path, id, generation)?;
+        self.write_new(path, &bytes)?;
+        Ok(generation)
+    }
+
+    pub(super) fn write_new(&mut self, path: PathBuf, bytes: &[u8]) -> Result<()> {
         let parent = path.parent().unwrap();
         fs::create_dir_all(parent)?;
         // A generation only becomes visible when the JSON checkpoint is
@@ -72,11 +77,11 @@ impl PendingArchives {
             .write(true)
             .open(&path)?;
         self.0.push(path.clone());
-        file.write_all(&bytes)?;
+        file.write_all(bytes)?;
         file.sync_all()?;
         #[cfg(unix)]
         File::open(parent)?.sync_all()?;
-        Ok(generation)
+        Ok(())
     }
 }
 
@@ -94,32 +99,26 @@ fn base_path(save: &Path, id: &str, base: &Base) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// Read only the header before the map dimensions are known. Legacy tile
-/// arrays and ordinary checkpoints use the existing map selection path.
 pub(crate) fn restart(save: &Path) -> Result<Option<(String, PathBuf)>> {
-    #[derive(serde::Deserialize)]
-    struct Header {
-        #[serde(default)]
-        campaign: Campaign,
-        #[serde(default)]
-        map_name: String,
-    }
-    if !save.is_file() {
-        return Ok(None);
-    }
-    let Ok(header) =
-        serde_json::from_reader::<_, Header>(std::io::BufReader::new(File::open(save)?))
-    else {
+    let Some(header) = super::checkpoint::maps::header(save)? else {
         return Ok(None);
     };
-    let Some(id) = header.campaign.active.as_ref() else {
+    restart_path(save, &header.campaign, &header.map_name)
+}
+
+pub(super) fn restart_path(
+    save: &Path,
+    campaign: &Campaign,
+    name: &str,
+) -> Result<Option<(String, PathBuf)>> {
+    let Some(id) = campaign.active.as_ref() else {
         return Ok(None);
     };
-    header.campaign.validate()?;
-    if id != &header.map_name {
+    campaign.validate()?;
+    if id != name {
         return Err(invalid("campaign map identity mismatch"));
     }
-    let path = base_path(save, id, &header.campaign.bases[id])?;
+    let path = base_path(save, id, &campaign.bases[id])?;
     Ok(Some((id.clone(), path)))
 }
 

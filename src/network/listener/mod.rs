@@ -339,38 +339,20 @@ impl NetworkListener {
         info!("ArcNet TCP/UDP server listening on {}", addr);
 
         let connections = Arc::new(DashMap::<i32, PendingConnection>::new());
-        let resumed = if self.map_path.is_none() {
-            crate::network::wire::bootstrap::campaign::restart(&self.save_path)?
-        } else {
-            None
-        };
-        let selected = self
-            .map_path
-            .as_ref()
-            .or_else(|| resumed.as_ref().map(|(_, path)| path));
-        let (network_template, map_name, source_save) = if let Some(path) = selected {
-            let msav = std::fs::read(path)?;
+        let selected = crate::network::wire::bootstrap::checkpoint::initial_map(
+            &self.state,
+            &self.save_path,
+            self.map_path.as_deref(),
+        )?;
+        let (network_template, map_name, source_save) = if let Some((map_name, msav)) = selected {
             let template = crate::engine::world_stream::replace_map_from_msav(
                 include_bytes!("../../dummy_world.dat"),
                 &msav,
             )?;
             let meta = crate::engine::save_io::SaveIO::read_meta(msav.as_slice())?;
-            let configured_name = self.state.map_name.read().clone();
-            let map_name = if let Some((id, _)) = &resumed {
-                id.clone()
-            } else if configured_name != "maze" {
-                configured_name
-            } else {
-                path.file_stem()
-                    .and_then(|stem| stem.to_str())
-                    .unwrap_or("custom")
-                    .to_owned()
-            };
             info!(
                 "Loaded official MSAV map {} ({}x{})",
-                path.display(),
-                meta.width,
-                meta.height
+                map_name, meta.width, meta.height
             );
             (template, map_name, Some(msav))
         } else {

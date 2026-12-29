@@ -101,7 +101,40 @@ def exercise(binary, trial, jar, build):
         server.stdin.flush()
         if server.wait(timeout=20):
             raise RuntimeError(log.read_text()[-800:])
-    print(f"SMOKE_OK rotation build={build} defaults=18 custom=1 swaps=4 listings=5 stop=1 reopened=1", flush=True)
+    native = trial / "world-example.msav"
+    for attempt, (key, title) in enumerate([("archipelago", "Archipelago"), ("maze", "Maze"), ("maze", "Maze")], 1):
+        log = trial / f"restart-{attempt}.log"
+        if attempt == 3:
+            # A native slot can later be overwritten without changing
+            # the immutable base used by the active JSON checkpoint.
+            native.write_bytes(b"replaced")
+        with running(command, log, console=True) as server:
+            wait_ready(server, log, "Headless Console Ready")
+            port = int(re.search(r"listening on 127\.0\.0\.1:(\d+)", log.read_text())[1])
+            check(key, title)
+            if attempt == 1:
+                send("host maze sandbox", "Hot map swap complete: 'maze' [Sandbox]")
+                send("save-msav example", f"Exported .msav world to {native}")
+            elif attempt == 2:
+                if json.loads(save.read_text())["map_start"]["mode"] != "sandbox":
+                    raise RuntimeError("lost sandbox preset")
+                send("load-msav example", "Resumed .msav slot 'example' on 'maze'")
+            server.stdin.write(b"exit\n")
+            server.stdin.flush()
+            if server.wait(timeout=20):
+                raise RuntimeError(log.read_text()[-800:])
+    original = save.read_bytes()
+    archive, = (trial / "match-bases").glob("*.msav")
+    data = bytearray(archive.read_bytes())
+    data[len(data) // 2] ^= 1
+    archive.write_bytes(data)
+    failed = subprocess.run(command, cwd=trial, timeout=20, input=b"exit\n",
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if (failed.returncode == 0 or b"original map bytes" not in failed.stdout
+            or save.read_bytes() != original):
+        raise RuntimeError("damaged match base did not protect the last valid save")
+    print(f"SMOKE_OK rotation build={build} defaults=18 custom=1 swaps=5 listings=8 "
+          "stop=1 reopened=1 restarts=3 corrupt=1", flush=True)
 
 
 def main():

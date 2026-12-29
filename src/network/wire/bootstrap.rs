@@ -799,10 +799,16 @@ pub(crate) fn resume_match(
     admin: Option<&crate::state::administration::Administration>,
 ) -> std::io::Result<HostMapResult> {
     let meta = crate::engine::save_io::SaveIO::read_meta(msav.as_slice())?;
+    let old = store.load();
+    let state = &old.game_state;
     let name = if meta.map_name.trim().is_empty() {
         fallback_name.to_owned()
+    } else if state.map_title.read().as_ref() == Some(&meta.map_name) {
+        state.map_name.read().clone()
     } else {
-        meta.map_name
+        crate::engine::map_catalog::MapCatalog::installed(state.campaign_archive.as_ref())
+            .by_title(&meta.map_name)
+            .unwrap_or(meta.map_name)
     };
     switch_match(
         store,
@@ -1013,6 +1019,8 @@ fn switch_match(
     let mut archives = campaign::PendingArchives::default();
     if let Some(active_mode) = campaign::transition(&old_world, &world, launch, &mut archives)? {
         game_mode = active_mode;
+    } else {
+        checkpoint::maps::bind_round(&world, &source, mode.is_none(), &mut archives)?;
     }
     *state.mode.write() = game_mode;
     crate::network::fog::update(&world, 3.);

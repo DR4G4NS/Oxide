@@ -161,7 +161,22 @@ public final class CheckMapRotation {
             }
             require(input.read() == -1, "extra rotation records");
         }
+        Vars.netClient = new mindustry.core.NetClient();
+        for (String id : List.of("maze", "mudFlats")) {
+            Map original = Vars.maps.all().find(m -> key(m).equals(id));
+            var file = new arc.files.Fi(root.resolve("rotation-" + id + ".msav").toFile());
+            var meta = mindustry.io.SaveIO.getMeta(file);
+            require(original.name().equals(meta.tags.get("mapname")), "native title " + id);
+            Vars.logic.reset();
+            mindustry.io.SaveIO.load(file);
+            CheckCampaign.stopPathfinder();
+            require(Vars.state.map == original, "native catalog match " + id);
+            Vars.logic.reset();
+            CheckMapEdits.join(root.resolve("rotation-" + id + ".net"));
+            CheckCampaign.stopPathfinder();
+            require(original.name().equals(Vars.state.map.name()), "network title " + id);
+        }
         System.out.println("OK rotation build=" + Version.buildString() + " maps=20 names=60 pools=" + pools
-            + " draws=" + draws + " overrides=" + queued);
+            + " draws=" + draws + " overrides=" + queued + " saves=2 joins=2");
     }
 }

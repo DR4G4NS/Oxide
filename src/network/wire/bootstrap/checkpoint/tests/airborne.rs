@@ -63,7 +63,7 @@ fn airborne_factory_keeps_one_output_across_checkpoints_cap_changes_and_placemen
     let json = restarted(&w, "flying factory", &map);
     assert_eq!(product(&json, id), original);
     let before = cargo(&w, id).tile.payload_accum;
-    for world in [&w, &saved, &json] {
+    for (world, source) in [(&w, &map), (&saved, &native), (&json, &map)] {
         assert_eq!(world.enemies.len(), 1);
         let progress = cargo(world, id).tile.payload_accum;
         assert_eq!(progress, before);
@@ -84,7 +84,7 @@ fn airborne_factory_keeps_one_output_across_checkpoints_cap_changes_and_placemen
             flight::tick(&cold, 1.);
         }
         assert_eq!(team_unit_count(&cold, 1, 15), 1);
-        let restart = restarted(world, "live output", &map);
+        let restart = restarted(world, "live output", source);
         restart.wave_rules.write().unit_cap = 10;
         restart.enemies.get_mut(&id).unwrap().x = 156.;
         for _ in 0..15 {

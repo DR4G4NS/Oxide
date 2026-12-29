@@ -1335,6 +1335,7 @@ mod command_queue_tests {
             fires: Vec::new(),
             weather: None,
             terrain_seed: None,
+            map_start: None,
             falls: Vec::new(),
             pending_cap_deaths: Vec::new(),
             driver_bolts: Vec::new(),

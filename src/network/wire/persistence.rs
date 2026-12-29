@@ -313,6 +313,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 combat: None,
                 logic_random: None,
                 terrain_seed: None,
+                map_start: None,
                 campaign: Default::default(),
                 rules_json: String::new(),
                 static_fog: None,
@@ -355,6 +356,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         combat,
         saved_random,
         terrain_seed,
+        map_start,
         saved_campaign,
         saved_rules_json,
         static_fog,
@@ -366,7 +368,8 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             saved.campaign.validate()?;
             if let Some(id) = saved.campaign.active.as_deref() {
                 let rules = parse_wave_rules(&saved.rules_json);
-                if saved.map_name != id
+                if saved.map_start.is_some()
+                    || saved.map_name != id
                     || rules.details.sector.as_deref() != Some(id)
                     || crate::game::campaign::playable(id)
                         .is_none_or(|(planet, _)| rules.planet != planet)
@@ -519,6 +522,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 saved.combat,
                 saved.logic_random,
                 saved.terrain_seed,
+                saved.map_start,
                 saved.campaign,
                 saved.rules_json,
                 saved
@@ -561,6 +565,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             Vec::new(),
             Vec::new(),
             Vec::new(),
+            None,
             None,
             None,
             None,
@@ -1115,6 +1120,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         combat,
         logic_random: saved_random,
         terrain_seed,
+        map_start,
         campaign: saved_campaign,
         rules_json: saved_rules_json,
         static_fog,
@@ -1470,6 +1476,14 @@ pub fn snapshot_persisted_world(
             }
         }
     }
+    let map_start = state
+        .extras
+        .map_base
+        .lock()
+        .map(|base| crate::state::game_state::MapStart {
+            base,
+            mode: *state.mode.read(),
+        });
     let mut saved = PersistedWorld {
         version: 15,
         map_name: state.map_name.read().clone(),
@@ -1505,6 +1519,7 @@ pub fn snapshot_persisted_world(
         entity_groups: None,
         logic_random: Some(state.extras.rand_seeds()),
         terrain_seed: *state.extras.terrain_seed.lock(),
+        map_start,
         campaign,
         static_fog: cores.exploration(),
         markers: cores.marker_data(),

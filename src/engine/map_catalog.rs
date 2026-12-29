@@ -152,6 +152,15 @@ impl MapCatalog {
         }
     }
 
+    /// SaveVersion looks up the original map by exact editor title.
+    pub(crate) fn by_title(&self, title: &str) -> Option<String> {
+        self.0
+            .iter()
+            .filter(|(_, entry)| entry.title == title)
+            .min_by_key(|(_, entry)| entry.kind != MapFilter::Custom)
+            .map(|(name, _)| name.clone())
+    }
+
     /// Keep the filename as the stable key in admin rotations and saves.
     pub(crate) fn lookup(&self, query: &str) -> Option<String> {
         if self.0.contains_key(query) {

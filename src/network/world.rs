@@ -459,6 +459,8 @@ pub struct PersistedWorld {
     /// already carry materialized floors, overlays and obstacles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) terrain_seed: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) map_start: Option<crate::state::game_state::MapStart>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) driver_bolts: Vec<crate::network::combat::bolts::Saved>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -849,6 +851,7 @@ pub struct LoadedWorld {
     pub(crate) combat: Option<crate::network::combat::checkpoint::Saved>,
     pub(crate) logic_random: Option<(i64, i64)>,
     pub(crate) terrain_seed: Option<i64>,
+    pub(crate) map_start: Option<crate::state::game_state::MapStart>,
     pub(crate) campaign: crate::state::campaign::Campaign,
     /// Live Rules JSON (revision 15; empty for v<=14).
     pub(crate) rules_json: String,

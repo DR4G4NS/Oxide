@@ -20,6 +20,9 @@ use std::{
 };
 use tracing::info;
 
+pub(super) mod maps;
+pub(crate) use maps::initial_map;
+
 pub(crate) fn startup(
     state: &GameState,
     template: Vec<u8>,
@@ -56,7 +59,7 @@ pub(crate) fn startup(
     } else {
         Generation::Raw
     };
-    let mode = *state.mode.read();
+    let mode = maps::on_startup(state, &loaded, source)?;
     let world = prepare_selected_round(
         state,
         template,
@@ -236,10 +239,19 @@ pub(crate) fn slot(store: &WorldStore, path: &Path, admin: &Administration) -> R
             &bytes,
         )?
     } else {
-        (*old.network_template).clone()
+        maps::slot_template(&old, path, &name, loaded.map_start)?
     };
-    let mode = *old.game_state.mode.read();
+    let mode = loaded
+        .map_start
+        .map(|start| start.mode)
+        .unwrap_or_else(|| *old.game_state.mode.read());
     let state = super::staged_state(&old.game_state);
+    if loaded.campaign.active.is_none() {
+        *state.extras.map_base.lock() = loaded
+            .map_start
+            .map(|start| start.base)
+            .or_else(|| *old.game_state.extras.map_base.lock());
+    }
     *state.mode.write() = mode;
     *state.map_name.write() = name.clone();
     let candidate = prepare_selected_round(

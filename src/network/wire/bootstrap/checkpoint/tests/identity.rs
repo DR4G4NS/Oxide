@@ -72,7 +72,13 @@ fn check(w: &DynamicWorld, attacker: i32) -> [i32; 2] {
 
 #[test]
 fn a_registered_socket_survives_unrelated_native_entity_ids_and_their_references() {
-    let base = std::path::PathBuf::from(format!("target/session-ids-{}.json", std::process::id()));
+    let dir = std::path::PathBuf::from(format!(
+        "target/session-ids-{}-{}",
+        std::process::id(),
+        rand::random::<u32>()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let base = dir.join("match.json");
     let empty = source("[]");
     let mut data = vec![];
     for players in [true, false] {
@@ -103,13 +109,27 @@ fn a_registered_socket_survives_unrelated_native_entity_ids_and_their_references
             );
             data.extend(reserved.to_be_bytes());
         }
-        let restored = boot(&base, &empty);
+        let (_, source) = initial_map(&GameState::new(), &base, None)
+            .unwrap()
+            .unwrap();
+        let restored = boot(&base, &source);
         assert_eq!(check(&restored, attacker), changed);
+        // Older revisions used the configured template as the fallback.
+        let mut legacy: serde_json::Value =
+            serde_json::from_slice(&fs::read(&base).unwrap()).unwrap();
+        legacy.as_object_mut().unwrap().remove("map_start").unwrap();
+        fs::write(&base, legacy.to_string()).unwrap();
+        assert!(initial_map(&GameState::new(), &base, None)
+            .unwrap()
+            .is_none());
+        let legacy = boot(&base, &empty);
+        assert_eq!(check(&legacy, attacker), changed);
         let network = network_world_entities(&live, 1).unwrap();
         data.extend((network.len() as i32).to_be_bytes());
         data.extend(network);
         fs::remove_file(&base).unwrap();
     }
+    fs::remove_dir_all(dir).unwrap();
     if let Ok(dir) = std::env::var("OXIDE_FOG_FIXTURES") {
         fs::write(format!("{dir}/hot-ids.bin"), data).unwrap();
     }

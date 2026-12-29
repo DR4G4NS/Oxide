@@ -101,6 +101,7 @@ pub struct WorldExtras {
     /// Immediate entity updates retire unsent periodic packets for the same world.
     pub(crate) snapshot_revision: RwLock<u64>,
     pub(crate) terrain_seed: Mutex<Option<i64>>,
+    pub(crate) map_base: Mutex<Option<MapBase>>,
     pub(crate) campaign: Mutex<super::campaign::Campaign>,
     pub(crate) launches: Mutex<Vec<super::launch::Flight>>,
     /// Unit.add schedules cap removals for the next application turn.
@@ -295,6 +296,7 @@ impl Default for WorldExtras {
             logic_controls: DashMap::new(),
             pending_mined_items: Mutex::new(Vec::new()),
             terrain_seed: Mutex::default(),
+            map_base: Mutex::default(),
             campaign: Mutex::default(),
             launches: Mutex::default(),
             pending_cap_deaths: Mutex::default(),
@@ -385,7 +387,41 @@ impl WorldExtras {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A checkpoint contains tile edits relative to one base. Only catalog
+/// keys and opaque, locally generated archive numbers are accepted on load.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MapBase {
+    Embedded,
+    Msav {
+        length: u64,
+        crc32: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        archive: Option<u64>,
+    },
+}
+
+impl MapBase {
+    pub(crate) fn of(bytes: Option<&[u8]>, archive: Option<u64>) -> Self {
+        match bytes {
+            None => Self::Embedded,
+            Some(bytes) => Self::Msav {
+                length: bytes.len() as u64,
+                crc32: crc32fast::hash(bytes),
+                archive,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub(crate) struct MapStart {
+    pub base: MapBase,
+    pub mode: GameMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum GameMode {
     Survival,
     Sandbox,

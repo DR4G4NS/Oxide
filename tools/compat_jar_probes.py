@@ -1518,7 +1518,8 @@ def check_fixtures(jar_path, target, args, server) -> None:
            "filters=6336 deliveries=5808 forwards=8976 recipients=29568")
         fixture_probe(jar_path, tmp_path, "OXIDE_ROTATION", [
             "the_rotation_checks_every_possible_first_map_and_consumes_overrides_once",
-        ], "CheckMapRotation", f"OK rotation build={target.build} maps=20 names=60 pools=1200 draws=22840 overrides=3")
+            "multiplayer_titles_survive_native_saves_and_the_next_network_world",
+        ], "CheckMapRotation", f"OK rotation build={target.build} maps=20 names=60 pools=1200 draws=22840 overrides=3 saves=2 joins=2")
         fixture_probe(jar_path, tmp_path, "OXIDE_RPC_FIXTURES", [
             "discovery_limits_each_encoded_field_and_pads_only_the_lan_reply",
         ], "CheckDiscovery", f"OK discovery build={target.build} listings=35 cutMaps=20 datagrams={6 if target.build == '160.5' else 5}")

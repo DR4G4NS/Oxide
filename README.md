@@ -119,6 +119,8 @@ Use `reloadmaps` to rebuild the rotation. Bare `nextmap` advances it immediately
 
 With `--save-file world-delta.json`, the example slots are `world-delta-before.json` and `world-delta-before.msav`. JSON readers accept existing Oxide revisions 1–15 and write revision 15. Native exports use Mindustry Save13. **Back up the original map, checkpoint and `admin-data.json` before upgrading.** Use `--map-file` to start from a map and `load-msav` to resume a running match with its saved rules and clocks.
 
+After a rotation, restart with the same `--save-file` and map catalog. Revision 15 records the preset, byte count and CRC32 of the base MSAV. Keep the original file for `--map-file`. A native resume or a hot switch to an external file stores its base next to the checkpoint in `match-bases/`. **Keep this directory with the JSON slots**, including older slots. Oxide leaves these copies in place. Older binaries ignore the new field and may require manual map selection. Use `exit` to release the game port. `stop` keeps it reserved for the next `host`.
+
 If `unitPayloadUpdate` is enabled, a factory carried by an Oct can still hold a reference to a unit it has already released. Use JSON to keep that reference across restarts. Both official builds and Oxide read the passenger and the active unit separately from MSAV. Raising the cap after a native reload can release a second unit.
 
 A JSON checkpoint supports up to 50,000 top-level units and 50,000 player profiles. Profiles include past visitors. Older Oxide builds cannot reopen saves with more than 4,096 units or 1,024 profiles. MSAV and the initial network transfer count units, fires, puddles, weather and launch payloads together against the same 50,000-entity limit. A failed save leaves the previous file in place.
@@ -305,6 +307,8 @@ Un servidor dedicado nuevo arranca con `shuffle all`. Los archivos de administra
 Usa `reloadmaps` para actualizar la rotación. `nextmap` sin argumentos cambia de mapa de inmediato. Los nombres de partida admiten hasta 64 letras ASCII, dígitos, guiones o guiones bajos. `saves` incluye ambos formatos junto al archivo de control configurado.
 
 Con `--save-file world-delta.json`, estos ejemplos crean `world-delta-antes.json` y `world-delta-antes.msav`. Oxide lee las revisiones JSON 1 a 15 y escribe la 15. La exportación nativa usa Save13. Usa `--map-file` para empezar desde el mapa y `load-msav` para recuperar una partida en marcha, con sus reglas y temporizadores.
+
+Después de una rotación, reinicia con el mismo `--save-file` y catálogo de mapas. La revisión 15 registra el modo, el número de bytes y el CRC32 del MSAV base. Conserva el archivo original para `--map-file`. Al reanudar un MSAV o cambiar en caliente a un archivo externo, Oxide guarda su base junto al JSON en `match-bases/`. **Conserva este directorio con las partidas JSON**, incluidas las antiguas. Oxide mantiene esas copias. Los binarios anteriores ignoran el nuevo campo y pueden necesitar que elijas el mapa manualmente. Usa `exit` para liberar el puerto. `stop` lo mantiene reservado para el próximo `host`.
 
 Con `unitPayloadUpdate`, una fábrica transportada por un Oct puede seguir haciendo referencia a una unidad que ya soltó. Usa JSON para conservar ese vínculo al reiniciar. Al cargar un MSAV, Oxide y las dos versiones oficiales leen por separado al pasajero y a la unidad activa. Si subes el límite de unidades después de cargarlo, puede salir una segunda unidad.
 

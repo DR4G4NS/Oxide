@@ -263,6 +263,18 @@ The JSON reader retains all bits of the two double-precision values.
 
 [Checkpoint code](src/network/wire/persistence.rs) accepts Oxide JSON revisions 1–15. New snapshots use revision 15. If `timer_time` is absent, the earlier single simulation time supplies both clocks. The persistence worker serializes captured state and replaces the destination atomically. Explicitly named JSON slots belong to a base map. The worker checks the originating world and load generation at the final rename. A map switch commits the candidate checkpoint before publishing the new world or disconnecting clients that were still loading. Failed writes keep the previous round live.
 
+[Map selection](src/network/wire/bootstrap/checkpoint/maps.rs) reads the
+optional `map_start` record in revision 15 before choosing dimensions.
+It distinguishes the embedded world from a registered MSAV, including the
+two worlds that use the historical `maze` key. The console, game-over timer
+and startup share the [catalog](src/engine/map_catalog.rs). A checkpoint
+can select only an exact catalog key or an opaque archive number. An
+explicit operator path comes from the CLI. The byte count and CRC32 detect
+changed inputs. A native load and an external hot host use immutable local
+files in `match-bases/` with the same commit and cleanup mechanism as
+sector generations. Archived sectors have their own identity and exclude
+`map_start`. Older slots continue to use the configured map.
+
 The [world entity limit](src/state/mod.rs) applies to the combined native MSAV and network entity lists on both read and write. JSON allows up to 50,000 entries each for top-level units, player profiles and launch payloads. A passenger belongs to the carrier record. Profile counts include disconnected visitors across map changes. The writer checks the same limits as the reader before replacing a checkpoint, including separate limits for puddles, fires, flags and rules. Older readers cannot restore more than 4,096 units or 1,024 profiles.
 
 Native payloads contain no unit IDs. [World restoration](src/network/world.rs) reserves saved IDs before walking nested units and buildings to allocate missing ones. A carried factory can hold a reference to a product that is already active. JSON tracks that reference on the flying factory with `carried.released` and on a placed passenger with `restored_activity.live_output`. Placing the factory or handing the passenger to a belt keeps the same unit. A drop from a carrier gives it a new ID in its existing update and sync slots. An MSAV reload creates a separate passenger, just as the JAR does.
