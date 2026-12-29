@@ -98,7 +98,7 @@ pub(crate) fn base_demand(block: i16) -> Option<BaseDemand> {
 
 impl BuildingModifiers {
     pub(crate) fn read_efficiency(&mut self, block: i16, efficiency: [u8; 2]) {
-        if base_demand(block).is_some() || matches!(block, 377..=383 | 386..=392) {
+        if base_demand(block).is_some() || matches!(block, 377..=383 | 386..=392 | 429) {
             self.base_efficiency = Some(f32::from(efficiency[0]) / 255.);
         }
         if matches!(block, 257 | 258 | 260 | 306 | 307 | 345..=348) {

@@ -1659,6 +1659,9 @@ pub(crate) fn read_saved_building_tail(
     if matches!(tile.block, 255 | 256) {
         return crate::network::combat::force::base::read_tail(tile, revision, extra);
     }
+    if tile.block == crate::network::buildings::accelerator::BLOCK {
+        return crate::network::buildings::accelerator::read(tile, extra, revision);
+    }
     if extra.is_empty() && !matches!(tile.block, 5..=20 | 249 | 315 | 316 | 323 | 324) {
         return Ok(());
     }

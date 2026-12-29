@@ -5,7 +5,7 @@ use super::{inventory_count, stored_liquid_amount};
 use crate::{
     game::{building, content::block_requirements, production::recipe, turrets},
     network::{
-        buildings::{build_tower, data::BuildingData, payload_production, projector},
+        buildings::{accelerator, build_tower, data::BuildingData, payload_production, projector},
         combat::shockwave,
         economy::{assembly, crafting, factories, regen, stations},
         world::{DynamicTile, DynamicWorld},
@@ -69,7 +69,7 @@ pub(in crate::network::economy) fn ready(w: &DynamicWorld, t: &DynamicTile, delt
         393..=395 => assembly::supplied(w, t, dt),
         406 | 407 => payload_production::supplied(w, t),
         427 => building::pad(t.block).is_some_and(|s| enough(s.liquid, s.amount)),
-        429 => block_requirements(341)
+        accelerator::BLOCK => block_requirements(accelerator::CORE)
             .iter()
             .all(|&(id, n)| inventory_count(&t.inventory, id as i16) >= n),
         _ => true,

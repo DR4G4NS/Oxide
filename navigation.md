@@ -1997,6 +1997,18 @@ and `SectorInfo.write`. Run
 The two launch charges are separate. A payment can consume only part of
 the excess and still bring the remaining stock down to capacity.
 
+[CheckAccelerator](tools/inspect/CheckAccelerator.java) follows the
+[interplanetary accelerator](src/network/buildings/accelerator.rs)
+for 7,680 ticks with missing materials, partial power, slowdown,
+temporary shutdowns and team cheats. It compares 168,960 item limits
+and 112 saves, including the older revision without a progress float.
+A finished core adds room for a Nucleus inventory. The building record
+contains its progress while the mlog sensor returns null. Both clients
+request a block snapshot after 360 ticks and also check the readings
+from the processor in a periodic vault snapshot. The comparison covers
+core construction and storage. It does not exercise the launch menu.
+Run `cargo test --locked --lib accelerator:: -- --test-threads=1`.
+
 [CheckPadTurns](tools/inspect/CheckPadTurns.java) compares a processor
 and two pads before and after loading cargo in 16 layouts. It checks
 the landing stock, water, launch charge, processor readings and next

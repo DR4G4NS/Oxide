@@ -138,7 +138,7 @@ fn measure(r: &mut Bytes<'_>, block: i16, v: u8) -> Result<()> {
             _ => {}
         },
         270 | 414 if v == 0 => skip(r, 1)?,
-        272 | 273 | 339..=344 | 437..=439 if v == 0 => {}
+        272 | 273 | 339..=344 | 429 | 437..=439 if v == 0 => {}
         // Retired blocks read their historical fields but no longer write them.
         421 => skip(r, 12)?,
         422..=424 => skip(r, 8)?,

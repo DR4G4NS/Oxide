@@ -641,6 +641,7 @@ fn processor_edits_keep_binding_indices_until_the_building_is_replaced() {
     }
 }
 
+mod accelerator;
 mod edits;
 mod turns;
 
