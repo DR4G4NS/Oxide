@@ -1,5 +1,6 @@
 //! A building holder supplies a position, not the power graph of a
 //! flying carrier. Each embedded machine executes at its holder's turn.
+mod barrels;
 use super::*;
 use crate::network::{
     buildings::{

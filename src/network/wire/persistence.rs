@@ -1466,7 +1466,8 @@ pub fn snapshot_persisted_world(
     assembler_drones.sort_unstable_by_key(|(position, _)| *position);
     let clock = state.simulation_time.snapshot();
     let campaign = state.extras.campaign.lock().clone();
-    let mut combat = crate::network::combat::checkpoint::Saved::capture(state, &enemy_snapshot);
+    let mut combat =
+        crate::network::combat::checkpoint::Saved::capture(state, &enemy_snapshot, tiles);
     let driver_bolts = match cores.live_world() {
         Some(w) => combat.capture_projectiles(w),
         None => cores.driver_bolts(),

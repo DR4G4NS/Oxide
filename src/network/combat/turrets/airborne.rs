@@ -64,39 +64,87 @@ fn source(w: &DynamicWorld, r: &ScheduledBarrel) -> Option<(EnemyUnit, bool)> {
         .map(|f| ((*f.unit).clone(), true))
 }
 
-pub(super) fn fire(w: &DynamicWorld, out: &dyn FrameEmit, dt: f32, r: ScheduledBarrel) -> bool {
-    let Some((u, falling)) = source(w, &r) else {
-        return false;
-    };
-    let Some((index, gun)) = u.payloads.iter().enumerate().find_map(|(i, p)| match p {
-        CarriedPayload::Build(b)
-            if b.tile.generation == r.generation
-                && b.tile.block == r.ammo.block
-                && b.tile
-                    .turret
-                    .as_ref()
-                    .is_some_and(|s| s.control.pending > 0) =>
-        {
-            Some((i, b))
+fn matches_gun(b: &DynamicTile, r: &ScheduledBarrel) -> bool {
+    b.generation == r.generation
+        && b.block == r.ammo.block
+        && b.turret.as_ref().is_some_and(|s| s.control.pending > 0)
+}
+
+/// Find the *current* holder. A conveyor can deliver a charged payload
+/// between scheduling and firing. No map guard may cover the shot.
+fn on_line(w: &DynamicWorld, out: &dyn FrameEmit, dt: f32, r: ScheduledBarrel) -> bool {
+    use crate::network::buildings::{payload::Motion, payload_conveyor};
+    let Some((holder, t, center)) = w.tiles.iter().find_map(|outer| {
+        let CarriedPayload::Build(b) = outer.payload.as_deref()? else {
+            return None;
+        };
+        if !matches_gun(&b.tile, &r) {
+            return None;
         }
-        _ => None,
+        let center = if matches!(outer.block, 398..=401) {
+            payload_conveyor::cargo_center(&outer)
+        } else {
+            Motion::get(&outer).center(&outer)
+        };
+        Some((outer.identity(), b.tile.clone(), center))
     }) else {
         return false;
     };
-    // Resolve the launch with no unit map or destruction guard held.
-    let mut tile = gun.tile.clone();
-    let Some(s) = crate::game::turrets::turret(tile.block) else {
+    let Some(tile) = launch(w, out, dt, r, t, center) else {
         return false;
     };
+    let Some(mut live) = w
+        .tiles
+        .get_mut(&holder.position)
+        .filter(|b| b.identity() == holder)
+    else {
+        return false;
+    };
+    let Some(CarriedPayload::Build(b)) = live.payload.as_deref_mut() else {
+        return false;
+    };
+    if b.tile.team != tile.team || !matches_gun(&b.tile, &r) {
+        return false;
+    }
+    b.tile = tile;
+    b.sync.clear();
+    true
+}
+
+fn launch(
+    w: &DynamicWorld,
+    out: &dyn FrameEmit,
+    dt: f32,
+    r: ScheduledBarrel,
+    mut tile: DynamicTile,
+    center: (f32, f32),
+) -> Option<DynamicTile> {
+    let spec = crate::game::turrets::turret(tile.block)?;
     driver::carried_step(
         w,
         out,
         &mut tile,
-        s,
+        spec,
         dt,
-        (u.x, u.y),
+        center,
         driver::Phase::Delayed(r),
     );
+    Some(tile)
+}
+
+pub(super) fn fire(w: &DynamicWorld, out: &dyn FrameEmit, dt: f32, r: ScheduledBarrel) -> bool {
+    let Some((u, falling)) = source(w, &r) else {
+        return on_line(w, out, dt, r);
+    };
+    let Some((index, gun)) = u.payloads.iter().enumerate().find_map(|(i, p)| match p {
+        CarriedPayload::Build(b) if matches_gun(&b.tile, &r) => Some((i, b)),
+        _ => None,
+    }) else {
+        return false;
+    };
+    let Some(tile) = launch(w, out, dt, r, gun.tile.clone(), (u.x, u.y)) else {
+        return false;
+    };
     let publish = |hold: &mut Vec<CarriedPayload>| {
         let Some(CarriedPayload::Build(b)) = hold.get_mut(index) else {
             return false;

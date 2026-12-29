@@ -121,6 +121,11 @@ impl Lane {
     }
 }
 
+/// Position at the end of the last turn, before the next Time.run.
+pub(crate) fn cargo_center(t: &DynamicTile) -> (f32, f32) {
+    Lane::get(t).position(t)
+}
+
 fn fraction(t: f32) -> f32 {
     let x = if t <= 0.5 { 2. * t } else { 2. * (t - 1.) };
     let p = (f64::from(x).powi(5) * 0.5) as f32;
@@ -363,7 +368,7 @@ impl Sweep<'_> {
                 };
                 Some((
                     t.payload.clone(),
-                    Lane::get(&t).position(&t),
+                    cargo_center(&t),
                     b.tile.identity(),
                     b.tile.block,
                     b.tile.team,

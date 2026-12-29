@@ -1742,7 +1742,15 @@ machines through four conveyor types and two payload drivers. It compares
 enabled or disabled and both values of `unitPayloadUpdate`. The held
 building runs before the slide. It keeps its own power status and samples
 the position from the last slide. A conveyor runs its load even with unit
-payload updates disabled.
+payload updates disabled. `smoke_pilot.py --dock` reads three graphite
+from a press in a conveyor on a periodic block snapshot after 360 ticks.
+
+[CheckLineBarrels](tools/inspect/CheckLineBarrels.java) queues a Scatter,
+Lancer or Salvo on each holder. It compares 13,392 ticks, 1,080 shots,
+4,068 queued states, projectile counts and the target’s shield and HP.
+Of 54 trials, 36 transfer a charged turret to another holder. In 18 of
+these Rust restores the cargo and callbacks from JSON before continuing
+against the uninterrupted JAR trace.
 
 [CheckPayloadTurns](tools/inspect/CheckPayloadTurns.java) exercises all six
 placement orders of each source or constructor, conveyor or router and

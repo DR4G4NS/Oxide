@@ -107,7 +107,11 @@ pub(crate) fn detach_session_targets(a: &mut Armament) {
 }
 
 impl Saved {
-    pub(crate) fn capture(state: &GameState, bodies: &[EnemyUnit]) -> Self {
+    pub(crate) fn capture(
+        state: &GameState,
+        bodies: &[EnemyUnit],
+        tiles: &dashmap::DashMap<i32, DynamicTile>,
+    ) -> Self {
         let mut units = Vec::new();
         let mut kinds = HashMap::new();
         for body in bodies {
@@ -135,7 +139,7 @@ impl Saved {
                 ScheduledShot::Turret(_) | ScheduledShot::Arc(_) => true,
             })
             .collect();
-        callbacks::retain_carried(&mut rounds, bodies);
+        callbacks::retain_carried(&mut rounds, bodies, tiles);
         let random = state.extras.destruction.lock().rand.state();
         Self {
             random,
@@ -283,7 +287,7 @@ mod tests {
                     ..ScheduledRound::default()
                 }));
         }
-        let saved = Saved::capture(&state, &bodies);
+        let saved = Saved::capture(&state, &bodies, &dashmap::DashMap::new());
         assert_eq!(saved.units.len(), 1);
         assert_eq!(saved.rounds.len(), 2);
         assert!(saved.units[0].1.mounts[0].lock.is_none());

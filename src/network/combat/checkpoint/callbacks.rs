@@ -20,13 +20,17 @@ fn live(tiles: &DashMap<i32, DynamicTile>, shot: &ScheduledBarrel) -> bool {
 
 // A fresh native payload has generation zero and no timer. JSON restores
 // a callback only when its nonzero instance is present exactly once.
-fn holds(shots: &[ScheduledShot], bodies: &[EnemyUnit]) -> HashMap<u64, i16> {
+fn holds(
+    shots: &[ScheduledShot],
+    bodies: &[EnemyUnit],
+    tiles: &DashMap<i32, DynamicTile>,
+) -> HashMap<u64, i16> {
     let mut index = HashMap::new();
     if shots
         .iter()
         .any(|s| matches!(s, ScheduledShot::Turret(r) if r.position == EMPTY_TILE))
     {
-        for p in bodies.iter().flat_map(|u| &u.payloads) {
+        let mut register = |p: &CarriedPayload| {
             if let CarriedPayload::Build(b) = p {
                 let t = &b.tile;
                 if t.generation > 0 && t.generation < u64::MAX && t.turret.is_some() {
@@ -36,13 +40,25 @@ fn holds(shots: &[ScheduledShot], bodies: &[EnemyUnit]) -> HashMap<u64, i16> {
                         .or_insert(t.block);
                 }
             }
+        };
+        for p in bodies.iter().flat_map(|u| &u.payloads) {
+            register(p);
+        }
+        for t in tiles {
+            if let Some(p) = t.payload.as_deref() {
+                register(p);
+            }
         }
     }
     index
 }
 
-pub(super) fn retain_carried(shots: &mut Vec<ScheduledShot>, bodies: &[EnemyUnit]) {
-    let guns = holds(shots, bodies);
+pub(super) fn retain_carried(
+    shots: &mut Vec<ScheduledShot>,
+    bodies: &[EnemyUnit],
+    tiles: &DashMap<i32, DynamicTile>,
+) {
+    let guns = holds(shots, bodies, tiles);
     shots.retain(|s| match s {
         ScheduledShot::Turret(r) if r.position == EMPTY_TILE => {
             guns.get(&r.generation) == Some(&r.ammo.block)
@@ -102,7 +118,7 @@ pub(super) fn valid(
     flights: Option<&Flights>,
     bodies: &[EnemyUnit],
 ) -> bool {
-    let guns = holds(shots, bodies);
+    let guns = holds(shots, bodies, tiles);
     let rays = parents(shots, flights);
     let mut towers = HashMap::new();
     let mut arcs = HashMap::new();
@@ -134,12 +150,14 @@ pub(super) fn valid(
     })
 }
 
-fn restore_barrel_counts(u: &mut EnemyUnit, airborne: &HashMap<u64, usize>) {
-    for p in &mut u.payloads {
+fn restore_barrel_counts<'a>(
+    slots: impl IntoIterator<Item = &'a mut CarriedPayload>,
+    carried: &HashMap<u64, usize>,
+) {
+    for p in slots {
         if let CarriedPayload::Build(b) = p {
             let generation = b.tile.generation;
-            if let (Some(&count), Some(turret)) =
-                (airborne.get(&generation), b.tile.turret.as_mut())
+            if let (Some(&count), Some(turret)) = (carried.get(&generation), b.tile.turret.as_mut())
             {
                 note_building_generation(generation);
                 turret.control.pending = count;
@@ -161,11 +179,14 @@ pub(super) fn install(shots: &[ScheduledShot], w: &DynamicWorld) {
         }
     }
     if !airborne.is_empty() {
+        for mut t in w.tiles.iter_mut() {
+            restore_barrel_counts(t.payload.as_deref_mut(), &airborne);
+        }
         for mut u in w.enemies.iter_mut() {
-            restore_barrel_counts(&mut u, &airborne);
+            restore_barrel_counts(&mut u.payloads, &airborne);
         }
         for f in &mut w.game_state.extras.destruction.lock().wrecks {
-            restore_barrel_counts(&mut f.unit, &airborne);
+            restore_barrel_counts(&mut f.unit.payloads, &airborne);
         }
     }
     for (position, count) in pending {

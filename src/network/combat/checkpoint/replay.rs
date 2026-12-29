@@ -21,7 +21,7 @@ use crate::{
 use std::cell::RefCell;
 
 fn snapshot(w: &DynamicWorld) -> Vec<u8> {
-    let mut record = Saved::capture(&w.game_state, &w.synced_units());
+    let mut record = Saved::capture(&w.game_state, &w.synced_units(), &w.tiles);
     let cargo = record.capture_projectiles(w);
     serde_json::to_vec(&(record, cargo)).unwrap()
 }
