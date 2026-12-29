@@ -1,8 +1,7 @@
 //! Shared post-placement lifecycle.
 //!
-//! Every construction path (players, builder units, logic and future plugins)
-//! must call this service after inserting the tile and before broadcasting or
-//! persisting it. This is the Rust equivalent of `Building.created/placed`.
+//! Constructing a block runs both creation and placement. A direct tile
+//! edit creates a building without running its placement callbacks.
 
 use crate::network::buildings::power;
 use crate::network::world::DynamicWorld;
@@ -18,11 +17,7 @@ pub struct PlacementChanges {
     pub power_node_configs: Vec<(i32, Vec<u8>)>,
 }
 
-pub fn after_placement(
-    world: &DynamicWorld,
-    position: i32,
-    initial_config: &[u8],
-) -> PlacementChanges {
+pub(super) fn after_creation(world: &DynamicWorld, position: i32, initial_config: &[u8]) {
     let editing = world.wave_rules.read_recursive().editor;
     let block = world.tiles.get_mut(&position).map(|mut t| {
         t.modifiers.editor_placed = editing;
@@ -47,11 +42,10 @@ pub fn after_placement(
             }
         }
     }
-    let changes = attach(world, position, initial_config);
+    register(world, position, initial_config);
     if let Some(block @ (377..=379 | 386..=388)) = block {
         crate::network::economy::choose_initial_plan(world, position, block);
     }
-    changes
 }
 
 /// A newly constructed weapon or build tower creates a BlockUnit. Its
@@ -174,8 +168,12 @@ pub(crate) fn register(world: &DynamicWorld, position: i32, initial_config: &[u8
     }
 }
 
-fn attach(world: &DynamicWorld, position: i32, initial_config: &[u8]) -> PlacementChanges {
-    register(world, position, initial_config);
+pub fn after_placement(
+    world: &DynamicWorld,
+    position: i32,
+    initial_config: &[u8],
+) -> PlacementChanges {
+    after_creation(world, position, initial_config);
     if world
         .tiles
         .get(&position)

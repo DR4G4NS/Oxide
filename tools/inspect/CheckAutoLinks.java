@@ -10,14 +10,23 @@ import mindustry.core.Version;
 import mindustry.game.Team;
 import mindustry.gen.Building;
 import mindustry.gen.Groups;
+import mindustry.logic.LExecutor;
+import mindustry.logic.LVar;
+import mindustry.logic.TileLayer;
 import mindustry.world.Tile;
 import mindustry.world.blocks.payloads.BuildPayload;
 
 /** Compare ordered power modules after vanilla placement, removal,
  * manual disconnection and payload relocation. */
 public final class CheckAutoLinks {
-    static int scenes, steps, readings, linked, drops, removed;
+    static int scenes, steps, readings, linked, drops, removed, edits;
     static Map<String,Integer> errors = new LinkedHashMap<>();
+
+    static LVar number(int value) {
+        var v = new LVar("n");
+        v.setnum(value);
+        return v;
+    }
 
     static void replay(DataInputStream in) throws IOException {
         Groups.clear();
@@ -44,6 +53,18 @@ public final class CheckAutoLinks {
                     tile.build.updateProximity();
                     Vars.indexer.addIndex(tile);
                     tile.build.placed();
+                }
+                case 6 -> {
+                    var what = new LVar("block");
+                    what.setobj(block);
+                    var before = tile.build;
+                    new LExecutor.SetBlockI(number(tile.x), number(tile.y), what,
+                        number(team.id), number(0), TileLayer.block).run(null);
+                    if (tile.build != before) {
+                        tile.build.updateProximity();
+                        Vars.indexer.addIndex(tile);
+                        edits++;
+                    }
                 }
                 case 1 -> {
                     Vars.indexer.removeIndex(tile);
@@ -96,7 +117,7 @@ public final class CheckAutoLinks {
             while (in.available() > 0) replay(in);
         }
         String summary = "auto links build=" + Version.buildString() + " grids=" + scenes +
-            " steps=" + steps + " readings=" + readings + " connected=" + linked + " drops=" + drops + " removed=" + removed;
+            " steps=" + steps + " readings=" + readings + " connected=" + linked + " drops=" + drops + " removed=" + removed + " edits=" + edits;
         if (!errors.isEmpty()) throw new AssertionError(summary + " mismatches=" + errors);
         System.out.println("OK " + summary);
     }

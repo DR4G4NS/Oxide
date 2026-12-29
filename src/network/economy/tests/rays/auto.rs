@@ -6,6 +6,7 @@ use crate::network::buildings::placement;
 #[derive(Clone, Copy)]
 enum Event {
     Build(i16, i32),
+    Edit(i16, i32),
     Remove(i32),
     Pickup(i32),
     Drop(i32),
@@ -26,6 +27,33 @@ fn scene(trace: &mut Vec<u8>, events: &[Event]) {
                 rebuild_footprints(&w);
                 placement::after_placement(&w, p, &[]);
                 (0, p, b)
+            }
+            Edit(b, p) => {
+                use crate::logic::{compile, ExecutorState, WorldView};
+                let name = crate::game::block_names::block_name_from_id(b).unwrap();
+                let code = format!("setblock block @{name} {} {} 1 0", p >> 16, p as i16);
+                let mut processor = ExecutorState::new(compile(&code).unwrap(), vec![]);
+                processor.privileged = true;
+                let create = !w.tiles.contains_key(&p);
+                let _ = w.game_state.extras.take_calls();
+                processor.run_tick(
+                    Some(&WorldView {
+                        world: &w,
+                        processor_pos: 0,
+                        out: &crate::network::outbound::NOOP,
+                    }),
+                    1,
+                );
+                assert_eq!(w.tiles.get(&p).unwrap().block, b);
+                let calls = w.game_state.extras.take_calls();
+                if create {
+                    let tile =
+                        crate::network::wire::calls::encode_set_tile_frame(p, b, 1, 0).unwrap();
+                    assert_eq!(calls, [tile]);
+                } else {
+                    assert!(calls.is_empty());
+                }
+                (6, p, b)
             }
             Remove(p) => {
                 placement::remove_building_from_world(&w, p).unwrap();
@@ -94,6 +122,14 @@ fn power_node_placement_uses_its_own_range_and_keeps_disconnected_grids_isolated
                         Team(target, 1),
                     ],
                 );
+            }
+            // World edits initialize a new building without a construction
+            // callback. A subsequent real placement can still find it.
+            let q = p + d * 5;
+            for (first, last) in [(node, 306), (306, node)] {
+                scene(&mut data, &[Build(first, p), Edit(last, q)]);
+                scene(&mut data, &[Edit(first, p), Build(last, q), Edit(last, q)]);
+                scene(&mut data, &[Edit(first, p), Edit(last, q)]);
             }
             // The insulated ray starts at the newly placed building.
             // A ray in the opposite direction can visit different cells.

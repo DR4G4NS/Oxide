@@ -1073,11 +1073,12 @@ public final class SmokeJoin1597 {
         static final int laser = 174 << 16 | 123, oldEnd = 198 << 16 | 123, newEnd = 222 << 16 | 123;
         int capacity, panelWidth;
         boolean linkedLaser;
-        int laserReplay;
+        int laserReplay, edits;
+        static final int editNode = 180 << 16 | 140, editBattery = 185 << 16 | 140;
         static final int barrier = 164 << 16 | 100, scanner = 166 << 16 | 102;
         int percent, repaired, operating, active, stock, progress, production, salvage, shipped, poweredStations, shipyard, rebuilt;
         float radarHealth, wallHealth;
-        static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked, factory, upgrade, dryTank, bank, board, half, heater, landing, gun, barrier, scanner, accelerator, laser, oldEnd, newEnd};
+        static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked, factory, upgrade, dryTank, bank, board, half, heater, landing, gun, barrier, scanner, accelerator, laser, oldEnd, newEnd, editNode, editBattery};
         int mirrored, energy, temperature, arrivals, landed;
         float charge;
         float filled;
@@ -1112,6 +1113,25 @@ public final class SmokeJoin1597 {
             if (build.block.id != 319 || !java.util.Arrays.equals(build.power.links.toArray(), expected))
                 throw new AssertionError("BeamLink at " + pos + " got " + build.power.links + " expected "
                     + java.util.Arrays.toString(expected));
+        }
+
+        void edit(mindustry.gen.SetTileCallPacket packet) {
+            try {
+                packet.handled();
+                int pos = packet.tile.pos();
+                if (pos != editNode && pos != editBattery) return;
+                if (++edits > 2 || pos != (edits == 1 ? editNode : editBattery)
+                        || packet.block.id != (edits == 1 ? 302 : 306)
+                        || packet.team.id != 1 || packet.rotation != 0)
+                    throw new AssertionError("unexpected setblock " + packet.block + " " + pos);
+                packet.handleClient();
+                if (Vars.world.build(pos).power.links.size != 0)
+                    throw new AssertionError("unexpected automatic link");
+                if (!Float.isNaN(correctedAt)) correctedAt = elapsed;
+            } catch (Throwable error) {
+                failure = error;
+                done.countDown();
+            }
         }
 
         void laserChanged() {
@@ -1183,6 +1203,8 @@ public final class SmokeJoin1597 {
         void correction(mindustry.gen.TileConfigCallPacket packet) {
             try {
                 packet.handled();
+                if (packet.build != null && (packet.build.pos() == editNode || packet.build.pos() == editBattery))
+                    throw new AssertionError("unexpected config after setblock");
                 if (packet.build != null && (packet.build.pos() == laser || packet.build.pos() == oldEnd)) {
                     int pos = packet.build.pos();
                     if (laserReplay != 3) {
@@ -1265,7 +1287,7 @@ public final class SmokeJoin1597 {
                     connection.sendTCP(request);
                 }
             }
-            // This world has no processors. Snapshots must preserve both
+            // No processor draws random numbers. Snapshots must preserve both
             // GlobalVars.rand words from the initial NetworkIO stream.
             if (packet.rand0 != mindustry.logic.GlobalVars.rand.seed0
                     || packet.rand1 != mindustry.logic.GlobalVars.rand.seed1
@@ -1290,6 +1312,13 @@ public final class SmokeJoin1597 {
                     if ((pos == laser || pos == oldEnd || pos == newEnd) && elapsed - correctedAt > 360) {
                         laserState(pos, build, true);
                         flow |= 1 << (pos == laser ? 19 : pos == oldEnd ? 20 : 21);
+                        continue;
+                    }
+                    if ((pos == editNode || pos == editBattery) && elapsed - correctedAt > 360) {
+                        if (edits != 2 || block.id != (pos == editNode ? 302 : 306)
+                                || build.power.links.size != 0 || Vars.world.build(pos).power.links.size != 0)
+                            throw new AssertionError("setblock links " + edits + " " + build.power.links);
+                        flow |= 1 << (pos == editNode ? 22 : 23);
                         continue;
                     }
                     if (pos == accelerator && elapsed - correctedAt > 360) {
@@ -1568,6 +1597,8 @@ public final class SmokeJoin1597 {
             System.out.println("SMOKE_OK mass driver client=" + Version.buildString() + " cargo=35/18"
                 + " senderSnapshots=" + sent + " receiverSnapshots=" + delivered + " ticks=" + elapsed);
             if (energy != Math.round(charge)) throw new AssertionError("battery " + charge + " meter " + energy);
+            System.out.println("SMOKE_OK setblock client=" + Version.buildString()
+                + " edits=" + edits + " links=0 ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK beam link client=" + Version.buildString()
                 + " ends=3 ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK accelerator client=" + Version.buildString() + " capacity=" + capacity
@@ -2217,6 +2248,8 @@ public final class SmokeJoin1597 {
                 } else if (router != null && object instanceof mindustry.gen.LandingPadLandedCallPacket packet) {
                     packet.handled();
                     if (packet.tile != null && packet.tile.pos() == RouterTrace.landing) router.arrivals++;
+                } else if (router != null && object instanceof mindustry.gen.SetTileCallPacket packet) {
+                    router.edit(packet);
                 } else if (router != null && object instanceof mindustry.gen.TileConfigCallPacket packet) {
                     router.correction(packet);
                 } else if (router != null && object instanceof mindustry.gen.BlockSnapshotCallPacket packet) {

@@ -88,6 +88,9 @@ end"""
         monitor = b"""getblock building gate 88 115
 sensor closed gate @enabled
 jump 0 notEqual closed 0
+setblock block @power-node 180 140 1 0
+setblock block @battery 185 140 1 0
+setblock block @battery 185 140 1 0
 wait 1.2
 getblock building faucet 121 91
 getblock building tank 117 91
@@ -537,6 +540,8 @@ end"""
                     raise RuntimeError(f"missing accelerator state for {build}")
                 if args.mode == "survival" and f"SMOKE_OK beam link client={build} ends=3 " not in text:
                     raise RuntimeError(f"missing BeamLink replacement for {build}")
+                if args.mode == "survival" and f"SMOKE_OK setblock client={build} edits=2 links=0 " not in text:
+                    raise RuntimeError(f"missing world processor tile edits for {build}")
                 if args.mode == "survival" and f"SMOKE_OK screens client={build} width=52 " not in text:
                     raise RuntimeError(f"missing team screen width for {build}")
                 if args.mode == "survival" and f"SMOKE_OK rebuild client={build} checks=3 " not in text:

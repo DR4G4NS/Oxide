@@ -42,7 +42,7 @@ impl WorldView<'_> {
             }
             TileLayer::Block if !properties.floor || block == 0 => {
                 let rotation = (rotation as i32).clamp(0, 3) as u8;
-                let Some(changes) =
+                let Some(()) =
                     construction::replacement::set_block(world, pos, block, team, rotation)
                 else {
                     return;
@@ -51,13 +51,6 @@ impl WorldView<'_> {
                     calls::encode_set_tile_frame(pos, block, team, i32::from(rotation))
                 {
                     extras.queue_call(frame);
-                }
-                for (position, config) in changes.power_node_configs {
-                    if let Ok(frame) =
-                        crate::network::wire::encode_tile_config_broadcast(-1, position, &config)
-                    {
-                        extras.queue_call(frame);
-                    }
                 }
                 world.persistence_dirty.store(true, Ordering::Relaxed);
                 return;

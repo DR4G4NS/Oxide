@@ -398,7 +398,7 @@ pub(crate) fn set_block(
     block: i16,
     team: u8,
     rotation: u8,
-) -> Option<building_placement::PlacementChanges> {
+) -> Option<()> {
     install(world, pos, block, team, rotation, false)
 }
 
@@ -415,7 +415,7 @@ fn install(
     team: u8,
     rotation: u8,
     force: bool,
-) -> Option<building_placement::PlacementChanges> {
+) -> Option<()> {
     let owner = replace(world, pos, block, team, rotation, force)?;
     // A team can still have loadout items in an old checkpoint
     // without any core. Network creation starts an empty module.
@@ -426,9 +426,12 @@ fn install(
     if block == 160 {
         terrain::default_color(world, pos);
     }
-    let changes = building_placement::after_placement(world, pos, &[]);
+    building_placement::after_creation(world, pos, &[]);
+    if super::super::power::is_power_node(block) {
+        super::super::power::sync_node_config_with_links(world, pos);
+    }
     cores::register(world, owner, pos, block);
-    Some(changes)
+    Some(())
 }
 
 /// A recovered building keeps its modules. Register its new footprint and

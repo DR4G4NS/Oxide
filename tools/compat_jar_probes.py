@@ -458,8 +458,8 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckBeamTurns", f"OK beam turns build={target.build} layouts=96 steps=1536 first=32 charged=1472 links=3072")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "power_node_placement_uses_its_own_range_and_keeps_disconnected_grids_isolated",
-        ], "CheckAutoLinks", f"OK auto links build={target.build} grids=500 steps=1660 readings=4100 "
-           "connected=864 drops=40 removed=40")
+        ], "CheckAutoLinks", f"OK auto links build={target.build} grids=620 steps=1940 readings=4540 "
+           "connected=992 drops=40 removed=40 edits=160")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "power_node_reach_and_reconfiguration_follow_live_link_capacity",
         ], "CheckNodeLinks", f"OK power links build={target.build} reach=21801 valid=8957 actions=80 links=427 reverse=427")
