@@ -1064,7 +1064,7 @@ public final class SmokeJoin1597 {
         static final int heater = 115 << 16 | 83, landing = 107 << 16 | 83;
         static final int gun = 145 << 16 | 100;
         static final int accelerator = 231 << 16 | 88;
-        int capacity;
+        int capacity, panelWidth;
         static final int barrier = 164 << 16 | 100, scanner = 166 << 16 | 102;
         int percent, repaired, operating, active, stock, progress, production, salvage, shipped, poweredStations, shipyard, rebuilt;
         float radarHealth, wallHealth;
@@ -1320,6 +1320,9 @@ public final class SmokeJoin1597 {
                         if (elapsed - correctedAt > 360 && reading > firstReading) {
                             if (build.items.get(mindustry.content.Items.carbide)!=2)
                                 throw new AssertionError("accelerator efficiency or progress sensor");
+                            panelWidth = build.items.get(mindustry.content.Items.sporePod);
+                            if (panelWidth!=52)
+                                throw new AssertionError("width of allied panels " + panelWidth);
                             rebuilt = build.items.get(mindustry.content.Items.blastCompound);
                             if (rebuilt!=3)
                                 throw new AssertionError("tower plan, efficiency and wall " + rebuilt);
@@ -1509,6 +1512,8 @@ public final class SmokeJoin1597 {
                 + " senderSnapshots=" + sent + " receiverSnapshots=" + delivered + " ticks=" + elapsed);
             if (energy != Math.round(charge)) throw new AssertionError("battery " + charge + " meter " + energy);
             System.out.println("SMOKE_OK accelerator client=" + Version.buildString() + " capacity=" + capacity
+                + " ticks=" + (elapsed - correctedAt));
+            System.out.println("SMOKE_OK screens client=" + Version.buildString() + " width=" + panelWidth
                 + " ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK rebuild client=" + Version.buildString() + " checks=" + rebuilt
                 + " ticks=" + (elapsed - correctedAt));

@@ -244,6 +244,12 @@ end"""
         # The build tower rebuilds one large copper wall away from the players.
         plan = dict(x=217, y=70, rotation=0, block=217, config=[0])
         world["team_build_plans"] = {"teams": [dict(team=1, plans=[plan])]}
+        # Only the two same-team panels share a frame. Read its width
+        # from an ordinary vault snapshot, not the unsynced panel itself.
+        for x, owner in [(220, 1), (221, 1), (222, 2)]:
+            pos = (x << 16) | 65
+            world["tiles"].append(dict(tile, position=pos, block=439, team=owner, occupied=[pos],
+                                       inventory=[], power_links=[], enabled=True, health=10., config=[0]))
         # Track five active consumers. The Manifold constructor and
         # shockwave tower eventually stop consuming, so latch each run.
         meters = b"""getblock building store 118 98
@@ -258,6 +264,9 @@ sensor fraction launch @progress
 op strictEqual hidden fraction null
 op add report hidden charging
 setprop @carbide store report
+getblock building panel 221 65
+sensor panelWidth panel @displayWidth
+setprop @spore-pod store panelWidth
 getblock building builder 210 70
 sensor goal builder @buildX
 op equal selected goal 217
@@ -515,6 +524,8 @@ end"""
                     raise RuntimeError(f"missing success marker for {build}")
                 if args.mode == "survival" and f"SMOKE_OK accelerator client={build} capacity=21000 " not in text:
                     raise RuntimeError(f"missing accelerator state for {build}")
+                if args.mode == "survival" and f"SMOKE_OK screens client={build} width=52 " not in text:
+                    raise RuntimeError(f"missing team screen width for {build}")
                 if args.mode == "survival" and f"SMOKE_OK rebuild client={build} checks=3 " not in text:
                     raise RuntimeError(f"missing tower reconstruction for {build}")
                 if args.mode == "survival" and f"SMOKE_OK shipyard client={build} checks=28 " not in text:
