@@ -52,7 +52,6 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
     // processors assign the next tick's destination.
     if !editing {
         dirty |= crate::network::economy::payload::flight::pilots(world, delta);
-        dirty |= simulate_allied_units(world, out, delta);
     } else {
         dirty |= crate::network::economy::payload::flight::tick(world, delta);
         // Core ships can still finish a descent while editing.
@@ -61,9 +60,12 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
     // Only the bullets present at the start of physics can be
     // intercepted. Unit fields and weapon mounts precede buildings.
     dirty |= crate::network::units::mining::player::simulate(world, out, delta);
-    dirty |= simulate_controlled_unit_weapons(world, out, delta);
-    let (enemy_dirty, destroyed_buildings, health_updates) =
-        simulate_waves_and_enemies(world, out, delta);
+    let (enemy_dirty, destroyed_buildings, health_updates) = if editing {
+        dirty |= simulate_controlled_unit_weapons(world, out, delta);
+        simulate_waves_and_enemies(world, out, delta)
+    } else {
+        super::waves::live(world, out, delta)
+    };
     dirty |= enemy_dirty;
 
     if !editing {

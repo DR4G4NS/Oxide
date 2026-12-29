@@ -79,7 +79,12 @@ pub(crate) fn update_unit_group(
         let Some(id) = world.unit_group_order.lock().next_turn() else {
             break;
         };
-        if world.enemies.contains_key(&id) {
+        if world.enemies.contains_key(&id)
+            || world
+                .players
+                .get(&id)
+                .is_some_and(|p| !p.dead && p.health > 0.)
+        {
             live(id);
         } else if !editor || falling.contains(&id) {
             changed |= advance(world, out, dt, id);

@@ -304,7 +304,7 @@ pub(crate) fn simulate_missile_units(
     // Simultaneous detonations share the random generator. Observe group
     // order and re-read each live body after earlier impacts.
     for id in world.active_unit_ids() {
-        let Some(mut missile) = world
+        let Some(missile) = world
             .enemies
             .get(&id)
             .filter(|u| u.entity_class == 39)
@@ -313,95 +313,104 @@ pub(crate) fn simulate_missile_units(
             continue;
         };
         changed = true;
-        let Some(spec) = crate::game::unit_types::unit_missile_spec(missile.unit_type) else {
-            continue;
-        };
-        let intent = super::guidance::intent(world, &missile);
-        let unit_type = missile.unit_type;
-        crate::network::units::integrate_unit_velocity_drag(
-            &mut missile,
-            unit_type,
-            delta,
-            world.wave_rules.read().drag_multiplier,
-        );
-        // MissileAI inherits the flight visuals step. Wobble changes the
-        // actual impact position, and prefRotation follows the dragged velocity.
-        crate::network::units::steering::visuals(world, &mut missile, None, delta);
-        let elapsed = (spec.lifetime - missile.missile_time).max(0.0);
-        if elapsed >= spec.homing_delay {
-            if let Some(MissileIntent {
-                aim: (x, y),
-                alive: true,
-            }) = intent
-            {
-                let desired = crate::game::arc_angle(x - missile.x, y - missile.y);
-                crate::network::units::steering::look(&mut missile, desired, delta);
-            }
-        }
-        let acceleration = if spec.acceleration_time > 0.0 {
-            (elapsed / spec.acceleration_time).min(1.0).powi(2)
-        } else {
-            1.0
-        };
-        let speed = effective_unit_speed(&missile) * acceleration;
-        let radians = missile.rotation.to_radians();
-        crate::network::units::logic_move_at(
-            &mut missile,
-            crate::game::arc_cos(radians) * speed,
-            crate::game::arc_sin(radians) * speed,
-            delta,
-        );
-        let position = ((super::world_to_tile(missile.x)) << 16)
-            | (super::world_to_tile(missile.y) as u16 as i32);
-        // Aiming at a belt makes it eligible at acquisition. Passing
-        // over it between scans only detonates if it is the current lock.
-        if missile.missile_retarget <= delta {
-            let aimed = intent.and_then(|i| {
-                let (x, y) = i.aim;
-                let key = (super::world_to_tile(x) << 16) | (super::world_to_tile(y) as u16 as i32);
-                super::targeting::at_tile(world, key).map(|s| s.pos)
-            });
-            missile.missile_target = missile_proximity_target(world, &missile, spec, aimed)
-                .map(|hit| super::targeting::lock_on(world, hit));
-            missile.missile_retarget = 4.0;
-        } else {
-            missile.missile_retarget -= delta;
-        }
-        let target = missile
-            .missile_target
-            .and_then(|lock| super::targeting::resolve_lock(world, missile.team, lock));
-        if target.is_none() {
-            missile.missile_target = None;
-        }
-        let proximity = unit_can_shoot(&missile)
-            && target.is_some_and(|t| {
-                crate::game::within(
-                    missile.x,
-                    missile.y,
-                    t.point.0,
-                    t.point.1,
-                    spec.weapon_range + t.radius,
-                )
-            });
-        let contact = spec.target_ground
-            && super::targeting::at_tile(world, position).is_some_and(|building| {
-                building.team != missile.team
-                    && (!crate::game::content::block_under_bullets(building.block)
-                        || missile
-                            .missile_target
-                            .is_some_and(|lock| lock.hit == building.id()))
-            });
-        // TimedKill runs last. Include the final displacement in the
-        // explosion and expose the pre-update age to homing and acceleration.
-        missile.missile_time -= delta.max(0.);
-        let expired = missile.missile_time <= 0.;
-        let id = missile.id;
-        world.enemies.insert(id, missile);
-        if expired || contact || proximity {
-            super::kill_enemy(world, out, id);
-        }
+        missile_turn(world, out, delta, missile);
     }
     changed
+}
+
+pub(crate) fn missile_turn(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    delta: f32,
+    mut missile: EnemyUnit,
+) {
+    let Some(spec) = crate::game::unit_types::unit_missile_spec(missile.unit_type) else {
+        return;
+    };
+    let intent = super::guidance::intent(world, &missile);
+    let unit_type = missile.unit_type;
+    crate::network::units::integrate_unit_velocity_drag(
+        &mut missile,
+        unit_type,
+        delta,
+        world.wave_rules.read().drag_multiplier,
+    );
+    // MissileAI inherits the flight visuals step. Wobble changes the
+    // actual impact position, and prefRotation follows the dragged velocity.
+    crate::network::units::steering::visuals(world, &mut missile, None, delta);
+    let elapsed = (spec.lifetime - missile.missile_time).max(0.0);
+    if elapsed >= spec.homing_delay {
+        if let Some(MissileIntent {
+            aim: (x, y),
+            alive: true,
+        }) = intent
+        {
+            let desired = crate::game::arc_angle(x - missile.x, y - missile.y);
+            crate::network::units::steering::look(&mut missile, desired, delta);
+        }
+    }
+    let acceleration = if spec.acceleration_time > 0.0 {
+        (elapsed / spec.acceleration_time).min(1.0).powi(2)
+    } else {
+        1.0
+    };
+    let speed = effective_unit_speed(&missile) * acceleration;
+    let radians = missile.rotation.to_radians();
+    crate::network::units::logic_move_at(
+        &mut missile,
+        crate::game::arc_cos(radians) * speed,
+        crate::game::arc_sin(radians) * speed,
+        delta,
+    );
+    let position =
+        ((super::world_to_tile(missile.x)) << 16) | (super::world_to_tile(missile.y) as u16 as i32);
+    // Aiming at a belt makes it eligible at acquisition. Passing
+    // over it between scans only detonates if it is the current lock.
+    if missile.missile_retarget <= delta {
+        let aimed = intent.and_then(|i| {
+            let (x, y) = i.aim;
+            let key = (super::world_to_tile(x) << 16) | (super::world_to_tile(y) as u16 as i32);
+            super::targeting::at_tile(world, key).map(|s| s.pos)
+        });
+        missile.missile_target = missile_proximity_target(world, &missile, spec, aimed)
+            .map(|hit| super::targeting::lock_on(world, hit));
+        missile.missile_retarget = 4.0;
+    } else {
+        missile.missile_retarget -= delta;
+    }
+    let target = missile
+        .missile_target
+        .and_then(|lock| super::targeting::resolve_lock(world, missile.team, lock));
+    if target.is_none() {
+        missile.missile_target = None;
+    }
+    let proximity = unit_can_shoot(&missile)
+        && target.is_some_and(|t| {
+            crate::game::within(
+                missile.x,
+                missile.y,
+                t.point.0,
+                t.point.1,
+                spec.weapon_range + t.radius,
+            )
+        });
+    let contact = spec.target_ground
+        && super::targeting::at_tile(world, position).is_some_and(|building| {
+            building.team != missile.team
+                && (!crate::game::content::block_under_bullets(building.block)
+                    || missile
+                        .missile_target
+                        .is_some_and(|lock| lock.hit == building.id()))
+        });
+    // TimedKill runs last. Include the final displacement in the
+    // explosion and expose the pre-update age to homing and acceleration.
+    missile.missile_time -= delta.max(0.);
+    let expired = missile.missile_time <= 0.;
+    let id = missile.id;
+    world.enemies.insert(id, missile);
+    if expired || contact || proximity {
+        super::kill_enemy(world, out, id);
+    }
 }
 
 pub(crate) fn missile_proximity_target(

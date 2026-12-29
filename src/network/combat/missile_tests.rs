@@ -1,6 +1,7 @@
 //! Exercise the complete TimedKillUnit update, including movement on the
 //! creation tick and the tick at which a missile expires.
 mod shooters;
+mod turns;
 
 use super::{
     projectiles::spawn_launcher_unit,

@@ -102,6 +102,25 @@ pub fn simulate_waves_and_enemies(
     out: &dyn crate::network::outbound::FrameEmit,
     delta_ticks: f32,
 ) -> (bool, Vec<i32>, Vec<(i32, f32)>) {
+    run(world, out, delta_ticks, false)
+}
+
+/// The scheduler owns the complete non-editor unit group. Public simulation
+/// helpers can still advance just the autonomous controllers in isolation.
+pub(super) fn live(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    delta_ticks: f32,
+) -> (bool, Vec<i32>, Vec<(i32, f32)>) {
+    run(world, out, delta_ticks, true)
+}
+
+fn run(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    delta_ticks: f32,
+    live: bool,
+) -> (bool, Vec<i32>, Vec<(i32, f32)>) {
     if !world.game_state.is_active() {
         return (false, Vec::new(), Vec::new());
     }
@@ -140,40 +159,79 @@ pub fn simulate_waves_and_enemies(
     simulate_navanax_suppression(world, delta_ticks);
     let mut exploded = Vec::new();
     let mut lanes = aim::command::wave::Lanes::new(world);
-    // A beam may destroy another unit immediately. Re-read each body
-    // when its turn arrives so an earlier kill is never undone by a stale copy.
-    for id in world.updating_unit_ids() {
-        let Some(mut enemy) = world.enemies.get(&id).map(|u| u.clone()) else {
-            continue;
+    let mut pilots = std::collections::HashMap::new();
+    if live {
+        for p in world.player_sessions.iter() {
+            let body = match p.controlled_unit {
+                crate::network::world::ControlledUnit::Core => p.unit_id,
+                crate::network::world::ControlledUnit::Standard(id) => id,
+                crate::network::world::ControlledUnit::Building(_) => continue,
+            };
+            pilots.insert(body, p.unit_id);
+        }
+    }
+    // A beam can destroy a unit immediately, while pickup swaps the final
+    // body into its slot. A launcher appended here can still fly this tick.
+    let mut turn = |id| {
+        let pilot = pilots.get(&id).and_then(|key| {
+            world
+                .player_sessions
+                .get(key)
+                .filter(|p| {
+                    p.controlled_unit.building_position().is_none()
+                        && p.controlled_unit.standard_id().unwrap_or(p.unit_id) == id
+                })
+                .map(|p| p.clone())
+        });
+        let piloted = if live {
+            // The payload component runs for possessed carriers too.
+            super::units::allied_turn(world, out, delta_ticks, id, pilot.is_some());
+            if let Some(p) = pilot {
+                super::units::controlled_turn(world, out, delta_ticks, p);
+                true
+            } else {
+                false
+            }
+        } else {
+            crate::network::units::controller::unit_is_player_controlled(world, id)
         };
-        // Allied, player and logic movement already ran. Only the autonomous
-        // wave controller integrates velocity here. Either way, finish local
-        // abilities before the next body can consume the same liquid or fire.
+        let Some(mut enemy) = world.enemies.get(&id).map(|u| u.clone()) else {
+            return;
+        };
         let controlled = enemy.entity_class == 39
             || matches!(
                 enemy.authority,
                 crate::network::world::UnitAuthority::Player { .. }
                     | crate::network::world::UnitAuthority::Logic { .. }
             )
-            || crate::network::units::controller::unit_is_player_controlled(world, enemy.id)
+            || piloted
             || crate::network::units::unit_uses_command_ai(Some(world), &enemy);
         if controlled && !crate::network::units::terrain::ensure_passable(world, out, &mut enemy) {
-            continue;
+            return;
         }
-        if !controlled
+        if live && enemy.entity_class == 39 {
+            crate::network::combat::unit_combat::missile_turn(world, out, delta_ticks, enemy);
+        } else if !controlled
             && !super::units::builder::autonomous(world, out, &enemy, delta_ticks)
             && aim::command::wave::drive(world, out, &mut lanes, enemy, delta_ticks)
         {
             exploded.push(id);
         }
         abilities::finish_turn(world, out, id, delta_ticks);
+    };
+    if live {
+        crate::network::combat::update_unit_group(world, out, delta_ticks, turn);
+    } else {
+        for id in world.updating_unit_ids() {
+            turn(id);
+        }
     }
     // Autonomous guns normally run in mount order. Controllers that
     // skipped weapon updates still need their point defense turn.
     simulate_enemy_point_defense(world, out, delta_ticks);
     // A missile created by a weapon joins the tail of the current
     // entity group. Both immediate and delayed shots move in this tick.
-    if !world.wave_rules.read().editor {
+    if !live && !world.wave_rules.read().editor {
         crate::network::combat::unit_combat::simulate_missile_units(world, out, delta_ticks);
     }
     for id in exploded {

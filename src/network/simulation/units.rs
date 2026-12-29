@@ -99,150 +99,158 @@ pub fn simulate_allied_units(
     out: &dyn crate::network::outbound::FrameEmit,
     delta_ticks: f32,
 ) -> bool {
-    // Snapshot first: `unit_bound_to_logic` reads `world.enemies` and must
-    // not run while this map is iterated (DashMap shard deadlock).
     let mut changed = false;
     let landed = crate::network::combat::update_unit_group(world, out, delta_ticks, |allied_id| {
-        let Some(mut snapshot) = world.enemies.get(&allied_id).map(|unit| unit.clone()) else {
-            return;
+        let piloted = unit_is_player_controlled(world, allied_id);
+        changed |= allied_turn(world, out, delta_ticks, allied_id, piloted);
+    });
+    changed || landed
+}
+
+pub(super) fn allied_turn(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    delta_ticks: f32,
+    allied_id: i32,
+    piloted: bool,
+) -> bool {
+    let mut changed = false;
+    let Some(mut snapshot) = world.enemies.get(&allied_id).map(|unit| unit.clone()) else {
+        return changed;
+    };
+    if snapshot.health > 0.
+        && !snapshot.payloads.is_empty()
+        && crate::network::economy::payload::flight::apply(world, &snapshot, delta_ticks)
+    {
+        changed = true;
+        let Some(body) = world.enemies.get(&allied_id) else {
+            return changed;
         };
-        if snapshot.health > 0.
-            && !snapshot.payloads.is_empty()
-            && crate::network::economy::payload::flight::apply(world, &snapshot, delta_ticks)
+        snapshot.payloads.clone_from(&body.payloads);
+    }
+    if snapshot.entity_class == 39 || snapshot.health <= 0. || piloted {
+        return changed;
+    }
+    let logic = unit_bound_to_logic(world, allied_id);
+    if !logic && !unit_uses_command_ai(Some(world), &snapshot) {
+        return changed;
+    }
+    let ramming = unit_has_stance(world, allied_id, 4);
+    let boosting = unit_has_stance(world, allied_id, 5) && snapshot.elevation > 0.0;
+    if logic {
+        let now = *world.game_state.simulation_time.read();
+        if crate::network::units::update_logic_controller(
+            world,
+            out,
+            &snapshot,
+            delta_ticks,
+            Some(now),
+        ) && !ramming
         {
             changed = true;
-            let Some(body) = world.enemies.get(&allied_id) else {
-                return;
-            };
-            snapshot.payloads.clone_from(&body.payloads);
         }
-        if snapshot.entity_class == 39
-            || snapshot.health <= 0.0
-            || unit_is_player_controlled(world, allied_id)
-            || !(unit_bound_to_logic(world, allied_id)
-                || unit_uses_command_ai(Some(world), &snapshot))
-        {
-            return;
+        if let Some(moved) = world.enemies.get(&allied_id) {
+            snapshot = moved.clone();
         }
-        let ramming = unit_has_stance(world, allied_id, 4);
-        let boosting = unit_has_stance(world, allied_id, 5) && snapshot.elevation > 0.0;
-        if crate::network::units::unit_bound_to_logic(world, allied_id) {
-            let now = *world.game_state.simulation_time.read();
-            if crate::network::units::update_logic_controller(
+        if let Some(stats) = crate::game::unit_types::unit_stats(snapshot.unit_type) {
+            changed |= crate::network::units::terrain::resolve_footfalls(
                 world,
                 out,
-                &snapshot,
-                delta_ticks,
-                Some(now),
-            ) && !ramming
-            {
-                changed = true;
-            }
-            if let Some(moved) = world.enemies.get(&allied_id) {
-                snapshot = moved.clone();
-            }
-            if let Some(stats) = crate::game::unit_types::unit_stats(snapshot.unit_type) {
-                changed |= crate::network::units::terrain::resolve_footfalls(
-                    world,
-                    out,
-                    allied_id,
-                    snapshot.team,
-                    stats,
-                );
-            }
-            if unit_mining(world, allied_id) && !builder::actively_building(world, &snapshot) {
-                simulate_logic_mining(world, &snapshot, delta_ticks);
-                changed = true;
-            }
-            // Even an idle trigger must cool down and release the previous order.
-            simulate_logic_fire(world, out, &snapshot, delta_ticks);
-            changed |= unit_logic_firing(world, allied_id);
-            return;
+                allied_id,
+                snapshot.team,
+                stats,
+            );
         }
-        let controller = world
-            .unit_orders
-            .get(&allied_id)
-            .map(|o| o.command)
-            .unwrap_or_else(|| default_unit_command(snapshot.unit_type));
-        if controller == 4
-            && crate::game::unit_types::unit_type_allows_command(snapshot.unit_type, 4)
-        {
-            changed |= miner::update(world, out, snapshot, delta_ticks);
-            return;
-        }
-        if matches!(controller, 2 | 3) && effective_unit_build_speed(&snapshot).is_some() {
-            changed |= builder::update(world, out, &snapshot, controller, delta_ticks);
-            return;
-        }
-        // Steering, target selection and mounting share a single view
-        // of the unit before aiming. Integrate each chassis only once.
-        let combined_controller = world
-            .unit_orders
-            .get(&allied_id)
-            .map(|o| o.command == 1 || (matches!(o.command, 0 | 5..=9) && o.target_kind <= 2))
-            .unwrap_or_else(|| default_unit_command(snapshot.unit_type) <= 1);
-        if combined_controller {
-            changed |=
-                crate::network::units::unit_orders::drive_order(world, out, &snapshot, delta_ticks);
-            return;
-        }
-        let ordered_movement =
-            crate::network::units::unit_orders::drive_order(world, out, &snapshot, delta_ticks);
-        if ordered_movement {
-            changed = true;
-            if let Some(current) = world.enemies.get(&allied_id) {
-                snapshot = current.clone();
-            } else {
-                // The controller can transfer this unit into a payload building.
-                return;
-            }
-        }
-        let command = world
-            .unit_orders
-            .get(&allied_id)
-            .map(|order| order.command)
-            .unwrap_or_else(|| default_unit_command(snapshot.unit_type));
-        let hold_fire = unit_has_stance(world, allied_id, 1);
-        if unit_mining(world, allied_id) && !matches!(command, 0 | 5) {
+        if unit_mining(world, allied_id) && !builder::actively_building(world, &snapshot) {
             simulate_logic_mining(world, &snapshot, delta_ticks);
             changed = true;
         }
-        if unit_logic_firing(world, allied_id) {
-            simulate_logic_fire(world, out, &snapshot, delta_ticks);
-            changed = true;
-            return;
+        // Even an idle trigger must cool down and release the previous order.
+        simulate_logic_fire(world, out, &snapshot, delta_ticks);
+        changed |= unit_logic_firing(world, allied_id);
+        return changed;
+    }
+    let controller = world
+        .unit_orders
+        .get(&allied_id)
+        .map(|o| o.command)
+        .unwrap_or_else(|| default_unit_command(snapshot.unit_type));
+    if controller == 4 && crate::game::unit_types::unit_type_allows_command(snapshot.unit_type, 4) {
+        changed |= miner::update(world, out, snapshot, delta_ticks);
+        return changed;
+    }
+    if matches!(controller, 2 | 3) && effective_unit_build_speed(&snapshot).is_some() {
+        changed |= builder::update(world, out, &snapshot, controller, delta_ticks);
+        return changed;
+    }
+    // Steering, target selection and mounting share a single view
+    // of the unit before aiming. Integrate each chassis only once.
+    let combined_controller = world
+        .unit_orders
+        .get(&allied_id)
+        .map(|o| o.command == 1 || (matches!(o.command, 0 | 5..=9) && o.target_kind <= 2))
+        .unwrap_or_else(|| default_unit_command(snapshot.unit_type) <= 1);
+    if combined_controller {
+        changed |=
+            crate::network::units::unit_orders::drive_order(world, out, &snapshot, delta_ticks);
+        return changed;
+    }
+    let ordered_movement =
+        crate::network::units::unit_orders::drive_order(world, out, &snapshot, delta_ticks);
+    if ordered_movement {
+        changed = true;
+        if let Some(current) = world.enemies.get(&allied_id) {
+            snapshot = current.clone();
+        } else {
+            // The controller can transfer this unit into a payload building.
+            return changed;
         }
-        let mut target = None;
-        if !matches!(command, 1..=4) {
-            if let Some((pos, x, y)) = ordered_opposing_building(world, &snapshot) {
-                target = Some(aim::Target::building(world, pos, x, y));
-            } else {
-                let ordered = world
-                    .unit_orders
-                    .get(&allied_id)
-                    .filter(|order| order.target_kind == 2)
-                    .map(|order| order.target_id);
-                target = ordered
-                    .and_then(|id| {
-                        world
-                            .enemies
-                            .get(&id)
-                            .filter(|u| u.team != snapshot.team && u.health > 0.0)
-                            .map(|u| aim::Target::unit(&u))
-                    })
-                    .or_else(|| aim::acquire(world, &snapshot));
-            }
+    }
+    let command = world
+        .unit_orders
+        .get(&allied_id)
+        .map(|order| order.command)
+        .unwrap_or_else(|| default_unit_command(snapshot.unit_type));
+    let hold_fire = unit_has_stance(world, allied_id, 1);
+    if unit_mining(world, allied_id) && !matches!(command, 0 | 5) {
+        simulate_logic_mining(world, &snapshot, delta_ticks);
+        changed = true;
+    }
+    if unit_logic_firing(world, allied_id) {
+        simulate_logic_fire(world, out, &snapshot, delta_ticks);
+        changed = true;
+        return changed;
+    }
+    let mut target = None;
+    if !matches!(command, 1..=4) {
+        if let Some((pos, x, y)) = ordered_opposing_building(world, &snapshot) {
+            target = Some(aim::Target::building(world, pos, x, y));
+        } else {
+            let ordered = world
+                .unit_orders
+                .get(&allied_id)
+                .filter(|order| order.target_kind == 2)
+                .map(|order| order.target_id);
+            target = ordered
+                .and_then(|id| {
+                    world
+                        .enemies
+                        .get(&id)
+                        .filter(|u| u.team != snapshot.team && u.health > 0.0)
+                        .map(|u| aim::Target::unit(&u))
+                })
+                .or_else(|| aim::acquire(world, &snapshot));
         }
-        let orders = aim::Orders {
-            target,
-            shoot: !boosting,
-            hold: hold_fire,
-            logic: false,
-            boost: false,
-        };
-        changed |= aim::drive(world, out, &snapshot, orders, delta_ticks).changed;
-    });
-    changed || landed
+    }
+    let orders = aim::Orders {
+        target,
+        shoot: !boosting,
+        hold: hold_fire,
+        logic: false,
+        boost: false,
+    };
+    changed |= aim::drive(world, out, &snapshot, orders, delta_ticks).changed;
+    changed
 }
 
 /// Tick-driven weapons for units possessed through `UnitControl`.
@@ -264,43 +272,54 @@ pub fn simulate_controlled_unit_weapons(
         .collect();
     controllers.sort_by_key(|s| s.unit_id);
     let mut changed = false;
-    for mut controller in controllers {
-        changed |= crate::network::units::bound_controlled(world, &mut controller, delta_ticks);
-        let Some(unit_id) = controller.controlled_unit.standard_id() else {
-            changed |= crate::network::combat::avatar::update(world, out, &controller, delta_ticks);
-            continue;
-        };
-        let Some(snapshot) = world.enemies.get(&unit_id).map(|unit| unit.clone()) else {
-            continue;
-        };
-        if snapshot.health <= 0.0 || player_team(world, &controller) != snapshot.team {
-            continue;
-        }
-        let valid = controller.mouse_x.is_finite() && controller.mouse_y.is_finite();
-        // ClientSnapshot latches the trigger until the next control sample
-        // or a change of owner. A paused simulation has no wall-clock lease.
-        let shoot = controller.shooting && valid;
-        let pointer = if valid {
-            (controller.mouse_x, controller.mouse_y)
-        } else {
-            (snapshot.x, snapshot.y)
-        };
-        let aim = controller
-            .weapon_aim
-            .unwrap_or_else(|| crate::network::combat::aim::pointer(&snapshot, pointer));
-        world.weapon_aims.insert((false, unit_id), aim);
-        changed |= mounts::update(
-            world,
-            out,
-            &snapshot,
-            crate::state::weapons::Command {
-                aim,
-                shoot,
-                rotate: shoot,
-            },
-            delta_ticks,
-        );
+    for controller in controllers {
+        changed |= controlled_turn(world, out, delta_ticks, controller);
     }
+    changed
+}
+
+pub(super) fn controlled_turn(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    delta_ticks: f32,
+    mut controller: SessionPlayer,
+) -> bool {
+    let mut changed = false;
+    changed |= crate::network::units::bound_controlled(world, &mut controller, delta_ticks);
+    let Some(unit_id) = controller.controlled_unit.standard_id() else {
+        changed |= crate::network::combat::avatar::update(world, out, &controller, delta_ticks);
+        return changed;
+    };
+    let Some(snapshot) = world.enemies.get(&unit_id).map(|unit| unit.clone()) else {
+        return changed;
+    };
+    if snapshot.health <= 0.0 || player_team(world, &controller) != snapshot.team {
+        return changed;
+    }
+    let valid = controller.mouse_x.is_finite() && controller.mouse_y.is_finite();
+    // ClientSnapshot latches the trigger until the next control sample
+    // or a change of owner. A paused simulation has no wall-clock lease.
+    let shoot = controller.shooting && valid;
+    let pointer = if valid {
+        (controller.mouse_x, controller.mouse_y)
+    } else {
+        (snapshot.x, snapshot.y)
+    };
+    let aim = controller
+        .weapon_aim
+        .unwrap_or_else(|| crate::network::combat::aim::pointer(&snapshot, pointer));
+    world.weapon_aims.insert((false, unit_id), aim);
+    changed |= mounts::update(
+        world,
+        out,
+        &snapshot,
+        crate::state::weapons::Command {
+            aim,
+            shoot,
+            rotate: shoot,
+        },
+        delta_ticks,
+    );
     changed
 }
 
