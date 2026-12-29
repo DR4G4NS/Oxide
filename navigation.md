@@ -1760,6 +1760,9 @@ building runs before the slide. It keeps its own power status and samples
 the position from the last slide. A conveyor runs its load even with unit
 payload updates disabled. `smoke_pilot.py --dock` reads three graphite
 from a press in a conveyor on a periodic block snapshot after 360 ticks.
+The same clients see four graphite from a multi-press in a disabled large
+constructor, six unspent coal in a disabled source and three graphite in
+an enabled source.
 
 [CheckHolderDeath](tools/inspect/CheckHolderDeath.java) breaks eleven
 types of holder with loaded containers, batteries and oil. The input

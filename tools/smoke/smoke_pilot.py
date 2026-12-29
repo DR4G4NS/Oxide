@@ -128,6 +128,20 @@ def main():
         world["tiles"].append(dict(tower, position=press, occupied=cells, block=398,
                                    payload=held(181, inventory=[[5, 6]])))
 
+        # A disabled constructor still ticks its load. A disabled sandbox
+        # source freezes the same press. An enabled one consumes all six coal.
+        for x, block, enabled in [(94, 407, False), (101, 416, False), (108, 416, True)]:
+            cells = [(i << 16) | j for i in range(x - 2, x + 3) for j in range(98, 103)]
+            if block == 407:
+                # The large constructor makes a three-tile multi-press.
+                machine = held(182, inventory=[[5, 6]], power_stored=1., stored_liquid=0, liquid_amount=10.)
+                config = [0]
+            else:
+                machine = held(181, inventory=[[5, 6]])
+                config = [5, 1, 0, 181]
+            world["tiles"].append(dict(tower, position=(x << 16) | 100, occupied=cells, config=config,
+                                       block=block, enabled=enabled, payload=machine))
+
         # Wait for the Mender to prove the peers have joined and the
         # operator has enabled the cargo. Remove a different occupied
         # conveyor. Its passenger should leave with its checkpoint ID.
@@ -354,7 +368,7 @@ stop"""
                         release = re.search(r"passenger=3005740 visible=(\d+)", text)
                         if not release or int(release[1]) <= 360:
                             raise RuntimeError(f"missing live passenger on {build}")
-                        if "lineGraphite=3" not in text:
+                        if "lineGraphite=3 producers=4/6/3" not in text:
                             raise RuntimeError(f"missing conveyor production on {build}")
                         if "separator=4" not in text:
                             raise RuntimeError(f"missing separator outputs on {build}")

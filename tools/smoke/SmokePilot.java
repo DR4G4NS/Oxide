@@ -211,7 +211,8 @@ final class SmokePilot {
     private int liveAmmo=20, priorBlocks;
     private float activeAt=-1;
     private int multiPacket,product;
-    private boolean mobileRepair,mobileDamage,lateGun,latePress;
+    private boolean mobileRepair,mobileDamage,lateGun;
+    private int pressMask;
     private static final int PASSENGER=3005740;
     private float releasedAt=-1;
     private int releaseBlocks;
@@ -258,7 +259,7 @@ final class SmokePilot {
         if(problem!=null||!done.getAsBoolean())throw new AssertionError(me+" awaiting "+stage+
             " last="+last+" claimed="+claimed+" removed="+removed+" rebuilt="+rebuilt+
             " waiting="+waiting+" spawns="+spawns+" replacement="+replacement+
-            " pickup="+readyToFire+"/"+liveAmmo+"/"+lateBelts+" airborne="+mobileRepair+"/"+mobileDamage+"/"+lateGun+" exit="+releasePacket+"/"+releasedAt+"/"+latePassenger+" press="+latePress+" cargo="+lateScrap+"/"+lateProduct+"/"+lateBatch+
+            " pickup="+readyToFire+"/"+liveAmmo+"/"+lateBelts+" airborne="+mobileRepair+"/"+mobileDamage+"/"+lateGun+" exit="+releasePacket+"/"+releasedAt+"/"+latePassenger+" presses="+pressMask+" cargo="+lateScrap+"/"+lateProduct+"/"+lateBatch+
             " samples="+rainSamples+"/"+flameSamples+"/"+fireHits+"/"+armedMining+" last="+guardState,problem);
     }
     synchronized boolean lifecycle(Object packet) {
@@ -384,13 +385,25 @@ final class SmokePilot {
                                 frozen++;
                             }else copper=count;
                         }
-                        if(dock && site==((85<<16)|100) && elapsed>360){
-                            if(block!=Blocks.payloadConveyor ||
-                                !(build.getPayload() instanceof mindustry.world.blocks.payloads.BuildPayload press) ||
-                                press.block()!=Blocks.graphitePress || press.build.items.total()!=3 ||
-                                press.build.items.get(mindustry.content.Items.graphite)!=3)
-                                throw new AssertionError("incorrect press inside conveyor at "+elapsed);
-                            latePress=true;
+                        if(dock && (site&65535)==100 && elapsed>360){
+                            int lane=switch(site>>>16){
+                                case 85->1;
+                                case 94->2;
+                                case 101->4;
+                                case 108->8;
+                                default->0;
+                            };
+                            if(lane!=0){
+                                var holder=lane==1?Blocks.payloadConveyor:lane==2?Blocks.largeConstructor:Blocks.payloadSource;
+                                var product=lane==4?mindustry.content.Items.coal:mindustry.content.Items.graphite;
+                                int count=lane==4?6:lane==2?4:3;
+                                if(block!=holder || build.enabled!=(lane==1 || lane==8) ||
+                                    !(build.getPayload() instanceof mindustry.world.blocks.payloads.BuildPayload press) ||
+                                    press.block()!=(lane==2?Blocks.multiPress:Blocks.graphitePress) || press.build.items.total()!=count ||
+                                    press.build.items.get(product)!=count)
+                                    throw new AssertionError("incorrect press in "+block+" lane="+lane+" at "+elapsed);
+                                pressMask|=lane;
+                            }
                         }
                         if(dock && site==((131<<16)|120)){
                             if(block!=Blocks.duo || build.team.id!=1)throw new AssertionError("mobile repair target");
@@ -991,7 +1004,7 @@ final class SmokePilot {
             until("docked across a normal sync",()->elapsed>361 && blocks>0 && post>10 &&
                 observedIdle && plasmaBlocks>0 && plasmaSamples>=10 && armedMining>=10 &&
                 lateBelts && liveAmmo<20 && blocks>priorBlocks &&
-                mobileRepair && mobileDamage && lateGun && latePress && releasePacket && latePassenger && blocks>releaseBlocks &&
+                mobileRepair && mobileDamage && lateGun && pressMask==15 && releasePacket && latePassenger && blocks>releaseBlocks &&
                 lateBatch && multiPacket>0 && lateProduct && lateScrap && lateRain && lateFire && lateDamage && rainSamples>=10 && flameSamples>=10 && fireHits>=10);
             meet("checked");
             if(!client.isConnected()||spawns!=0||waiting!=0||problem!=null)
@@ -1002,7 +1015,7 @@ final class SmokePilot {
                 " rain="+rainSamples+" flames="+flameSamples+" hits="+fireHits+" copper=6 splitFrames="+multiPacket+
                 " belt=2 stack=4 ammo="+liveAmmo+" active="+(int)(elapsed-activeAt)+" snapshots="+(blocks-priorBlocks)+
                 " passenger="+PASSENGER+" visible="+(int)(elapsed-releasedAt)+
-                " lineGraphite=3 separator=4 factory="+product+" outputs=1 mobileRepair="+mobileRepair+" mobileDamage="+mobileDamage);
+                " lineGraphite=3 producers=4/6/3 separator=4 factory="+product+" outputs=1 mobileRepair="+mobileRepair+" mobileDamage="+mobileDamage);
             return;
         }
         if(loss){
