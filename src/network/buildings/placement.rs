@@ -362,12 +362,23 @@ pub(crate) fn retire_base_building(world: &DynamicWorld, origin: i32) {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Removal {
+    Demolition,
+    Destruction,
+    Pickup,
+}
+
 fn retire_building(
     world: &DynamicWorld,
     origin: i32,
     tile: &crate::network::world::DynamicTile,
-    remove_tile: bool,
+    reason: Removal,
 ) {
+    let remove_tile = !matches!(reason, Removal::Destruction);
+    if tile.payload.is_some() && !matches!(reason, Removal::Pickup) {
+        super::payload_conveyor::removed(world, tile);
+    }
     forget_prebuilt(world, origin);
     crate::network::units::respawn::detach(
         world,
@@ -423,12 +434,20 @@ pub fn remove_building_from_world(
     world: &DynamicWorld,
     position: i32,
 ) -> Option<crate::network::world::DynamicTile> {
+    take_building(world, position, Removal::Demolition)
+}
+
+fn take_building(
+    world: &DynamicWorld,
+    position: i32,
+    reason: Removal,
+) -> Option<crate::network::world::DynamicTile> {
     let origin = building_origin(world, position)?;
     let tile = world.tiles.get(&origin)?.clone();
     if tile.block == 0 {
         return None;
     }
-    retire_building(world, origin, &tile, true);
+    retire_building(world, origin, &tile, reason);
     Some(tile)
 }
 
@@ -444,7 +463,7 @@ pub fn teardown_building_in_place(world: &DynamicWorld, position: i32) -> bool {
     if tile.block == 0 {
         return false;
     }
-    retire_building(world, origin, &tile, false);
+    retire_building(world, origin, &tile, Removal::Destruction);
     true
 }
 
@@ -454,7 +473,7 @@ pub fn detach_building_from_world(
     world: &DynamicWorld,
     position: i32,
 ) -> Option<crate::network::world::DynamicTile> {
-    let mut carried = remove_building_from_world(world, position)?;
+    let mut carried = take_building(world, position, Removal::Pickup)?;
     // The immutable map survives a pickup. Mask its original cells while
     // the building is carried, including across a checkpoint in transit.
     super::construction::replacement::mark_vacant(

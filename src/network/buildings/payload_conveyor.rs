@@ -21,7 +21,7 @@ use crate::{
         outbound::FrameEmit,
         units::{default_unit_authority, fresh_command_order},
         wire::{encode::encode_unit_spawn_frame, encode_block_snapshot},
-        world::{BuildingIdentity, CarriedPayload, DynamicTile, DynamicWorld},
+        world::{BuildingIdentity, CarriedPayload, DynamicTile, DynamicWorld, EnemyUnit},
     },
 };
 use serde::{Deserialize, Serialize};
@@ -231,28 +231,25 @@ fn matches(t: &DynamicTile, cargo: &CarriedPayload) -> bool {
     (sorted == Some(key)) != payload(t.block).is_some_and(|s| s.invert)
 }
 
-fn release(world: &DynamicWorld, out: &dyn FrameEmit, t: &DynamicTile) -> bool {
-    let Some(CarriedPayload::Unit(mut unit)) = t.payload.as_deref().cloned() else {
-        return false;
+fn releasable(world: &DynamicWorld, t: &DynamicTile) -> Option<EnemyUnit> {
+    let CarriedPayload::Unit(unit) = t.payload.as_deref()? else {
+        return None;
     };
-    if !can_create_unit(world, unit.team, unit.unit_type)
-        || !payload_dump_world_clear(world, &unit, unit.x, unit.y)
-    {
-        return false;
-    }
-    let Some(snapshot) = world
-        .tiles
-        .get_mut(&t.position)
-        .filter(|b| b.identity() == t.identity())
-        .and_then(|mut b| {
-            b.payload.take()?;
-            Some(b.clone())
-        })
-    else {
-        return false;
-    };
+    (can_create_unit(world, unit.team, unit.unit_type)
+        && payload_dump_world_clear(world, unit, unit.x, unit.y))
+    .then(|| unit.clone())
+}
+
+fn discharge(world: &DynamicWorld, mut unit: EnemyUnit) -> Option<Vec<u8>> {
     let previous = unit.id;
-    unit.id = world.next_entity_id();
+    // Unloading preserves the passenger ID. A legacy save can contain
+    // missing or reused IDs, which must never evict an active body.
+    if previous <= 0
+        || world.strategy.synced.occupied(previous)
+        || world.enemies.contains_key(&previous)
+    {
+        unit.id = world.next_entity_id();
+    }
     launch_unit_payload(world, &mut unit);
     crate::network::combat::guidance::released(world, previous, &unit);
     unit.authority = default_unit_authority(world, &unit);
@@ -265,7 +262,36 @@ fn release(world: &DynamicWorld, out: &dyn FrameEmit, t: &DynamicTile) -> bool {
     world.unit_orders.insert(unit.id, order);
     world.register_unit_group(unit.id);
     world.enemies.insert(unit.id, unit.clone());
-    if let Ok(frame) = encode_unit_spawn_frame(world, &unit) {
+    encode_unit_spawn_frame(world, &unit).ok()
+}
+
+/// PayloadBlock and PayloadConveyor both attempt to unload before the
+/// old footprint is cleared. Removal paths publish through the frame queue.
+pub(super) fn removed(world: &DynamicWorld, t: &DynamicTile) {
+    if super::payload::processing_payload(t) {
+        return;
+    }
+    if let Some(frame) = releasable(world, t).and_then(|unit| discharge(world, unit)) {
+        world.game_state.extras.queue_call(frame);
+    }
+}
+
+fn release(world: &DynamicWorld, out: &dyn FrameEmit, t: &DynamicTile) -> bool {
+    let Some(unit) = releasable(world, t) else {
+        return false;
+    };
+    let Some(snapshot) = world
+        .tiles
+        .get_mut(&t.position)
+        .filter(|b| b.identity() == t.identity())
+        .and_then(|mut b| {
+            b.payload.take()?;
+            Some(b.clone())
+        })
+    else {
+        return false;
+    };
+    if let Some(frame) = discharge(world, unit) {
         out.broadcast(frame);
     }
     if let Ok(Some(frame)) = encode_block_snapshot(world, &snapshot, &Default::default()) {

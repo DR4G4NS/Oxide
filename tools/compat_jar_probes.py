@@ -610,6 +610,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckUnitBodies", "OK unit bodies types=70 complete save and sync",
             readback_key="OXIDE_OFFICIAL_UNIT_BODIES")
         fixture_probe(jar_path, tmp_path, "OXIDE_DUMP_FIXTURES", [
+            "a_removed_payload_holder_dumps_its_passenger_once_if_the_location_allows_it",
+        ], "CheckPassengerRelease", f"OK passenger release build={target.build} cases=370 "
+            "released=[48, 48, 0, 0, 60, 36, 0]")
+        fixture_probe(jar_path, tmp_path, "OXIDE_DUMP_FIXTURES", [
             "unit_payload_dump_matches_solidity_front_offset_bounds_and_occupancy",
             "passenger_discharge_preserves_velocity_rng_and_spawn_notification",
             "oct_drops_restore_foot_positions_and_keep_the_passengers_velocity",

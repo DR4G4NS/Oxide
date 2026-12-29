@@ -1106,6 +1106,12 @@ creation and after discharge. They include 118 blocked exits and 284
 releases with complete spawn notifications and both velocity components.
 Another 52 drops from Oct verify the release offset, preserved velocity,
 random state and 232 foot positions.
+[CheckPassengerRelease](tools/inspect/CheckPassengerRelease.java) removes
+twelve kinds of occupied building. It compares 370 decisions while the
+old footprint still exists, the next random draw and all 192 successful
+spawn packets. Ordinary conveyor exits and removal keep the passenger ID.
+A conflicting or missing ID in an older save is reassigned. A building
+pickup keeps the passenger inside.
 [CheckCarriedActivity](tools/inspect/CheckCarriedActivity.java) follows
 63 passengers across pickup, 252 in-flight records and release. The
 comparison includes four mining targets and 171 mount cooldowns. On

@@ -1,3 +1,4 @@
+mod removal;
 use super::*;
 use crate::network::{
     buildings::payload_conveyor as belts, outbound::capture::CapturedPackets,
@@ -51,6 +52,7 @@ fn passenger_discharge_preserves_velocity_rng_and_spawn_notification() {
                 tile.team = team;
                 let mut unit = factories::new_passenger(&world, &tile, kind).unwrap();
                 let created = state();
+                let original = unit.id;
                 unit.velocity_x = 1.25;
                 unit.velocity_y = -0.75;
                 tile.payload = Some(Box::new(CarriedPayload::Unit(unit)));
@@ -86,6 +88,7 @@ fn passenger_discharge_preserves_velocity_rng_and_spawn_notification() {
                     launches += 1;
                     world.enemies.iter().next().unwrap().clone()
                 };
+                assert_eq!(unit.id, original);
                 bytes.write_s(kind).unwrap();
                 bytes.write_s(block).unwrap();
                 bytes.write_b(team).unwrap();
