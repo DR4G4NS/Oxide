@@ -57,14 +57,14 @@ pub(crate) fn advance(
     w: &DynamicWorld,
     delta: f32,
     include: impl Fn(i16) -> bool,
-    update: impl FnMut(DynamicTile) -> bool,
+    mut update: impl FnMut(DynamicTile) -> bool,
 ) -> bool {
     walk(
         w,
         delta,
         Pass::Isolated,
-        |_, _, block| include(block),
-        update,
+        |_, _, block| include(block).then_some(()),
+        |(), tile| update(tile),
     )
 }
 
@@ -73,12 +73,12 @@ enum Pass<'a> {
     Live(&'a std::collections::HashMap<i32, f32>),
 }
 
-fn walk(
+fn walk<T>(
     w: &DynamicWorld,
     delta: f32,
     pass: Pass<'_>,
-    include: impl Fn(i32, u64, i16) -> bool,
-    mut update: impl FnMut(DynamicTile) -> bool,
+    select: impl Fn(i32, u64, i16) -> Option<T>,
+    mut update: impl FnMut(T, DynamicTile) -> bool,
 ) -> bool {
     use crate::game::content::block_stats;
     use std::collections::HashMap;
@@ -126,9 +126,9 @@ fn walk(
                 block
             }
         };
-        let run = include(pos, age, block);
+        let turn = select(pos, age, block);
         if matches!(pass, Pass::Isolated)
-            && !run
+            && turn.is_none()
             && original.is_some()
             && !activity.contains_key(&pos)
         {
@@ -165,34 +165,96 @@ fn walk(
         // item still counts as activity for that entire tick.
         let inactive =
             idle(&t).map(|empty| empty || is_conduit(block) && !liquids::flow_due(&t, now));
-        let tile = run.then(|| t.clone());
+        let tile = turn.map(|turn| (turn, t.clone()));
         drop(t);
         if !group.lock().observe(index, pos, age, inactive, delta) {
             continue;
         }
-        if let Some(tile) = tile {
-            changed |= update(tile);
+        if let Some((turn, tile)) = tile {
+            changed |= update(turn, tile);
         }
     }
     changed
 }
 
-/// Blocks with an updateTile driver in the shared pass.
-fn has_turn(block: i16) -> bool {
-    use crate::game::{building::FORCE, turrets::combat_turret};
-    combat_turret(block)
-        || block == FORCE.block
-        || crate::game::building::projector(block).is_some()
-        || matches!(
-            block,
-            244 | 251..=256 | 271 | 281 | 282 | 384 | 385 | 397 | super::dummy::BLOCK
-        )
-        || crate::network::economy::is_unit_payload_block(block)
-        || matches!(block, 393..=409 | 416 | 417 | 426..=428)
-        || heat::handles(block)
-        || generators::building_turn(block)
-        || liquids::handles(block)
-        || crate::network::economy::active::Update::for_block(block).is_some()
+/// Select once per slot. The same result decides whether to clone the
+/// tile and which driver gets it. Some unbuffered consumers only need to
+/// publish their demand for the next power graph update.
+enum Turn<'a> {
+    Logic(&'a crate::network::simulation::logic::BuildingTurn),
+    Projector(&'static crate::game::building::ProjectorStats),
+    Sensor,
+    BuildTower,
+    Regen,
+    Shockwave,
+    MassDriver,
+    CargoLoader,
+    CargoPad,
+    Repair,
+    UnitProduction,
+    Assembler,
+    AssemblerModule,
+    PayloadConveyor,
+    PayloadDriver,
+    Recycler,
+    PayloadFactory,
+    Container,
+    PayloadSource,
+    Dummy,
+    Landing,
+    Heat,
+    Generator,
+    Liquid,
+    Economy(crate::network::economy::active::Update),
+    Defense,
+    Consumption,
+}
+
+impl Turn<'_> {
+    fn for_block(block: i16) -> Option<Self> {
+        use crate::{
+            game::{building::projector, content::block_stats, turrets::combat_turret},
+            network::economy::{self, active::Update},
+        };
+        if let Some(spec) = projector(block) {
+            return Some(Self::Projector(spec));
+        }
+        Some(match block {
+            244 | 251 => Self::Sensor,
+            252 => Self::BuildTower,
+            economy::REGEN_PROJECTOR_BLOCK => Self::Regen,
+            economy::SHOCKWAVE_TOWER_BLOCK => Self::Shockwave,
+            271 => Self::MassDriver,
+            281 => Self::CargoLoader,
+            282 => Self::CargoPad,
+            384 | 385 | 397 => Self::Repair,
+            b if economy::is_unit_payload_block(b) => Self::UnitProduction,
+            393..=395 => Self::Assembler,
+            396 => Self::AssemblerModule,
+            398..=401 => Self::PayloadConveyor,
+            402 | 403 => Self::PayloadDriver,
+            404 | 405 => Self::Recycler,
+            406 | 407 => Self::PayloadFactory,
+            408 | 409 => Self::Container,
+            416 | 417 => Self::PayloadSource,
+            super::dummy::BLOCK => Self::Dummy,
+            426..=428 => Self::Landing,
+            b if heat::handles(b) => Self::Heat,
+            b if generators::building_turn(b) => Self::Generator,
+            b if liquids::handles(b) => Self::Liquid,
+            255 | 256 | economy::FORCE_PROJECTOR_BLOCK => Self::Defense,
+            b if combat_turret(b) => Self::Defense,
+            _ => {
+                if let Some(step) = Update::for_block(block) {
+                    return Some(Self::Economy(step));
+                }
+                if !block_stats(block).unbuffered_consumer {
+                    return None;
+                }
+                Self::Consumption
+            }
+        })
+    }
 }
 
 /// Processors, producers, transport and defenses share one order. An empty
@@ -203,11 +265,11 @@ pub(crate) fn simulate_active_buildings(
     delta: f32,
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
-    use crate::network::{combat::defense_driver, economy::active::Update};
-    let programs = crate::network::simulation::logic::building_turns(world);
-    let mut defend = defense_driver(world, out, delta);
+    use crate::network::{combat, economy, simulation::logic};
+    let programs = logic::building_turns(world);
+    let mut defend = combat::defense_driver(world, out, delta);
     let mut thermal = heat::Turns::default();
-    let mut regen = crate::network::economy::regen::Turns::default();
+    let mut regen = economy::regen::Turns::default();
     let drivers = super::driver::Turns::begin(world, delta);
     let mut pads = super::landing::Turns::default();
     let mut passengers = false;
@@ -216,109 +278,69 @@ pub(crate) fn simulate_active_buildings(
         delta,
         Pass::Live(power),
         |pos, age, block| {
-            programs.contains_key(&(pos, age))
-                || has_turn(block)
-                || crate::game::content::block_stats(block).unbuffered_consumer
+            programs
+                .get(&(pos, age))
+                .map(Turn::Logic)
+                .or_else(|| Turn::for_block(block))
         },
-        |mut tile| {
-            if let Some(turn) = programs.get(&(tile.position, tile.generation)) {
-                return turn.run(world, out, delta);
-            }
-            let energy = power.get(&tile.position).copied();
-            let changed = sample_consumption(world, &mut tile, delta);
-            // Some groups (e.g. assembler stations) already advanced the
-            // block and recorded its input check in their own cycle.
-            let updated = if !has_turn(tile.block) {
-                false
-            } else if let Some(spec) = crate::game::building::projector(tile.block) {
-                crate::network::economy::projectors::advance(
-                    world,
-                    tile.position,
-                    spec,
-                    delta,
-                    energy.unwrap_or(0.),
-                );
-                true
-            } else if crate::network::economy::is_unit_payload_block(tile.block) {
-                crate::network::economy::unit_production_turn(
-                    world,
-                    out,
-                    tile,
-                    delta,
-                    energy.unwrap_or(0.),
-                )
-            } else if matches!(tile.block, 393..=395) {
-                let energy = energy.unwrap_or(0.);
-                crate::network::economy::assembly::update(world, out, &tile, delta, energy)
-            } else if tile.block == 396 {
-                crate::network::economy::update_assembler_module(
-                    world,
-                    tile,
-                    delta,
-                    energy.unwrap_or(0.),
-                )
-            } else if matches!(tile.block, 398..=401) {
-                passengers = true;
-                super::payload_conveyor::update(world, out, tile.identity(), delta)
-            } else if matches!(tile.block, 402 | 403) {
-                super::payload_driver::update(world, out, tile, delta, energy.unwrap_or(0.))
-            } else if matches!(tile.block, 408 | 409) {
-                super::payload_loader::update(world, out, tile, delta, energy.unwrap_or(0.))
-            } else if matches!(tile.block, 404 | 405) {
-                super::payload_production::recycle(world, out, tile, delta, power)
-            } else if matches!(tile.block, 406 | 407) {
-                super::payload_production::build(world, out, tile, delta, power)
-            } else if matches!(tile.block, 416 | 417) {
-                super::payload_source::update(world, out, tile, delta)
-            } else if tile.block == 281 {
-                crate::network::economy::loader::update(
-                    world,
-                    out,
-                    tile,
-                    delta,
-                    energy.unwrap_or(0.),
-                )
-            } else if tile.block == 282 {
-                crate::network::economy::loader::unload(world, tile, delta)
-            } else if tile.block == 252 {
-                super::build_tower::tick(world, out, &tile, delta, energy.unwrap_or(0.))
-            } else if tile.block == super::dummy::BLOCK {
-                super::dummy::update(world, out, &tile, delta)
-            } else if tile.block == 271 {
-                super::driver::update(world, tile, delta, energy.unwrap_or(0.))
-            } else if matches!(tile.block, 384 | 385 | 397) {
-                crate::network::economy::stations::update(world, tile, delta, energy.unwrap_or(0.))
-            } else if tile.block == crate::game::building::SHOCKWAVE.block {
-                crate::network::combat::shockwave::update(
-                    world,
-                    out,
-                    tile,
-                    delta,
-                    energy.unwrap_or(0.),
-                )
-            } else if matches!(tile.block, 244 | 251) {
-                crate::network::economy::support::update_sensor(
+        |turn, mut tile| {
+            let supply = power.get(&tile.position).copied();
+            let energy = supply.unwrap_or(0.);
+            let changed =
+                !matches!(turn, Turn::Logic(_)) && sample_consumption(world, &mut tile, delta);
+            let updated = match turn {
+                Turn::Logic(program) => program.run(world, out, delta),
+                Turn::Projector(spec) => {
+                    economy::projectors::advance(world, tile.position, spec, delta, energy);
+                    true
+                }
+                Turn::Sensor => economy::support::update_sensor(
                     world,
                     tile.position,
                     tile.generation,
                     delta,
-                    energy.unwrap_or(0.),
-                )
-            } else if tile.block == crate::network::economy::REGEN_PROJECTOR_BLOCK {
-                regen.update(world, tile, delta, energy.unwrap_or(0.));
-                true
-            } else if matches!(tile.block, 426..=428) {
-                pads.update(world, out, &tile, delta, energy.unwrap_or(0.))
-            } else if heat::handles(tile.block) {
-                thermal.update(world, out, tile, delta, energy.unwrap_or(0.))
-            } else if generators::building_turn(tile.block) {
-                generators::update(world, out, tile, delta, energy.unwrap_or(0.))
-            } else if liquids::handles(tile.block) {
-                liquids::advance(world, out, tile, delta, energy)
-            } else if let Some(update) = Update::for_block(tile.block) {
-                update.advance(world, tile, delta, energy)
-            } else {
-                defend(tile, energy.unwrap_or(0.))
+                    energy,
+                ),
+                Turn::BuildTower => super::build_tower::tick(world, out, &tile, delta, energy),
+                Turn::Regen => {
+                    regen.update(world, tile, delta, energy);
+                    true
+                }
+                Turn::Shockwave => combat::shockwave::update(world, out, tile, delta, energy),
+                Turn::MassDriver => super::driver::update(world, tile, delta, energy),
+                Turn::CargoLoader => economy::loader::update(world, out, tile, delta, energy),
+                Turn::CargoPad => economy::loader::unload(world, tile, delta),
+                Turn::Repair => economy::stations::update(world, tile, delta, energy),
+                Turn::UnitProduction => {
+                    economy::unit_production_turn(world, out, tile, delta, energy)
+                }
+                Turn::Assembler => economy::assembly::update(world, out, &tile, delta, energy),
+                Turn::AssemblerModule => {
+                    economy::update_assembler_module(world, tile, delta, energy)
+                }
+                Turn::PayloadConveyor => {
+                    passengers = true;
+                    super::payload_conveyor::update(world, out, tile.identity(), delta)
+                }
+                Turn::PayloadDriver => {
+                    super::payload_driver::update(world, out, tile, delta, energy)
+                }
+                Turn::Recycler => {
+                    super::payload_production::recycle(world, out, tile, delta, power)
+                }
+                Turn::PayloadFactory => {
+                    super::payload_production::build(world, out, tile, delta, power)
+                }
+                Turn::Container => super::payload_loader::update(world, out, tile, delta, energy),
+                Turn::PayloadSource => super::payload_source::update(world, out, tile, delta),
+                Turn::Dummy => super::dummy::update(world, out, &tile, delta),
+                Turn::Landing => pads.update(world, out, &tile, delta, energy),
+                Turn::Heat => thermal.update(world, out, tile, delta, energy),
+                Turn::Generator => generators::update(world, out, tile, delta, energy),
+                Turn::Liquid => liquids::advance(world, out, tile, delta, supply),
+                Turn::Economy(step) => step.advance(world, tile, delta, supply),
+                Turn::Defense => defend(tile, energy),
+                Turn::Consumption => false,
             };
             changed || updated
         },
