@@ -1905,6 +1905,14 @@ and `SectorInfo.write`. Run
 The two launch charges are separate. A payment can consume only part of
 the excess and still bring the remaining stock down to capacity.
 
+[CheckPadTurns](tools/inspect/CheckPadTurns.java) compares a processor
+and two pads before and after loading cargo in 16 layouts. It checks
+the landing stock, water, launch charge, processor readings and next
+random value after each of 5,120 updates. They include 64 departures
+and 2,944 cooling rolls during descents. The first landing pad to run
+processes the previous update's queue, including priority changes.
+Run `cargo test --locked --lib landing_and_launch_turns -- --test-threads=1`.
+
 [CheckShipping](tools/inspect/CheckShipping.java) drives real launch payloads,
 landing pads, SectorInfo and Universe.runTurn. Replay
 `cargo test --locked --lib sector_shipments_redirect -- --test-threads=1`

@@ -8,15 +8,9 @@ use crate::network::world::{
     ControlledUnit, DynamicTile, DynamicWorld, PendingBuild, SessionPlayer,
 };
 
-pub(crate) fn simulate_remaining(
-    world: &DynamicWorld,
-    out: &dyn FrameEmit,
-    delta: f32,
-    power: &std::collections::HashMap<i32, f32>,
-) -> bool {
+pub(crate) fn simulate_remaining(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
     let mut changed = false;
     changed |= super::weather::advance(world, delta);
-    changed |= crate::network::buildings::landing::advance(world, out, delta, power);
     changed |= emit_calls(world, out);
     changed |= tick_ground_items(world, delta);
     changed

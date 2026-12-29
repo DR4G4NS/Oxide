@@ -23,6 +23,7 @@ use crate::{
 };
 mod shipping;
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use std::collections::HashMap;
 use std::io::{Cursor, Result};
 
@@ -316,47 +317,46 @@ fn reserve(t: &mut DynamicTile, attempts: usize) -> DynamicTile {
     batch
 }
 
-pub(crate) fn advance(
-    world: &DynamicWorld,
-    out: &dyn FrameEmit,
-    dt: f32,
-    power: &HashMap<i32, f32>,
-) -> bool {
-    let mut pads: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|t| !t.modifiers.editor_placed)
-        .filter(|t| matches!(t.block, 426..=428))
-        .map(|t| (t.generation, t.position, t.block))
-        .collect();
-    if pads.is_empty() {
-        return false;
-    }
-    pads.sort_unstable();
-    let owner = {
-        let rules = world.wave_rules.read();
-        rules.details.sector.as_ref().map(|_| rules.default_team)
-    };
-    let mut queue = if owner.is_some() && pads.iter().any(|(_, _, block)| *block == 428) {
-        shipping::Queue::advance(world, out, dt)
-    } else {
-        None
-    };
-    let mut changed = false;
-    for (generation, pos, block) in pads {
+/// The first LandingPadBuild in Groups.build resolves the previous
+/// frame's requests. Later pads may append new requests for the next one.
+#[derive(Default)]
+pub(crate) struct Turns {
+    queue: Option<shipping::Queue>,
+    started: bool,
+}
+
+impl Turns {
+    pub(crate) fn update(
+        &mut self,
+        world: &DynamicWorld,
+        out: &dyn FrameEmit,
+        tile: &DynamicTile,
+        dt: f32,
+        power: f32,
+    ) -> bool {
+        let (pos, generation, block) = (tile.position, tile.generation, tile.block);
+        let owner = if block == 428 {
+            let rules = world.wave_rules.read();
+            rules.details.sector.as_ref().map(|_| rules.default_team)
+        } else {
+            None
+        };
+        if owner.is_some() && !self.started {
+            self.started = true;
+            self.queue = shipping::Queue::advance(world, out, dt);
+        }
         let Some(s) = pad(block) else {
-            continue;
+            return false;
         };
         let Some(mut live) = world
             .tiles
             .get_mut(&pos)
             .filter(|t| t.block == block && t.generation == generation)
         else {
-            continue;
+            return false;
         };
         if block != 428 {
-            let (busy, payload) = launch(&mut live, s, dt, power.get(&pos).copied().unwrap_or(0.));
-            changed |= busy;
+            let (busy, payload) = launch(&mut live, s, dt, power);
             if !payload.is_empty() {
                 let team = live.team;
                 drop(live);
@@ -378,7 +378,7 @@ pub(crate) fn advance(
                     },
                 );
             }
-            continue;
+            return busy;
         }
         let mut state = Landing::of(&live);
         if state.arriving < 0
@@ -390,9 +390,9 @@ pub(crate) fn advance(
             if state.sample != Some(sample) {
                 state.sample = Some(sample);
                 live.building_data = Some(Box::new(BuildingData::Landing(state)));
-                changed = true;
+                return true;
             }
-            continue;
+            return false;
         }
         let arrival = state.arriving;
         let team = live.team;
@@ -413,7 +413,7 @@ pub(crate) fn advance(
             let Some(current) = world.tiles.get_mut(&pos).filter(|b| {
                 b.identity() == cargo.identity() && b.block == block && b.team == cargo.team
             }) else {
-                continue;
+                return true;
             };
             live = current;
             for (id, n) in cargo.inventory {
@@ -425,19 +425,50 @@ pub(crate) fn advance(
             if Some(team) != owner {
                 state.begin_descent(item);
                 landed = true;
-            } else if let Some(queue) = &mut queue {
+            } else if let Some(queue) = &mut self.queue {
                 queue.request(pos, generation, item);
             }
         }
         live.building_data = Some(Box::new(BuildingData::Landing(state)));
-        changed = true;
         drop(live);
+        if arrival >= 0 {
+            // The headless descent makes a cooling-effect roll on every
+            // update including touchdown. It shares the global Arc RNG.
+            world.game_state.extras.destruction.lock().rand.next_float();
+        }
         if landed {
             notify(out, pos);
         }
+        true
     }
-    if let Some(queue) = queue {
-        queue.finish(world);
+
+    pub(crate) fn finish(self, world: &DynamicWorld) {
+        if let Some(queue) = self.queue {
+            queue.finish(world);
+        }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn advance(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    dt: f32,
+    power: &HashMap<i32, f32>,
+) -> bool {
+    let mut pads: Vec<_> = world
+        .tiles
+        .iter()
+        .filter(|t| !t.modifiers.editor_placed && matches!(t.block, 426..=428))
+        .map(|t| t.clone())
+        .collect();
+    pads.sort_unstable_by_key(|t| (t.generation, t.position));
+    let mut turns = Turns::default();
+    let mut changed = false;
+    for tile in pads {
+        let energy = power.get(&tile.position).copied().unwrap_or(0.);
+        changed |= turns.update(world, out, &tile, dt, energy);
+    }
+    turns.finish(world);
     changed
 }

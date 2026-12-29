@@ -143,6 +143,7 @@ fn has_turn(block: i16) -> bool {
     combat_turret(block)
         || block == FORCE.block
         || matches!(block, 255 | 256)
+        || matches!(block, 426..=428)
         || heat::handles(block)
         || generators::building_turn(block)
         || liquids::handles(block)
@@ -161,7 +162,8 @@ pub(crate) fn simulate_active_buildings(
     let programs = crate::network::simulation::logic::building_turns(world);
     let mut defend = defense_driver(world, out, delta);
     let mut thermal = heat::Turns::default();
-    walk(
+    let mut pads = super::landing::Turns::default();
+    let changed = walk(
         world,
         delta,
         |pos, age, block| {
@@ -179,6 +181,8 @@ pub(crate) fn simulate_active_buildings(
             // block and recorded its input check in their own cycle.
             let updated = if !has_turn(tile.block) {
                 false
+            } else if matches!(tile.block, 426..=428) {
+                pads.update(world, out, &tile, delta, energy.unwrap_or(0.))
             } else if heat::handles(tile.block) {
                 thermal.update(world, out, tile, delta, energy.unwrap_or(0.))
             } else if generators::building_turn(tile.block) {
@@ -192,5 +196,7 @@ pub(crate) fn simulate_active_buildings(
             };
             changed || updated
         },
-    )
+    );
+    pads.finish(world);
+    changed
 }
