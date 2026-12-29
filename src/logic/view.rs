@@ -208,24 +208,13 @@ impl<'a> WorldView<'a> {
         let Some(tile) = self.world.tiles.get(&pos) else {
             return;
         };
-        let block = tile.block;
-        let owned = matches!(tile.block, 437..=439) && (privileged || tile.team == team);
+        if !matches!(tile.block, 437..=439) || !(privileged || tile.team == team) {
+            return;
+        }
+        let id = tile.identity();
         drop(tile);
-        if !owned {
-            return;
-        }
-        let (root, _, _) =
-            crate::network::buildings::logic_io::display_layout(self.world, pos, block);
-        let Some(generation) = self.world.tiles.get(&root).map(|t| t.generation) else {
-            return;
-        };
-        let mut display = self.world.logic_display_commands.entry(root).or_default();
-        if display.generation != generation {
-            *display = crate::network::buildings::logic_io::Display {
-                generation,
-                ..Default::default()
-            };
-        }
+        let queue = crate::network::buildings::logic_io::display_queue(self.world, id);
+        let mut display = queue.lock();
         // Each flush counts, even if the headless command buffer is full.
         display.operations = display.operations.wrapping_add(1);
         let room = MAX_DISPLAY_BUFFER.saturating_sub(display.commands.len());

@@ -108,17 +108,8 @@ pub(super) fn constructing(t: &DynamicTile, item: LAccess) -> SensorValue {
 }
 
 pub(super) fn display(view: &WorldView, t: &DynamicTile, item: LAccess) -> SensorValue {
-    let (root, _, _) =
-        crate::network::buildings::logic_io::display_layout(view.world, t.position, t.block);
-    let generation = view.world.tiles.get(&root).map(|t| t.generation);
-    let Some(data) = view
-        .world
-        .logic_display_commands
-        .get(&root)
-        .filter(|d| Some(d.generation) == generation)
-    else {
-        return num(0);
-    };
+    let queue = crate::network::buildings::logic_io::display_queue(view.world, t.identity());
+    let data = queue.lock();
     if item == LAccess::Operations {
         num(data.operations as f64)
     } else {

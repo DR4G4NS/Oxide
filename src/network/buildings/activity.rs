@@ -186,6 +186,7 @@ enum Turn<'a> {
     Sensor,
     AutoDoor,
     Diode,
+    Display,
     Beam,
     BuildTower,
     Regen,
@@ -226,6 +227,7 @@ impl Turn<'_> {
         Some(match block {
             244 | 251 => Self::Sensor,
             239 => Self::AutoDoor,
+            439 => Self::Display,
             305 => Self::Diode,
             317 | 318 => Self::Beam,
             252 => Self::BuildTower,
@@ -311,6 +313,7 @@ pub(crate) fn simulate_active_buildings(
                     energy,
                 ),
                 Turn::AutoDoor => economy::doors::update(world, out, &tile),
+                Turn::Display => super::logic_io::update_display(world, &tile),
                 Turn::Diode => diodes.update(world, &tile),
                 Turn::Beam => {
                     let changed = economy::update_beam(world, &tile);

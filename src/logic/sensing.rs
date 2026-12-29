@@ -608,11 +608,7 @@ impl WorldView<'_> {
             }),
             LiquidCapacity => num(stats.liquids),
             DisplayWidth | DisplayHeight if matches!(block, 437..=441) => {
-                let (_, w, h) = crate::network::buildings::logic_io::display_layout(
-                    self.world,
-                    tile.position,
-                    block,
-                );
+                let (w, h) = crate::network::buildings::logic_io::display_size(self.world, tile);
                 num(if item == DisplayWidth {
                     w as f64
                 } else {

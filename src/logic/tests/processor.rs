@@ -648,6 +648,7 @@ mod turns;
 mod assembly;
 mod cargo;
 mod container_route;
+mod display;
 mod drivers;
 mod freight;
 mod heat;

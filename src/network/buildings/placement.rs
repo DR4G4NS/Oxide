@@ -356,6 +356,9 @@ fn retire_building(
         .buildings
         .lock()
         .retire(origin, tile.generation);
+    if matches!(tile.block, 437..=439) {
+        super::logic_io::retire_display(world, tile);
+    }
     super::router::proximity::changed(world, origin, tile.block, None);
     super::activity::neighbors(world, origin, tile.block, None);
     crate::network::combat::guidance::retire(world, tile, remove_tile);

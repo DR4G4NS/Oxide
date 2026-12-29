@@ -11,12 +11,8 @@ fn invalid() -> Error {
     Error::new(ErrorKind::InvalidData, "invalid logic building data")
 }
 
-#[derive(Default)]
-pub(crate) struct Display {
-    pub generation: u64,
-    pub commands: Vec<u64>,
-    pub operations: i64,
-}
+mod display;
+pub(crate) use display::{display_queue, display_size, retire_display, update_display, Display};
 
 pub(crate) mod message;
 pub(crate) use message::message_config;
@@ -169,38 +165,4 @@ pub(crate) fn read_tail(tile: &mut DynamicTile, raw: &[u8], revision: u8) -> Res
         _ => return Err(invalid()),
     }
     Ok(())
-}
-
-/// Connected tileable screens share one command queue. Bounding dimensions
-/// include all four-way neighbours, with the outside frame counted once.
-pub(crate) fn display_layout(world: &DynamicWorld, pos: i32, block: i16) -> (i32, usize, usize) {
-    use std::collections::{HashSet, VecDeque};
-    let stats = logic_stats(block);
-    if stats.frame == 0 {
-        return (pos, stats.side, stats.side);
-    }
-    let mut queue = VecDeque::from([pos]);
-    let mut seen = HashSet::from([pos]);
-    let mut root = pos;
-    let mut min = (pos >> 16, i32::from(pos as i16));
-    let mut max = min;
-    while let Some(p) = queue.pop_front() {
-        let (x, y) = (p >> 16, i32::from(p as i16));
-        if x < root >> 16 || y < i32::from(root as i16) {
-            root = p;
-        }
-        min = (min.0.min(x), min.1.min(y));
-        max = (max.0.max(x), max.1.max(y));
-        for (tx, ty) in [(x + 1, y), (x, y + 1), (x - 1, y), (x, y - 1)] {
-            if !(0..world.width).contains(&tx) || !(0..world.height).contains(&ty) {
-                continue;
-            }
-            let at = (tx << 16) | ty;
-            if seen.insert(at) && world.tiles.get(&at).is_some_and(|t| t.block == block) {
-                queue.push_back(at);
-            }
-        }
-    }
-    let dimension = |n: i32| (n + 1) as usize * stats.side - 2 * stats.frame;
-    (root, dimension(max.0 - min.0), dimension(max.1 - min.1))
 }
