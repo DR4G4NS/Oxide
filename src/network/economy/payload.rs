@@ -465,7 +465,7 @@ pub(crate) fn payload_carrier(world: &DynamicWorld, player: &SessionPlayer) -> O
 
 /// Revalidate ownership and remaining capacity at the point the cargo changes.
 /// All map guards are released before changing a tile or publishing a profile.
-fn edit_hold(
+pub(crate) fn edit_hold(
     world: &DynamicWorld,
     carrier: &EnemyUnit,
     change: impl FnOnce(&mut Vec<CarriedPayload>) -> bool,

@@ -1091,18 +1091,24 @@ impl DynamicWorld {
         fn highest(unit: &EnemyUnit) -> i32 {
             unit.payloads
                 .iter()
-                .fold(unit.id, |id, payload| match payload {
-                    CarriedPayload::Unit(child) => id.max(highest(child)),
-                    CarriedPayload::Build(_) => id,
-                })
+                .map(highest_cargo_id)
+                .fold(unit.id, i32::max)
+        }
+        fn highest_cargo_id(payload: &CarriedPayload) -> i32 {
+            match payload {
+                CarriedPayload::Unit(child) => highest(child),
+                CarriedPayload::Build(build) => {
+                    // A gun with no current burst still keeps its identity.
+                    // Reserve it before a different gun queues a delayed shot.
+                    note_building_generation(build.tile.generation);
+                    0
+                }
+            }
         }
         let held = self
             .tiles
             .iter()
-            .filter_map(|tile| match tile.payload.as_deref()? {
-                CarriedPayload::Unit(unit) => Some(highest(unit)),
-                CarriedPayload::Build(_) => None,
-            })
+            .filter_map(|tile| tile.payload.as_deref().map(highest_cargo_id))
             .max()
             .unwrap_or(0);
         let live = self

@@ -32,6 +32,11 @@ impl Gun<'_> {
                 barrel.angle += rand.range(s.summon_spread);
             }
             if barrel.delay > 0.0 {
+                if self.tile.position == crate::network::economy::payload::EMPTY_TILE
+                    && self.tile.generation == 0
+                {
+                    self.tile.generation = crate::network::world::next_building_generation();
+                }
                 self.control.pending += 1;
                 self.world
                     .game_state

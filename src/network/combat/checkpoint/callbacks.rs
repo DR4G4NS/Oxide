@@ -3,7 +3,10 @@
 use super::{flights::Flights, point};
 use crate::{
     game::{bullet_catalog::bullet_stats, turrets::turret},
-    network::world::{DynamicTile, DynamicWorld},
+    network::{
+        economy::payload::EMPTY_TILE,
+        world::{note_building_generation, CarriedPayload, DynamicTile, DynamicWorld, EnemyUnit},
+    },
     state::weapons::{ScheduledBarrel, ScheduledShot},
 };
 use dashmap::DashMap;
@@ -13,6 +16,39 @@ fn live(tiles: &DashMap<i32, DynamicTile>, shot: &ScheduledBarrel) -> bool {
     tiles.get(&shot.position).is_some_and(|t| {
         t.generation == shot.generation && t.block == shot.ammo.block && t.turret.is_some()
     })
+}
+
+// A fresh native payload has generation zero and no timer. JSON restores
+// a callback only when its nonzero instance is present exactly once.
+fn holds(shots: &[ScheduledShot], bodies: &[EnemyUnit]) -> HashMap<u64, i16> {
+    let mut index = HashMap::new();
+    if shots
+        .iter()
+        .any(|s| matches!(s, ScheduledShot::Turret(r) if r.position == EMPTY_TILE))
+    {
+        for p in bodies.iter().flat_map(|u| &u.payloads) {
+            if let CarriedPayload::Build(b) = p {
+                let t = &b.tile;
+                if t.generation > 0 && t.generation < u64::MAX && t.turret.is_some() {
+                    index
+                        .entry(t.generation)
+                        .and_modify(|v| *v = -1)
+                        .or_insert(t.block);
+                }
+            }
+        }
+    }
+    index
+}
+
+pub(super) fn retain_carried(shots: &mut Vec<ScheduledShot>, bodies: &[EnemyUnit]) {
+    let guns = holds(shots, bodies);
+    shots.retain(|s| match s {
+        ScheduledShot::Turret(r) if r.position == EMPTY_TILE => {
+            guns.get(&r.generation) == Some(&r.ammo.block)
+        }
+        _ => true,
+    });
 }
 
 fn barrels(shot: &ScheduledBarrel) -> bool {
@@ -42,7 +78,7 @@ pub(super) fn retain_live(shots: &mut Vec<ScheduledShot>, w: &DynamicWorld, flig
     let rays = parents(shots, Some(flights));
     shots.retain(|shot| match shot {
         ScheduledShot::Unit(_) => true,
-        ScheduledShot::Turret(r) => live(&w.tiles, r),
+        ScheduledShot::Turret(r) => r.position == EMPTY_TILE || live(&w.tiles, r),
         ScheduledShot::Arc(a) => rays.get(&a.parent) == Some(&a.kind),
     });
 }
@@ -64,16 +100,23 @@ pub(super) fn valid(
     shots: &[ScheduledShot],
     tiles: &DashMap<i32, DynamicTile>,
     flights: Option<&Flights>,
+    bodies: &[EnemyUnit],
 ) -> bool {
+    let guns = holds(shots, bodies);
     let rays = parents(shots, flights);
     let mut towers = HashMap::new();
     let mut arcs = HashMap::new();
     shots.iter().all(|shot| match shot {
         ScheduledShot::Unit(_) => true,
         ScheduledShot::Turret(r) => {
-            let count = towers.entry(r.position).or_insert(0usize);
+            let present = if r.position == EMPTY_TILE {
+                guns.get(&r.generation) == Some(&r.ammo.block)
+            } else {
+                live(tiles, r)
+            };
+            let count = towers.entry((r.position, r.generation)).or_insert(0usize);
             *count += 1;
-            *count <= 1024 && live(tiles, r) && barrels(r)
+            *count <= 1024 && present && barrels(r)
         }
         ScheduledShot::Arc(a) => {
             let count = arcs.entry(a.parent).or_insert(0usize);
@@ -91,11 +134,38 @@ pub(super) fn valid(
     })
 }
 
+fn restore_barrel_counts(u: &mut EnemyUnit, airborne: &HashMap<u64, usize>) {
+    for p in &mut u.payloads {
+        if let CarriedPayload::Build(b) = p {
+            let generation = b.tile.generation;
+            if let (Some(&count), Some(turret)) =
+                (airborne.get(&generation), b.tile.turret.as_mut())
+            {
+                note_building_generation(generation);
+                turret.control.pending = count;
+            }
+        }
+    }
+}
+
 pub(super) fn install(shots: &[ScheduledShot], w: &DynamicWorld) {
     let mut pending = HashMap::new();
+    let mut airborne = HashMap::new();
     for shot in shots {
         if let ScheduledShot::Turret(r) = shot {
-            *pending.entry(r.position).or_insert(0usize) += 1;
+            if r.position == EMPTY_TILE {
+                *airborne.entry(r.generation).or_insert(0usize) += 1;
+            } else {
+                *pending.entry(r.position).or_insert(0usize) += 1;
+            }
+        }
+    }
+    if !airborne.is_empty() {
+        for mut u in w.enemies.iter_mut() {
+            restore_barrel_counts(&mut u, &airborne);
+        }
+        for f in &mut w.game_state.extras.destruction.lock().wrecks {
+            restore_barrel_counts(&mut f.unit, &airborne);
         }
     }
     for (position, count) in pending {

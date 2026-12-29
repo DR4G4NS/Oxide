@@ -11,6 +11,7 @@ from .release_jar import target_from_file
 # generates one complete set per simulation version without any JAR input.
 # Keep other exports, Java-produced files and Rust readbacks independent.
 DUAL_EXPORTS = {
+    "CheckAirTurrets": ("turret-flight",),
     "CheckAttackOrders": ("pursuit", "watch"),
     "CheckBattery": ("battery",),
     "CheckChains": ("chains",),

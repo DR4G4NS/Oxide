@@ -920,6 +920,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckSkirmish", f"OK skirmish build={target.build} shots=1822 states=51840 "
             "stacked=20789 multiple=20829 projectiles=50367 snapshots=162")
         fixture_probe(jar_path, tmp_path, "OXIDE_TURRET_FIXTURES", [
+            "turrets_in_a_moving_hold_draw_power_and_fire_from_the_carrier",
+        ], "CheckAirTurrets", f"OK turret flight build={target.build} cases=64 ticks=16384 "
+            "shots=2507 queued=958 hits=59")
+        fixture_probe(jar_path, tmp_path, "OXIDE_TURRET_FIXTURES", [
             "autonomous_turrets_match_damage_coolant_and_power_across_live_hits",
         ], "CheckTurretHits", f"OK turret hits build={target.build} ticks=34560 shots=5203 hits=61 bodies=186455 smallTicks=1620")
         fixture_probe(jar_path, tmp_path, "OXIDE_TURRET_FIXTURES", [

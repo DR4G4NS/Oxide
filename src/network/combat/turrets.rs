@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::network::world::*;
+mod airborne;
+pub(crate) use airborne::move_barrels;
 mod defense;
 mod driver;
 pub(crate) use driver::carried_turret;
@@ -24,6 +26,9 @@ pub(super) fn fire_scheduled(
     delta: f32,
     r: crate::state::weapons::ScheduledBarrel,
 ) -> bool {
+    if r.position == crate::network::economy::payload::EMPTY_TILE {
+        return r.generation != 0 && airborne::fire(world, out, delta, r);
+    }
     let Some(tile) = world
         .tiles
         .get(&r.position)

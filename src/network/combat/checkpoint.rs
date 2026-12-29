@@ -124,7 +124,7 @@ impl Saved {
             kinds.insert(body.id, body.unit_type);
             units.push((body.id, a));
         }
-        let rounds = state
+        let mut rounds = state
             .extras
             .rounds
             .lock()
@@ -135,6 +135,7 @@ impl Saved {
                 ScheduledShot::Turret(_) | ScheduledShot::Arc(_) => true,
             })
             .collect();
+        callbacks::retain_carried(&mut rounds, bodies);
         let random = state.extras.destruction.lock().rand.state();
         Self {
             random,
@@ -168,7 +169,7 @@ impl Saved {
         within: impl Fn(i32) -> bool,
     ) -> io::Result<()> {
         if self.flights.as_ref().is_some_and(|f| !f.valid(deliveries))
-            || !callbacks::valid(&self.rounds, tiles, self.flights.as_ref())
+            || !callbacks::valid(&self.rounds, tiles, self.flights.as_ref(), bodies)
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,

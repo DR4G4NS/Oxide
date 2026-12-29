@@ -461,6 +461,13 @@ pub fn detach_building_from_world(
         world,
         &occupied_cells(carried.position, &carried),
     );
+    let origin = carried.position;
+    crate::network::combat::move_barrels(
+        world,
+        &mut carried,
+        origin,
+        crate::network::economy::payload::EMPTY_TILE,
+    );
     carried.power_links.clear();
     let stats = crate::game::content::block_stats(carried.block);
     if stats.unbuffered_consumer {
@@ -497,6 +504,12 @@ pub fn attach_building_to_world(
     // A failed drop must leave the old vacancies and the hold untouched.
     // Commit only after the entire destination has passed the checks.
     super::construction::replacement::clear_covered(world, &occupied);
+    crate::network::combat::move_barrels(
+        world,
+        &mut tile,
+        crate::network::economy::payload::EMPTY_TILE,
+        position,
+    );
     tile = tile.into_world_tile();
     tile.modifiers.editor_placed = world.wave_rules.read_recursive().editor;
     tile.position = position;

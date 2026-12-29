@@ -1758,6 +1758,21 @@ while the carrier still distributes power. Refunds stay with the machine.
 Run `cargo test --locked --lib air_power:: -- --test-threads=1` and the
 `CheckAirPower` group of the JAR gate for both profiles.
 
+[CheckIdleFlight](tools/inspect/CheckIdleFlight.java) covers 237 portable
+building types across 709 flights, including disabled buildings and
+interruptions of the update rule. It compares power, mandatory input
+checks and both efficiency values for 17,016 steps. The JAR decodes and
+rewrites each of 3,545 snapshots before comparing the resulting bodies.
+
+[CheckAirTurrets](tools/inspect/CheckAirTurrets.java) moves an Oct with a
+gun and a power source through 64 ammunition trials. It compares locks,
+rotation, efficiency, reload, queued shots, projectile counts and victim
+health and shields for 16,384 ticks. Both profiles produce 2,507 shots,
+958 samples with a pending round and 59 trials with damage. The Rust
+trace resumes 12 interrupted bursts through the JSON combat record.
+Run `cargo test --locked --lib turrets::tests::flight -- --test-threads=1`
+for these trials and a pickup and drop with two identical turrets.
+
 [CheckAirProduction](tools/inspect/CheckAirProduction.java) compares 30
 plans and upgrades from the 12 factories and reconstructors that fit in
 an Oct with a power source. It checks 9,600 ticks, 960 payload records,

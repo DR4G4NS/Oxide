@@ -92,7 +92,12 @@ checkpoint validates the number of mounts and each pending shot against
 the initialized pattern. Turret bursts, unit shots and laser arcs share
 a queue. A delayed barrel refers to the original building generation and
 an initialized ammo entry. Restoring the queue rebuilds each pending count.
-Player locks expire with the owning session.
+A picked-up gun shares the empty tile with the rest of the cargo. Its
+[delayed rounds](src/network/combat/turrets/airborne.rs) retain the same
+position in the queue. The instance generation identifies the gun in a
+moving or falling hold, then follows it to the new tile on placement.
+The JSON reader requires exactly one matching carried gun per pending
+burst. Player locks expire with the owning session.
 
 [Logic controllers](src/network/combat/checkpoint/logic.rs) retain the active
 mine tile, boost, firing target, last build plan and fractional progress for
