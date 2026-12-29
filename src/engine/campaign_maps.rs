@@ -1,4 +1,4 @@
-//! Read one built-in sector at a time from an operator's local installation.
+//! Read built-in maps and sectors from an operator's local installation.
 //! Entry names come from the vanilla content registry, never from a client
 //! or checkpoint. No extracted copies or Java runtime are required.
 use crate::{compat_target::SimulationVersion, game::campaign::Preset};
@@ -13,6 +13,7 @@ use zip::ZipArchive;
 pub struct CampaignArchive {
     path: PathBuf,
     version: SimulationVersion,
+    pub(super) defaults: std::sync::Arc<[(String, String)]>,
 }
 
 fn invalid(text: impl Into<String>) -> Error {
@@ -34,11 +35,22 @@ fn read_entry(jar: &mut ZipArchive<File>, name: &str, limit: u64) -> io::Result<
 
 impl CampaignArchive {
     pub fn open(path: &Path, version: SimulationVersion) -> io::Result<Self> {
-        let archive = Self {
+        let mut archive = Self {
             path: path.to_owned(),
             version,
+            defaults: Default::default(),
         };
-        archive.checked()?;
+        let mut jar = archive.checked()?;
+        let mut defaults = Vec::new();
+        for &stem in super::map_catalog::BUILTIN {
+            let name = format!("maps/default/{stem}.msav");
+            if jar.index_for_name(&name).is_some() {
+                let data = read_entry(&mut jar, &name, 16 * 1024 * 1024)?;
+                let title = super::SaveIO::map_title(data.as_slice())?;
+                defaults.push((stem.to_owned(), title));
+            }
+        }
+        archive.defaults = defaults.into();
         Ok(archive)
     }
 
@@ -59,6 +71,17 @@ impl CampaignArchive {
             )));
         }
         Ok(jar)
+    }
+
+    pub(super) fn builtin(&self, key: &str) -> io::Result<Vec<u8>> {
+        if !self.defaults.iter().any(|(stem, _)| stem == key) {
+            return Err(invalid("unregistered multiplayer map"));
+        }
+        read_entry(
+            &mut self.checked()?,
+            &format!("maps/default/{key}.msav"),
+            16 * 1024 * 1024,
+        )
     }
 
     pub(crate) fn designs(&self) -> io::Result<super::base_parts::BaseParts> {

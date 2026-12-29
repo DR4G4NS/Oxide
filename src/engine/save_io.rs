@@ -185,7 +185,7 @@ impl SaveIO {
         Ok(len)
     }
 
-    pub fn read_meta<R: Read>(reader: R) -> Result<SaveMeta, Error> {
+    fn header_tags<R: Read>(reader: R) -> Result<(i32, HashMap<String, String>), Error> {
         let mut zlib = ZlibDecoder::new(reader);
 
         let mut magic = [0u8; 4];
@@ -205,8 +205,18 @@ impl SaveIO {
         }
 
         let _meta_len = zlib.read_i32::<BigEndian>()?;
-        let map = Self::read_string_map(&mut zlib)?;
+        Ok((version, Self::read_string_map(&mut zlib)?))
+    }
 
+    /// MapIO identifies a map by its editor title. A saved game instead
+    /// records the map played in `mapname` (often "Editor Playtesting").
+    pub(crate) fn map_title<R: Read>(reader: R) -> Result<String, Error> {
+        let (_, mut tags) = Self::header_tags(reader)?;
+        Ok(tags.remove("name").unwrap_or_default())
+    }
+
+    pub fn read_meta<R: Read>(reader: R) -> Result<SaveMeta, Error> {
+        let (version, map) = Self::header_tags(reader)?;
         Ok(SaveMeta {
             version,
             map_name: map.get("mapname").cloned().unwrap_or_default(),

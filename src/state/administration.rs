@@ -238,6 +238,9 @@ impl Administration {
     /// Creates the manager and loads persisted state from `path` when present.
     pub fn with_file(path: PathBuf) -> Self {
         let admin = Self::unloaded(path, 0, "Mindustry server written in Rust".into());
+        // Preserve the public library's sequential rotation. A new
+        // dedicated server uses the vanilla default before reading disk.
+        *admin.shuffle_mode.write() = default_shuffle_mode();
         admin.load();
         admin
     }
@@ -285,7 +288,7 @@ impl Administration {
             last_sync: Arc::default(),
             pending_kicks: Arc::new(DashMap::new()),
             pending_warnings: Arc::new(DashMap::new()),
-            shuffle_mode: Arc::new(RwLock::new("none".to_string())),
+            shuffle_mode: Arc::new(RwLock::new("all".to_string())),
         };
         admin.install_default_action_filters();
         admin
@@ -873,27 +876,48 @@ impl Administration {
     /// is empty. A stale persisted index (>= list length, e.g. after the map
     /// list shrank) is clamped to 0 first.
     pub fn advance_map(&self) -> Option<String> {
-        self.next_round(crate::state::game_state::GameMode::Editor, "")
+        self.next_round(crate::state::game_state::GameMode::Editor, "", None)
+    }
+
+    fn shuffle_pool(&self) -> Option<crate::engine::map_catalog::MapFilter> {
+        use crate::engine::map_catalog::MapFilter;
+        match self.shuffle_mode().as_str() {
+            "all" => Some(MapFilter::All),
+            "builtin" => Some(MapFilter::Default),
+            "custom" => Some(MapFilter::Custom),
+            _ => None,
+        }
+    }
+
+    /// Bare host uses ShuffleMode.next directly. It neither consumes an
+    /// override for the next round nor advances a saved rotation index.
+    pub(crate) fn random_host(
+        &self,
+        previous: &str,
+        archive: Option<&crate::engine::campaign_maps::CampaignArchive>,
+    ) -> Option<String> {
+        let pool = self.shuffle_pool()?;
+        crate::engine::map_catalog::MapCatalog::installed(archive).shuffled(
+            pool,
+            &[],
+            crate::state::game_state::GameMode::Survival,
+            previous,
+        )
     }
 
     pub(crate) fn next_round(
         &self,
         mode: crate::state::game_state::GameMode,
         previous: &str,
+        archive: Option<&crate::engine::campaign_maps::CampaignArchive>,
     ) -> Option<String> {
-        use crate::engine::map_catalog::{MapCatalog, MapFilter};
         if let Some(name) = self.next_map.write().take() {
             return Some(name);
         }
-        let maps = self.map_list.read().clone();
-        let pool = match self.shuffle_mode().as_str() {
-            "all" => Some(MapFilter::All),
-            "builtin" => Some(MapFilter::Default),
-            "custom" => Some(MapFilter::Custom),
-            _ => None,
-        };
-        if let Some(pool) = pool {
-            return MapCatalog::installed().shuffled(pool, &maps, mode, previous);
+        let maps = self.map_list();
+        if let Some(pool) = self.shuffle_pool() {
+            return crate::engine::map_catalog::MapCatalog::installed(archive)
+                .shuffled(pool, &maps, mode, previous);
         }
         // Preserve the sequential Oxide rotation when shuffle is off.
         if maps.is_empty() {
@@ -1590,18 +1614,22 @@ mod tests {
         let admin = Administration::with_file(path.clone());
         admin.queue_map("maze".into());
         assert_eq!(
-            admin.next_round(GameMode::Pvp, "maze").as_deref(),
+            admin.next_round(GameMode::Pvp, "maze", None).as_deref(),
             Some("maze")
         );
-        assert_eq!(admin.next_round(GameMode::Pvp, "maze"), None);
+        assert_eq!(admin.next_round(GameMode::Pvp, "maze", None), None);
         assert_eq!(
-            admin.next_round(GameMode::Survival, "maze").as_deref(),
+            admin
+                .next_round(GameMode::Survival, "maze", None)
+                .as_deref(),
             Some("frontier")
         );
         assert_eq!(admin.map_index(), 1);
         assert!(admin.set_shuffle_mode("none"));
         assert_eq!(
-            admin.next_round(GameMode::Survival, "maze").as_deref(),
+            admin
+                .next_round(GameMode::Survival, "maze", None)
+                .as_deref(),
             Some("frontier")
         );
         assert_eq!(admin.map_index(), 0);

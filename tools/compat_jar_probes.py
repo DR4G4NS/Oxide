@@ -80,7 +80,7 @@ def check_fixture(jar: Path, directory: Path, env_key: str, tests: list[str],
     env = dict(os.environ, CARGO_TERM_COLOR="never")
     if env_key == "OXIDE_BASE_FIXTURES":
         env["OXIDE_BASE_JAR"] = str(jar)
-    if probe in {"CheckCampaign", "CheckNumbered", "CheckRecovery"}:
+    if probe in {"CheckCampaign", "CheckNumbered", "CheckRecovery", "CheckMapRotation"}:
         env["OXIDE_CAMPAIGN_JAR"] = str(jar.resolve())
 
     def run_test(test: str, output: Path = directory) -> None:
@@ -1516,6 +1516,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "player_inventory_calls_preserve_request_filter_and_campaign_quantities",
         ], "CheckItemActions", f"OK inventory actions build={target.build} cases=10560 "
            "filters=6336 deliveries=5808 forwards=8976 recipients=29568")
+        fixture_probe(jar_path, tmp_path, "OXIDE_ROTATION", [
+            "the_rotation_checks_every_possible_first_map_and_consumes_overrides_once",
+        ], "CheckMapRotation", f"OK rotation build={target.build} maps=20 names=60 pools=1200 draws=22840 overrides=3")
         fixture_probe(jar_path, tmp_path, "OXIDE_RPC_FIXTURES", [
             "discovery_limits_each_encoded_field_and_pads_only_the_lan_reply",
         ], "CheckDiscovery", f"OK discovery build={target.build} listings=35 cutMaps=20 datagrams={6 if target.build == '160.5' else 5}")

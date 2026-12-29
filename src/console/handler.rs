@@ -78,6 +78,10 @@ impl ConsoleHandler {
         false
     }
 
+    fn map_catalog(&self) -> crate::engine::map_catalog::MapCatalog {
+        crate::engine::map_catalog::MapCatalog::installed(self.state.campaign_archive.as_ref())
+    }
+
     pub async fn run_interactive_loop(&self) {
         info!("Mindustry Headless Console Ready. Type 'help' for commands.");
         // A pending Tokio stdin read cannot be cancelled at runtime shutdown.
@@ -198,6 +202,21 @@ impl ConsoleHandler {
                 let mut ticks = self.tick_engine.total_ticks.load(Ordering::Relaxed);
                 self.status(&mut sample, &mut ticks);
             }
+            ServerCommand::HostRandom => {
+                let previous = self.state.map_name.read().clone();
+                if let Some(map) = self
+                    .admin
+                    .random_host(&previous, self.state.campaign_archive.as_ref())
+                {
+                    info!("Randomized next map to '{}'", map);
+                    self.network.send(RuntimeCommand::HostMap {
+                        map,
+                        mode: "survival".into(),
+                    });
+                } else {
+                    warn!("No survival map available in the selected shuffle mode");
+                }
+            }
             ServerCommand::Host { map, mode } => {
                 info!(
                     "Hosting map '{}' [{}] requested; hot-swapping the world...",
@@ -211,7 +230,7 @@ impl ConsoleHandler {
             ServerCommand::Exit => return true,
             ServerCommand::Maps(filter) => {
                 println!("Loaded map: {}", self.state.map_name.read());
-                let maps = available_maps(filter);
+                let maps = self.map_catalog().names(filter);
                 if maps.is_empty() {
                     println!("{:?} maps: <none>", filter);
                 } else {
@@ -436,10 +455,10 @@ impl ConsoleHandler {
                     .send(RuntimeCommand::PatchTeams(rule_value(&raw)));
             }
             ServerCommand::QueueMap(name) => {
-                let query = name.replace('_', " ");
-                let map = available_maps(MapFilter::All)
-                    .into_iter()
-                    .find(|map| map.replace('_', " ").eq_ignore_ascii_case(&query));
+                let map = self.map_catalog().lookup(&name).or_else(|| {
+                    self.state.campaign_archive.as_ref()?;
+                    crate::engine::map_catalog::MapCatalog::installed(None).lookup(&name)
+                });
                 if let Some(map) = map {
                     println!("Queued next map: {}", map);
                     self.admin.queue_map(map);
@@ -466,7 +485,7 @@ impl ConsoleHandler {
             }
             ServerCommand::LoadAutosave => self.network.send(RuntimeCommand::LoadAutosave),
             ServerCommand::ReloadMaps => {
-                let maps = available_maps(MapFilter::All);
+                let maps = self.map_catalog().names(MapFilter::All);
                 self.admin.set_map_list(maps.clone());
                 println!("Reloaded {} maps into the rotation.", maps.len());
             }
@@ -1151,10 +1170,6 @@ impl ConsoleHandler {
         info!("Shutdown complete, saved {} bytes and admin data", bytes);
         Ok(())
     }
-}
-
-fn available_maps(filter: MapFilter) -> Vec<String> {
-    crate::engine::map_catalog::MapCatalog::installed().names(filter)
 }
 
 #[cfg(test)]

@@ -579,7 +579,11 @@ pub fn spawn_world_simulation(
                     let next = if campaign::managed(&world) {
                         None
                     } else {
-                        admin.next_round(mode, &previous)
+                        admin.next_round(
+                            mode,
+                            &previous,
+                            world.game_state.campaign_archive.as_ref(),
+                        )
                     };
                     let wait = admin.round_wait_ticks();
                     rotation = Some(outcome::Rotation::new(round, now, next, wait));

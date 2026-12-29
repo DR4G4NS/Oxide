@@ -97,7 +97,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         match oxide::engine::campaign_maps::CampaignArchive::open(path, config.simulation_version) {
             Ok(maps) => {
-                info!("Using local campaign maps from {}", path.display());
+                info!(
+                    "Using local multiplayer and campaign maps from {}",
+                    path.display()
+                );
                 state.campaign_archive = Some(maps);
             }
             Err(e) if config.campaign_jar.is_none() => {

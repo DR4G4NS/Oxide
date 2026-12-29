@@ -184,7 +184,7 @@ impl Rotation {
 
 pub(crate) fn announce(world: &DynamicWorld, out: &dyn FrameEmit, map: Option<&str>, ticks: u32) {
     use crate::network::wire::{
-        bootstrap::{resolve_host_map, HostMapSource},
+        bootstrap::{resolve_round_map, HostMapSource},
         encode::encode_info_message_frame,
     };
     let winner = *world.strategy.winner.lock();
@@ -209,11 +209,16 @@ pub(crate) fn announce(world: &DynamicWorld, out: &dyn FrameEmit, map: Option<&s
         "[scarlet]Game over![]\n".to_string()
     };
     if let Some(next) = map {
-        let meta = resolve_host_map(next)
+        let meta = resolve_round_map(next, world.game_state.campaign_archive.as_ref())
             .ok()
             .and_then(|(source, _)| match source {
                 HostMapSource::Msav(bytes) => {
-                    crate::engine::save_io::SaveIO::read_meta(bytes.as_slice()).ok()
+                    let title = crate::engine::SaveIO::map_title(bytes.as_slice()).ok()?;
+                    let mut meta = crate::engine::SaveIO::read_meta(bytes.as_slice()).ok()?;
+                    if !title.is_empty() {
+                        meta.map_name = title;
+                    }
+                    Some(meta)
                 }
                 _ => None,
             });

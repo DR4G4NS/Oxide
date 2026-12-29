@@ -582,6 +582,11 @@ fn prepare_selected_round(
         wave_rules.wave_spacing,
         wave_rules.initial_wave_spacing
     );
+    *state.map_title.write() = metadata
+        .tags
+        .iter()
+        .find(|(key, value)| key == "name" && !value.is_empty())
+        .map(|(_, title)| title.clone());
     // First wave uses the map's initial spacing (official Logic.play()).
     *state.wave_time.write() = wave_rules.initial_wave_spacing;
     wave_rules.publish_settings(state);
@@ -691,43 +696,46 @@ pub enum HostMapSource {
 /// against the default maps directory (`../core/assets/maps/default` relative
 /// to the server working directory, matching the bundled repo layout).
 pub fn resolve_host_map(map: &str) -> std::io::Result<(HostMapSource, String)> {
-    // A bare "maze" always selects the bundled template. Callers can
-    // still host another maze by supplying its explicit MSAV path.
-    if map == "maze" {
+    resolve_round_map(map, None)
+}
+
+pub(crate) fn resolve_round_map(
+    map: &str,
+    archive: Option<&crate::engine::campaign_maps::CampaignArchive>,
+) -> std::io::Result<(HostMapSource, String)> {
+    use crate::engine::map_catalog::MapCatalog;
+    if map == "maze" && archive.is_none() {
         return Ok((HostMapSource::EmbeddedTemplate, "maze".to_owned()));
     }
-    let candidates = [
-        map.to_string(),
-        format!("{map}.msav"),
-        format!("maps/{map}.msav"),
-        format!("third_party/mindustry-maps/{map}.msav"),
-        format!("../core/assets/maps/default/{map}.msav"),
-    ];
-    for candidate in &candidates {
-        match std::fs::read(candidate) {
-            Ok(bytes) => {
-                // Check metadata before choosing a candidate. Legacy editor
-                // saves also have a readable metadata region.
-                if crate::engine::save_io::SaveIO::read_meta(bytes.as_slice()).is_err() {
-                    continue;
-                }
-                let name = Path::new(candidate)
-                    .file_stem()
-                    .and_then(|stem| stem.to_str())
-                    .unwrap_or(map)
-                    .to_owned();
-                return Ok((HostMapSource::Msav(bytes), name));
-            }
-            Err(err) if err.kind() == ErrorKind::NotFound => {}
-            Err(err) => return Err(err),
+    // Keep direct paths available even when a map has the same display
+    // title. Bare registered names resolve against the running profile.
+    for candidate in [map.to_owned(), format!("{map}.msav")] {
+        let path = Path::new(&candidate);
+        if !path.is_file() || map == "maze" {
+            continue;
+        }
+        let bytes = std::fs::read(path)?;
+        if crate::engine::SaveIO::read_meta(bytes.as_slice()).is_ok() {
+            let name = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or(map);
+            return Ok((HostMapSource::Msav(bytes), name.to_owned()));
+        }
+    }
+    for source in std::iter::once(archive).chain(archive.map(|_| None)) {
+        let catalog = MapCatalog::installed(source);
+        if let Some(key) = catalog.lookup(map) {
+            let bytes = catalog.load(&key)?;
+            return Ok((
+                bytes.map_or(HostMapSource::EmbeddedTemplate, HostMapSource::Msav),
+                key,
+            ));
         }
     }
     Err(Error::new(
         ErrorKind::NotFound,
-        format!(
-            "no readable map named '{map}' found (tried {})",
-            candidates.join(", ")
-        ),
+        format!("no readable map named '{map}' found"),
     ))
 }
 
@@ -770,7 +778,8 @@ pub fn host_map(
         mode,
         connections.len()
     );
-    let (source, map_name) = resolve_host_map(map)?;
+    let archive = store.load().game_state.campaign_archive.clone();
+    let (source, map_name) = resolve_round_map(map, archive.as_ref())?;
     switch_match(
         store,
         connections,
@@ -811,6 +820,7 @@ pub(crate) fn resume_match(
 fn publish_round(world: &mut DynamicWorld, previous: &GameState) {
     let ready = &world.game_state;
     *previous.map_name.write() = ready.map_name.read().clone();
+    *previous.map_title.write() = ready.map_title.read().clone();
     *previous.mode.write() = *ready.mode.read();
     *previous.core_health.write() = *ready.core_health.read();
     *previous.wave_time.write() = *ready.wave_time.read();

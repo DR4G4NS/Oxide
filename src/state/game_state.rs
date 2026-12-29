@@ -474,7 +474,10 @@ pub struct GameState {
     pub mode: Arc<RwLock<GameMode>>,
     /// Effective rules-derived mode and optional label for both discovery transports.
     pub(crate) discovery_mode: Arc<RwLock<Option<(GameMode, String)>>>,
+    /// Stable identity for saves and rotations, independent of color tags.
     pub map_name: Arc<RwLock<String>>,
+    /// The editor title in the network map, also advertised over UDP.
+    pub(crate) map_title: Arc<RwLock<Option<String>>>,
     pub players_count: Arc<AtomicU32>,
     pub core_items: Arc<RwLock<Vec<i32>>>,
     /// Per-team core item inventories (official `TeamData.items` — each
@@ -571,6 +574,7 @@ impl GameState {
             mode: Arc::new(RwLock::new(GameMode::Survival)),
             discovery_mode: Arc::new(RwLock::new(None)),
             map_name: Arc::new(RwLock::new("maze".to_string())),
+            map_title: Default::default(),
             players_count: Arc::new(AtomicU32::new(0)),
             core_items: Arc::new(RwLock::new(Self::initial_core_items())),
             team_items: Arc::new(DashMap::new()),
@@ -611,6 +615,7 @@ impl GameState {
         self.extras.rounds.lock().clear();
         self.extras.pending_mined_items.lock().clear();
         *self.map_name.write() = map;
+        *self.map_title.write() = None;
         *self.mode.write() = mode;
         self.game_over.store(false, Ordering::Relaxed);
         *self.core_health.write() = 6000.0;

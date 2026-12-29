@@ -101,6 +101,10 @@ fn temp_save_path(label: &str) -> std::path::PathBuf {
 #[test]
 fn host_command_parses_map_and_mode() {
     assert_eq!(
+        ServerCommand::parse("host"),
+        Some(ServerCommand::HostRandom)
+    );
+    assert_eq!(
         ServerCommand::parse("host archipelago attack"),
         Some(ServerCommand::Host {
             map: "archipelago".to_string(),
@@ -135,6 +139,8 @@ fn resolve_host_map_finds_paths_names_and_maze_template() {
 
     for (input, expected) in [
         ("archipelago", "archipelago"),
+        ("[red]Frozen_Forest[]", "frozenForest"),
+        ("ground zero", "groundZero"),
         (ARCHIPELAGO, "archipelago"),
         ("tests/fixtures/msav-world-entities/v4.msav", "v4"),
     ] {

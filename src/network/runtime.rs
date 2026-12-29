@@ -514,7 +514,11 @@ pub fn spawn_runtime_commands(
                     let current_mode = *world.game_state.mode.read();
                     let previous = world.game_state.map_name.read().clone();
                     let mode = format!("{current_mode:?}").to_lowercase();
-                    match admin.next_round(current_mode, &previous) {
+                    match admin.next_round(
+                        current_mode,
+                        &previous,
+                        world.game_state.campaign_archive.as_ref(),
+                    ) {
                         Some(next) => {
                             info!("Console `nextmap` -> hosting '{}'", next);
                             if let Err(err) =

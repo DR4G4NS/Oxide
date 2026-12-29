@@ -54,7 +54,7 @@ pub struct ServerConfig {
     #[arg(long)]
     pub base_parts_jar: Option<PathBuf>,
 
-    /// Read built-in campaign maps from a local desktop or server JAR.
+    /// Read built-in multiplayer and campaign maps from a local desktop or server JAR.
     /// Defaults to the selected version if present in .cache/mindustry.
     #[arg(long)]
     pub campaign_jar: Option<PathBuf>,

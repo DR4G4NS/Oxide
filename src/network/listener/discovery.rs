@@ -102,7 +102,11 @@ pub fn encode_server_info(
 ) -> Vec<u8> {
     let mut out = Vec::with_capacity(CAPACITY);
     write_discovery_string(&mut out, &info.name, 100);
-    write_discovery_string(&mut out, &state.map_name.read(), 64);
+    if let Some(title) = state.map_title.read().as_ref() {
+        write_discovery_string(&mut out, title, 64);
+    } else {
+        write_discovery_string(&mut out, &state.map_name.read(), 64);
+    }
     out.extend_from_slice(&(state.players_count.load(Ordering::Relaxed) as i32).to_be_bytes());
     out.extend_from_slice(&(state.wave.load(Ordering::Relaxed) as i32).to_be_bytes());
     out.extend_from_slice(&info.build.to_be_bytes());

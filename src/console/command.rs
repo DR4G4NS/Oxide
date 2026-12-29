@@ -4,6 +4,7 @@ pub use crate::engine::map_catalog::MapFilter;
 pub enum ServerCommand {
     Help,
     Status,
+    HostRandom,
     Host {
         map: String,
         mode: String,
@@ -353,7 +354,7 @@ impl ServerCommand {
             "host" => {
                 use crate::state::game_state::GameMode;
                 let (map, mode) = match args {
-                    [] => ("maze".to_owned(), "survival".to_owned()),
+                    [] => return Some(ServerCommand::HostRandom),
                     [map @ .., mode] if !map.is_empty() && GameMode::from_name(mode).is_some() => {
                         (map.join(" "), (*mode).to_owned())
                     }

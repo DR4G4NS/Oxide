@@ -414,6 +414,18 @@ The chat and vote handlers consult live permissions for recipients and
 targets. Run `python3 tools/smoke/smoke_reconnect.py` and repeat with
 `--simulation-version 160.5` to exercise both directions of the handoff.
 
+[CheckMapRotation](tools/inspect/CheckMapRotation.java) loads both official
+catalogs through `Maps.load`. It checks 18 registered built-ins (the extra
+Canyon asset is absent), two custom files and 60 title lookups. An injected
+Arc random source puts each candidate first in turn. Across all five modes,
+four shuffle settings and every previous map, the 22,840 draws yield 1,200
+sets of possible results. Bare `host` preserves a queued override. Old
+admin files with no shuffle setting keep sequential rotation. Run
+`python3 tools/smoke/smoke_rotation.py` for the live title, UDP response,
+failed host, queue and checkpoint checks on both profiles. Without the
+archive, explicit paths, the embedded world and the old local directories
+still work. A custom file can shadow a built-in filename in Oxide.
+
 [CheckHosting](tools/inspect/CheckHosting.java) checks 18 updates of the
 dedicated server clock, eight due saves, file selection under distinct
 and tied modification times, and a live MSAV recorded at wave 47. The
