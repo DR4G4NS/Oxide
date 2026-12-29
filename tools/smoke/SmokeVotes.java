@@ -112,6 +112,45 @@ public final class SmokeVotes implements AutoCloseable {
         throw new AssertionError(name + " missing " + text + " " + reason);
     }
 
+    // A queued override keeps a real client connected. The next game
+    // has no override, and must end with a gameover kick and EOF.
+    void rounds() throws Exception {
+        join();
+        expect("has connected.", null);
+        System.out.println("ROUND joined");
+        socket.setSoTimeout(20000);
+        String notice = "[accent]The \uf77d[#f25555ff]crux[] team is victorious![]\n\n"
+            + "Next selected map: [accent]Veins[white].\nNew game begins in 1 seconds.";
+        int phase = 0;
+        long end = System.nanoTime() + 30_000_000_000L;
+        while (System.nanoTime() < end) {
+            Object packet = read();
+            if (packet instanceof InfoMessageCallPacket info) {
+                info.handled();
+                if (phase != 0 || !notice.equals(info.message)) throw new AssertionError("notice " + info.message);
+                phase++;
+            } else if (packet instanceof UpdateGameOverCallPacket result) {
+                result.handled();
+                if (phase != 1 || result.winner.id != 2) throw new AssertionError("winner " + result.winner);
+                phase++;
+            } else if (packet instanceof GameOverCallPacket) {
+                throw new AssertionError("desktop restart");
+            } else if (packet instanceof WorldDataBeginCallPacket) {
+                if (phase != 2) throw new AssertionError("unexpected reload at phase " + phase);
+                join();
+                System.out.println("ROUND reloaded");
+                phase++;
+            } else if (packet instanceof KickCallPacket2 kick) {
+                kick.handled();
+                if (phase != 3 || kick.reason != KickReason.gameover || input.read() != -1)
+                    throw new AssertionError("phase " + phase + " kick " + kick.reason);
+                System.out.println("OK rounds client=" + Version.buildString() + " maps=2 winner=2 kick=4");
+                return;
+            }
+        }
+        throw new AssertionError("incomplete round transition " + phase);
+    }
+
     public void close() throws IOException {
         udp.close();
         socket.close();
@@ -125,6 +164,12 @@ public final class SmokeVotes implements AutoCloseable {
         Version.init();
         Vars.net = new Net(null);
         Groups.init();
+        if (args.length == 2 && args[1].equals("rounds")) {
+            try (var peer = new SmokeVotes(1, "Aspen")) {
+                peer.rounds();
+            }
+            return;
+        }
         try (var a = new SmokeVotes(1, "Iris"); var b = new SmokeVotes(2, "Bob");
                 var c = new SmokeVotes(3, "Ash")) {
             a.join();

@@ -578,9 +578,10 @@ pub fn spawn_world_simulation(
             {
                 frame::paused(&world, &connections);
             }
-            // The headless server schedules a real-time timer. A manual
-            // pause or a low TPS limit cannot stall map rotation.
-            if world.game_state.is_hosting.load(Ordering::Acquire)
+            // Embedded users can run a simulation without a host command
+            // loop. The dedicated listener owns its own real-time timer.
+            if world.game_state.round_finished.is_none()
+                && world.game_state.is_hosting.load(Ordering::Acquire)
                 && world.game_state.game_over.load(Ordering::Acquire)
             {
                 let round = world.game_state.host_map_events.load(Ordering::Acquire);
@@ -589,24 +590,12 @@ pub fn spawn_world_simulation(
                     .as_ref()
                     .is_none_or(|r: &outcome::Rotation| r.round != round)
                 {
-                    let mode = *world.game_state.mode.read();
-                    let previous = world.game_state.map_name.read().clone();
-                    let next = if campaign::managed(&world) {
-                        None
-                    } else {
-                        admin.next_round(
-                            mode,
-                            &previous,
-                            world.game_state.campaign_archive.as_ref(),
-                        )
-                    };
-                    let wait = admin.round_wait_ticks();
-                    rotation = Some(outcome::Rotation::new(round, now, next, wait));
+                    rotation = outcome::Rotation::select(&world, &admin, now);
                     outcome::announce(
                         &world,
                         &connections,
                         rotation.as_ref().and_then(|r| r.map.as_deref()),
-                        wait,
+                        admin.round_wait_ticks(),
                     );
                 }
                 if let Some(map) = rotation.as_mut().and_then(|r| r.take_due(now)) {

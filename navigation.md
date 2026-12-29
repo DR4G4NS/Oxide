@@ -2253,6 +2253,17 @@ the one-byte team count wraps to zero on both official builds.
 state checks against `Logic.update`. This covers 140 game overs, 48 captures,
 16 changes to attack mode, 1,312 unit limits and the corresponding ArcNet
 packets. The dedicated server uses `UpdateGameOver` for the rotation wait.
+
+Run `python3 tools/smoke/smoke_round_end.py 6645 --official` with the
+four pinned JARs in `.cache/mindustry/`. This starts each Java server and
+then Oxide in the corresponding profile. A confirmed desktop client sees
+the full PvP notice, the winner and one reload from Glacier to Veins.
+A pending ArcNet peer joins before the second game ends. With an empty
+queue and `shuffle none`, both connections receive kick reason 4 followed
+by EOF. The console reports a closed server. The shared CI group runs the
+Oxide half with both desktop clients. The [Rust test](src/network/listener/tests/registration.rs)
+also triggers a natural loss and then forces another end during the countdown.
+
 [CheckOccupation](tools/inspect/CheckOccupation.java) follows 192 units for
 2,304 turns across both planets. In a captured sector, a non-default team
 loses its units on their own turns when it has no players. A player waiting

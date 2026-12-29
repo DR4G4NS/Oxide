@@ -1152,9 +1152,10 @@ pub(crate) fn emit_game_over_packet_with_winner(
     }
     world.persistence_dirty.store(true, Ordering::Relaxed);
     crate::network::simulation::campaign::lost(world);
-    // ServerControl keeps the connection alive through the rotation.
-    // GameOverCallPacket schedules the desktop restart UI instead.
-    if let Ok(frame) = crate::network::wire::calls::encode_update_game_over_frame(winner) {
+    if let Some(signal) = &world.game_state.round_finished {
+        // ServerControl first decides whether clients stay connected.
+        signal.notify_one();
+    } else if let Ok(frame) = crate::network::wire::calls::encode_update_game_over_frame(winner) {
         out.broadcast(frame);
     }
 }

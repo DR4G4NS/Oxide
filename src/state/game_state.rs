@@ -506,6 +506,9 @@ pub struct GameState {
     pub simulation_time: Arc<super::clock::SimulationClock>,
     pub enemies_count: Arc<AtomicU32>,
     pub game_over: Arc<AtomicBool>,
+    /// A dedicated host owns the choice between reloading and closing.
+    /// Standalone simulations keep immediate winner notifications.
+    pub(crate) round_finished: Option<Arc<tokio::sync::Notify>>,
     pub core_health: Arc<RwLock<f32>>,
     pub mode: Arc<RwLock<GameMode>>,
     /// Effective rules-derived mode and optional label for both discovery transports.
@@ -606,6 +609,7 @@ impl GameState {
             simulation_time: Arc::default(),
             enemies_count: Arc::new(AtomicU32::new(0)),
             game_over: Arc::new(AtomicBool::new(false)),
+            round_finished: None,
             core_health: Arc::new(RwLock::new(6000.0)),
             mode: Arc::new(RwLock::new(GameMode::Survival)),
             discovery_mode: Arc::new(RwLock::new(None)),

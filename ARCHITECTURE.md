@@ -291,6 +291,16 @@ The [world entity limit](src/state/mod.rs) applies to the combined native MSAV a
 
 Native payloads contain no unit IDs. [World restoration](src/network/world.rs) reserves saved IDs before walking nested units and buildings to allocate missing ones. A carried factory can hold a reference to a product that is already active. JSON tracks that reference on the flying factory with `carried.released` and on a placed passenger with `restored_activity.live_output`. Placing the factory or handing the passenger to a belt keeps the same unit. A drop from a carrier gives it a new ID in its existing update and sync slots. An MSAV reload creates a separate passenger, just as the JAR does.
 
+The [round handler](src/network/runtime/rounds.rs) runs with the game
+sockets. [End conditions](src/network/simulation/outcome.rs) record a
+winner and wake the handler between frames. It consumes one queued map
+or consults the configured rotation when the queue is empty. For a
+reload it sends the map announcement before `UpdateGameOver` and arms
+a wall-clock timer bound to the current world generation. A stop or
+manual host invalidates that timer. An empty rotation closes the game
+with kick reason 4. A managed campaign stays open to accept sector
+commands. Embedders without a host task still receive the winner directly.
+
 [Dedicated server settings](src/state/administration/hosting.rs) persist in the administration file. Empty-room pause ownership and the native save timer belong to each running world. The simulation checks the timer before applying the pause. [Native rotation](src/network/wire/persistence/autosave.rs) captures a consistent MSAV at that boundary. One native job may wait for the shared writer, which checks the same generation as JSON before committing and only then retires old files in the dedicated directory. The original JSON autosave uses its independent wall clock. Restoring that slot preserves the managed campaign ledger.
 
 The [operator journal](src/console/journal.rs) shares tracing events and

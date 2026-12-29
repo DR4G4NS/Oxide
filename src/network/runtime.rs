@@ -5,6 +5,7 @@
 //! (save/load/map cycle/team ops/kick) against the world store.
 
 mod restore;
+mod rounds;
 mod rules;
 
 use crate::network::combat::enemy::cancel_transient_world_actions;
@@ -212,15 +213,36 @@ pub(crate) fn spawn_host_commands(
     mut service: Option<crate::network::listener::hosting::Service>,
 ) {
     tokio::spawn(async move {
+        let finished = store
+            .load()
+            .game_state
+            .round_finished
+            .clone()
+            .unwrap_or_default();
+        let mut rotation = None;
         // Votes expire in real time, including while simulation is paused.
         let mut timer = tokio::time::interval(std::time::Duration::from_millis(100));
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             let command = tokio::select! {
-                next = receiver.recv() => match next {
-                    Some(c) => c,
-                    None => break,
-                },
+                biased;
+                () = finished.notified() => {
+                    if let rounds::Action::Close = rounds::settle_hosted_round(&store, &connections, &admin, &mut rotation) {
+                        if let Some(service) = &mut service {
+                            service.stop().await;
+                        }
+                        info!("Game over, no next map. Stopped server.");
+                    }
+                    continue;
+                }
+                () = rounds::wait_for_rotation(&rotation) => {
+                    if let rounds::Action::Close = rounds::load_scheduled_round(&store, &connections, &admin, &mut rotation) {
+                        if let Some(service) = &mut service {
+                            service.stop().await;
+                        }
+                    }
+                    continue;
+                }
                 _ = timer.tick() => {
                     let now = std::time::Instant::now();
                     if admin.vote_due(now) {
@@ -228,10 +250,15 @@ pub(crate) fn spawn_host_commands(
                     }
                     continue;
                 }
+                next = receiver.recv() => match next {
+                    Some(c) => c,
+                    None => break,
+                },
             };
             // Admission and map publication share a lock. Wait for the
             // socket owners outside it so pending teardowns can finish.
             if let RuntimeCommand::Stop(reply) = command {
+                rotation = None;
                 let count = {
                     let _boundary = store.transition.lock();
                     crate::network::session::stop_hosting(&store.load(), &connections, &admin)
@@ -450,7 +477,21 @@ pub(crate) fn spawn_host_commands(
                     // Winner is the waveTeam (enemy team 2) like the official
                     // `gameover` command: ServerControl fires
                     // GameOverEvent(state.rules.waveTeam) -> Call.updateGameOver.
-                    emit_game_over_packet(&world, &connections);
+                    if !world.game_state.is_hosting.load(Ordering::Acquire) {
+                        warn!("Not playing a map.");
+                        continue;
+                    }
+                    if let Some(signal) = world.game_state.round_finished.as_ref().filter(|_| {
+                        world.game_state.game_over.load(Ordering::Acquire) && rotation.is_some()
+                    }) {
+                        // A forced end during the grace period replaces that
+                        // timer. It does not charge a campaign loss twice.
+                        let enemy = world.wave_rules.read().wave_team;
+                        *world.strategy.winner.lock() = Some(enemy);
+                        signal.notify_one();
+                    } else {
+                        emit_game_over_packet(&world, &connections);
+                    }
                     info!("Force Game Over triggered.");
                 }
                 RuntimeCommand::Waves(wave) => {

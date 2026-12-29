@@ -87,13 +87,13 @@ async fn stop_closes_named_players_a_pending_stream_and_a_bare_tcp_slot() {
     let mut kicks = Vec::new();
     for (index, name) in ["Alpha", "Beta", "streaming", ""].into_iter().enumerate() {
         let slot = index as i32 + 1;
-        let (tx, _rx) = tokio::sync::mpsc::channel(16);
+        let (tx, rx) = tokio::sync::mpsc::channel(16);
         let (incoming, _) = tokio::sync::mpsc::unbounded_channel();
         let pending = handshake_pending("192.0.2.11", tx, incoming);
         if !name.is_empty() {
             *pending.player_name.write() = Some(name.into());
         }
-        kicks.push(pending.disconnect.subscribe());
+        kicks.push((pending.disconnect.subscribe(), rx));
         connections.insert(slot, pending);
         let mut user = player();
         user.id = player_id_for_connection(slot);
@@ -124,8 +124,12 @@ async fn stop_closes_named_players_a_pending_stream_and_a_bare_tcp_slot() {
     assert!(active.player_sessions.is_empty());
     assert!(active.strategy.joining.lock().is_empty());
     assert!(admin.connected_players_list().is_empty());
-    for kick in kicks {
+    for (kick, mut frames) in kicks {
         assert_eq!(*kick.borrow(), Some(KickReason::ServerClose));
+        assert!(
+            frames.try_recv().is_err(),
+            "no presence broadcast during whole-server shutdown"
+        );
     }
 }
 
@@ -242,4 +246,57 @@ async fn configured_game_port_changes_only_when_reopening_without_an_override() 
         assert_eq!(next.address, if follow { configured } else { explicit });
         std::fs::remove_file(save).unwrap();
     }
+}
+
+#[tokio::test]
+async fn a_natural_loss_announces_a_single_override_and_a_second_end_closes_without_a_winner_call()
+{
+    use crate::network::{
+        codec::read_tcp_packet,
+        runtime::spawn_runtime_commands,
+        simulation::outcome,
+        wire::encode::INFO_MESSAGE_PACKET_ID,
+        world::{RuntimeCommand, WorldStore},
+    };
+    let (mut world, connections, _, _) = legacy_weapons_test_world();
+    let path = Path::new("target").join(format!("round-{}.json", rand::random::<u64>()));
+    let admin = Administration::with_file(path.clone());
+    admin.set_map_list(vec!["frontier".into()]);
+    admin.set_shuffle_mode("none");
+    admin.queue_map("maze".into());
+    world.game_state.round_finished = Some(Arc::default());
+    *world.game_state.core_health.write() = 0.;
+    world.wave_rules.write().can_game_over = true;
+    let (outgoing, mut frames) = tokio::sync::mpsc::channel(8);
+    let (incoming, _) = tokio::sync::mpsc::unbounded_channel();
+    let socket = handshake_pending("192.0.2.15", outgoing, incoming);
+    let mut kick = socket.disconnect.subscribe();
+    connections.insert(1, socket);
+    // The deferred event is consumable even if the runtime has not
+    // yet polled its first notification.
+    outcome::check(&world, &connections, None);
+    assert!(world.game_state.game_over.load(Ordering::Acquire));
+    assert!(frames.try_recv().is_err());
+    let peer = player();
+    world.player_sessions.insert(peer.unit_id, peer);
+    let store = WorldStore::new(world);
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    spawn_runtime_commands(store.clone(), Arc::new(connections), rx, admin);
+    tokio::time::timeout(std::time::Duration::from_secs(4), async {
+        let notice = frames.recv().await.unwrap();
+        let notice = read_tcp_packet(notice.as_slice()).unwrap();
+        assert_eq!(notice[0], INFO_MESSAGE_PACKET_ID);
+        assert!(String::from_utf8_lossy(&notice[1..]).contains("12 seconds"));
+        let result = frames.recv().await.unwrap();
+        assert_eq!(read_tcp_packet(result.as_slice()).unwrap(), [167, 2]);
+        assert!(store.load().game_state.is_hosting.load(Ordering::Acquire));
+        tx.send(RuntimeCommand::GameOver).unwrap();
+        kick.changed().await.unwrap();
+        assert_eq!(*kick.borrow(), Some(KickReason::Gameover));
+        assert!(frames.try_recv().is_err());
+        assert!(!store.load().game_state.is_hosting.load(Ordering::Acquire));
+    })
+    .await
+    .unwrap();
+    std::fs::remove_file(path).unwrap();
 }

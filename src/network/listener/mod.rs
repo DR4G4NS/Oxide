@@ -364,7 +364,7 @@ impl NetworkListener {
             )
         };
         *self.state.map_name.write() = map_name.clone();
-        let world = crate::network::wire::bootstrap::checkpoint::startup(
+        let mut world = crate::network::wire::bootstrap::checkpoint::startup(
             &self.state,
             network_template,
             map_name,
@@ -378,6 +378,7 @@ impl NetworkListener {
         let control_receiver = self.control_receiver.lock().take().ok_or_else(|| {
             Error::new(ErrorKind::AlreadyExists, "network listener already started")
         })?;
+        world.game_state.round_finished = Some(Arc::default());
         let store = WorldStore::new(world);
         let info = &self.server_info;
         self.admin.set_listing(

@@ -23,6 +23,7 @@ case "${1:-}" in
         python3 tools/smoke/smoke_votes.py 6615
         python3 tools/smoke/smoke_shutdown.py
         python3 tools/smoke/smoke_rotation.py
+        python3 tools/smoke/smoke_round_end.py 6645
         OXIDE_SMOKE_SCENARIO=survival-cycle bash tools/smoke/smoke_unit_payload_1597.sh 6599
         exit 0
         ;;

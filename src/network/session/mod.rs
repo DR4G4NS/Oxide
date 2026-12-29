@@ -74,10 +74,19 @@ pub(crate) fn stop_hosting(
     connections: &DashMap<i32, PendingConnection>,
     admin: &Administration,
 ) -> usize {
+    close_match(world, connections, admin, KickReason::ServerClose)
+}
+
+pub(crate) fn close_match(
+    world: &DynamicWorld,
+    connections: &DashMap<i32, PendingConnection>,
+    admin: &Administration,
+    reason: KickReason,
+) -> usize {
     world.game_state.stop_hosting();
     crate::network::simulation::release_round_pause(world);
     for connection in connections.iter() {
-        connection.disconnect(KickReason::ServerClose);
+        connection.disconnect(reason.clone());
     }
     let sessions: Vec<_> = world
         .player_sessions
@@ -86,7 +95,9 @@ pub(crate) fn stop_hosting(
         .collect();
     let count = sessions.len();
     for (player, unit) in sessions {
-        release_player(world, connections, admin, player, unit);
+        // Every writer is already closing. Broadcasting disconnects here
+        // races the final kick, including on unconfirmed connections.
+        release_player(world, &crate::network::outbound::NOOP, admin, player, unit);
     }
     world.strategy.joining.lock().clear();
     admin.clear_connections();
@@ -97,7 +108,7 @@ pub(crate) fn stop_hosting(
 /// task that removed the matching session may release control or notify peers.
 pub(crate) fn release_player(
     world: &DynamicWorld,
-    connections: &DashMap<i32, PendingConnection>,
+    out: &dyn crate::network::outbound::FrameEmit,
     admin: &Administration,
     player_id: i32,
     unit_id: i32,
@@ -109,10 +120,10 @@ pub(crate) fn release_player(
     if let Some((_, mut session)) = session {
         crate::network::wire::snapshots::retire(world);
         crate::network::units::formation::disconnected(world, session.id);
-        presence::announce(connections, admin, session.id, &session.name, false);
+        presence::announce(out, admin, session.id, &session.name, false);
         if let Ok(frames) = encode_player_disconnect_frames(&session, world) {
             for frame in frames {
-                broadcast(connections, frame);
+                out.broadcast(frame);
             }
         }
         admin.unregister_session(&session.uuid, player_id);

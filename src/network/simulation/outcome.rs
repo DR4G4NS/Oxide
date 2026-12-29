@@ -159,13 +159,40 @@ fn capture(world: &DynamicWorld, out: &dyn FrameEmit) {
 
 /// A one-shot timer bound to one published map. Choose the destination
 /// exactly once, so the announcement and the eventual load agree.
-pub(super) struct Rotation {
+pub(crate) struct Rotation {
     pub round: u64,
     pub map: Option<String>,
-    deadline: std::time::Instant,
+    pub deadline: std::time::Instant,
 }
 
 impl Rotation {
+    pub(crate) fn select(
+        world: &DynamicWorld,
+        admin: &crate::state::administration::Administration,
+        now: std::time::Instant,
+    ) -> Option<Self> {
+        let state = &world.game_state;
+        let map = if super::campaign::managed(world) {
+            None
+        } else {
+            let mode = *state.mode.read();
+            let previous = state.map_name.read().clone();
+            let archive = state.campaign_archive.as_ref();
+            if state.round_finished.is_some() {
+                // A dedicated game without a destination closes the server.
+                Some(admin.automatic_round(mode, &previous, archive)?)
+            } else {
+                admin.next_round(mode, &previous, archive)
+            }
+        };
+        Some(Self::new(
+            state.host_map_events.load(Ordering::Acquire),
+            now,
+            map,
+            admin.round_wait_ticks(),
+        ))
+    }
+
     pub fn new(round: u64, now: std::time::Instant, map: Option<String>, ticks: u32) -> Self {
         Self {
             round,
@@ -193,18 +220,20 @@ pub(crate) fn announce(world: &DynamicWorld, out: &dyn FrameEmit, map: Option<&s
     let winner = winner.unwrap_or(rules.wave_team);
     drop(rules);
     let mut text = if pvp {
-        let name = match winner {
-            0 => "Derelict".into(),
-            1 => "Sharded".into(),
-            2 => "Crux".into(),
-            3 => "Malis".into(),
-            4 => "Green".into(),
-            5 => "Blue".into(),
-            6 => "neoplastic".into(),
-            _ => format!("team#{winner}"),
+        // The dedicated server uses raw team names and the four icons
+        // loaded by Fonts.loadContentIcons, even with no graphics context.
+        let (icon, name) = match winner {
+            0 => ("\u{f77e}", "derelict".into()),
+            1 => ("\u{f77c}", "sharded".into()),
+            2 => ("\u{f77d}", "crux".into()),
+            3 => ("\u{f6a9}", "malis".into()),
+            4 => ("", "green".into()),
+            5 => ("", "blue".into()),
+            6 => ("", "neoplastic".into()),
+            _ => ("", format!("team#{winner}")),
         };
         let color = crate::game::content::COLORS[usize::from(winner)].team;
-        format!("[accent]The [#{color:08x}]{name}[] team is victorious![]\n")
+        format!("[accent]The {icon}[#{color:08x}]{name}[] team is victorious![]\n")
     } else {
         "[scarlet]Game over![]\n".to_string()
     };
@@ -228,7 +257,11 @@ pub(crate) fn announce(world: &DynamicWorld, out: &dyn FrameEmit, map: Option<&s
             .filter(|s| !s.is_empty())
             .unwrap_or(next);
         text.push_str(&format!("\nNext selected map: [accent]{name}[white]"));
-        if let Some(author) = meta.as_ref().map(|m| &m.author).filter(|s| !s.is_empty()) {
+        if let Some(author) = meta
+            .as_ref()
+            .map(|m| &m.author)
+            .filter(|s| !s.trim().is_empty())
+        {
             text.push_str(&format!(" by[accent] {author}[white]"));
         }
         let seconds = f64::from(ticks) / 60.;

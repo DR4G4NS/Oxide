@@ -25,7 +25,18 @@ fn fresh_servers_shuffle_but_legacy_rotations_and_pending_overrides_survive() {
     assert_eq!(fresh.advance_map().as_deref(), Some("maze"));
     fresh.set_shuffle_mode("none");
     assert!(fresh.random_host("maze", None).is_none());
+    let auto = |a: &Administration| a.automatic_round(GameMode::Survival, "maze", None);
+    fresh.queue_map("frontier".into());
+    assert_eq!(auto(&fresh).as_deref(), Some("frontier"));
+    assert!(auto(&fresh).is_none());
+    restarted.try_load().unwrap();
+    assert!(auto(&restarted).is_none());
+    assert_eq!(restarted.advance_map().as_deref(), Some("maze"));
     let mut old: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    old.as_object_mut().unwrap().remove("stop_after_round");
+    fs::write(&path, old.to_string()).unwrap();
+    restarted.try_load().unwrap();
+    assert_eq!(auto(&restarted).as_deref(), Some("maze"));
     old.as_object_mut().unwrap().remove("shuffle_mode");
     fs::write(&path, old.to_string()).unwrap();
     let legacy = Administration::unloaded(path.clone(), 0, String::new());

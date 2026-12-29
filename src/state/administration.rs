@@ -91,6 +91,10 @@ struct PersistedAdminData {
     replace_team_rules: bool,
     #[serde(default = "default_shuffle_mode")]
     shuffle_mode: String,
+    // Before explicit stop-on-gameover support, "none" selected the next
+    // map in a configured list. Preserve that choice when reading old files.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    stop_after_round: bool,
     /// M4: kick cooldowns persisted as millis-since-epoch deadlines
     /// (official `Administration.kickedIPs` + `PlayerInfo.lastKicked`,
     /// saved via `NetConnection.kick` -> `admins.save()`).
@@ -103,6 +107,12 @@ struct PersistedAdminData {
 /// Keep the historical 20 Hz Oxide default when reading earlier saves.
 pub(crate) const fn default_snapshot_interval() -> i32 {
     50
+}
+
+#[derive(Clone)]
+struct Shuffle {
+    mode: String,
+    stop_after_round: bool,
 }
 
 fn default_shuffle_mode() -> String {
@@ -200,7 +210,7 @@ pub struct Administration {
     last_sync: Arc<RwLock<HashMap<String, std::time::Instant>>>,
     /// Installed map pool for shuffle. The legacy sequential list is used
     /// when shuffle is off.
-    shuffle_mode: Arc<RwLock<String>>,
+    shuffle: Arc<RwLock<Shuffle>>,
     /// Registered action filters (official `Administration.actionFilters`),
     /// run in order by `allow_action`.
     action_filters: Arc<RwLock<Vec<ActionFilter>>>,
@@ -240,7 +250,7 @@ impl Administration {
         let admin = Self::unloaded(path, 0, "Mindustry server written in Rust".into());
         // Preserve the public library's sequential rotation. A new
         // dedicated server uses the vanilla default before reading disk.
-        *admin.shuffle_mode.write() = default_shuffle_mode();
+        admin.shuffle.write().mode = default_shuffle_mode();
         admin.load();
         admin
     }
@@ -290,7 +300,10 @@ impl Administration {
             pending_warnings: Arc::new(DashMap::new()),
             // Maps starts with all, but ServerControl installs custom
             // before processing commands on a fresh dedicated server.
-            shuffle_mode: Arc::new(RwLock::new("custom".to_string())),
+            shuffle: Arc::new(RwLock::new(Shuffle {
+                mode: "custom".to_string(),
+                stop_after_round: false,
+            })),
         };
         admin.install_default_action_filters();
         admin
@@ -907,6 +920,18 @@ impl Administration {
         )
     }
 
+    pub(crate) fn automatic_round(
+        &self,
+        mode: crate::state::game_state::GameMode,
+        previous: &str,
+        archive: Option<&crate::engine::campaign_maps::CampaignArchive>,
+    ) -> Option<String> {
+        if self.shuffle.read().stop_after_round {
+            return self.next_map.write().take();
+        }
+        self.next_round(mode, previous, archive)
+    }
+
     pub(crate) fn next_round(
         &self,
         mode: crate::state::game_state::GameMode,
@@ -945,7 +970,10 @@ impl Administration {
     pub fn set_shuffle_mode(&self, mode: &str) -> bool {
         let normalized = mode.trim().to_ascii_lowercase();
         if matches!(normalized.as_str(), "none" | "all" | "custom" | "builtin") {
-            *self.shuffle_mode.write() = normalized;
+            *self.shuffle.write() = Shuffle {
+                stop_after_round: normalized == "none",
+                mode: normalized,
+            };
             self.persist_quiet();
             true
         } else {
@@ -954,7 +982,7 @@ impl Administration {
     }
 
     pub fn shuffle_mode(&self) -> String {
-        self.shuffle_mode.read().clone()
+        self.shuffle.read().mode.clone()
     }
 
     pub fn snapshot_interval(&self) -> i32 {
@@ -1065,7 +1093,10 @@ impl Administration {
             values: data.rules_overrides,
             replace_teams: data.replace_team_rules,
         };
-        *self.shuffle_mode.write() = data.shuffle_mode;
+        *self.shuffle.write() = Shuffle {
+            stop_after_round: data.shuffle_mode == "none" && data.stop_after_round,
+            mode: data.shuffle_mode,
+        };
         // M4: restore kick cooldowns (persisted as millis-since-epoch
         // deadlines; remaining wall time is reconstructed).
         self.kicked_ips.clear();
@@ -1106,6 +1137,7 @@ impl Administration {
 
     /// The caller holds save_lock. Snapshot every DashSet before serializing.
     fn persist_with_rules(&self, rules: RuleOverrides) -> std::io::Result<()> {
+        let shuffle = self.shuffle.read().clone();
         let data = PersistedAdminData {
             banned_ips: self.banned_ips_list(),
             banned_uuids: self.banned_uuids_list(),
@@ -1133,7 +1165,8 @@ impl Administration {
             snapshot_interval: self.snapshot_interval(),
             rules_overrides: rules.values,
             replace_team_rules: rules.replace_teams,
-            shuffle_mode: self.shuffle_mode(),
+            shuffle_mode: shuffle.mode,
+            stop_after_round: shuffle.stop_after_round,
             kicked_ips: {
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
