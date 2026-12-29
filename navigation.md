@@ -507,6 +507,18 @@ actor and an observer, including zero stock, a different held item,
 partial acceptance, denied actions, the editor and the 220-unit boundary.
 Run `cargo test --locked --lib player_inventory_calls -- --test-threads=1`.
 
+An empty unit stack retains its last item. With zero lead, `@firstItem`
+returns null, a lead sensor reads zero and a copper sensor returns null.
+[CheckMinerFlight](tools/inspect/CheckMinerFlight.java) and
+[CheckLogicControl](tools/inspect/CheckLogicControl.java) check these
+values after mining, deposits, discards and processor transfers.
+[CheckPilotProperties](tools/inspect/CheckPilotProperties.java) writes
+zero and negative counts on 66 piloted bodies and reads 24 ship snapshots.
+[CheckUnitBodies](tools/inspect/CheckUnitBodies.java) also reads 70 empty
+stacks in each of the native and periodic formats. Rust checks the JAR's
+output and the JSON checkpoint. Run
+`cargo test --locked --lib all_unit_classes_preserve -- --test-threads=1`.
+
 [CheckEditorTeams](tools/inspect/CheckEditorTeams.java) follows 144 team
 changes in editor, survival and administration. It compares the player,
 controlled body, 48 building transfers and two native saves. Run
@@ -1022,8 +1034,14 @@ the two internal BlockUnit types have no independent record. The other
 aim and firing state for 77,347 ticks, including Crawler's final trigger.
 The same state backs `@shooting`, `@shootX` and `@shootY`, in tile units.
 A weapon can track a moving target even while the chassis retains its
-previous aim. Run
-`cargo test --locked --lib units::wave_tests -- --test-threads=1`.
+previous aim. A Retusa repair beam can be active while `@shooting` is
+false. It therefore does not expose the unit to an enemy in the fog.
+At ticks 1, 2 and every 30 ticks the probes compare entire unit records.
+The 8,534 samples per JAR cover wave AI, formations, pursuit and patrols
+through [CheckWaveSquad](tools/inspect/CheckWaveSquad.java) and
+[CheckAttackOrders](tools/inspect/CheckAttackOrders.java) alongside
+`CheckWaveAI`. Run
+`cargo test --locked --lib units::wave_tests units::attack_tests -- --test-threads=1`.
 
 [CheckFogWire](tools/inspect/CheckFogWire.java) sends the generated packets
 to the client over 180 steps and checks 246 hidden actors and 12 returns.
