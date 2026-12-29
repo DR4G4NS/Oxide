@@ -169,6 +169,7 @@ public final class CheckHosting {
                 eq("next launch",input.readUTF(),Config.startCommands.string());
                 eq("welcome",input.readUTF(),Config.motd.string());
                 eq("presence",input.readBoolean(),Config.showConnectMessages.bool());
+                eq("dedicated shuffle",input.readUTF(),maps.getShuffleMode().name());
                 eq("end of startup",-1,input.read());
             }
         }

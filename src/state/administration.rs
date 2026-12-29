@@ -288,7 +288,9 @@ impl Administration {
             last_sync: Arc::default(),
             pending_kicks: Arc::new(DashMap::new()),
             pending_warnings: Arc::new(DashMap::new()),
-            shuffle_mode: Arc::new(RwLock::new("all".to_string())),
+            // Maps starts with all, but ServerControl installs custom
+            // before processing commands on a fresh dedicated server.
+            shuffle_mode: Arc::new(RwLock::new("custom".to_string())),
         };
         admin.install_default_action_filters();
         admin

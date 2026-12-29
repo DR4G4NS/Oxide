@@ -432,7 +432,11 @@ catalogs through `Maps.load`. It checks 18 registered built-ins (the extra
 Canyon asset is absent), two custom files and 60 title lookups. An injected
 Arc random source puts each candidate first in turn. Across all five modes,
 four shuffle settings and every previous map, the 22,840 draws yield 1,200
-sets of possible results. Bare `host` preserves a queued override. Old
+sets of possible results. Bare `host` preserves a queued override. The
+`Maps` object starts with `all`. [CheckHosting](tools/inspect/CheckHosting.java)
+starts each dedicated `ServerControl` and compares its effective `custom`
+setting with a fresh Oxide installation. The pool falls back to built-in
+maps if there are no custom ones. Old
 admin files with no shuffle setting keep sequential rotation. Run
 `python3 tools/smoke/smoke_rotation.py` for the live title, UDP response,
 failed host, queue and checkpoint checks on both profiles. The test also

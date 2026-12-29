@@ -8,7 +8,12 @@ use std::{fs, path::PathBuf};
 fn fresh_servers_shuffle_but_legacy_rotations_and_pending_overrides_survive() {
     let path = PathBuf::from(format!("target/map-selection-{}.json", std::process::id()));
     let fresh = Administration::unloaded(path.clone(), 0, String::new());
-    assert_eq!(fresh.shuffle_mode(), "all");
+    assert_eq!(fresh.shuffle_mode(), "custom");
+    // A configured selection, including the previous default, survives a restart.
+    fresh.set_shuffle_mode("all");
+    let restarted = Administration::unloaded(path.clone(), 0, String::new());
+    restarted.try_load().unwrap();
+    assert_eq!(restarted.shuffle_mode(), "all");
     fresh.queue_map("frontier".into());
     fresh.set_shuffle_mode("builtin");
     fresh.set_map_list(vec!["maze".into()]);

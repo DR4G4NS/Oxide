@@ -180,7 +180,7 @@ def exercise(binary, trial, jar, build):
         send("shuffle\nmaps default\nreloadmaps", "Reloaded 19 maps into the rotation.")
         registered = re.search(r"Default maps: (.*)", log.read_text())[1].split(", ")
         if (len(registered) != 18 or "canyon" in registered or "veins" not in registered
-                or "Shuffle mode is currently 'all'." not in log.read_text()):
+                or "Shuffle mode is currently 'custom'." not in log.read_text()):
             raise RuntimeError(f"unexpected registry {registered}")
         send("host [red]MOLTEN_lake[] attack", "Hot map swap complete: 'moltenLake' [Attack]")
         check("moltenLake", "Molten Lake")
@@ -189,7 +189,7 @@ def exercise(binary, trial, jar, build):
         send("nextmap [blue]DEBRIS FIELD[]", "Queued next map: debrisField")
         address = ("127.0.0.1", port)
         stopped(address, send, save)
-        send("shuffle custom\nhost", "Hot map swap complete: 'local/choice' [Survival]")
+        send("host", "Hot map swap complete: 'local/choice' [Survival]")
         check("local/choice", "Ground Zero")
         with register(address):
             pass

@@ -1224,7 +1224,8 @@ mod tests {
     #[tokio::test]
     async fn startup_commands_preserve_order_and_only_edit_the_next_invocation() {
         use crate::network::codec::Writes;
-        let (handler, _rx) = harness("startup");
+        let (mut handler, _rx) = harness("startup");
+        handler.admin = Administration::unloaded(temp_file("startup"), 0, String::new());
         let mut records = Vec::new();
         let commands = "config port 6809,config motd First, config port 8,,config port bad,config MOTD Server ready,config StartCommands config port 7019,config showConnectMessages off,config port 7017,,";
         assert!(!handler.run_startup_commands().await);
@@ -1251,6 +1252,7 @@ mod tests {
         records.write_utf(&saved.start_commands).unwrap();
         records.write_utf(&saved.motd).unwrap();
         records.write_bool(saved.show_connect_messages).unwrap();
+        records.write_utf(&handler.admin.shuffle_mode()).unwrap();
         assert!(!handler.run_startup_commands().await);
         assert_eq!(handler.admin.hosting().port, 7019);
         if let Some(dir) = std::env::var_os("OXIDE_HOSTING_FIXTURES") {

@@ -113,7 +113,7 @@ The server runs without a JVM. For autonomous base construction, place the selec
 | `config autosave true`, `config autosaveAmount 10`, `config autosaveSpacing 300` | Rotate native saves every 300 seconds of play |
 | `config motd Welcome`, `config showConnectMessages false` | Set a private greeting or hide public connection notices |
 
-A new dedicated server starts with `shuffle all`. Existing administration files retain their rotation. With a matching local JAR (`--campaign-jar` or the cache), the default pool contains the 18 registered multiplayer maps. Use `host Molten_Lake survival` or a file path. Bare `host` picks a survival map from the configured pool and keeps a pending `nextmap`. Discovery advertises the editor title. The historical embedded world keeps the save key `maze` and advertises `Wasteland`.
+A new dedicated server starts with `shuffle custom`. It selects installed custom maps when available and falls back to the built-in maps otherwise. Use `shuffle all` to mix both pools. Existing administration files retain their rotation. With a matching local JAR (`--campaign-jar` or the cache), the default pool contains the 18 registered multiplayer maps. Use `host Molten_Lake survival` or a file path. Bare `host` picks a survival map from the configured pool and keeps a pending `nextmap`. Discovery advertises the editor title. The historical embedded world keeps the save key `maze` and advertises `Wasteland`.
 
 Use `reloadmaps` to rebuild the rotation. Bare `nextmap` advances it immediately. Slot names can contain up to 64 ASCII letters, digits, hyphens or underscores. `saves` lists both formats alongside the configured checkpoint.
 
@@ -306,7 +306,7 @@ El servidor funciona sin una JVM. Para que la IA pueda usar los diseños origina
 | `config autosave true`, `config autosaveAmount 10`, `config autosaveSpacing 300` | Rotar guardados nativos cada 300 segundos de partida |
 | `config motd Bienvenido`, `config showConnectMessages false` | Configurar un saludo privado u ocultar los avisos públicos de conexión |
 
-Un servidor dedicado nuevo arranca con `shuffle all`. Los archivos de administración existentes conservan su rotación. Con un JAR local del perfil (`--campaign-jar` o la caché), el grupo predeterminado contiene los 18 mapas multijugador registrados. Usa `host Molten_Lake survival` o una ruta. `host` sin argumentos elige un mapa de supervivencia del grupo configurado y conserva el `nextmap` pendiente. El descubrimiento anuncia el título del editor. El mundo integrado histórico conserva la clave de guardado `maze` y anuncia `Wasteland`.
+Un servidor dedicado nuevo arranca con `shuffle custom`. Elige los mapas personalizados instalados y recurre a los integrados si no encuentra ninguno. Usa `shuffle all` para combinar ambos grupos. Los archivos de administración existentes conservan su rotación. Con un JAR local del perfil (`--campaign-jar` o la caché), el grupo predeterminado contiene los 18 mapas multijugador registrados. Usa `host Molten_Lake survival` o una ruta. `host` sin argumentos elige un mapa de supervivencia del grupo configurado y conserva el `nextmap` pendiente. El descubrimiento anuncia el título del editor. El mundo integrado histórico conserva la clave de guardado `maze` y anuncia `Wasteland`.
 
 Usa `reloadmaps` para actualizar la rotación. `nextmap` sin argumentos cambia de mapa de inmediato. Los nombres de partida admiten hasta 64 letras ASCII, dígitos, guiones o guiones bajos. `saves` incluye ambos formatos junto al archivo de control configurado.
 
