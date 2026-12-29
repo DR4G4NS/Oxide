@@ -489,6 +489,12 @@ end"""
         world["tiles"].append(dict(tile, position=outlet, block=289, occupied=[outlet],
                                    inventory=[], power_links=[], enabled=False, health=10.,
                                    config=[0]))
+        # Both transports are empty long before the rotation request.
+        for x in (185, 186):
+            pos = (x << 16) | 150
+            world["tiles"].append(dict(tile, position=pos, block=257, occupied=[pos],
+                                       rotation=0, inventory=[], enabled=True, power_links=[],
+                                       health=30., config=[0]))
         # The one-slot BeamLink starts full. Replace its only connection
         # while both clients predict the change on their loaded grid.
         laser, old, new = [(x << 16) | 123 for x in (174, 198, 222)]
@@ -542,6 +548,8 @@ end"""
                     raise RuntimeError(f"missing BeamLink replacement for {build}")
                 if args.mode == "survival" and f"SMOKE_OK setblock client={build} edits=2 links=0 " not in text:
                     raise RuntimeError(f"missing world processor tile edits for {build}")
+                if args.mode == "survival" and f"SMOKE_OK turn client={build} rotation=1 peer=0 " not in text:
+                    raise RuntimeError(f"missing idle belt rotation for {build}")
                 if args.mode == "survival" and f"SMOKE_OK screens client={build} width=52 " not in text:
                     raise RuntimeError(f"missing team screen width for {build}")
                 if args.mode == "survival" and f"SMOKE_OK rebuild client={build} checks=3 " not in text:

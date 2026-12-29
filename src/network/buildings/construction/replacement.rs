@@ -245,13 +245,13 @@ pub(super) fn reuse(
     };
     if reclaim {
         t.enabled = true;
-    }
-    drop(t);
-    if reclaim {
+        drop(t);
         building_placement::change_building_team(world, pos, team);
         build_end(world, unit, team, block, false);
     } else {
-        building_placement::after_placement(world, pos, &[]);
+        let rotated = t.clone();
+        drop(t);
+        building_placement::after_rotation(world, &rotated);
     }
     let data = encode_begin_place_for_unit(unit, pos, block, rotation, team, &[0])?;
     out.broadcast_critical(frame_generated_packet(BEGIN_PLACE_PACKET_ID, &data, false)?);

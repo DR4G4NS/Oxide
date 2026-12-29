@@ -715,7 +715,14 @@ instruction budget, belt state, vault contents and group slots across
 3,456 updates. [CheckLogicEdits](tools/inspect/CheckLogicEdits.java)
 then visits 36 layouts in which a processor replaces or removes a building.
 The first active update repeats five programs and advances all twelve new
-belts. In survival, both [real clients](tools/smoke/smoke_mixed_clients.py)
+belts. [CheckRotationTurns](tools/inspect/CheckRotationTurns.java)
+compares 16,576 rotation and group readings for seven kinds of conveyor
+and conduit. A rotate call and a construction plan wake the same sleeping
+transport and its friendly neighbour, without rebuilding either.
+In the mixed survival session the builder sends a UDP rotation request
+after more than 90 ticks. Both clients apply one forwarded turn and
+check both belts after another 360 ticks and a periodic block snapshot.
+In survival, both [real clients](tools/smoke/smoke_mixed_clients.py)
 read a second vault through periodic snapshots. Lead tracks the processor's
 last copper reading while it switches the belt on and off.
 

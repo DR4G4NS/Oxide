@@ -9,6 +9,7 @@ mod interpolation;
 mod previews;
 mod registration;
 mod replication;
+mod rotation;
 
 use crate::network::buildings::plans::{assist_visual_plan, rebuild_plan};
 

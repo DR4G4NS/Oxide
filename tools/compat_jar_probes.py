@@ -580,6 +580,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "processors_sample_belts_at_their_live_building_slot",
             "world_edits_update_the_live_building_cursor_including_replacements",
+            "rotation_resets_the_idle_clock_and_wakes_only_friendly_neighbors",
         ], "CheckLogicTurns", f"OK logic turns build={target.build} cases=24 ticks=3456 variables=13824 deliveries=64 disabled=1060 asleep=2040")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "team_lists_change_between_frames_and_preserve_falls_and_pilot_slots",

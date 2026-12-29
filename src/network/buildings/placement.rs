@@ -48,6 +48,28 @@ pub(super) fn after_creation(world: &DynamicWorld, position: i32, initial_config
     }
 }
 
+/// Rebuild this building's own proximity order. Neighbours keep their
+/// existing port order. The rotated block wakes before its friendly peers.
+pub(crate) fn after_rotation(world: &DynamicWorld, tile: &crate::network::world::DynamicTile) {
+    use super::router::{proximity, Router};
+    if matches!(tile.block, 270 | 439) || Router::tracks(tile.block) {
+        proximity::initialize(world, tile, None);
+    }
+    let buildings = &world.game_state.extras.buildings;
+    if !buildings.lock().has_idle() {
+        return;
+    }
+    let peers: Vec<_> = proximity::ordered_peers(world, tile, None)
+        .into_iter()
+        .filter_map(|pos| world.tiles.get(&pos).map(|b| (pos, b.generation)))
+        .collect();
+    let mut group = buildings.lock();
+    group.wake(tile.position, tile.generation);
+    for (pos, generation) in peers {
+        group.wake(pos, generation);
+    }
+}
+
 /// A newly constructed weapon or build tower creates a BlockUnit. Its
 /// resupply time and the two AI target timers advance the shared stream
 /// before any subsequent bullet draws its spread.

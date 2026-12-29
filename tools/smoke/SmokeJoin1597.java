@@ -1074,11 +1074,13 @@ public final class SmokeJoin1597 {
         int capacity, panelWidth;
         boolean linkedLaser;
         int laserReplay, edits;
+        static final int belt = 185 << 16 | 150, peerBelt = 186 << 16 | 150;
+        boolean sentTurn, rotated;
         static final int editNode = 180 << 16 | 140, editBattery = 185 << 16 | 140;
         static final int barrier = 164 << 16 | 100, scanner = 166 << 16 | 102;
         int percent, repaired, operating, active, stock, progress, production, salvage, shipped, poweredStations, shipyard, rebuilt;
         float radarHealth, wallHealth;
-        static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked, factory, upgrade, dryTank, bank, board, half, heater, landing, gun, barrier, scanner, accelerator, laser, oldEnd, newEnd, editNode, editBattery};
+        static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked, factory, upgrade, dryTank, bank, board, half, heater, landing, gun, barrier, scanner, accelerator, laser, oldEnd, newEnd, editNode, editBattery, belt, peerBelt};
         int mirrored, energy, temperature, arrivals, landed;
         float charge;
         float filled;
@@ -1113,6 +1115,23 @@ public final class SmokeJoin1597 {
             if (build.block.id != 319 || !java.util.Arrays.equals(build.power.links.toArray(), expected))
                 throw new AssertionError("BeamLink at " + pos + " got " + build.power.links + " expected "
                     + java.util.Arrays.toString(expected));
+        }
+
+        void rotate(mindustry.gen.RotateBlockCallPacket packet) {
+            try {
+                packet.handled();
+                if (rotated || requester != sentTurn || !packet.direction || packet.build.pos() != belt
+                        || packet.build.rotation != 0)
+                    throw new AssertionError("unexpected rotation");
+                packet.handleClient();
+                if (packet.build.rotation != 1 || Vars.world.build(peerBelt).rotation != 0)
+                    throw new AssertionError("incorrect local turn");
+                rotated = true;
+                if (!Float.isNaN(correctedAt)) correctedAt = elapsed;
+            } catch (Throwable error) {
+                failure = error;
+                done.countDown();
+            }
         }
 
         void edit(mindustry.gen.SetTileCallPacket packet) {
@@ -1261,7 +1280,15 @@ public final class SmokeJoin1597 {
                 linkRequest.build.configured(null, linkRequest.value);
                 laserChanged();
             }
-            if (elapsed - correctedAt > 360 && (!switchChecked || sources != 7 || disposal != 7 || flow != completeFlow) && elapsed - requestedAt >= 60) {
+            if (requester && edits == 2 && !sentTurn && elapsed - correctedAt > 90) {
+                var turn = new mindustry.gen.RotateBlockCallPacket();
+                turn.build = Vars.world.build(belt);
+                turn.direction = true;
+                // The generated server call forwards the turn to both peers.
+                sentTurn = true;
+                connection.sendUDP(turn);
+            }
+            if (rotated && elapsed - correctedAt > 360 && (!switchChecked || sources != 7 || disposal != 7 || flow != completeFlow) && elapsed - requestedAt >= 60) {
                 requestedAt = elapsed;
                 if (!switchChecked) {
                     var check = new mindustry.gen.RequestBlockSnapshotCallPacket();
@@ -1312,6 +1339,13 @@ public final class SmokeJoin1597 {
                     if ((pos == laser || pos == oldEnd || pos == newEnd) && elapsed - correctedAt > 360) {
                         laserState(pos, build, true);
                         flow |= 1 << (pos == laser ? 19 : pos == oldEnd ? 20 : 21);
+                        continue;
+                    }
+                    if (rotated && (pos == belt || pos == peerBelt) && elapsed - correctedAt > 360) {
+                        if (block.id != 257 || build.rotation != (pos == belt ? 1 : 0)
+                                || Vars.world.build(pos).rotation != build.rotation)
+                            throw new AssertionError("turn diverged at " + pos);
+                        flow |= 1 << (pos == belt ? 24 : 25);
                         continue;
                     }
                     if ((pos == editNode || pos == editBattery) && elapsed - correctedAt > 360) {
@@ -1597,6 +1631,8 @@ public final class SmokeJoin1597 {
             System.out.println("SMOKE_OK mass driver client=" + Version.buildString() + " cargo=35/18"
                 + " senderSnapshots=" + sent + " receiverSnapshots=" + delivered + " ticks=" + elapsed);
             if (energy != Math.round(charge)) throw new AssertionError("battery " + charge + " meter " + energy);
+            System.out.println("SMOKE_OK turn client=" + Version.buildString()
+                + " rotation=1 peer=0 ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK setblock client=" + Version.buildString()
                 + " edits=" + edits + " links=0 ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK beam link client=" + Version.buildString()
@@ -2248,6 +2284,8 @@ public final class SmokeJoin1597 {
                 } else if (router != null && object instanceof mindustry.gen.LandingPadLandedCallPacket packet) {
                     packet.handled();
                     if (packet.tile != null && packet.tile.pos() == RouterTrace.landing) router.arrivals++;
+                } else if (router != null && object instanceof mindustry.gen.RotateBlockCallPacket packet) {
+                    router.rotate(packet);
                 } else if (router != null && object instanceof mindustry.gen.SetTileCallPacket packet) {
                     router.edit(packet);
                 } else if (router != null && object instanceof mindustry.gen.TileConfigCallPacket packet) {

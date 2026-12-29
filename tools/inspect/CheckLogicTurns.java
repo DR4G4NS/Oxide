@@ -87,6 +87,7 @@ public final class CheckLogicTurns {
         }
         if (!errors.isEmpty()) throw new AssertionError(errors);
         CheckLogicEdits.check(Path.of(args[0]));
+        CheckRotationTurns.check(Path.of(args[0]));
         System.out.println("OK logic turns build="+Version.buildString()+" cases="+trial+" ticks="+(trial*144)
             +" variables="+readings+" deliveries="+deliveries+" disabled="+disabled+" asleep="+sleep);
     }
