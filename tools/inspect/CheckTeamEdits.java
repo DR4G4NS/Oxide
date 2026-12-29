@@ -48,7 +48,7 @@ final class CheckTeamEdits {
                 var live=CheckLiveRules.hosted(base,mode);
                 probe.compare("map",live,JsonIO.read(Rules.class,in.readUTF()));
                 names.clear();
-                for(int i=0;i<25;i++){
+                for(int i=0;i<26;i++){
                     String key=in.readUTF();
                     if(!names.add(key))throw new AssertionError(key);
                     var patch=new JsonReader().parse(in.readUTF());
@@ -58,22 +58,25 @@ final class CheckTeamEdits {
                     var packet=(SetRulesCallPacket)codec.read(buf);
                     if(buf.hasRemaining() || buf.limit()!=len)throw new AssertionError("packet "+key);
                     packet.handled();
-                    probe.compare("live",live,packet.rules);
                     var loaded=JsonIO.read(Rules.class,in.readUTF());
+                    // Compare presence before get() materializes all 256 rows.
+                    CheckLiveRules.match("team packet "+key,live,packet.rules);
+                    CheckLiveRules.match("saved teams "+key,live,loaded);
+                    probe.compare("live",live,packet.rules);
                     probe.compare("reload",live,loaded);
                     var next=CheckLiveRules.hosted(base,mode);
                     JsonIO.json.readFields(next,patch);
                     probe.compare("restart",next,loaded);
                     frames++;
                 }
-                if(!names.remove("clear") || names.size()!=probe.fields.length)
+                if(!names.remove("clear") || !names.remove("all") || names.size()!=probe.fields.length)
                     throw new AssertionError("missing edits "+names);
                 for(var field:probe.fields)if(!names.contains(field.getName()))
                     throw new AssertionError(field.getName());
             }
             if(in.read()!=-1)throw new AssertionError("trailing team edits");
         }
-        if(probe.wrong!=0 || probe.compared!=2334720 || frames!=125)
+        if(probe.wrong!=0 || probe.compared!=2426880 || frames!=130)
             throw new AssertionError("team mismatches="+probe.wrong+" of "+probe.compared+" frames="+frames);
         System.out.println("Team edits frames="+frames+" fields="+names.size()+" comparisons="+probe.compared);
     }

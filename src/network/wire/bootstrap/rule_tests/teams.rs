@@ -42,12 +42,15 @@ fn team_edits_cover_every_field_and_replace_the_whole_table() {
         for (i, (field, value)) in fields
             .iter()
             .map(|(key, val)| (key.as_str(), val))
-            .chain([("clear", &Value::Null)])
+            .chain([("clear", &Value::Null), ("all", &Value::Null)])
             .enumerate()
         {
             let mut table = json!({"1":{(field):value}});
             match i % 4 {
-                0 => table["0"] = json!({}),
+                0 => {
+                    table["0"] = json!({});
+                    table["7"] = json!({});
+                }
                 1 => table["255"] = all.clone(),
                 2 => table["128"] = json!({"rtsMinSquad":2,"buildAi":true}),
                 _ => {}
@@ -55,6 +58,15 @@ fn team_edits_cover_every_field_and_replace_the_whole_table() {
             data.write_utf(field).unwrap();
             if field == "clear" {
                 table = json!({});
+            } else if field == "all" {
+                table = json!({});
+                for id in 0..=u8::MAX {
+                    table[id.to_string()] = json!({
+                        "rtsMinSquad": i32::from(id)+8,
+                        "unitCostMultiplier":0.75,
+                        "cheat":id==255,
+                    });
+                }
             }
             data.write_utf(&json!({"teams":table}).to_string()).unwrap();
             rules.set_global_rule("teams", &table).unwrap();
@@ -62,9 +74,15 @@ fn team_edits_cover_every_field_and_replace_the_whole_table() {
             assert_eq!(rules.team_rule(0).check_placement, table.get("0").is_some());
             assert_eq!(rules.team_rule(255).cheat, table.get("255").is_some());
             let raw = serialize_live_rules_json(&base, &rules);
+            assert!(
+                raw.len() <= u16::MAX as usize,
+                "{field}: {} bytes",
+                raw.len()
+            );
             let frame = crate::network::wire::encode_set_rules_frame(&raw).unwrap();
             data.extend(frame);
             let loaded = parse_wave_rules(&raw);
+            assert_eq!(rules.team_rules, loaded.team_rules);
             for id in 0..=u8::MAX {
                 assert_eq!(
                     rules.team_rule(id),

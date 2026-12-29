@@ -2020,10 +2020,13 @@ joins, hot edits, discovery, reconnects, a saved world and a fresh match with
 the same administration data.
 
 [CheckTeamEdits](tools/inspect/CheckTeamEdits.java) compares all 24 fields
-of each of 256 teams in the five presets. It checks 125 assignments,
+of each of 256 teams in the five presets. It checks 130 assignments,
 including explicit and absent team zero, changes to team 255 and complete
-clears. The 2,334,720 comparisons cover map defaults, the live packet, a
-reload and a fresh match with the saved override. `rules add teams`
+clears. With all 256 teams configured, the survival fixture's rules
+occupy 15,166 bytes before compression. Emitting all default fields took
+150,064 bytes and exceeded the 65,535-byte world stream limit.
+The 2,426,880 comparisons cover map defaults, the live packet, a reload
+and a fresh match with the saved override. `rules add teams`
 replaces the table. The shorthand `rules teams` and older administration
 files still patch the supplied fields. New full assignments add a
 `replace_team_rules` flag to the existing admin file.

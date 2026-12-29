@@ -212,6 +212,12 @@ def operator_changes():
     yield "mode survival", state()
     # A checkpoint must retain the mission while a fresh game must forget it.
     yield "rules remove mission", state()
+    # The full table must fit in the join stream as well as SetRules.
+    overrides["teams"] = {
+        str(team): {"rtsMinSquad": team + 8, "unitCostMultiplier": .75, "cheat": team == 255}
+        for team in range(256)
+    }
+    yield "rules add teams " + json.dumps(overrides["teams"]), state()
 
 
 def main():

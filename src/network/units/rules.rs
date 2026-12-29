@@ -630,32 +630,7 @@ pub(crate) struct TeamRule {
 
 impl Default for TeamRule {
     fn default() -> Self {
-        TeamRule {
-            protect_cores: true,
-            check_placement: true,
-            cheat: false,
-            fill_items: false,
-            infinite_resources: false,
-            prebuild_ai: false,
-            build_ai: false,
-            build_ai_tier: 1.0,
-            ai_core_spawn: true,
-            rts_ai: false,
-            rts_min_squad: 4,
-            rts_max_squad: 50,
-            rts_min_weight: 1.2,
-            unit_factory_activation_delay: 0.0,
-            unit_build_speed_multiplier: 1.0,
-            unit_damage_multiplier: 1.0,
-            unit_mine_speed_multiplier: 1.0,
-            unit_cost_multiplier: 1.0,
-            unit_health_multiplier: 1.0,
-            block_health_multiplier: 1.0,
-            block_damage_multiplier: 1.0,
-            build_speed_multiplier: 1.0,
-            extra_core_build_radius: 0.0,
-            unit_crash_damage_multiplier: 1.0,
-        }
+        DEFAULT_TEAM_RULE
     }
 }
 
@@ -1480,6 +1455,15 @@ fn overlay_team_rules(root: &mut serde_json::Map<String, serde_json::Value>, rul
             .ok()
             .is_none_or(|id| rules.team_rules.contains_key(&id))
     });
+    // Vanilla writes only fields that differ from a new TeamRule. Expanding
+    // 24 fields per entry overflows the world stream's UTF field on big teams.
+    static DEFAULTS: std::sync::OnceLock<serde_json::Map<String, serde_json::Value>> =
+        std::sync::OnceLock::new();
+    let defaults = DEFAULTS.get_or_init(|| {
+        let mut row = serde_json::Map::new();
+        overlay_team_rule(&mut row, &DEFAULT_TEAM_RULE);
+        row
+    });
     let mut ids: Vec<u8> = rules.team_rules.keys().copied().collect();
     ids.sort_unstable();
     for id in ids {
@@ -1492,15 +1476,11 @@ fn overlay_team_rules(root: &mut serde_json::Map<String, serde_json::Value>, rul
             _ => serde_json::Map::new(),
         };
         overlay_team_rule(&mut team, rule);
-        if team.is_empty() {
-            continue;
-        }
+        team.retain(|field, value| defaults.get(field) != Some(&*value));
+        // Explicit rows stay present when a processor restores defaults.
+        // For team zero the empty row enables both placement checks.
         teams.insert(key, serde_json::Value::Object(team));
     }
-    teams.retain(|_, value| match value {
-        serde_json::Value::Object(map) => !map.is_empty(),
-        _ => true,
-    });
     if !teams.is_empty() {
         root.insert("teams".into(), serde_json::Value::Object(teams));
     }
@@ -1873,9 +1853,6 @@ pub(crate) fn parse_wave_rules_with_defaults(
                             // TeamRules.read creates an ordinary TeamRule for
                             // explicit {}. An absent derelict team instead
                             // receives two different lazy placement defaults.
-                            if id != 0 && rule.as_object().is_some_and(serde_json::Map::is_empty) {
-                                return None;
-                            }
                             Some((id, TeamRule::from_json(rule)))
                         })
                         .collect()
