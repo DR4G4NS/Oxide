@@ -357,7 +357,7 @@ fn retire_building(
         .lock()
         .retire(origin, tile.generation);
     if matches!(tile.block, 437..=439) {
-        super::logic_io::retire_display(world, tile);
+        world.logic_display_commands.remove(&origin);
     }
     super::router::proximity::changed(world, origin, tile.block, None);
     super::activity::neighbors(world, origin, tile.block, None);

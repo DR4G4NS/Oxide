@@ -1121,7 +1121,8 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "linked_screens_refresh_on_a_friendly_panel_turn",
         ], "CheckDisplayTurns", f"OK displays build={target.build} layouts=28 steps=5376 "
-            "linked=2632 pairs=1351 separate=2968")
+            "linked=2632 pairs=1351 separate=2968 corners=24 existing=64",
+            readback_key="OXIDE_DISPLAY_READBACK")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "door_and_diode_updates_are_visible_at_the_processor_slot",
         ], "CheckUtilities", f"OK utilities build={target.build} layouts=12 steps=5760 open=2736 "

@@ -857,7 +857,11 @@ consumer or production phase.
 * [CheckDisplayTurns](tools/inspect/CheckDisplayTurns.java) removes and
   reinstalls a bridge between two columns of panels. The world processor
   observes width, height and operation counts across 5,376 updates in 28
-  placement orders and team layouts. Run
+  placement orders and team layouts. An additional 24 L-shaped placements
+  compare the counters after splitting. For 64 banks with pre-existing
+  panels the JVM returns object identities and the final operation count
+  for a Rust replay. Neither the root nor the neighbour order is an input.
+  Run
   `cargo test --locked --lib linked_screens_refresh -- --test-threads=1`.
   The mixed survival clients check the width of two allied panels next
   to an enemy panel in a periodic vault snapshot after more than 360 ticks.

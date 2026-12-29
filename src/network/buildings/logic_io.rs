@@ -12,7 +12,9 @@ fn invalid() -> Error {
 }
 
 mod display;
-pub(crate) use display::{display_queue, display_size, retire_display, update_display, Display};
+pub(crate) use display::{
+    append_display, display_edges, display_queue, display_size, update_display, Display,
+};
 
 pub(crate) mod message;
 pub(crate) use message::message_config;

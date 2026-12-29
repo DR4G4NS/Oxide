@@ -40,7 +40,7 @@ Oxide accepts the empty stack and completes the removal.
 examples at the read boundary and exercises the complete lifecycle
 on 12 saves with initialized stacks.
 
-### Router identity across processes
+### Building identity across processes
 
 [CheckProximity](tools/inspect/CheckProximity.java) compares each output after
 placement, rotation, obstruction, reopening, removal and native reload. It supplies the
@@ -49,7 +49,15 @@ the resulting order, transfers and sync bytes. MSAV does not store those
 identities. [Oxide](src/network/buildings/router/proximity.rs) uses the local
 building generation or origin instead. The first outlet among pre-existing
 neighbours can therefore differ between two processes, including two JVMs.
-Oxide JSON checkpoints retain the actual ordered list and per-item cursors.
+Oxide JSON checkpoints retain the actual ordered list and per-item cursors
+of routers.
+
+The same ordering can select a different root for tileable displays
+when both arms of an L are present before linking and there is no
+lower-left panel. This affects the drawing counter after a split.
+[CheckDisplayTurns](tools/inspect/CheckDisplayTurns.java) uses 64 JVM
+identity sets for this case. It also compares 24 placement sequences
+without sharing any identities. Drawing queues are transient.
 
 ### Ground destinations without waves
 

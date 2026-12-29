@@ -2,7 +2,7 @@
 //! Drawing and sensing use the last link established by a building turn.
 //! In particular a removed root can still receive a flush until the next
 //! neighbour update, even if a new building now occupies the same cell.
-use super::{logic_stats, DynamicTile, DynamicWorld};
+use super::{super::router::proximity, logic_stats, DynamicTile, DynamicWorld};
 use crate::network::world::BuildingIdentity;
 use parking_lot::Mutex;
 use std::{collections::HashSet, sync::Arc};
@@ -28,6 +28,7 @@ pub(crate) struct Display {
     generation: u64,
     own: Queue,
     layout: Option<Layout>,
+    neighbors: Option<Vec<i32>>,
 }
 
 impl Display {
@@ -68,36 +69,56 @@ pub(crate) fn display_size(w: &DynamicWorld, t: &DynamicTile) -> (usize, usize) 
     (side, side)
 }
 
-fn adjacent(w: &DynamicWorld, p: i32, team: u8) -> impl Iterator<Item = BuildingIdentity> + '_ {
-    let (x, y) = (p >> 16, i32::from(p as i16));
-    [(x + 1, y), (x, y + 1), (x - 1, y), (x, y - 1)]
-        .into_iter()
-        .filter_map(move |(x, y)| {
-            if !(0..w.width).contains(&x) || !(0..w.height).contains(&y) {
-                return None;
-            }
-            w.tiles
-                .get(&((x << 16) | y))
-                .filter(|t| t.block == 439 && t.team == team)
-                .map(|t| t.identity())
-        })
+// Existing neighbours come from the same proximity set as routers.
+// Later attachments append in construction order. This decides which
+// panel retains drawing counters in an L without a lower-left corner.
+pub(crate) fn display_edges(w: &DynamicWorld, id: BuildingIdentity, order: Vec<i32>) {
+    let mut entry = w.logic_display_commands.entry(id.position).or_default();
+    let panel = entry.at(id.generation);
+    panel.neighbors = Some(order);
+    if let Some(layout) = &mut panel.layout {
+        layout.pending = true;
+    }
 }
 
-pub(crate) fn retire_display(w: &DynamicWorld, t: &DynamicTile) {
-    w.logic_display_commands.remove(&t.position);
-    if t.block == 439 {
-        for member in adjacent(w, t.position, t.team) {
-            if let Some(mut d) = w
-                .logic_display_commands
-                .get_mut(&member.position)
-                .filter(|d| d.generation == member.generation)
-            {
-                if let Some(layout) = &mut d.layout {
-                    layout.pending = true;
-                }
-            }
-        }
+pub(crate) fn append_display(w: &DynamicWorld, t: &DynamicTile, pos: i32) {
+    let mut order = ordered(w, t.identity(), Some(pos));
+    if !order.contains(&pos) {
+        order.push(pos);
     }
+    let mut entry = w.logic_display_commands.entry(t.position).or_default();
+    entry.at(t.generation).neighbors = Some(order);
+}
+
+fn ordered(w: &DynamicWorld, id: BuildingIdentity, skip: Option<i32>) -> Vec<i32> {
+    if let Some(order) = w
+        .logic_display_commands
+        .get(&id.position)
+        .filter(|d| d.generation == id.generation)
+        .and_then(|d| d.neighbors.clone())
+    {
+        return order;
+    }
+    // The first update after a bulk map load has no placement callbacks.
+    let Some(tile) = w.tiles.get(&id.position).map(|t| t.clone()) else {
+        return vec![];
+    };
+    let order = proximity::ordered_peers(w, &tile, skip);
+    display_edges(w, id, order.clone());
+    order
+}
+
+fn adjacent(
+    w: &DynamicWorld,
+    id: BuildingIdentity,
+    team: u8,
+) -> impl Iterator<Item = BuildingIdentity> + '_ {
+    ordered(w, id, None).into_iter().filter_map(move |p| {
+        w.tiles
+            .get(&p)
+            .filter(|t| t.block == 439 && t.team == team)
+            .map(|t| t.identity())
+    })
 }
 
 pub(crate) fn update_display(w: &DynamicWorld, t: &DynamicTile) -> bool {
@@ -121,7 +142,7 @@ pub(crate) fn update_display(w: &DynamicWorld, t: &DynamicTile) -> bool {
         }
         low = (low.0.min(x), low.1.min(y));
         high = (high.0.max(x), high.1.max(y));
-        for next in adjacent(w, id.position, t.team) {
+        for next in adjacent(w, id, t.team) {
             if members.insert(next) {
                 todo.push(next);
             }

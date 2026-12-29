@@ -1,7 +1,10 @@
 //! Building.updateProximity builds a set of existing peers, while a new
 //! neighbour appends itself to each older building's ordered list. A port
 //! that merely stopped accepting items keeps its place in that list.
-use super::{super::unloader, edge_buildings, edge_offsets, Router};
+use super::{
+    super::{logic_io, unloader},
+    edge_buildings, edge_offsets, Router,
+};
 use crate::network::world::{BuildingIdentity, DynamicTile, DynamicWorld};
 
 /// Java uses Object.hashCode for buildings. An MSAV carries no JVM object
@@ -14,7 +17,11 @@ pub(crate) fn local_identity(peer: BuildingIdentity) -> i32 {
     }
 }
 
-pub(crate) fn initialize(world: &DynamicWorld, tile: &DynamicTile, removing: Option<i32>) {
+pub(crate) fn ordered_peers(
+    world: &DynamicWorld,
+    tile: &DynamicTile,
+    removing: Option<i32>,
+) -> Vec<i32> {
     // The temporary Arc ObjectSet starts with 64 buckets. At most twelve
     // distinct buildings can surround a liquid tank. Probe collisions in
     // Edges order, then iterate occupied buckets from low to high.
@@ -36,7 +43,14 @@ pub(crate) fn initialize(world: &DynamicWorld, tile: &DynamicTile, removing: Opt
         })
         .collect::<Vec<_>>();
     peers.sort_unstable();
-    let order = peers.into_iter().map(|(_, p)| p).collect();
+    peers.into_iter().map(|(_, p)| p).collect()
+}
+
+pub(crate) fn initialize(world: &DynamicWorld, tile: &DynamicTile, removing: Option<i32>) {
+    let order = ordered_peers(world, tile, removing);
+    if tile.block == 439 {
+        return logic_io::display_edges(world, tile.identity(), order);
+    }
     if tile.block == 270 {
         return unloader::refresh(world, tile, order);
     }
@@ -50,7 +64,7 @@ pub(crate) fn initialize(world: &DynamicWorld, tile: &DynamicTile, removing: Opt
 }
 
 pub(crate) fn changed(world: &DynamicWorld, pos: i32, block: i16, team: Option<u8>) {
-    if team.is_some() && (block == 270 || Router::tracks(block)) {
+    if team.is_some() && (matches!(block, 270 | 439) || Router::tracks(block)) {
         if let Some(tile) = world
             .tiles
             .get(&pos)
@@ -76,7 +90,7 @@ pub(crate) fn changed(world: &DynamicWorld, pos: i32, block: i16, team: Option<u
         let Some(mut peer) = world
             .tiles
             .get_mut(&center)
-            .filter(|b| b.block == 270 || Router::tracks(b.block))
+            .filter(|b| matches!(b.block, 270 | 439) || Router::tracks(b.block))
         else {
             continue;
         };
@@ -89,6 +103,14 @@ pub(crate) fn changed(world: &DynamicWorld, pos: i32, block: i16, team: Option<u
             continue;
         }
         let append = Some(peer.team) == team;
+        if peer.block == 439 {
+            if append && block == 439 {
+                let tile = peer.clone();
+                drop(peer);
+                logic_io::append_display(world, &tile, pos);
+            }
+            continue;
+        }
         if peer.block == 270 {
             let tile = peer.clone();
             drop(peer);
