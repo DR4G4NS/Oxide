@@ -1,22 +1,8 @@
 //! Campaign units check their own team's player roster each turn, even
 //! for third parties that never owned the enemy base.
 use super::*;
-use crate::network::{protocol::UNIT_DEATH_PACKET_ID, simulation::frame};
-use std::{cell::Cell, sync::atomic::Ordering};
-
-#[derive(Default)]
-struct Deaths(Cell<u8>);
-impl FrameEmit for Deaths {
-    fn broadcast(&self, frame: Vec<u8>) {
-        if frame[2] == UNIT_DEATH_PACKET_ID {
-            self.0.set(self.0.get() + 1);
-        }
-    }
-    fn enqueue_to(&self, _: i32, _: Vec<u8>, _: bool) -> bool {
-        false
-    }
-    fn for_each_connection(&self, _: &mut dyn FnMut(i32)) {}
-}
+use crate::network::{outbound::capture::CapturedPackets, simulation::frame};
+use std::sync::atomic::Ordering;
 
 #[test]
 fn captured_sectors_retire_unstaffed_ai_teams_during_their_own_update() {
@@ -62,7 +48,7 @@ fn captured_sectors_retire_unstaffed_ai_teams_during_their_own_update() {
                 let id = spawn_unit_world(&w, kind, team, 168., 176., 0.).unwrap();
                 let elevation = if kind >= 15 { 0.15 } else { 0. };
                 w.enemies.get_mut(&id).unwrap().elevation = elevation;
-                let events = Deaths::default();
+                let events = CapturedPackets::default();
                 data.write_b(mode).unwrap();
                 data.write_b(team).unwrap();
                 data.write_s(kind).unwrap();
@@ -98,10 +84,10 @@ fn captured_sectors_retire_unstaffed_ai_teams_during_their_own_update() {
                     };
                     counts[state] += 1;
                     data.write_b(state as u8).unwrap();
-                    data.write_b(events.0.get()).unwrap();
+                    data.write_b(events.death_sequence(id)).unwrap();
                     data.write_f(falling.unwrap_or_default()).unwrap();
                 }
-                counts[3] += usize::from(events.0.get());
+                counts[3] += usize::from(events.death_sequence(id) != 0);
             }
         }
     }

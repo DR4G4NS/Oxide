@@ -359,17 +359,26 @@ pub(crate) fn tick_unit_statuses_with_floor(
 /// A controller integrates velocity before steering. StatusComp observes
 /// the tile reached by that same slide. Do not move the body twice or
 /// sample the other side of a wall. A remote unit keeps its network pose.
-pub(crate) fn tick_after_motion(unit: &mut EnemyUnit, world: &DynamicWorld, dt: f32) -> bool {
+pub(crate) fn tick_after_motion(
+    unit: &mut EnemyUnit,
+    world: &DynamicWorld,
+    dt: f32,
+) -> (bool, (f32, f32)) {
     use crate::network::combat::world_to_tile;
-    if !unit_receives_floor_status(unit.unit_type, unit.elevation)
+    let chassis = unit_stats(unit.unit_type).is_some_and(|s| s.tank || s.crawl || s.leg_count > 0);
+    if (!chassis && !unit_receives_floor_status(unit.unit_type, unit.elevation))
         || matches!(unit.authority, UnitAuthority::Player { .. })
     {
-        return tick_unit_statuses_with_floor(unit, world, dt);
+        return (
+            tick_unit_statuses_with_floor(unit, world, dt),
+            (unit.x, unit.y),
+        );
     }
     let (dx, dy) = (unit.velocity_x * dt, unit.velocity_y * dt);
     let limited = world.wave_rules.read().limit_map_area;
     let mut at = (unit.x, unit.y);
     if limited
+        || (chassis && (dx != 0. || dy != 0.))
         || world_to_tile(unit.x) != world_to_tile(unit.x + dx)
         || world_to_tile(unit.y) != world_to_tile(unit.y + dy)
     {
@@ -381,7 +390,7 @@ pub(crate) fn tick_after_motion(unit: &mut EnemyUnit, world: &DynamicWorld, dt: 
             at = (view.x, view.y);
         }
     }
-    tick_at(unit, world, dt, at)
+    (tick_at(unit, world, dt, at), at)
 }
 
 fn tick_at(unit: &mut EnemyUnit, world: &DynamicWorld, delta_ticks: f32, at: (f32, f32)) -> bool {

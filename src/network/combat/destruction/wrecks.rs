@@ -114,12 +114,37 @@ pub(in crate::network::combat) fn sample_fall(world: &DynamicWorld, dt: f32) {
     }
 }
 
-pub(crate) fn advance_wreck(
+/// UnitComp still samples the descent effects after a fatal status,
+/// drowning or sector capture. A grounded unit has already exploded:
+/// the later UnitDestroy call only retires its ID on clients.
+pub(crate) fn finish_fatal_turn(
     world: &DynamicWorld,
     out: &dyn super::FrameEmit,
-    dt: f32,
     id: i32,
-) -> bool {
+    kind: i16,
+    elevation: f32,
+    dt: f32,
+) {
+    let Some(stats) = super::unit_stats(kind) else {
+        return;
+    };
+    if unit_movement(kind).flying && stats.create_wreck {
+        advance_wreck(world, out, dt, id);
+    } else {
+        sample_fall(world, dt);
+        if elevation - stats.fall_speed * dt < 0.001 {
+            if let Ok(frame) = super::frame_generated_packet(
+                super::UNIT_DESTROY_PACKET_ID,
+                &id.to_be_bytes(),
+                false,
+            ) {
+                out.broadcast(frame);
+            }
+        }
+    }
+}
+
+fn advance_wreck(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32, id: i32) -> bool {
     let queue = &world.game_state.extras.destruction;
     let Some(mut w) = queue.lock().begin_descent(id) else {
         return false;

@@ -184,3 +184,5 @@ fn floor_effects_follow_the_actual_tile_at_the_end_of_velocity() {
         std::fs::write(std::path::Path::new(&dir).join("floor-turns.bin"), data).unwrap();
     }
 }
+
+mod drowning;

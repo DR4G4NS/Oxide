@@ -31,7 +31,6 @@ use crate::network::combat::point_hits_segment;
 use crate::network::combat::point_segment_distance;
 use crate::network::combat::projectile_direct_heal_percent;
 use crate::network::combat::shockwave::advance as simulate_shockwave_towers;
-use crate::network::combat::simulate_drowning;
 use crate::network::combat::simulate_player_combat;
 use crate::network::combat::simulate_projectiles;
 use crate::network::combat::simulate_turrets;

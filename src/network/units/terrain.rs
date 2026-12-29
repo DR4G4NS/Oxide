@@ -154,8 +154,18 @@ pub(super) fn sample_chassis(
     delta: f32,
 ) {
     if unit_stats(unit.unit_type).is_some_and(|s| s.tank || s.crawl || s.leg_count > 0) {
-        if let Some(body) = Body::sample(unit) {
-            body.supporting_floor(world, out, delta, true);
+        // A live group samples once before any controller. Standalone
+        // movement steps can still start the same contact themselves.
+        let sampled = world
+            .game_state
+            .extras
+            .ground_contacts
+            .get(&unit.id)
+            .is_some_and(|c| c.sampled);
+        if !sampled {
+            if let Some(body) = Body::sample(unit) {
+                body.supporting_floor(world, out, delta, true);
+            }
         }
     }
     sample_walk(world, unit);
@@ -188,10 +198,11 @@ fn walk_sound(world: &DynamicWorld, id: i32, hit: f32) {
 }
 
 #[derive(Clone, Copy)]
-struct Body {
+pub(crate) struct Body {
     id: i32,
     team: u8,
     disarmed: bool,
+    can_drown: bool,
     walk_sound: bool,
     x: f32,
     y: f32,
@@ -218,6 +229,7 @@ impl Body {
         Some(Self {
             id: unit.id,
             team: unit.team,
+            can_drown: grounded,
             walk_sound: unit_is_grounded(unit.elevation) && stats.walk_sound && !stats.hovering,
             disarmed: (stats.leg_splash_damage > 0. || stats.tank)
                 && unit.status_aggregate().disarmed,
@@ -605,18 +617,47 @@ pub(crate) fn resolve_footfalls(
     changed
 }
 
-/// Charge while submerged, recover in air or on land. Synchronized kills
-/// run after releasing all unit references, including for possessed units.
-pub(crate) fn simulate_drowning(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
-    if !(delta.is_finite() && delta > 0.0) {
-        return false;
+impl Body {
+    pub(crate) fn at(unit: &EnemyUnit, at: (f32, f32)) -> Option<Self> {
+        let mut body = Self::sample(unit)?;
+        (body.x, body.y) = at;
+        Some(body)
     }
-    // Footfalls can kill a later walker, so resolve the bodies in group
-    // order and release each enemy reference before dealing damage.
-    let bodies = world.updating_unit_ids();
-    let mut changed = false;
-    let mut killed = Vec::new();
-    for id in bodies {
+
+    /// No unit reference may survive a crushing hit or footfall.
+    pub(crate) fn contact(
+        &self,
+        world: &DynamicWorld,
+        out: &dyn FrameEmit,
+        dt: f32,
+        live: bool,
+    ) -> (f32, bool) {
+        let floor = self.supporting_floor(world, out, dt, live);
+        if self.walk_sound {
+            walk_sound(world, self.id, self.hit);
+        }
+        let changed = resolve_footfalls(world, out, self.id, self.team, self.stats);
+        let floor = block_stats(floor);
+        let amount = if self.can_drown && floor.is_liquid && floor.drown_time > 0. {
+            // UnitComp samples the splash chance even on a headless host.
+            world.game_state.extras.destruction.lock().rand.next_float();
+            dt / (self.hit / 8. * self.stats.drown_time_multiplier * floor.drown_time)
+        } else {
+            -dt / 50.
+        };
+        (amount, changed)
+    }
+
+    pub(crate) fn adjust_drowning(&self, unit: &mut EnemyUnit, amount: f32) -> bool {
+        unit.drown_progress = (unit.drown_progress + amount).clamp(0., 1.);
+        amount > 0. && unit.drown_progress >= 0.999 && self.stats.killable
+    }
+}
+
+/// Component fixtures may supply the chassis movement separately.
+#[cfg(test)]
+pub(crate) fn simulate_drowning(world: &DynamicWorld, out: &dyn FrameEmit, dt: f32) {
+    for id in world.updating_unit_ids() {
         let Some(body) = world
             .enemies
             .get(&id)
@@ -625,33 +666,13 @@ pub(crate) fn simulate_drowning(world: &DynamicWorld, out: &dyn FrameEmit, delta
         else {
             continue;
         };
-        let floor = block_stats(body.supporting_floor(world, out, delta, false));
-        if body.walk_sound {
-            walk_sound(world, body.id, body.hit);
+        let (amount, _) = body.contact(world, out, dt, false);
+        let drowned = world
+            .enemies
+            .get_mut(&id)
+            .is_some_and(|mut u| body.adjust_drowning(&mut u, amount));
+        if drowned {
+            kill_enemy(world, out, id);
         }
-        changed |= resolve_footfalls(world, out, id, body.team, body.stats);
-        let Some(mut unit) = world.enemies.get_mut(&body.id) else {
-            continue;
-        };
-        let underwater = unit_is_grounded(unit.elevation)
-            && body.stats.can_drown
-            && floor.is_liquid
-            && floor.drown_time > 0.0;
-        let previous = unit.drown_progress;
-        if underwater {
-            unit.drown_progress +=
-                delta / (body.hit / 8.0 * body.stats.drown_time_multiplier * floor.drown_time);
-            if unit.drown_progress >= 0.999 {
-                killed.push(body.id);
-            }
-        } else {
-            unit.drown_progress -= delta / 50.0;
-        }
-        unit.drown_progress = unit.drown_progress.clamp(0.0, 1.0);
-        changed |= previous != unit.drown_progress;
     }
-    for id in killed {
-        kill_enemy(world, out, id);
-    }
-    changed
 }

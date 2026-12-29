@@ -83,7 +83,6 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
     } else {
         dirty |= remaining::emit_calls(world, out);
     }
-    dirty |= simulate_drowning(world, out, delta);
     dirty |= if editing {
         simulate_player_combat(world, out, delta)
     } else {

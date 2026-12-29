@@ -14,7 +14,7 @@ import mindustry.world.Tile;
 /** Observe the group after sector capture. The wave team's delayed
  * cleanup is separate from the per-unit check for teams without players. */
 final class CheckOccupation {
-    static int deaths,uid;
+    static int deaths,uid,sequence;
 
     static void run(Path dir)throws Exception{
         var link=Vars.net;
@@ -26,6 +26,10 @@ final class CheckOccupation {
                 if(message instanceof UnitDeathCallPacket p){
                     if(!reliable || p.uid!=uid)throw new AssertionError("unexpected campaign death "+p.uid);
                     deaths++;
+                    sequence=sequence*10+1;
+                }else if(message instanceof UnitDestroyCallPacket p){
+                    if(!reliable || p.uid!=uid)throw new AssertionError("unexpected campaign destruction "+p.uid);
+                    sequence=sequence*10+2;
                 }
             }
         };
@@ -76,7 +80,7 @@ final class CheckOccupation {
                 unit.elevation=elevation;
                 unit.controller(new AIController(){@Override public void updateUnit(){}});
                 unit.add();
-                deaths=0;
+                deaths=sequence=0;
                 Vars.indexer=new mindustry.ai.BlockIndexer();
                 for(int tick=1;tick<=12;tick++){
                     if(tick==4 && mode==9)visitor.remove();
@@ -92,10 +96,10 @@ final class CheckOccupation {
                     if(stage==2)removed++;
                     int rust=in.readUnsignedByte(),reported=in.readUnsignedByte();
                     float height=in.readFloat(),actual=stage==1?unit.elevation:0;
-                    if(rust!=stage || reported!=deaths || height!=actual){
+                    if(rust!=stage || reported!=sequence || height!=actual){
                         errors++;
                         if(++modes[mode]<=3)System.err.println("mode="+mode+" team="+team+" kind="+kind+
-                            " tick="+tick+" state="+rust+"/"+stage+" deaths="+reported+"/"+deaths+
+                            " tick="+tick+" state="+rust+"/"+stage+" sequence="+reported+"/"+sequence+
                             " descent="+height+"/"+actual);
                     }
                 }

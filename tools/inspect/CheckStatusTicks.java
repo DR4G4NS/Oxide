@@ -78,6 +78,7 @@ public final class CheckStatusTicks {
         }
         if (!differences.isEmpty()) throw new AssertionError("differing updates "+differences);
         CheckFloorTurns.run(args[0]);
+        CheckDrownTurns.run(args[0]);
         System.out.println("OK status ticks build="+Version.buildString()+" units=6 pairs=484 frames="+frames);
     }
 }

@@ -49,29 +49,53 @@ impl<'a> StatusTicks<'a> {
             }
             return true;
         };
-        self.changed |= if live {
+        let (changed, at) = if live {
             tick_after_motion(&mut unit, world, dt)
         } else {
-            tick_unit_statuses_with_floor(&mut unit, world, dt)
+            (
+                tick_unit_statuses_with_floor(&mut unit, world, dt),
+                (unit.x, unit.y),
+            )
         };
-        if unit.health <= 0. {
-            drop(unit);
-            kill_enemy(world, out, id);
-            self.changed = true;
+        self.changed |= changed;
+        let body = if live && unit.health > 0. {
+            terrain::Body::at(&unit, at)
+        } else {
+            None
+        };
+        drop(unit);
+        // Tracks may crush a building or trigger a mine. Either can
+        // remove this unit, so re-read it after resolving all contacts.
+        let contact = body.map(|body| {
+            let (amount, hit) = body.contact(world, out, dt, true);
+            self.changed |= hit;
+            (body, amount)
+        });
+        let Some(mut unit) = world.enemies.get_mut(&id) else {
             return false;
+        };
+        let mut drowned = false;
+        if let Some((body, amount)) = contact {
+            let before = unit.drown_progress;
+            drowned = body.adjust_drowning(&mut unit, amount);
+            self.changed |= before != unit.drown_progress;
         }
-        if live
+        let retired = live
             && self
                 .garrison
                 .as_ref()
                 .is_some_and(|keep| !keep[usize::from(unit.team)])
-            && crate::game::unit_types::unit_stats(unit.unit_type).is_some_and(|s| s.killable)
-        {
+            && crate::game::unit_types::unit_stats(unit.unit_type).is_some_and(|s| s.killable);
+        if unit.health <= 0. || drowned || retired {
+            let (kind, elevation) = (unit.unit_type, unit.elevation);
+            if !crate::game::content::unit_movement(kind).flying {
+                (unit.x, unit.y) = at;
+            }
             drop(unit);
             kill_enemy(world, out, id);
-            // The descent is part of this same UnitComp turn. A ground
-            // unit already left the group and has no wreck to advance.
-            crate::network::combat::advance_wreck(world, out, dt, id);
+            if live {
+                crate::network::combat::finish_fatal_turn(world, out, id, kind, elevation, dt);
+            }
             self.changed = true;
             return false;
         }
