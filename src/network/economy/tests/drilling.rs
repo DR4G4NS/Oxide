@@ -93,6 +93,10 @@ fn readings(w: &DynamicWorld, k: i32, trace: &mut Vec<u8>) {
         out: &NOOP,
     };
     let target = LVar::new_obj("drill", LObject::Building(k));
+    let t = w.tiles.get(&k).unwrap().clone();
+    trace
+        .write_bool(super::super::strategic::active(w, &t))
+        .unwrap();
     write_production_sensors(w, k, false, trace);
     let first = match view.sensor(&target, LAccess::FirstItem) {
         SensorValue::Obj(LObject::Item(id)) => id,

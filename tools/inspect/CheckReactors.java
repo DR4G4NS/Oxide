@@ -77,6 +77,7 @@ public final class CheckReactors {
         for(int t=1;t<=960;t++){
             label=block+" case="+cases+" tick="+t;
             Time.delta=in.readFloat();
+            TraceTargets.advance(t);
             Time.time+=Time.delta;
             Time.setInternalTime(Time.time);
             b.enabled=in.readBoolean();
@@ -159,6 +160,7 @@ public final class CheckReactors {
             same("power",in.readFloat(),b.getPowerProduction());
             same("warmup",in.readFloat(),b.warmup());
             if(b instanceof NuclearReactor.NuclearReactorBuild n)same("delivered heat",in.readFloat(),n.heat());
+            TraceTargets.sample(in,b,label);
             same("efficiency",in.readFloat(),(float)b.sense(LAccess.efficiency));
             same("liquids",in.readFloat(),(float)b.sense(LAccess.totalLiquids));
             same("heat",in.readFloat(),(float)b.sense(LAccess.heat));
@@ -192,6 +194,7 @@ public final class CheckReactors {
             while(in.available()>0)test(in);
         }
         if(errors!=0)throw new AssertionError("reactor mismatches in "+errors+" cases");
+        TraceTargets.report(24858,20425);
         System.out.printf("OK reactors build=%s cases=%d ticks=%d snapshots=%d reloads=%d failures=%d%n",Version.buildString(),cases,ticks,snapshots,reloads,failures);
     }
 }

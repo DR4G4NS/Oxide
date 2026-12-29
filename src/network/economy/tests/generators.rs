@@ -167,6 +167,9 @@ fn generator_trace_compares_burn_filters_inputs_solar_and_thermal_state() {
                 );
                 trace.write_f(output).unwrap();
                 trace.write_f(run.warmup).unwrap();
+                trace
+                    .write_bool(super::super::strategic::active(&w, &current))
+                    .unwrap();
                 write_production_sensors(&w, key, false, &mut trace);
                 let mut body = vec![];
                 encode_dynamic_tile_sync(&mut body, &current, &power, Some(&w)).unwrap();

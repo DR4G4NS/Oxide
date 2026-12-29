@@ -53,6 +53,7 @@ public final class CheckDrills {
         for(int t=1;t<=960;t++){
             label=block+" case="+cases+" tick="+t;
             Time.delta=in.readFloat();
+            TraceTargets.advance(t);
             Time.time+=Time.delta;
             Time.setInternalTime(Time.time);
             Vars.state.updateId++;
@@ -93,6 +94,7 @@ public final class CheckDrills {
                 same("time",in.readFloat(),drill.time);
                 same("warmup",in.readFloat(),drill.warmup);
             }else throw new AssertionError(block);
+            TraceTargets.sample(in,b,label);
             same("efficiency",in.readFloat(),(float)b.sense(LAccess.efficiency));
             same("liquids",in.readFloat(),(float)b.sense(LAccess.totalLiquids));
             same("firstItem",in.readShort(),b.senseObject(LAccess.firstItem) instanceof Item item?item.id:-1);
@@ -128,6 +130,7 @@ public final class CheckDrills {
         }
         if(errors!=0)throw new AssertionError("drill mismatches in "+errors+" cases");
         TraceProduction.report();
+        TraceTargets.report(76800,75506);
         System.out.printf("OK drills build=%s cases=%d ticks=%d snapshots=%d reloads=%d delivered=%d%n",Version.buildString(),cases,ticks,snapshots,reloads,delivered);
     }
 }

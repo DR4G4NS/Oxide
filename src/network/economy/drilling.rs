@@ -126,9 +126,12 @@ pub(super) fn ready_for_power(t: &DynamicTile, delta: f32) -> bool {
             dt > 0.00000001 && stored_liquid_amount(t, id) > rate * dt * 0.0000001
         })
 }
-pub(super) fn requests_power(w: &DynamicWorld, t: &DynamicTile) -> bool {
+pub(super) fn wants_output(w: &DynamicWorld, t: &DynamicTile) -> bool {
     Site::read(w, t).wants(t, drill(t.block).unwrap())
-        && (w.wave_rules.read().team_rule(t.team).cheat || ready_for_power(t, 1.))
+}
+
+pub(super) fn requests_power(w: &DynamicWorld, t: &DynamicTile) -> bool {
+    wants_output(w, t) && (w.wave_rules.read().team_rule(t.team).cheat || ready_for_power(t, 1.))
 }
 
 fn sample(

@@ -96,6 +96,7 @@ fn crafters_match_item_stacks_liquid_rates_attribute_output_and_mid_cycle_snapsh
                         _ => 1.,
                     }
                 };
+                *w.game_state.simulation_time.write() += dt;
                 let power = if pattern == 0 {
                     1.
                 } else {
@@ -201,6 +202,9 @@ fn crafters_match_item_stacks_liquid_rates_attribute_output_and_mid_cycle_snapsh
                 let mut t = w.tiles.get(&KEY).unwrap().clone();
                 let mut body = vec![];
                 encode_dynamic_tile_sync(&mut body, &t, &power, Some(&w)).unwrap();
+                trace
+                    .write_bool(super::super::strategic::active(&w, &t))
+                    .unwrap();
                 super::write_production_sensors(&w, KEY, true, &mut trace);
                 if crate::network::economy::heat::handles(block) {
                     super::write_heat_sensor(&w, KEY, &mut trace);

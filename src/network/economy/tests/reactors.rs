@@ -252,6 +252,9 @@ fn reactor_trace_checks_temperature_coolant_restart_and_failure_tick() {
                 if block == 315 {
                     trace.write_f(run.heat_output).unwrap();
                 }
+                trace
+                    .write_bool(super::super::strategic::active(&w, &current))
+                    .unwrap();
                 write_production_sensors(&w, key, false, &mut trace);
                 super::write_heat_sensor(&w, key, &mut trace);
                 let mut body = vec![];

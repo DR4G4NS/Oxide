@@ -2,37 +2,17 @@
 //! use the nearest in-range enemy for individual multi-target weapons.
 use super::*;
 use crate::network::{
-    economy::{generator_efficiency, payload::drop_last},
+    economy::{payload::drop_last, strategic},
     units::nearby::{order, Entry},
     world::CarriedPayload,
 };
 
-/// A generator with no input drops out of strategic selection. A disabled
-/// generator or one with stored items stays visible to targetFlagActive.
 pub(super) fn available(world: &DynamicWorld, b: Structure) -> bool {
-    let stats = block_stats(b.block);
-    if !stats.targetable {
+    if !block_stats(b.block).targetable {
         return false;
     }
-    let Some(t) = world.tiles.get(&b.pos).map(|t| t.clone()) else {
-        return true;
-    };
-    if stats.flags & (1 << 6) != 0 && stats.power_capacity > 0. {
-        return t.power_stored / stats.power_capacity > 0.001;
-    }
-    if matches!(t.block, 384 | 385 | 397) {
-        return crate::network::economy::stations::targetable(
-            &t,
-            world.game_state.simulation_time.tick(),
-        );
-    }
-    if !t.enabled || t.stored_amount > 0 || t.inventory.iter().any(|&(_, n)| n > 0) {
-        return true;
-    }
-    if stats.power_production > 0. {
-        return generator_efficiency(world, &t, 1.) > 0.;
-    }
-    true
+    let tile = world.tiles.get(&b.pos).map(|t| t.clone());
+    tile.is_none_or(|t| strategic::active(world, &t))
 }
 
 fn flagged(search: &Search<'_>, at: Point, flag: u8, active: bool) -> Option<Sight> {

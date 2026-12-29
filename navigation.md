@@ -1130,7 +1130,12 @@ charge and neutral teams with core capture on and off. With waves disabled,
 the game seeds its attempts from a clock and the field's JVM identity.
 The probe supplies the same local identity as Oxide for this case.
 The station comparison samples repairs and strategic target eligibility
-together over 23,040 building updates.
+together over 23,040 building updates. [TraceTargets](tools/inspect/TraceTargets.java)
+checks the same decision at every production sensor read for drills,
+crafters, generators and reactors. Of 201,738 samples per JAR, 184,965
+qualify as targets. Stored items, saturated outputs and a 30-tick cycle
+for partially supplied consumers all influence the result.
+
 The same state backs `@shooting`, `@shootX` and `@shootY`, in tile units.
 A weapon can track a moving target even while the chassis retains its
 previous aim. A Retusa repair beam can be active while `@shooting` is
