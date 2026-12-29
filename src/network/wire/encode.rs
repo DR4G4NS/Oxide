@@ -709,23 +709,13 @@ pub(super) fn append_player(
 pub(crate) const ENEMY_SNAPSHOT_BATCH_BYTES: usize =
     crate::network::wire::outbound::MAX_SNAPSHOT_SIZE;
 
-/// Encodes all enemy units as one or more `entitySnapshot` payloads, flushing
-/// a new packet every `ENEMY_SNAPSHOT_BATCH_BYTES` like the official
-/// `NetServer.writeEntitySnapshotsAll`. Returns an empty vec when no enemies
-/// exist.
+/// Test the non-player records in isolation. Live snapshots always go
+/// through the per-viewer visibility and sync order in the scheduler.
+#[cfg(test)]
 pub(crate) fn encode_enemy_entity_snapshots(world: &DynamicWorld) -> std::io::Result<Vec<Vec<u8>>> {
-    encode_enemy_entity_snapshots_visible_to(world, None)
-}
-
-/// Like [`encode_enemy_entity_snapshots`], but when Rules.fog is on, units
-/// the viewer team has not revealed are omitted (audit M11).
-pub(crate) fn encode_enemy_entity_snapshots_visible_to(
-    world: &DynamicWorld,
-    viewer_team: Option<u8>,
-) -> std::io::Result<Vec<Vec<u8>>> {
     units_for_view(
         world,
-        &mut super::visibility::View::new(world, viewer_team),
+        &mut super::visibility::View::new(world, None),
         super::snapshots::Entities::default(),
     )
 }

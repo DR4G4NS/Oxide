@@ -5,8 +5,7 @@ use crate::network::buildings::construction::dynamic_at;
 use crate::network::combat::enemy::{damage_building, refresh_hostiles};
 use crate::network::units::mining::heal_building_for_team;
 use crate::network::wire::encode::{
-    encode_build_destroyed_frame, encode_enemy_entity_snapshots, encode_initial_entity_snapshot,
-    frame_generated_packet,
+    encode_build_destroyed_frame, encode_initial_entity_snapshot, frame_generated_packet,
 };
 use crate::network::world::*;
 use dashmap::DashMap;
@@ -1802,25 +1801,9 @@ pub(crate) fn kill_enemy(
     out: &dyn crate::network::outbound::FrameEmit,
     target_id: i32,
 ) {
-    if !world.enemies.contains_key(&target_id) {
-        return;
-    }
-    // Keep the final non-null stack invariant ordered before UnitDeath. This makes the
-    // client safe even if its most recent periodic state came from an older or
-    // partially decoded snapshot: generated destroy() dereferences item() when
-    // amount is positive. Fog of war: skip the unfiltered all-unit snapshot
-    // (periodic 50ms path is already per-viewer).
-    if !world.wave_rules.read().fog {
-        if let Ok(snapshots) = encode_enemy_entity_snapshots(world) {
-            for snapshot in snapshots {
-                if let Ok(frame) =
-                    frame_generated_packet(ENTITY_SNAPSHOT_PACKET_ID, &snapshot, true)
-                {
-                    out.broadcast(frame);
-                }
-            }
-        }
-    }
+    // UnitDeath is reliable and also retires IDs the client has never
+    // seen. Each periodic record already carries a valid stack item.
+    // Removing once prevents repeat calls from sending a second death.
     let Some(removed) = remove_body(world, target_id) else {
         return;
     };

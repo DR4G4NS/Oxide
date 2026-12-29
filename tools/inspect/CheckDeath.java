@@ -189,5 +189,6 @@ public final class CheckDeath {
         inventory(dir);
         flight(dir);
         fire(dir);
+        CheckDeathTraffic.run(dir);
     }
 }

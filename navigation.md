@@ -1285,6 +1285,13 @@ The [mixed client test](tools/smoke/smoke_mixed_clients.py) checks that
 both clients can fire the official weapon using the builder's decoded
 mount data and that neither receives a duplicate creation call.
 
+[CheckDeathTraffic](tools/inspect/CheckDeathTraffic.java) kills 64 units
+between periodic updates, with and without fog. Each run emits 64 reliable
+death packets (640 framed bytes). The JAR consumes the last scheduled
+snapshot and the death calls, then replays the delayed state. A unit
+removed before its first observed death must stay absent. The fixture
+covers empty stacks, changed cargo, ground removals and falling aircraft.
+
 [CheckWreckCombat](tools/inspect/CheckWreckCombat.java) compares 128 pursuits
 for 12,288 ticks. The last 32 test one or two active drop zones with
 loaded Quads from opposing teams. An aircraft on the wave team ignores

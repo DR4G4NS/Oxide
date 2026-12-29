@@ -311,3 +311,5 @@ fn building_death_spills_liquids_and_schedules_inventory_and_power_discharge() {
     }
     save("build-death.bin", data);
 }
+
+mod traffic;

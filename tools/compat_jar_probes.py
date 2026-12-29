@@ -1085,6 +1085,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "unit_inventory_destruction_matches_every_item_and_damage_rules",
             "aircraft_fall_before_impact_and_only_carried_buildings_detonate",
             "fireball_uses_drag_and_expires_without_direct_damage",
+            "mass_deaths_use_the_last_periodic_stack_without_replaying_the_world",
         ], "CheckDeath", "OK fireball trajectory and ignition ticks=40")
         fixture_probe(jar_path, tmp_path, "OXIDE_DEATH_FIXTURES", [
             "building_death_spills_liquids_and_schedules_inventory_and_power_discharge",
