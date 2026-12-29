@@ -482,3 +482,42 @@ fn disrupt_can_keep_thirty_six_walls_in_a_save_without_exceeding_capacity() {
         0
     ));
 }
+
+#[test]
+fn draining_mixer_output_does_not_restore_the_legacy_balance() {
+    use crate::network::{
+        buildings::{activity::simulate_active_buildings, base::set_liquid},
+        economy::stored_liquid_amount,
+        outbound::NOOP,
+    };
+    let world = logic_test_world("empty-mixer");
+    let pos = (16 << 16) | 16;
+    let mut t = property_tile(pos, 189);
+    // Load the old slot-only shape and upgrade through an actual cycle.
+    t.output_liquid_amount = 6.5;
+    world.tiles.insert(pos, t);
+    let advance = || {
+        simulate_active_buildings(
+            &world,
+            &NOOP,
+            1.,
+            &std::collections::HashMap::from([(pos, 1.)]),
+        );
+    };
+    advance();
+    let view = WorldView {
+        world: &world,
+        processor_pos: 0,
+        out: &NOOP,
+    };
+    let target = LVar::new_obj("", LObject::Building(pos));
+    let amount = || read_number(view.content_sensor(&target.objval, &LObject::Liquid(3)));
+    assert_eq!(amount(), 6.5);
+    view.set_prop(&SetPropKey::Liquid(3), &target, &LVar::new_num("", 0.));
+    assert_eq!(amount(), 0.);
+    assert_eq!(world.tiles.get(&pos).unwrap().output_liquid_amount, 0.);
+    set_liquid(&mut world.tiles.get_mut(&pos).unwrap(), 0, 3.);
+    advance();
+    assert_eq!(amount(), 0.);
+    assert_eq!(stored_liquid_amount(&world.tiles.get(&pos).unwrap(), 0), 3.);
+}

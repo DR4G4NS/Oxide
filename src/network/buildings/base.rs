@@ -126,6 +126,11 @@ pub(crate) fn read_current_liquid(liquids: &[(i16, f32)]) -> Option<(i16, f32)> 
 }
 
 pub(crate) fn set_liquid(tile: &mut DynamicTile, id: i16, amount: f32) {
+    // Keep the legacy mixer output in step with LiquidModule.set, including
+    // an explicit drain. Otherwise the next cycle restores the old stock.
+    if tile.block == 189 && id == 3 {
+        tile.output_liquid_amount = amount.max(0.);
+    }
     if tile.stored_liquid >= 0
         && tile.stored_liquid != id
         && tile.liquid_amount > 0.0
