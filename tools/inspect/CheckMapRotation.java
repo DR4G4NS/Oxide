@@ -50,6 +50,65 @@ public final class CheckMapRotation {
         }
     }
 
+    // Dedicated JARs only. Leave the network protocol and command
+    // handlers intact, and capture transport writes without binding a port.
+    static void commands(arc.util.CommandHandler console) throws Exception {
+        class Peer extends mindustry.net.NetConnection {
+            int kicks;
+            Peer(boolean ready) {
+                super("127.0.0.1");
+                hasConnected = ready;
+            }
+            public void close() {}
+            public void send(Object packet, boolean reliable) {
+                if (!(packet instanceof mindustry.gen.KickCallPacket2)) return;
+                var buffer = java.nio.ByteBuffer.allocate(128);
+                CheckRoundState.codec.write(buffer, packet);
+                require(reliable && Arrays.equals(Arrays.copyOf(buffer.array(), buffer.position()),
+                    new byte[]{66, 0, 1, 0, 10}), "server close frame");
+                kicks++;
+            }
+        }
+        var ready = new Peer(true);
+        var waiting = new Peer(false);
+        int[] closes = {0};
+        var provider = (mindustry.net.Net.NetProvider)java.lang.reflect.Proxy.newProxyInstance(
+            CheckMapRotation.class.getClassLoader(), new Class<?>[]{mindustry.net.Net.NetProvider.class},
+            (proxy, method, args) -> {
+                switch (method.getName()) {
+                    case "getConnections": return List.of(ready, waiting);
+                    case "hostServer": return null;
+                    case "closeServer": closes[0]++; return null;
+                    default:
+                        if (method.isDefault())
+                            return java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, args);
+                        throw new AssertionError(method.getName());
+                }
+            });
+        Vars.net = new mindustry.net.Net(provider);
+        Vars.net.host(6567);
+        Vars.maps.load();
+        console.handleMessage("stop");
+        require(Vars.state.isMenu() && !Vars.net.active() && closes[0] == 1 &&
+            ready.kicks == 1 && waiting.kicks == 1, "stop and both kick reasons");
+        console.handleMessage("shuffle builtin");
+        require(Vars.maps.getShuffleMode() == Maps.ShuffleMode.builtin, "shuffle command");
+        console.handleMessage("nextmap [blue]DEBRIS FIELD[]");
+        console.handleMessage("host [red]MOLTEN_lake[] survival");
+        CheckCampaign.stopPathfinder();
+        require(key(Vars.state.map).equals("moltenLake") && Vars.state.isGame(), "host by title");
+        console.handleMessage("stop");
+        Mathf.rand.setSeed(0x4d415053L);
+        console.handleMessage("host");
+        CheckCampaign.stopPathfinder();
+        require(Vars.state.isGame() && !Set.of("moltenLake","veins","glacier","passage").contains(key(Vars.state.map)),
+            "random host " + key(Vars.state.map));
+        console.handleMessage("shuffle none");
+        require(key(Vars.maps.getNextMap(Gamemode.pvp, Vars.state.map)).equals("debrisField"), "pending override");
+        require(Vars.maps.getNextMap(Gamemode.pvp, Vars.state.map) == null, "override consumed twice");
+        System.out.println("OK hosting stop=2 serverClose=2 host=2 shuffle=2 override=1");
+    }
+
     public static void main(String[] args) throws Exception {
         Path root = Path.of(args[0]);
         Version.init();

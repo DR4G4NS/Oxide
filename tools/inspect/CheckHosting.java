@@ -265,7 +265,9 @@ public final class CheckHosting {
         journal(root);
         localSocket();
         settings(root);
+        int wave = state.wave;
+        if(commands!=null) CheckMapRotation.commands(commands);
         System.out.println("OK hosting build="+Version.buildString()+" steps="+steps+" saves="+saves+
-            " restores="+restores+" wave="+state.wave+" serverCommands="+opens+" startupPort="+startupPort+" logEntries="+logs+" replies="+socketReplies+" settings="+settings);
+            " restores="+restores+" wave="+wave+" serverCommands="+opens+" startupPort="+startupPort+" logEntries="+logs+" replies="+socketReplies+" settings="+settings);
     }
 }

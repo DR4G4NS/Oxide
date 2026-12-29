@@ -436,7 +436,10 @@ process asks ArcNet to release them. A port handoff requires `exit`.
 dedicated server clock, eight due saves, file selection under distinct
 and tied modification times, and a live MSAV recorded at wave 47. The
 server JARs also execute the actual console commands, including manual
-pause, retention and `loadautosave`. Their startup handler verifies
+pause, retention and `loadautosave`. The operator stops the game with a
+confirmed and a pending connection. Both receive the same reliable
+`KickCallPacket2` with reason 10. Two calls to `host` (by title and by
+shuffle) preserve the request for Debris Field. Their startup handler verifies
 `startCommands` order, invalid and empty entries, a case-insensitive
 setting and an edit to the next startup list. The desktop JARs provide Arc's
 interval and collection behavior and the official save reader.
