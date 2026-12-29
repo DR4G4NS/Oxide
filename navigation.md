@@ -818,6 +818,13 @@ arkycite or gallium. [CheckBridges](tools/inspect/CheckBridges.java) compares
 5,760 updates, including two active sector routes and 24 endpoint reloads.
 The two ends can differ in the tick of their first dump.
 
+[CheckPayloadDump](tools/inspect/CheckPayloadDump.java) checks 2,100
+admission decisions and exercises both a factory and a conveyor with
+67 unit types. The 402 additional cases compare the random state after
+creation and after discharge. They include 118 blocked exits and 284
+releases with complete spawn notifications and both velocity components.
+Run `cargo test --locked --lib economy::tests::discharge -- --test-threads=1`.
+
 [CheckPayloadLoaders](tools/inspect/CheckPayloadLoaders.java) now follows
 16,800 ticks. In four layouts an unloader offers newly extracted liquid
 immediately. The receiving router stays disabled. The test drains part of

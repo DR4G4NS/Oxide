@@ -136,9 +136,13 @@ pub(crate) fn push_output(
     }
 }
 
-pub(crate) fn launch_unit_payload(unit: &mut EnemyUnit) {
-    unit.velocity_x += rand::random::<f32>() - 0.5;
-    unit.velocity_y += rand::random::<f32>() - 0.5;
+pub(crate) fn launch_unit_payload(world: &DynamicWorld, unit: &mut EnemyUnit) {
+    {
+        let mut state = world.game_state.extras.destruction.lock();
+        unit.velocity_x += state.rand.range(0.5);
+        unit.velocity_y += state.rand.range(0.5);
+    }
+    crate::network::units::initial_legs(world, unit, true);
 }
 
 pub(crate) fn payload_block_limit(block: i16) -> Option<f32> {
@@ -825,6 +829,7 @@ pub(crate) fn drop_passenger(
         .map(|order| *order)
         .unwrap_or_else(|| fresh_command_order(unit.id, default_unit_command(unit.unit_type)));
     order.unit_id = unit.id;
+    crate::network::units::initial_legs(world, &unit, true);
     world.register_unit_group(unit.id);
     world.unit_orders.insert(unit.id, order);
     world.enemies.insert(unit.id, unit);

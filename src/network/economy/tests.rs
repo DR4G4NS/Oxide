@@ -1,4 +1,5 @@
 mod campaign;
+mod discharge;
 mod disposal;
 #[path = "fire_tests.rs"]
 mod fire_tests;

@@ -68,10 +68,10 @@ pub(crate) use controller::{
 mod spawn;
 pub(crate) use spawn::EnemySpec;
 pub(crate) use spawn::{
-    carried_body, console_spawns, enemy_spec, nearest_enemy_spawn, new_body, parse_unit_type,
-    reinforce, spawn_enemy_units, spawn_unit_world, ANTUMBRA, ATRAX, CORVUS, CRAWLER, DAGGER,
-    FLARE, FORTRESS, HORIZON, MACE, MONO, NOVA, PULSAR, QUASAR, REIGN, RETUSA, RISSO, SCEPTER,
-    SPIROCT, TOXOPID, VELA, ZENITH,
+    carried_body, console_spawns, enemy_spec, initial_legs, nearest_enemy_spawn, new_body,
+    parse_unit_type, passenger_body, reinforce, spawn_enemy_units, spawn_unit_world, ANTUMBRA,
+    ATRAX, CORVUS, CRAWLER, DAGGER, FLARE, FORTRESS, HORIZON, MACE, MONO, NOVA, PULSAR, QUASAR,
+    REIGN, RETUSA, RISSO, SCEPTER, SPIROCT, TOXOPID, VELA, ZENITH,
 };
 #[cfg(test)]
 mod belt_tests;

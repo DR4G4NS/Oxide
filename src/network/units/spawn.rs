@@ -178,11 +178,23 @@ pub(crate) fn new_body(
 
 /// A carried unit is created, but not added to Groups.unit until dropped.
 pub(crate) fn carried_body(world: &DynamicWorld, kind: i16, team: u8) -> Option<EnemyUnit> {
-    let spec = enemy_spec(kind)?;
-    let unit = body(world, spec, team, 0, (0., 0.), -90.);
-    initialize_spawn(world, &unit, None);
+    let unit = passenger_body(world, kind, team, 0, -90.)?;
     // PayloadComp.pickup samples the pickup pitch on the server, too.
     world.game_state.extras.destruction.lock().rand.next_float();
+    Some(unit)
+}
+
+/// UnitType.create initializes the controller when an item is produced,
+/// even if a closed output delays the unit's first tick.
+pub(crate) fn passenger_body(
+    world: &DynamicWorld,
+    kind: i16,
+    team: u8,
+    id: i32,
+    rotation: f32,
+) -> Option<EnemyUnit> {
+    let unit = body(world, enemy_spec(kind)?, team, id, (0., 0.), rotation);
+    initialize_spawn(world, &unit, None);
     Some(unit)
 }
 
@@ -263,7 +275,7 @@ fn initialize_spawn(world: &DynamicWorld, u: &EnemyUnit, added: Option<bool>) {
     let Some(stats) = unit_stats(u.unit_type) else {
         return;
     };
-    let (phase, stride) = {
+    let phase = {
         let mut state = world.game_state.extras.destruction.lock();
         let rng = &mut state.rand;
         if stats.crawl {
@@ -275,20 +287,10 @@ fn initialize_spawn(world: &DynamicWorld, u: &EnemyUnit, added: Option<bool>) {
         }
         let scan = rng.next_float() * 40.;
         rng.next_float(); // secondary target interval
-        let Some(unloaded) = added else { return };
-        let stride = (stats.leg_count > 0).then(|| {
-            let initial = rng.next_float();
-            if unloaded {
-                rng.next_float()
-            } else {
-                initial
-            }
-        });
-        (scan, stride)
+        scan
     };
-    if let Some(fraction) = stride {
-        super::terrain::initial_stride(world, u, fraction * 100.);
-    }
+    let Some(unloaded) = added else { return };
+    initial_legs(world, u, unloaded);
     if matches!(u.authority, UnitAuthority::DefaultAi)
         && !matches!(
             stats.wave_ai,
@@ -299,6 +301,21 @@ fn initialize_spawn(world: &DynamicWorld, u: &EnemyUnit, added: Option<bool>) {
         weapons.tracking.scan_time = *world.game_state.simulation_time.read() - phase;
         weapons.guidance.initialized = stats.wave_ai != WaveAI::Builder;
         world.game_state.extras.weapons.insert(u.id, weapons);
+    }
+}
+
+/// Legged units initialize their gait on entry into the unit group. A
+/// payload or wave immediately repositions the feet again on unloading.
+pub(crate) fn initial_legs(world: &DynamicWorld, u: &EnemyUnit, unloaded: bool) {
+    if crate::game::unit_types::unit_stats(u.unit_type).is_some_and(|stats| stats.leg_count > 0) {
+        let distance = {
+            let mut state = world.game_state.extras.destruction.lock();
+            if unloaded {
+                state.rand.next_float();
+            }
+            state.rand.next_float() * 100.
+        };
+        super::terrain::initial_stride(world, u, distance);
     }
 }
 

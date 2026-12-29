@@ -109,9 +109,97 @@ public final class CheckPayloadDump {
         System.out.println("OK PayloadComp.dropUnit wall, full cap and crowding");
     }
 
+    static final class Delivery extends Net {
+        byte[] record = new byte[0];
+        Delivery(){ super(null); }
+        public boolean active(){ return true; }
+        public boolean client(){ return false; }
+        public boolean server(){ return true; }
+        @Override public void send(Object packet, boolean reliable){
+            if(!(packet instanceof UnitSpawnCallPacket spawn) || reliable || record.length > 0)
+                throw new AssertionError("unexpected release packet "+packet);
+            var bytes = new ByteArrayOutputStream();
+            bytes.write(Net.getPacketId(spawn));
+            spawn.write(new arc.util.io.Writes(new DataOutputStream(bytes)));
+            record = bytes.toByteArray();
+        }
+    }
+
+    static long peek(){
+        var rand = arc.math.Mathf.rand;
+        return new arc.math.Rand(rand.getState(0), rand.getState(1)).nextLong();
+    }
+
+    /** Use the sampled delivery point from each lane to isolate creation
+     * and discharge. A rejected attempt should leave the passenger intact. */
+    @SuppressWarnings("unchecked")
+    static void discharge(Path dir) throws Exception {
+        var net = new Delivery();
+        Vars.net = net;
+        Vars.state.rules.bannedUnits.clear();
+        int count=0, launches=0, admission=0, created=0, next=0, velocity=0, records=0;
+        var mismatches = new java.util.TreeMap<Integer,Integer>();
+        var drawCounts = new java.util.TreeMap<String,Integer>();
+        try(var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(dir.resolve("discharge.bin"))))){
+            while(in.available()>0){
+                short kind=in.readShort(), block=in.readShort();
+                Team team=Team.get(in.readUnsignedByte());
+                Vars.state.rules.unitCap=in.readInt();
+                long seed=in.readLong(), creation=in.readLong();
+                int id=in.readInt();
+                var floor=Vars.content.block(in.readShort()).asFloor();
+                float x=in.readFloat(), y=in.readFloat(), rot=in.readFloat(), vx=in.readFloat(), vy=in.readFloat();
+                boolean expected=in.readBoolean();
+                long state=in.readLong();
+                byte[] bytes=in.readNBytes(in.readUnsignedShort());
+                Groups.clear();
+                Groups.unit.tree().clear();
+                Vars.state.teams=new mindustry.game.Teams();
+                Vars.world.tileWorld(x,y).setFloor(floor);
+                net.record=new byte[0];
+                arc.math.Mathf.rand.setSeed(seed);
+                var u=Vars.content.unit(kind).create(team);
+                long initial=peek();
+                if(initial!=creation) created++;
+                u.id(id);
+                u.set(x,y);
+                u.rotation(rot);
+                u.vel.set(1.25f,-.75f);
+                boolean result=new UnitPayload(u).dump();
+                long last=peek();
+                if(result) launches++;
+                if(result!=expected) admission++;
+                if(last!=state) next++;
+                if(vx!=u.vel.x || vy!=u.vel.y) velocity++;
+                int offset=java.util.Arrays.mismatch(bytes,net.record);
+                if(offset>=0) {
+                    mismatches.merge(offset,1,Integer::sum);
+                    if(records++<6) System.err.println("type="+kind+" team="+team+" block="+block+" offset="+offset+
+                        " Rust="+java.util.HexFormat.of().formatHex(bytes)+" JAR="+java.util.HexFormat.of().formatHex(net.record));
+                }
+                int a=-1,b=-1;
+                var seq=new arc.math.Rand(seed);
+                for(int j=0;j<20;j++){
+                    long r=seq.nextLong();
+                    if(r==initial)a=j;
+                    if(r==last)b=j;
+                }
+                drawCounts.merge(team.id+"/"+a+"/"+(b-a),1,Integer::sum);
+                count++;
+            }
+        }
+        if(count!=402 || launches!=284 || admission+created+next+velocity+records!=0){
+            System.err.println("offsets="+mismatches+" draws="+drawCounts);
+            throw new AssertionError("cases="+count+" launches="+launches+" admission="+admission+" creation="+created+
+                " next="+next+" velocity="+velocity+" records="+records);
+        }
+        System.out.println("OK passenger discharge cases="+count+" spawns="+launches);
+    }
+
     public static void main(String[] args) throws Exception {
         init();
         checkDumps(Path.of(args[0]));
         checkCarrier();
+        discharge(Path.of(args[0]));
     }
 }

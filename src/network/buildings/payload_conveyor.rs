@@ -247,7 +247,7 @@ fn release(world: &DynamicWorld, out: &dyn FrameEmit, t: &DynamicTile) -> bool {
         return false;
     };
     unit.id = world.next_entity_id();
-    launch_unit_payload(&mut unit);
+    launch_unit_payload(world, &mut unit);
     unit.authority = default_unit_authority(world, &unit);
     let mut order = unit
         .stored_order

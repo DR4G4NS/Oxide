@@ -378,7 +378,7 @@ pub(crate) fn move_out_payload(
     if is_unit_payload_block(snapshot.block) {
         release_held_unit(world, out, &snapshot, unit);
     } else {
-        super::payload::launch_unit_payload(&mut unit);
+        super::payload::launch_unit_payload(world, &mut unit);
         insert_released_unit(world, out, &snapshot, unit);
     }
     true
@@ -682,77 +682,7 @@ pub(super) fn new_passenger(
     factory: &DynamicTile,
     unit_type: i16,
 ) -> Option<EnemyUnit> {
-    let spec = enemy_spec(unit_type)?;
-    let id = world.next_entity_id();
-    // UnitType.create leaves a new payload at the origin until its first
-    // updatePayload. Direct spawns get their release coordinates below.
-    let mut unit = EnemyUnit {
-        id,
-        unit_type,
-        entity_class: spec.entity_class,
-        team: factory.team,
-        x: 0.0,
-        y: 0.0,
-        health: spec.health,
-        rotation: 0.0,
-        shield: crate::network::combat::abilities::initial_shield(
-            world,
-            spec.unit_type,
-            factory.team,
-        ),
-        status_effect: -1,
-        status_duration: f32::MAX,
-        statuses: Vec::new(),
-        velocity_x: 0.0,
-        velocity_y: 0.0,
-        elevation: 0.0,
-        payloads: Vec::new(),
-        flag: 0.0,
-        items: Vec::new(),
-        mine_progress: 0.0,
-        attack_reload: 0.0,
-        secondary_attack_reload: 0.0,
-        tertiary_attack_reload: 0.0,
-        quaternary_attack_reload: 0.0,
-        move_speed: spec.speed,
-        attack_damage: spec.attack_damage,
-        attack_reload_time: spec.attack_reload,
-        attack_range: spec.attack_range,
-        authority: crate::network::world::UnitAuthority::DefaultAi,
-        build_plans: Vec::new(),
-        update_building: true,
-        missile_retarget: 0.0,
-        missile_target: None,
-        missile_shooter: None,
-        navanax_emp_reload: [0.0; 2],
-        navanax_emp_side: [false; 2],
-        navanax_lasers: Default::default(),
-        missile_source_position: None,
-        missile_source_generation: None,
-        spawned_by_core: false,
-        missile_time: 0.0,
-        status_agg: Default::default(),
-        mech_base_rotation: crate::network::units::steering::initial_base(spec.unit_type),
-        tether: None,
-        ability_runtime: None,
-        ability_data: crate::game::unit_types::unit_stats(spec.unit_type).map_or_else(
-            Vec::new,
-            |stats| {
-                stats.initial_abilities(crate::network::combat::unit_health_rule(
-                    world,
-                    factory.team,
-                ))
-            },
-        ),
-        drown_progress: 0.0,
-        stored_order: None,
-    };
-    // P0-01: factory allies are born with their team's default controller
-    // (CommandAI for player-commandable teams).
-    unit.authority = crate::network::units::default_unit_authority(world, &unit);
-    if crate::game::content::unit_movement(unit_type).flying {
-        unit.elevation = 1.0;
-    }
+    let mut unit = passenger_body(world, unit_type, factory.team, world.next_entity_id(), 0.)?;
     if unit_uses_command_ai(Some(world), &unit) {
         unit.stored_order = Some(Box::new(factory_spawn_order(world, factory, &unit)));
     }
@@ -805,7 +735,7 @@ fn release_held_unit(
     factory: &DynamicTile,
     mut unit: EnemyUnit,
 ) {
-    super::payload::launch_unit_payload(&mut unit);
+    super::payload::launch_unit_payload(world, &mut unit);
     insert_released_unit(world, out, factory, unit);
     // Official UnitBlock.dumpPayload: Call.unitBlockSpawn(tile) after a
     // successful dump. TypeIO.writeTile is the packed i32 position.

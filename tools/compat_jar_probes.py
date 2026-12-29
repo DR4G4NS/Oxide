@@ -540,6 +540,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
             readback_key="OXIDE_OFFICIAL_UNIT_BODIES")
         fixture_probe(jar_path, tmp_path, "OXIDE_DUMP_FIXTURES", [
             "unit_payload_dump_matches_solidity_front_offset_bounds_and_occupancy",
+            "passenger_discharge_preserves_velocity_rng_and_spawn_notification",
         ], "CheckPayloadDump", "OK UnitPayload.dump cases=2100")
         fixture_probe(jar_path, tmp_path, "OXIDE_PATH_FIXTURES", [
             "pathfinder_costs_and_first_steps_cover_every_tile_before_and_after_refresh",

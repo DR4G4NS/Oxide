@@ -905,15 +905,12 @@ pub(crate) fn encode_unit_spawn_frame(
 ) -> std::io::Result<Vec<u8>> {
     use crate::network::codec::Writes;
 
-    let (aim_x, aim_y) = if unit.entity_class == 39 {
-        (0., 0.)
-    } else if unit.team == world.wave_rules.read().wave_team {
-        core_world_for_team(world, world.wave_rules.read().default_team)
-    } else {
-        nearest_opposing_unit(world, unit.team, unit.x, unit.y)
-            .map(|(_, x, y)| (x, y))
-            .unwrap_or((unit.x, unit.y))
-    };
+    // Newly created units have not run a targeting update. The initial
+    // notification carries their current aim even with enemies in range.
+    let (aim_x, aim_y) = world
+        .weapon_aims
+        .get(&(false, unit.id))
+        .map_or((0., 0.), |p| *p);
     let mut payload = Vec::with_capacity(100);
     payload.write_i(unit.id)?;
     payload.write_b(unit.entity_class)?;
