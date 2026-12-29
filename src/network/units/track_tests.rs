@@ -141,3 +141,29 @@ fn treads_crush_fragile_enemies_walls_and_props_while_crawlers_follow_motion() {
         std::fs::write(std::path::Path::new(&path).join("tracks.bin"), data).unwrap();
     }
 }
+
+#[test]
+fn a_prepared_track_contact_is_consumed_by_exactly_one_integration() {
+    let mut w = authority_world();
+    w.floors.fill(21);
+    let id = spawn_unit_world(&w, 38, 1, 160., 160., 0.).unwrap();
+    let mut u = w.enemies.get(&id).unwrap().clone();
+    let body = terrain::Body::at(&u, (u.x, u.y)).unwrap();
+    let (delta, _) = body.contact(&w, &NOOP, 1., true);
+    assert!(delta > 0.);
+    // A second pass in the same turn must reuse the contact even if
+    // the surface has already changed. Later steps must sample afresh.
+    for (floor, deep) in [(33, 21), (33, 0), (21, 21), (33, 0)] {
+        w.floors.fill(floor);
+        integrate_world_velocity(&w, &NOOP, &mut u, 1., 1.);
+        assert_eq!(
+            w.game_state
+                .extras
+                .ground_contacts
+                .get(&id)
+                .unwrap()
+                .deep_floor,
+            deep
+        );
+    }
+}

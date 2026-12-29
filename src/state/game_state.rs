@@ -168,9 +168,19 @@ pub struct WorldExtras {
     pub spawner_until: AtomicU32,
 }
 
+/// Which part of the current ground movement has already run.
+/// A standalone controller can integrate another step without the
+/// status and drowning pass used by the full simulation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ContactPhase {
+    Idle,
+    Prepared,
+    Integrated,
+}
+
 #[derive(Debug)]
 pub(crate) struct GroundContact {
-    pub sampled: bool,
+    pub phase: ContactPhase,
     pub slowdown: f32,
     pub deep_floor: i16,
     pub x: f32,

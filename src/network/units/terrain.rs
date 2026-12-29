@@ -6,7 +6,7 @@ use crate::game::unit_types::{unit_stats, UnitStats};
 use crate::network::combat::{floor_at_tile, kill_enemy, navigation_index, world_to_tile};
 use crate::network::outbound::FrameEmit;
 use crate::network::world::{DynamicWorld, EnemyUnit};
-use crate::state::game_state::GroundContact;
+use crate::state::game_state::{ContactPhase, GroundContact};
 
 use super::{floor_id_under_unit, unit_is_grounded};
 
@@ -154,18 +154,8 @@ pub(super) fn sample_chassis(
     delta: f32,
 ) {
     if unit_stats(unit.unit_type).is_some_and(|s| s.tank || s.crawl || s.leg_count > 0) {
-        // A live group samples once before any controller. Standalone
-        // movement steps can still start the same contact themselves.
-        let sampled = world
-            .game_state
-            .extras
-            .ground_contacts
-            .get(&unit.id)
-            .is_some_and(|c| c.sampled);
-        if !sampled {
-            if let Some(body) = Body::sample(unit) {
-                body.supporting_floor(world, out, delta, true);
-            }
+        if let Some(body) = Body::sample(unit) {
+            body.supporting_floor(world, out, delta, ContactPhase::Integrated);
         }
     }
     sample_walk(world, unit);
@@ -252,7 +242,7 @@ impl Body {
         world: &DynamicWorld,
         out: &dyn FrameEmit,
         delta: f32,
-        controller: bool,
+        phase: ContactPhase,
     ) -> i16 {
         let stats = self.stats;
         if stats.tank || stats.crawl || stats.leg_count != 0 {
@@ -270,13 +260,18 @@ impl Body {
                     }
                     initial.first_contact(false)
                 });
-            if !controller && contact.sampled {
+            // Full frames prepare the contacts before steering. Standalone
+            // movement integrations still need one terrain pass per step.
+            let prior = std::mem::replace(&mut contact.phase, phase);
+            if matches!(
+                (prior, phase),
+                (ContactPhase::Prepared, ContactPhase::Integrated)
+                    | (ContactPhase::Integrated, ContactPhase::Idle)
+            ) {
                 let deep = contact.deep_floor;
-                contact.sampled = false;
                 contacts.insert(self.id, contact);
                 return deep;
             }
-            contact.sampled = controller;
             if stats.leg_count != 0 {
                 self.step_legs(world, &mut contact, delta);
             } else if stats.tank || self.moving {
@@ -318,7 +313,7 @@ impl Body {
             })
             .collect();
         GroundContact {
-            sampled: false,
+            phase: ContactPhase::Idle,
             slowdown: 1.0,
             deep_floor: 0,
             x: self.x,
@@ -632,7 +627,12 @@ impl Body {
         dt: f32,
         live: bool,
     ) -> (f32, bool) {
-        let floor = self.supporting_floor(world, out, dt, live);
+        let phase = if live {
+            ContactPhase::Prepared
+        } else {
+            ContactPhase::Idle
+        };
+        let floor = self.supporting_floor(world, out, dt, phase);
         if self.walk_sound {
             walk_sound(world, self.id, self.hit);
         }
