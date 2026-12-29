@@ -427,10 +427,13 @@ archive, explicit paths, the embedded world and the old local directories
 still work. A custom file can shadow a built-in filename in Oxide.
 
 The same smoke test holds a pending TCP registration through `stop`,
-requires a typed ServerClose and EOF, checks a new socket and a UDP query
-receive no registration or listing, then reopens the game on the same
-port. Oxide keeps its local sockets bound for the next host. The official
-process asks ArcNet to release them. A port handoff requires `exit`.
+requires a typed ServerClose and EOF, then checks TCP refusal and UDP
+silence. It occupies each socket separately from another process and
+verifies both failures preserve the save and pending rotation. A bad map
+after a successful bind must release both sockets again. The test then
+hosts a custom map and consumes the queued one on the original port.
+The Rust regression repeats the handshake and port handoff three times
+on each loopback address family.
 
 [CheckHosting](tools/inspect/CheckHosting.java) checks 18 updates of the
 dedicated server clock, eight due saves, file selection under distinct

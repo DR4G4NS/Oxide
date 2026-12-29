@@ -432,6 +432,14 @@ unless the game socket already occupies the multicast port. The saved
 port is read once at startup. The console then runs a snapshot of
 `startCommands`, including any changes for the following boot.
 
+The [hosting service](src/network/listener/hosting.rs) owns the bound pair,
+multicast task and accepted sessions. Under the world transition lock,
+`stop` closes admission and signals every session. The command then drops
+the lock and waits for socket owners before replying. A blocked download
+gets five seconds to finish. When stopped, a command that can resume play
+must acquire TCP and UDP on the selected port before consuming the map
+queue. Only a successful world transition starts the listeners again.
+
 1. A packet has a fixed ID, direction, variant, priority, and transport. Do not reuse an S→C layout for C→S.
 2. IDs come from the target JAR registry (`compat/<build>/packets.json`). Never from local enum order.
 3. Field order and width are confirmed with `javap` + JAR `TypeIO`. `byte`/`short`/`int` are not interchangeable.

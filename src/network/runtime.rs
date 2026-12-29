@@ -198,8 +198,18 @@ fn list_save_slots(base: &Path) -> std::io::Result<Vec<String>> {
 pub fn spawn_runtime_commands(
     store: WorldStore,
     connections: Arc<DashMap<i32, PendingConnection>>,
+    receiver: tokio::sync::mpsc::UnboundedReceiver<RuntimeCommand>,
+    admin: crate::state::administration::Administration,
+) {
+    spawn_host_commands(store, connections, receiver, admin, None)
+}
+
+pub(crate) fn spawn_host_commands(
+    store: WorldStore,
+    connections: Arc<DashMap<i32, PendingConnection>>,
     mut receiver: tokio::sync::mpsc::UnboundedReceiver<RuntimeCommand>,
     admin: crate::state::administration::Administration,
+    mut service: Option<crate::network::listener::hosting::Service>,
 ) {
     tokio::spawn(async move {
         // Votes expire in real time, including while simulation is paused.
@@ -218,6 +228,30 @@ pub fn spawn_runtime_commands(
                     }
                     continue;
                 }
+            };
+            // Admission and map publication share a lock. Wait for the
+            // socket owners outside it so pending teardowns can finish.
+            if let RuntimeCommand::Stop(reply) = command {
+                let count = {
+                    let _boundary = store.transition.lock();
+                    crate::network::session::stop_hosting(&store.load(), &connections, &admin)
+                };
+                if let Some(service) = &mut service {
+                    service.stop().await;
+                }
+                let _ = reply.send(count);
+                continue;
+            }
+            let pending = if let Some(host) = &service {
+                match host.reserve_game_port(&command).await {
+                    Ok(value) => value,
+                    Err(err) => {
+                        warn!("Cannot reopen game sockets: {err}");
+                        continue;
+                    }
+                }
+            } else {
+                None
             };
             let _boundary = store.transition.lock();
             let world = store.load();
@@ -264,10 +298,7 @@ pub fn spawn_runtime_commands(
                         Err(e) => warn!("Campaign command failed: {}", e),
                     }
                 }
-                RuntimeCommand::Stop(reply) => {
-                    let count = crate::network::session::stop_hosting(&world, &connections, &admin);
-                    let _ = reply.send(count);
-                }
+                RuntimeCommand::Stop(_) => unreachable!("handled before locking the world"),
                 RuntimeCommand::Shutdown(reply) => {
                     *store.shutdown.lock() = Some(reply);
                     break;
@@ -709,6 +740,11 @@ pub fn spawn_runtime_commands(
                         );
                     }
                     info!("Game mode switched to {:?}", game_mode);
+                }
+            }
+            if let (Some(sockets), Some(host)) = (pending, &mut service) {
+                if store.load().game_state.is_hosting.load(Ordering::Acquire) {
+                    host.listen(sockets, &store, &connections, &admin);
                 }
             }
         }

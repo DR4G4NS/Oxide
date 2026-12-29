@@ -5,6 +5,7 @@ use crate::state::administration::Administration;
 mod chat;
 mod discovery;
 mod endpoints;
+pub(crate) mod hosting;
 pub use discovery::encode_server_info;
 mod votes;
 use crate::network::wire::encode::player_message_frame;
@@ -327,17 +328,8 @@ impl NetworkListener {
     /// Starts TCP and UDP on the same port. UDP is mandatory in ArcNet: clients
     /// do not send their ConnectPacket until RegisterUDP has completed.
     pub async fn start(&self) -> Result<(), Box<dyn std::error::Error>> {
-        let (tcp, udp) =
-            endpoints::game_sockets(SocketAddr::new(self.bind_address, self.port)).await?;
-        let addr = tcp.local_addr()?;
-        let std_sock = udp.into_std()?;
-        std_sock.set_nonblocking(true)?;
-        let _ = std_sock.set_broadcast(true);
-        let tokio_std = std_sock.try_clone()?;
-        let std_udp = Arc::new(std_sock);
-        let udp = Arc::new(UdpSocket::from_std(tokio_std)?);
-        info!("ArcNet TCP/UDP server listening on {}", addr);
-
+        let bound =
+            hosting::Bound::bind_game_port(SocketAddr::new(self.bind_address, self.port)).await?;
         let connections = Arc::new(DashMap::<i32, PendingConnection>::new());
         let selected = crate::network::wire::bootstrap::checkpoint::initial_map(
             &self.state,
@@ -376,18 +368,6 @@ impl NetworkListener {
             Error::new(ErrorKind::AlreadyExists, "network listener already started")
         })?;
         let store = WorldStore::new(world);
-        spawn_runtime_commands(
-            store.clone(),
-            connections.clone(),
-            control_receiver,
-            self.admin.clone(),
-        );
-        spawn_world_simulation(
-            store.clone(),
-            connections.clone(),
-            self.tps,
-            self.admin.clone(),
-        );
         let info = &self.server_info;
         self.admin.set_listing(
             info.name.clone(),
@@ -395,15 +375,15 @@ impl NetworkListener {
             info.build,
             info.version_type.clone(),
         );
-        let discovery = Arc::new(parking_lot::Mutex::new(DiscoveryWindow::new()));
-        self.spawn_udp(
-            udp.clone(),
+        let service = hosting::Service::new(bound, &store, &connections, &self.admin);
+        crate::network::runtime::spawn_host_commands(
+            store.clone(),
             connections.clone(),
-            discovery.clone(),
-            store.registrations.clone(),
+            control_receiver,
+            self.admin.clone(),
+            Some(service),
         );
-        self.spawn_multicast_discovery(addr, discovery);
-        self.spawn_tcp(tcp, connections, store, udp, std_udp);
+        spawn_world_simulation(store, connections, self.tps, self.admin.clone());
         Ok(())
     }
 
@@ -414,29 +394,31 @@ impl NetworkListener {
     }
 
     fn spawn_multicast_discovery(
-        &self,
+        state: GameState,
+        admin: Administration,
         addr: SocketAddr,
         discovery: Arc<parking_lot::Mutex<DiscoveryWindow>>,
-    ) {
+    ) -> Option<tokio::task::JoinHandle<()>> {
         if addr.is_ipv4() && addr.ip().is_unspecified() && addr.port() != discovery::PORT {
-            tokio::spawn(discovery::serve(
-                self.state.clone(),
-                self.admin.clone(),
+            Some(tokio::spawn(discovery::serve(
+                state,
+                admin,
                 addr.port(),
                 discovery,
-            ));
+            )))
+        } else {
+            None
         }
     }
 
     fn spawn_udp(
-        &self,
+        state: GameState,
+        admin: Administration,
         socket: Arc<UdpSocket>,
         connections: Arc<DashMap<i32, PendingConnection>>,
         discovery: Arc<parking_lot::Mutex<DiscoveryWindow>>,
         registrations: crate::network::wire::registration::Registrations,
-    ) {
-        let state = self.state.clone();
-        let admin = self.admin.clone();
+    ) -> tokio::task::JoinHandle<()> {
         let port = socket.local_addr().expect("bound game socket").port();
         tokio::spawn(async move {
             let mut buf = [0u8; 16_384];
@@ -509,21 +491,33 @@ impl NetworkListener {
                     // that does not match udpRemoteAddress).
                 }
             }
-        });
+        })
     }
 
     fn spawn_tcp(
-        &self,
+        admin: Administration,
         listener: TcpListener,
         connections: Arc<DashMap<i32, PendingConnection>>,
         store: WorldStore,
         udp_socket: Arc<UdpSocket>,
         std_udp: Arc<std::net::UdpSocket>,
-    ) {
-        let admin = self.admin.clone();
+        mut close: tokio::sync::oneshot::Receiver<()>,
+    ) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
+            let mut sessions = tokio::task::JoinSet::new();
             loop {
-                let (socket, peer) = match listener.accept().await {
+                let accepted = tokio::select! {
+                    biased;
+                    _ = &mut close => break,
+                    ended = sessions.join_next(), if !sessions.is_empty() => {
+                        if let Some(Err(err)) = ended {
+                            warn!("Session task failed: {err}");
+                        }
+                        continue;
+                    }
+                    result = listener.accept() => result,
+                };
+                let (socket, peer) = match accepted {
                     Ok(value) => value,
                     Err(err) => {
                         error!("TCP accept error: {}", err);
@@ -589,7 +583,7 @@ impl NetworkListener {
                 let teardown_admin = admin.clone();
                 let task_store = store.clone();
                 let task_udp = udp_socket.clone();
-                tokio::spawn(async move {
+                sessions.spawn(async move {
                     info!("TCP client {} assigned session {}", peer, id);
                     if let Err(err) = handle_tcp(
                         socket,
@@ -638,7 +632,25 @@ impl NetworkListener {
                     drop(lease);
                 });
             }
-        });
+            drop(listener);
+            // Sessions have already been signalled under the world lock.
+            // A blocked world download must not keep the UDP port forever.
+            let drain = async {
+                while let Some(result) = sessions.join_next().await {
+                    if let Err(err) = result {
+                        warn!("Session task failed: {err}");
+                    }
+                }
+            };
+            if tokio::time::timeout(std::time::Duration::from_secs(5), drain)
+                .await
+                .is_err()
+            {
+                warn!("Closing {} stalled session(s)", sessions.len());
+                sessions.shutdown().await;
+            }
+            connections.clear();
+        })
     }
 }
 

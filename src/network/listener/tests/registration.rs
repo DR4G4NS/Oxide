@@ -40,7 +40,9 @@ async fn registration_uses_the_arcnet_id_only_while_the_tcp_lease_is_alive() {
     let state = GameState::new();
     state.start_hosting("maze".into(), GameMode::Survival);
     let listener = NetworkListener::new(address.port(), state, admin);
-    listener.spawn_udp(
+    let _task = NetworkListener::spawn_udp(
+        listener.state.clone(),
+        listener.admin.clone(),
         game,
         connections,
         Arc::new(parking_lot::Mutex::new(DiscoveryWindow::new())),
@@ -124,5 +126,83 @@ async fn stop_closes_named_players_a_pending_stream_and_a_bare_tcp_slot() {
     assert!(admin.connected_players_list().is_empty());
     for kick in kicks {
         assert_eq!(*kick.borrow(), Some(KickReason::ServerClose));
+    }
+}
+
+#[tokio::test]
+async fn hosting_releases_tcp_and_udp_before_reusing_the_selected_port() {
+    use super::super::hosting::{Bound, Service};
+    use crate::network::world::RuntimeCommand;
+    use tokio::{
+        io::AsyncReadExt,
+        net::TcpStream,
+        time::{timeout, Duration},
+    };
+
+    for bind in ["127.0.0.1:0", "[::1]:0"] {
+        let (world, connections, _, _) = legacy_weapons_test_world();
+        let admin = Administration::with_file(
+            Path::new("target").join(format!("port-reuse-{}.json", rand::random::<u64>())),
+        );
+        let store = WorldStore::new(world);
+        let connections = Arc::new(connections);
+        let bound = Bound::bind_game_port(bind.parse().unwrap()).await.unwrap();
+        let address = bound.address;
+        let mut host = Service::new(bound, &store, &connections, &admin);
+        for _ in 0..3 {
+            assert!(host
+                .reserve_game_port(&RuntimeCommand::NextMap)
+                .await
+                .unwrap()
+                .is_none());
+            let mut pending = TcpStream::connect(address).await.unwrap();
+            let mut greeting = [0u8; 8];
+            timeout(Duration::from_secs(2), pending.read_exact(&mut greeting))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(&greeting[..4], &[0, 6, 254, 4]);
+            let id = i32::from_be_bytes(greeting[4..].try_into().unwrap());
+            let client = UdpSocket::bind(bind).await.unwrap();
+            client.connect(address).await.unwrap();
+            send_registration_and_query(&client, id).await;
+            timeout(Duration::from_secs(2), pending.read_exact(&mut greeting))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(greeting, framework_registration(REGISTER_UDP, 0));
+            crate::network::session::stop_hosting(&store.load(), &connections, &admin);
+            host.stop().await;
+            host.stop().await;
+            assert!(connections.is_empty());
+            let mut end = Vec::new();
+            timeout(Duration::from_secs(2), pending.read_to_end(&mut end))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(end, [0, 5, 66, 0, 1, 0, 10]);
+
+            let in_use = UdpSocket::bind(address).await.unwrap();
+            let conflict = host.reserve_game_port(&RuntimeCommand::LoadAutosave).await;
+            assert_eq!(
+                conflict.err().unwrap().kind(),
+                std::io::ErrorKind::AddrInUse
+            );
+            // No TCP listener should have survived the failed UDP bind.
+            drop(TcpListener::bind(address).await.unwrap());
+            drop(in_use);
+            let rebound = host
+                .reserve_game_port(&RuntimeCommand::NextMap)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(rebound.address, address);
+            store
+                .load()
+                .game_state
+                .start_hosting("same-map".into(), GameMode::Survival);
+            host.listen(rebound, &store, &connections, &admin);
+        }
+        host.stop().await;
     }
 }

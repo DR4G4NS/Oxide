@@ -75,7 +75,9 @@ mod tests {
             let state = GameState::new();
             state.start_hosting("maze".into(), crate::state::game_state::GameMode::Survival);
             let listener = NetworkListener::new(0, state, admin).with_bind_address(addr.ip());
-            listener.spawn_udp(
+            let _task = NetworkListener::spawn_udp(
+                listener.state.clone(),
+                listener.admin.clone(),
                 Arc::new(udp),
                 Default::default(),
                 Arc::new(parking_lot::Mutex::new(DiscoveryWindow::new())),

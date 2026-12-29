@@ -119,7 +119,9 @@ Use `reloadmaps` to rebuild the rotation. Bare `nextmap` advances it immediately
 
 With `--save-file world-delta.json`, the example slots are `world-delta-before.json` and `world-delta-before.msav`. JSON readers accept existing Oxide revisions 1–15 and write revision 15. Native exports use Mindustry Save13. **Back up the original map, checkpoint and `admin-data.json` before upgrading.** Use `--map-file` to start from a map and `load-msav` to resume a running match with its saved rules and clocks.
 
-After a rotation, restart with the same `--save-file` and map catalog. Revision 15 records the preset, byte count and CRC32 of the base MSAV. Keep the original file for `--map-file`. A native resume or a hot switch to an external file stores its base next to the checkpoint in `match-bases/`. **Keep this directory with the JSON slots**, including older slots. Oxide leaves these copies in place. Older binaries ignore the new field and may require manual map selection. Use `exit` to release the game port. `stop` keeps it reserved for the next `host`.
+After a rotation, restart with the same `--save-file` and map catalog. Revision 15 records the preset, byte count and CRC32 of the base MSAV. Keep the original file for `--map-file`. A native resume or a hot switch to an external file stores its base next to the checkpoint in `match-bases/`. **Keep this directory with the JSON slots**, including older slots. Oxide leaves these copies in place. Older binaries ignore the new field and may require manual map selection.
+
+`stop` closes player connections and releases TCP and UDP. The next `host`, `nextmap` or restore tries to bind the same game port, including the one chosen for `--port 0`. If either protocol is busy, the world and the queued map stay unchanged.
 
 If `unitPayloadUpdate` is enabled, a factory carried by an Oct can still hold a reference to a unit it has already released. Use JSON to keep that reference across restarts. Both official builds and Oxide read the passenger and the active unit separately from MSAV. Raising the cap after a native reload can release a second unit.
 
@@ -308,7 +310,9 @@ Usa `reloadmaps` para actualizar la rotación. `nextmap` sin argumentos cambia d
 
 Con `--save-file world-delta.json`, estos ejemplos crean `world-delta-antes.json` y `world-delta-antes.msav`. Oxide lee las revisiones JSON 1 a 15 y escribe la 15. La exportación nativa usa Save13. Usa `--map-file` para empezar desde el mapa y `load-msav` para recuperar una partida en marcha, con sus reglas y temporizadores.
 
-Después de una rotación, reinicia con el mismo `--save-file` y catálogo de mapas. La revisión 15 registra el modo, el número de bytes y el CRC32 del MSAV base. Conserva el archivo original para `--map-file`. Al reanudar un MSAV o cambiar en caliente a un archivo externo, Oxide guarda su base junto al JSON en `match-bases/`. **Conserva este directorio con las partidas JSON**, incluidas las antiguas. Oxide mantiene esas copias. Los binarios anteriores ignoran el nuevo campo y pueden necesitar que elijas el mapa manualmente. Usa `exit` para liberar el puerto. `stop` lo mantiene reservado para el próximo `host`.
+Después de una rotación, reinicia con el mismo `--save-file` y catálogo de mapas. La revisión 15 registra el modo, el número de bytes y el CRC32 del MSAV base. Conserva el archivo original para `--map-file`. Al reanudar un MSAV o cambiar en caliente a un archivo externo, Oxide guarda su base junto al JSON en `match-bases/`. **Conserva este directorio con las partidas JSON**, incluidas las antiguas. Oxide mantiene esas copias. Los binarios anteriores ignoran el nuevo campo y pueden necesitar que elijas el mapa manualmente.
+
+`stop` cierra las conexiones y libera TCP y UDP. El próximo `host`, `nextmap` o comando de carga intenta abrir el mismo puerto de juego, incluido el elegido con `--port 0`. Si uno de los dos protocolos está ocupado, se conservan la partida y el siguiente mapa de la cola.
 
 Con `unitPayloadUpdate`, una fábrica transportada por un Oct puede seguir haciendo referencia a una unidad que ya soltó. Usa JSON para conservar ese vínculo al reiniciar. Al cargar un MSAV, Oxide y las dos versiones oficiales leen por separado al pasajero y a la unidad activa. Si subes el límite de unidades después de cargarlo, puede salir una segunda unidad.
 

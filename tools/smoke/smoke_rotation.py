@@ -32,25 +32,43 @@ def register(address):
     return client
 
 
-def stopped(address, send):
+def stopped(address, send, save):
     with register(address) as pending:
         send("stop", "Stopped server")
         expected = bytes([0, 5, 66, 0, 1, 0, 10])
         frame = pending.recv(7, socket.MSG_WAITALL)
         if frame != expected or pending.recv(1):
             raise RuntimeError(f"pending socket did not receive ServerClose and EOF {frame.hex()}")
-    with socket.create_connection(address, timeout=3) as late:
-        if late.recv(1):
-            raise RuntimeError("stopped server sent RegisterTCP")
+    try:
+        with socket.create_connection(address, timeout=3):
+            raise RuntimeError("stopped server still listening")
+    except ConnectionRefusedError:
+        pass
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
-        udp.connect(address)
-        udp.settimeout(0.4)
-        udp.send(bytes([254, 1]))
+        udp.settimeout(0.3)
+        udp.sendto(bytes([254, 1]), address)
         try:
-            udp.recv(500)
+            udp.recvfrom(500)
         except TimeoutError:
-            return
-        raise RuntimeError("stopped server answered discovery")
+            pass
+        else:
+            raise RuntimeError("stopped server answered discovery")
+    before = save.read_bytes()
+    for count, kind in enumerate((socket.SOCK_STREAM, socket.SOCK_DGRAM), 1):
+        with socket.socket(socket.AF_INET, kind) as blocker:
+            if kind == socket.SOCK_STREAM:
+                blocker.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            blocker.bind(address)
+            if kind == socket.SOCK_STREAM:
+                blocker.listen()
+            send("nextmap", "Cannot reopen game sockets", occurrence=count)
+            if save.read_bytes() != before:
+                raise RuntimeError("failed rebind replaced the world")
+    # A valid bind followed by a bad map must release both sockets again.
+    send("host Nonexistent", "Could not host map 'Nonexistent'")
+    send("saves", "Save slots:")
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.bind(address)
 
 
 def exercise(binary, trial, jar, build):
@@ -65,10 +83,10 @@ def exercise(binary, trial, jar, build):
         wait_ready(server, log, "Headless Console Ready")
         port = int(re.search(r"listening on 127\.0\.0\.1:(\d+)", log.read_text())[1])
 
-        def send(commands, marker):
+        def send(commands, marker, occurrence=1):
             server.stdin.write((commands + "\n").encode())
             server.stdin.flush()
-            wait_ready(server, log, marker)
+            wait_ready(server, log, marker, occurrence=occurrence)
 
         def check(key, title):
             actual = listing(port)
@@ -87,7 +105,7 @@ def exercise(binary, trial, jar, build):
         check("moltenLake", "Molten Lake")
         send("nextmap [blue]DEBRIS FIELD[]", "Queued next map: debrisField")
         address = ("127.0.0.1", port)
-        stopped(address, send)
+        stopped(address, send, save)
         send("shuffle custom\nhost", "Hot map swap complete: 'local/choice' [Survival]")
         check("local/choice", "Ground Zero")
         with register(address):
@@ -134,7 +152,7 @@ def exercise(binary, trial, jar, build):
             or save.read_bytes() != original):
         raise RuntimeError("damaged match base did not protect the last valid save")
     print(f"SMOKE_OK rotation build={build} defaults=18 custom=1 swaps=5 listings=8 "
-          "stop=1 reopened=1 restarts=3 corrupt=1", flush=True)
+          "stop=1 occupied=2 reopened=1 restarts=3 corrupt=1", flush=True)
 
 
 def main():
