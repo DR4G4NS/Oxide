@@ -644,6 +644,7 @@ fn processor_edits_keep_binding_indices_until_the_building_is_replaced() {
 mod edits;
 mod turns;
 
+mod drivers;
 mod heat;
 mod pads;
 mod projectors;

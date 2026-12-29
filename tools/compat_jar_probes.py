@@ -979,6 +979,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "launch_pads_and_landing_pads_run_independent_supply_and_cooldown_cycles",
         ], "CheckPads", f"OK transit pads build={target.build} ticks=8640 bodies=25920 launches=10 arrivals=28 delivered=2616")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "mass_driver_progress_and_projectile_delivery_share_the_processor_order",
+        ], "CheckDriverTurns", f"OK driver turns build={target.build} layouts=12 steps=5760 delivered=1800 empty=54 flights=581")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "mass_driver_queues_aim_reload_and_release_across_mixed_shots_and_blocked_receivers",
             "mass_driver_bolts_hit_air_ground_and_shields_or_deliver_once",
         ], "CheckDrivers", f"OK mass drivers build={target.build} ticks=4320 bodies=14400 shots=31")

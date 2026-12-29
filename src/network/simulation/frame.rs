@@ -147,7 +147,6 @@ fn buildings_and_projectiles(
     dirty |= simulate_payload_loaders(world, out, delta, power);
     dirty |= simulate_payload_deconstructors(world, out, delta, power);
     dirty |= simulate_payload_constructors(world, out, delta, power);
-    dirty |= simulate_mass_drivers(world, delta, power);
     dirty |= simulate_unit_factories(world, out, delta, power);
     dirty |= simulate_reconstructors(world, out, delta, power);
     dirty |= simulate_repair_and_cargo(world, out, delta, power);

@@ -1191,6 +1191,12 @@ building at the same coordinates cannot recover the cargo. The client
 predicts firing locally. A `createBullet` replay lacks the two driver
 references and would create another, invalid round.
 
+[CheckDriverTurns](tools/inspect/CheckDriverTurns.java) visits both drivers
+and a processor in six orders, with steady and interrupted power. It checks
+angles, reservations, inventory, reload, processor readings and 581
+observations in flight over 5,760 updates. A reservation that expires
+this frame is released before the first building runs.
+
 [CheckDrivers](tools/inspect/CheckDrivers.java) checks 31 launches and
 14,400 building bodies over 4,320 updates. [CheckDriverCombat](tools/inspect/CheckDriverCombat.java)
 adds 39 shots and 11,700 comparisons of movement, stores, shields,

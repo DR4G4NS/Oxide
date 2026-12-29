@@ -385,90 +385,116 @@ fn land(t: &mut DynamicTile, spec: &DriverStats, dt: f32, old: usize) {
     }
 }
 
-/// Queue callbacks precede building updates. New bolts join the common
-/// projectile phase after all drivers finish updating.
-pub(crate) fn advance(world: &DynamicWorld, dt: f32, power: &HashMap<i32, f32>) -> bool {
+/// Delayed queue releases run before Groups.build. Preserve the previous
+/// delivery list until the end of the pass for checkpoints with timed cargo.
+#[derive(Default)]
+pub(crate) struct Turns {
+    legacy: Vec<(u64, i32, usize)>,
+    changed: bool,
+}
+
+impl Turns {
+    pub(crate) fn begin(world: &DynamicWorld, dt: f32) -> Self {
+        let mut turns = Self::default();
+        for mut t in world
+            .tiles
+            .iter_mut()
+            .filter(|t| t.block == 271 && !t.modifiers.editor_placed)
+        {
+            if !t.mass_driver_incoming.is_empty() {
+                turns
+                    .legacy
+                    .push((t.generation, t.position, t.mass_driver_incoming.len()));
+            }
+            if matches!(t.building_data.as_deref(),Some(BuildingData::Driver(s)) if !s.releases.is_empty())
+            {
+                let mut state = Driver::of(&t);
+                state.release(&mut t, dt);
+                state.store(&mut t);
+                turns.changed = true;
+            }
+        }
+        turns
+    }
+    pub(crate) fn finish(self, world: &DynamicWorld, dt: f32) -> bool {
+        let spec = driver(271).unwrap();
+        let mut changed = self.changed;
+        for (generation, pos, count) in self.legacy {
+            if let Some(mut t) = world.tiles.get_mut(&pos).filter(|q| {
+                q.block == 271 && q.generation == generation && !q.mass_driver_incoming.is_empty()
+            }) {
+                land(&mut t, spec, dt, count);
+                changed = true;
+            }
+        }
+        changed
+    }
+}
+
+pub(crate) fn update(world: &DynamicWorld, mut t: DynamicTile, dt: f32, power: f32) -> bool {
+    let pos = t.position;
     let spec = driver(271).unwrap();
+    let mut changed = false;
+    let mut state = Driver::of(&t);
+    let before = t.inventory.clone();
+    let original = t.config.clone();
+    let load = state.tick(world, &mut t, spec, dt, power);
+    if let Some(mut live) = world
+        .tiles
+        .get_mut(&pos)
+        .filter(|q| q.identity() == t.identity() && q.block == 271 && q.team == t.team)
+    {
+        changed |= live.mass_driver_rotation != t.mass_driver_rotation
+            || live.mass_driver_waiting != t.mass_driver_waiting
+            || state.reload > 0.
+            || Driver::of(&live).phase != state.phase;
+        live.mass_driver_rotation = t.mass_driver_rotation;
+        live.mass_driver_waiting = t.mass_driver_waiting;
+        if live.config == original {
+            live.config = t.config;
+        }
+        if t.inventory != before {
+            for (id, count) in before {
+                let spent = count - crate::network::economy::inventory_count(&t.inventory, id);
+                if spent > 0 {
+                    inventory_remove(&mut live.inventory, id, spent);
+                }
+            }
+            changed = true;
+        }
+        state.store(&mut live);
+        let (team, scale) = (live.team, live.modifiers.time_scale);
+        drop(live);
+        if let Some(cargo) = load {
+            crate::network::combat::bolts::launch(world, pos, team, scale, cargo);
+        }
+    }
+
+    changed
+}
+
+/// Standalone driver pass for callers that advance only this family.
+pub(crate) fn advance(world: &DynamicWorld, dt: f32, power: &HashMap<i32, f32>) -> bool {
+    let turns = Turns::begin(world, dt);
     let mut order: Vec<_> = world
         .tiles
         .iter()
         .filter(|t| !t.modifiers.editor_placed)
         .filter(|q| q.block == 271)
-        .map(|q| (q.generation, q.position, q.mass_driver_incoming.len()))
+        .map(|q| (q.generation, q.position))
         .collect();
     order.sort_unstable();
     let mut changed = false;
-    for &(generation, pos, _) in &order {
-        if let Some(mut t) = world
-            .tiles
-            .get_mut(&pos)
-            .filter(|q| q.block == 271 && q.generation == generation)
-        {
-            let mut state = Driver::of(&t);
-            if !state.releases.is_empty() {
-                state.release(&mut t, dt);
-                state.store(&mut t);
-                changed = true;
-            }
-        }
-    }
-    for &(generation, pos, _) in &order {
-        let Some(mut t) = world
+    for (generation, pos) in order {
+        let Some(tile) = world
             .tiles
             .get(&pos)
             .filter(|t| t.block == 271 && t.generation == generation)
-            .map(|q| q.clone())
+            .map(|t| t.clone())
         else {
             continue;
         };
-        let mut state = Driver::of(&t);
-        let before = t.inventory.clone();
-        let original = t.config.clone();
-        let load = state.tick(
-            world,
-            &mut t,
-            spec,
-            dt,
-            power.get(&pos).copied().unwrap_or(0.),
-        );
-        if let Some(mut live) = world
-            .tiles
-            .get_mut(&pos)
-            .filter(|q| q.identity() == t.identity() && q.block == 271 && q.team == t.team)
-        {
-            changed |= live.mass_driver_rotation != t.mass_driver_rotation
-                || live.mass_driver_waiting != t.mass_driver_waiting
-                || state.reload > 0.
-                || Driver::of(&live).phase != state.phase;
-            live.mass_driver_rotation = t.mass_driver_rotation;
-            live.mass_driver_waiting = t.mass_driver_waiting;
-            if live.config == original {
-                live.config = t.config;
-            }
-            if t.inventory != before {
-                for (id, count) in before {
-                    let spent = count - crate::network::economy::inventory_count(&t.inventory, id);
-                    if spent > 0 {
-                        inventory_remove(&mut live.inventory, id, spent);
-                    }
-                }
-                changed = true;
-            }
-            state.store(&mut live);
-            let (team, scale) = (live.team, live.modifiers.time_scale);
-            drop(live);
-            if let Some(cargo) = load {
-                crate::network::combat::bolts::launch(world, pos, team, scale, cargo);
-            }
-        }
+        changed |= update(world, tile, dt, power.get(&pos).copied().unwrap_or(0.));
     }
-    for (generation, pos, count) in order {
-        if let Some(mut t) = world.tiles.get_mut(&pos).filter(|q| {
-            q.block == 271 && q.generation == generation && !q.mass_driver_incoming.is_empty()
-        }) {
-            land(&mut t, spec, dt, count);
-            changed = true;
-        }
-    }
-    changed
+    changed | turns.finish(world, dt)
 }
