@@ -1764,6 +1764,13 @@ interruptions of the update rule. It compares power, mandatory input
 checks and both efficiency values for 17,016 steps. The JAR decodes and
 rewrites each of 3,545 snapshots before comparing the resulting bodies.
 
+[CheckAirTransport](tools/inspect/CheckAirTransport.java) runs with
+CheckBelts. An Oct lifts and drops thirteen kinds of conveyors, ducts
+and routers in four orientations. The 216 cases cover frozen, active
+and disabled buildings, empty stacks and an onboard power source for
+the surge blocks. The check compares 7,344 samples including the item
+positions and the rear links of 28 loaded stacks after landing.
+
 [CheckAirIndustry](tools/inspect/CheckAirIndustry.java) supplies each
 of the 65 portable production recipes with and without onboard power
 and with restricted inputs. The two implementations compare all 22 item

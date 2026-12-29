@@ -138,11 +138,18 @@ fn handoff(world: &DynamicWorld, t: &DynamicTile) -> bool {
     true
 }
 
-pub(crate) fn advance(world: &DynamicWorld, t: &DynamicTile, delta: f32, power: f32) -> bool {
-    let Some(spec) = transport(t.block) else {
-        return false;
-    };
-    let mode = state(world, t);
+/// A packet can finish reeling in without a network. On a loaded
+/// drop its animation starts from the rear of the new destination.
+pub(crate) fn dropped(t: &mut DynamicTile) {
+    if t.conveyor_items.is_empty() && t.stored_amount <= 0 {
+        t.stack_link = -1;
+    } else {
+        t.stack_link = offset_position(t.position, (t.rotation + 2) % 4);
+        t.stack_cooldown = 0.;
+    }
+}
+
+pub(crate) fn reel(t: &DynamicTile, spec: &TransportStats, delta: f32, power: f32) -> f32 {
     let mut cooldown = t.stack_cooldown;
     if cooldown > 0. {
         let eff = if !t.enabled || spec.base_efficiency == 0. {
@@ -153,6 +160,15 @@ pub(crate) fn advance(world: &DynamicWorld, t: &DynamicTile, delta: f32, power: 
         cooldown = (cooldown - spec.speed * eff * (delta * t.modifiers.time_scale))
             .clamp(0., spec.recharge);
     }
+    cooldown
+}
+
+pub(crate) fn advance(world: &DynamicWorld, t: &DynamicTile, delta: f32, power: f32) -> bool {
+    let Some(spec) = transport(t.block) else {
+        return false;
+    };
+    let mode = state(world, t);
+    let mut cooldown = reel(t, spec, delta, power);
     let mut cursor = match t.building_data.as_deref() {
         Some(BuildingData::Stack { dump }) => *dump,
         _ => 0,

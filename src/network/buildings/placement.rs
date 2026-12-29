@@ -513,6 +513,9 @@ pub fn attach_building_to_world(
     tile = tile.into_world_tile();
     tile.modifiers.editor_placed = world.wave_rules.read_recursive().editor;
     tile.position = position;
+    if super::stack::is_stack(tile.block) {
+        super::stack::dropped(&mut tile);
+    }
     if matches!(tile.block, 193 | 194) {
         crate::network::economy::separation::placed(&mut tile);
     }

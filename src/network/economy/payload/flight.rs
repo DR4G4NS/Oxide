@@ -225,7 +225,9 @@ fn advance_build(
         } else {
             1.
         };
-        let advanced = if matches!(t.block, 398..=401) && t.enabled {
+        let advanced = if matches!(t.block, 257..=260 | 266 | 267 | 272..=276 | 279 | 280) {
+            crate::network::economy::transport::isolated(w, t, dt, e)
+        } else if matches!(t.block, 398..=401) && t.enabled {
             let time = *w.game_state.simulation_time.read();
             let progress = time % crate::game::building::payload(t.block).unwrap().move_time;
             let changed = progress != t.payload_progress;

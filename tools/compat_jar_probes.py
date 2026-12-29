@@ -951,6 +951,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckSupportTurns", f"OK support turns build={target.build} layouts=12 steps=3840 wall=3258 radar=3051 repairs=3822 notices=3714")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "live_belt_queues_keep_lateral_positions_and_order_over_960_ticks",
+            "loaded_conveyors_keep_their_packets_and_reset_links_at_the_landing_site",
         ], "CheckBelts", f"OK belts build={target.build} ticks=9360 snapshots=474 slots=28800")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "distribution_settings_and_cargo_survive_map_join_and_save",

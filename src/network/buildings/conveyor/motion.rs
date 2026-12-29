@@ -38,6 +38,10 @@ impl Belt {
     pub(crate) fn clog(&mut self, w: &DynamicWorld, t: &DynamicTile, delta: f32) {
         let blocked = self.minimum < CONVEYOR_ITEM_SPACE
             || (self.minimum < CONVEYOR_ITEM_SPACE + 0.3 && bend(w, t));
+        self.accumulate_clog(blocked, delta);
+    }
+
+    pub(crate) fn accumulate_clog(&mut self, blocked: bool, delta: f32) {
         self.clog_heat = if blocked {
             (self.clog_heat + (1. / 60.) * delta).min(1.)
         } else {

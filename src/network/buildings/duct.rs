@@ -356,7 +356,44 @@ fn advance_bridge(world: &DynamicWorld, t: &DynamicTile, delta: f32, speed: f32)
     true
 }
 
-fn advance_sorter(world: &DynamicWorld, t: &DynamicTile, speed: f32, power: f32) -> bool {
+fn charge_sorter(
+    t: &DynamicTile,
+    spec: &crate::game::building::TransportStats,
+    power: f32,
+) -> (bool, f32) {
+    let mut unloading = Duct::current(t).is_some_and(|v| v.unloading);
+    let mut progress = t.transport_progress;
+    if !unloading && inventory_total(&t.inventory) >= spec.capacity {
+        // StackRouter advances once per update, independent of Time.delta.
+        progress += power.clamp(0., 1.) + spec.base_efficiency;
+        if progress >= spec.speed {
+            unloading = true;
+            progress %= spec.speed;
+        }
+    }
+    (unloading, progress)
+}
+
+pub(crate) fn isolated(t: &mut DynamicTile, dt: f32, power: f32) -> bool {
+    if !t.enabled {
+        return false;
+    }
+    let old = t.transport_progress;
+    let spec = transport(t.block).expect("duct");
+    if t.block == 280 {
+        let (unloading, progress) = charge_sorter(t, spec, power);
+        t.transport_progress = progress;
+        Duct::state(t).unloading = unloading;
+    } else if t.block <= 273 || t.stored_amount == 0 {
+        // The straight ducts need a downstream tile to advance.
+        t.transport_progress = 0.;
+    } else {
+        t.transport_progress += dt * t.modifiers.time_scale / spec.speed * 2.;
+    }
+    old != t.transport_progress
+}
+
+fn advance_sorter(world: &DynamicWorld, t: &DynamicTile, power: f32) -> bool {
     let mut unloading = Duct::current(t).is_some_and(|d| d.unloading);
     if t.inventory.is_empty() && !unloading {
         return false;
@@ -366,14 +403,7 @@ fn advance_sorter(world: &DynamicWorld, t: &DynamicTile, speed: f32, power: f32)
     let mut cursor = t.unloader_offset;
     let mut moved = 0;
     if let Some(&(id, amount)) = t.inventory.iter().filter(|e| e.1 > 0).min_by_key(|e| e.0) {
-        if !unloading && inventory_total(&t.inventory) >= spec.capacity {
-            // StackRouter advances once per update, independent of Time.delta.
-            progress += power.clamp(0., 1.) + spec.base_efficiency;
-            if progress >= speed {
-                unloading = true;
-                progress %= speed;
-            }
-        }
+        (unloading, progress) = charge_sorter(t, spec, power);
         if unloading {
             while moved < amount.min(spec.capacity) && route(world, t, id, &mut cursor) {
                 moved += 1;
@@ -473,7 +503,7 @@ pub(crate) fn advance(world: &DynamicWorld, t: &DynamicTile, delta: f32, power: 
         272..=276 => advance_slot(world, t, dt, speed),
         277 => advance_bridge(world, t, dt, speed),
         278 => advance_unloader(world, t, dt, speed),
-        280 => advance_sorter(world, t, speed, power),
+        280 => advance_sorter(world, t, power),
         _ => false,
     }
 }

@@ -231,13 +231,17 @@ fn manual(world: &DynamicWorld, t: &DynamicTile) -> Option<Option<i32>> {
     Some(Some(offset_position(t.position, dir)))
 }
 
+pub(crate) fn charge(t: &DynamicTile, dt: f32) -> f32 {
+    let spec = transport(t.block).expect("router stats");
+    t.transport_progress + (1. / spec.speed) * (dt * t.modifiers.time_scale)
+}
+
 pub(crate) fn advance(world: &DynamicWorld, t: DynamicTile, dt: f32) -> bool {
     let id = t.stored_item;
     if !t.enabled || t.stored_amount <= 0 || !(0..22).contains(&id) {
         return false;
     }
-    let spec = transport(t.block).expect("router stats");
-    let time = t.transport_progress + (1. / spec.speed) * (dt * t.modifiers.time_scale);
+    let time = charge(&t, dt);
     let mut next = None;
     let target = if let Some(p) = manual(world, &t) {
         p.and_then(|p| dynamic_at(world, p))

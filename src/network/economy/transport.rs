@@ -276,6 +276,51 @@ pub(crate) fn routed_transport(block: i16) -> bool {
     is_plain_conveyor(block) || matches!(block, 261..=263 | 266 | 267 | 270)
 }
 
+fn belt_step(tile: &DynamicTile, speed: f32, delta_ticks: f32) -> f32 {
+    let raw_step = speed * (delta_ticks * tile.modifiers.time_scale);
+    if tile.enabled && raw_step.is_finite() {
+        raw_step.max(0.0)
+    } else {
+        0.0
+    }
+}
+
+/// A lifted belt has no next tile or proximity. It must not query
+/// neighbors at its old coordinates, even if that cell has been rebuilt.
+pub(super) fn isolated(world: &DynamicWorld, t: &mut DynamicTile, dt: f32, power: f32) -> bool {
+    use crate::network::buildings::{duct, router, stack};
+    if let Some(speed) = item_transport_speed(t.block, world.game_state.simulation_version) {
+        let mut items = normalized_conveyor_items(t);
+        let mut belt = Belt::of(t, &items);
+        if items.is_empty() && belt.minimum == 1. && belt.clog_heat == 0. {
+            return false;
+        }
+        belt.advance(&mut items, belt_step(t, speed, dt), 1., |_, _| false);
+        belt.accumulate_clog(belt.minimum < CONVEYOR_ITEM_SPACE, dt);
+        belt.store(t, items);
+        return true;
+    }
+    match t.block {
+        259 | 279 => {
+            let Some(spec) = crate::game::building::transport(t.block) else {
+                return false;
+            };
+            let next = stack::reel(t, spec, dt, power);
+            let changed = next != t.stack_cooldown;
+            t.stack_cooldown = next;
+            changed
+        }
+        266 | 267 if t.enabled && t.stored_amount > 0 => {
+            let time = router::charge(t, dt).min(1.);
+            let changed = t.transport_progress != time;
+            t.transport_progress = time;
+            changed
+        }
+        272..=276 | 280 => duct::isolated(t, dt, power),
+        _ => false,
+    }
+}
+
 pub(crate) fn update_transport(
     world: &DynamicWorld,
     tile: DynamicTile,
@@ -303,12 +348,7 @@ pub(crate) fn update_transport(
     if moved_items.is_empty() && belt.minimum == 1.0 && belt.clog_heat == 0. {
         return false;
     }
-    let raw_step = speed * (delta_ticks * tile.modifiers.time_scale);
-    let step = if tile.enabled && raw_step.is_finite() {
-        raw_step.max(0.0)
-    } else {
-        0.0
-    };
+    let step = belt_step(&tile, speed, delta_ticks);
     let next_max = aligned_conveyor_next_max(world, &tile);
     if Belt::live(&tile).is_none() && next_max < 1.0 {
         // A legacy save may have positions thousands of tiles beyond
