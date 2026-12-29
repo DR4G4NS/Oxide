@@ -5,6 +5,9 @@
 //! implementation lives here so `wire` does not depend on `listener`, and the
 //! tick/session coordinators bind the sink after domain mutation.
 
+#[cfg(test)]
+pub(crate) mod capture;
+
 use dashmap::DashMap;
 use std::borrow::Cow;
 use std::sync::atomic::Ordering;

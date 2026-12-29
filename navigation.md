@@ -637,6 +637,16 @@ The [processor fixtures](src/logic/tests/processor.rs) also check
 `@thisx` and `@thisy` on four processor sizes through native reloads.
 Run `cargo test --locked --lib logic::tests::processor -- --test-threads=1`.
 
+[CheckLogicSpawns](tools/inspect/CheckLogicSpawns.java) executes `spawn`
+under 12 sets of conditions for each of 70 unit types. They include typed
+variables, privileged and regular processors, caps, bans, PvP, numeric
+teams and invalid teams. Both profiles create 434 bodies in 840 attempts.
+The [replay](src/logic/tests/spawn.rs) compares the output variable,
+position jitter, health, elevation, shield, status durations and next
+random sample. An active server emits 292 `SpawnEffect` packets and no
+`UnitSpawn` for this instruction. Each body joins the regular sync group.
+Run `cargo test --locked --lib world_processor_spawn_checks -- --test-threads=1`.
+
 [CheckBindings](tools/inspect/CheckBindings.java) executes 3,520 instructions
 against changing team lists. It checks direct unit references, variables
 holding unit types, the per-type cursor after shrinking and growing a list,

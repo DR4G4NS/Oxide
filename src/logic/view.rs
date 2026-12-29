@@ -885,10 +885,9 @@ impl<'a> WorldView<'a> {
         crate::network::simulation::weather::set(self.world, weather_id, enabled);
     }
 
-    /// spawn: create a unit on the resolved team at logic tile (x, y) with the
-    /// given rotation and broadcast the authoritative UNIT_SPAWN. Returns the unit id.
-    /// Mirrors v159.7 SpawnUnitI: non-internal type, Units.canCreate, optional effect.
-    /// Position: `World.unconv(tile) + Mathf.range(0.01f)` on each axis.
+    /// SpawnUnitI adds the body to Groups.sync. Only the optional
+    /// WaveSpawner effect sends an immediate call. The result holds the
+    /// live unit even before its first periodic entity snapshot.
     pub fn spawn_unit(
         &self,
         unit_type: i16,
@@ -936,18 +935,7 @@ impl<'a> WorldView<'a> {
             crate::network::combat::enemy::spawn_effect(self.world, self.out, &mut unit);
         }
         self.world.register_unit_group(id);
-        self.world.enemies.insert(id, unit.clone());
-        if let Ok(payload) =
-            crate::network::wire::encode::encode_unit_spawn_payload(self.world, &unit)
-        {
-            if let Ok(frame) = crate::network::wire::encode::frame_generated_packet(
-                crate::network::protocol::UNIT_SPAWN_PACKET_ID,
-                &payload,
-                false,
-            ) {
-                self.out.broadcast(frame);
-            }
-        }
+        self.world.enemies.insert(id, unit);
         Some(id)
     }
 

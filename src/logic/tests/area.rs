@@ -1,28 +1,13 @@
 use super::{compile, logic_test_world, ExecutorState, WorldView};
 use crate::network::{
     buildings::{area, placement::after_placement},
-    codec::{read_tcp_packet, Writes},
-    outbound::FrameEmit,
+    codec::Writes,
+    outbound::capture::CapturedPackets as Sink,
     protocol::SET_MAP_AREA_PACKET_ID,
     units::{integrate_world_velocity, parse_wave_rules, serialize_live_rules_json},
     world::{DynamicTile, DynamicWorld, EnemyUnit},
 };
-use parking_lot::Mutex;
 use std::sync::atomic::Ordering;
-
-#[derive(Default)]
-struct Sink(Mutex<Vec<Vec<u8>>>);
-impl FrameEmit for Sink {
-    fn broadcast(&self, frame: Vec<u8>) {
-        self.0
-            .lock()
-            .push(read_tcp_packet(frame.as_slice()).unwrap());
-    }
-    fn enqueue_to(&self, _: i32, _: Vec<u8>, _: bool) -> bool {
-        false
-    }
-    fn for_each_connection(&self, _: &mut dyn FnMut(i32)) {}
-}
 
 const BLOCKS: [(i32, i32, i16, u8); 10] = [
     (4, 4, 266, 1),

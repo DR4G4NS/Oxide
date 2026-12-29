@@ -567,6 +567,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "world_processor_rounds_resolve_every_mount_and_turret_ammunition",
         ], "CheckLogicRounds", f"OK logic rounds build={target.build} rounds=627 missiles=21 sensors=35739")
+        fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_SPAWNS", [
+            "world_processor_spawn_checks_the_cap_result_effects_and_packet_order_for_every_type",
+        ], "CheckLogicSpawns", f"OK logic spawns build={target.build} types=70 attempts=840 created=434 events=434 calls=292")
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "marker_edits_survive_checkpoint_msav_and_join_with_localized_text",
         ], "CheckMarkers", f"OK markers build={target.build} programs=41 objects=887 saved=32 joined=31")
