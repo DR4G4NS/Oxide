@@ -89,10 +89,23 @@ getblock building faucet 121 91
 getblock building tank 117 91
 getblock building store 118 98
 control enabled faucet 1 0 0 0
+getblock building furnace 115 88
+getblock building bank 116 88
+setprop @coal furnace 1
 sensor water tank @water
 op add rounded water 0.5
 setprop @silicon store rounded
-jump 8 always 0 0"""
+sensor joules bank @powerNetStored
+op add energy joules 0.5
+setprop @graphite store energy
+jump 11 always 0 0"""
+        # One coal burns for 120 ticks. Compare the settled battery charge
+        # with the graph reading delivered by the periodic vault snapshot.
+        for x, block in [(115, 308), (116, 306)]:
+            pos = (x << 16) | 88
+            world["tiles"].append(dict(tile, position=pos, block=block, occupied=[pos],
+                                       enabled=True, config=[0], inventory=[], power_links=[],
+                                       power_stored=0., health=10.))
         for x, block in [(117, 289), (118, 288), (119, 286), (120, 296), (121, 414)]:
             pos = (x << 16) | 91
             world["tiles"].append(dict(tile, position=pos, block=block, occupied=[pos], rotation=2,
@@ -214,6 +227,8 @@ jump 8 always 0 0"""
                         or f"SMOKE_OK mixed client={build} " not in text
                         or f"place=true idle=true break=true mode={args.mode} firingBuilder=true chat=true predictedShot=true duplicateCalls=0" not in text):
                     raise RuntimeError(f"missing success marker for {build}")
+                if args.mode == "survival" and f"SMOKE_OK generator client={build} coal=1 " not in text:
+                    raise RuntimeError(f"missing paired battery readings for {build}")
                 if args.mode == "survival" and f"SMOKE_OK conduit client={build} mirrored=120 " not in text:
                     raise RuntimeError(f"missing conduit wake trace for {build}")
                 if args.mode == "survival" and f"SMOKE_OK logic belt client={build} " not in text:

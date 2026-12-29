@@ -1060,8 +1060,10 @@ public final class SmokeJoin1597 {
         static final int direct = 36 << 16 | 100, linked = 46 << 16 | 101;
         static final int factory = 104 << 16 | 110, upgrade = 110 << 16 | 110;
         static final int dryTank = 117 << 16 | 91, logicVault = 118 << 16 | 98;
-        static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked, factory, upgrade, dryTank};
-        int mirrored;
+        static final int bank = 116 << 16 | 88;
+        static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked, factory, upgrade, dryTank, bank};
+        int mirrored, energy;
+        float charge;
         float filled;
         int orderReplies;
         int logicSamples, firstReading = -1, lastReading, copper;
@@ -1091,6 +1093,9 @@ public final class SmokeJoin1597 {
         void predict(arc.net.Connection connection) {
             if (Vars.state.rules.allowCoreUnloaders != requester)
                 throw new AssertionError("initial unloader permission");
+            if (Vars.world.build(bank).power.status != 0 ||
+                    Vars.world.build(logicVault).items.get(mindustry.content.Items.graphite) != 0)
+                throw new AssertionError("battery charged before coal");
             if (Vars.world.build(dryTank).liquids.get(mindustry.content.Liquids.water) != 0 ||
                     Vars.world.build(logicVault).items.get(mindustry.content.Items.silicon) != 0)
                 throw new AssertionError("line started before switch");
@@ -1218,6 +1223,13 @@ public final class SmokeJoin1597 {
                     var build = block.newBuilding().create(block, mindustry.game.Team.sharded);
                     build.readSync(arc.util.io.Reads.get(in), build.version());
                     int x = pos >> 16;
+                    if (pos == bank && elapsed - correctedAt > 360) {
+                        if (block != mindustry.content.Blocks.battery) throw new AssertionError("missing battery");
+                        charge = build.power.status * block.consPower.capacity;
+                        if (!(charge >= 110 && charge <= 130)) throw new AssertionError("one coal charged " + charge);
+                        flow |= 1024;
+                        continue;
+                    }
                     if (pos == dryTank && elapsed - correctedAt > 360) {
                         filled = build.liquids.get(mindustry.content.Liquids.water);
                         if (block.id != 289 || build.enabled || Math.round(filled) != 120)
@@ -1235,6 +1247,7 @@ public final class SmokeJoin1597 {
                         lastReading = reading;
                         logicSamples++;
                         if (elapsed - correctedAt > 360 && reading > firstReading) {
+                            energy = build.items.get(mindustry.content.Items.graphite);
                             mirrored = build.items.get(mindustry.content.Items.silicon);
                             if (mirrored != 120) throw new AssertionError("logic reads " + mirrored + " water");
                             logicVerified = true;
@@ -1389,6 +1402,9 @@ public final class SmokeJoin1597 {
                 + " hot=9990 cold=10000 slag=10 ticks=" + elapsed);
             System.out.println("SMOKE_OK mass driver client=" + Version.buildString() + " cargo=35/18"
                 + " senderSnapshots=" + sent + " receiverSnapshots=" + delivered + " ticks=" + elapsed);
+            if (energy != Math.round(charge)) throw new AssertionError("battery " + charge + " meter " + energy);
+            System.out.println("SMOKE_OK generator client=" + Version.buildString() + " coal=1 charge=" + charge
+                + " meter=" + energy + " ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK conduit client=" + Version.buildString() + " mirrored=" + mirrored
                 + " water=" + filled + " samples=" + logicSamples + " ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK logic belt client=" + Version.buildString()
