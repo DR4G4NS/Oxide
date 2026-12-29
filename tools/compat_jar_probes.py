@@ -1049,8 +1049,8 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "shots=1080 queued=4068 hits=54 moves=36")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "building_holders_update_live_cargo_on_the_empty_tile_without_a_unit_rule",
-        ], "CheckLineCargo", f"OK line cargo build={target.build} layouts=306 updates=31824 "
-            "active=30904 shots=158 records=1044")
+        ], "CheckLineCargo", f"OK line cargo build={target.build} layouts=396 updates=44784 "
+            "active=42416 shots=214 records=1404")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "payload_lines_visit_their_sources_conveyors_and_work_slots_in_live_order",
         ], "CheckPayloadTurns", f"OK payload turns build={target.build} layouts=72 steps=12960 send=9132 moving=7248 receive=2762 working=540")

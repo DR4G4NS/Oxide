@@ -1,9 +1,6 @@
 //! Sandbox payload source and sink. Selection is validated on the change.
 //! An existing source keeps its chosen content across subsequent rule edits.
-use super::{
-    payload::Motion,
-    payload_production::{fresh_build, update_empty},
-};
+use super::{payload::Motion, payload_production::fresh_build};
 use crate::{
     game::{
         building::{source, SourceStats},
@@ -98,16 +95,22 @@ pub(super) fn update(
     let key = t.identity();
     let delta = dt * t.modifiers.time_scale;
     let source = t.block == 416;
-    let mut work = LineTurn::default();
+    if source && !t.enabled || !source && t.payload.is_none() {
+        return false;
+    }
+    let occupied = t.payload.is_some();
+    let work = LineTurn::slider(world, out, &mut t, dt);
     if source {
-        if !t.enabled {
-            return false;
-        }
         if t.payload.is_none() {
             let old = Motion::get(&t);
             let angle = f32::from(t.rotation) * 90.;
             let next = produce(world, &t);
-            if next.is_none() && old.x == 0. && old.y == 0. && t.payload_rotation == angle {
+            if !occupied
+                && next.is_none()
+                && old.x == 0.
+                && old.y == 0.
+                && t.payload_rotation == angle
+            {
                 return false;
             }
             t.payload = next;
@@ -118,17 +121,9 @@ pub(super) fn update(
                 ..old
             }
             .store(&mut t);
-        } else if let Some(CarriedPayload::Build(b)) = t.payload.as_deref_mut() {
-            update_empty(world, b, dt);
         }
-    } else {
-        if t.payload.is_none() {
-            return false;
-        }
-        work = LineTurn::slider(world, out, &mut t, dt);
-        if apply_move_in(&mut t, delta) && t.enabled {
-            t.payload = None;
-        }
+    } else if t.payload.is_some() && apply_move_in(&mut t, delta) && t.enabled {
+        t.payload = None;
     }
     let send = source && t.payload.is_some();
     if let Some(mut live) = world.tiles.get_mut(&key.position).filter(|q| {

@@ -79,6 +79,7 @@ pub(crate) fn observe_tank(world: &DynamicWorld, tank: &DynamicTile) {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn sample_storage(tile: &mut DynamicTile) {
     tile.modifiers.storage_efficiency = if tile.enabled { [255; 2] } else { [0; 2] };
 }
@@ -127,54 +128,15 @@ pub(crate) fn fresh_build(world: &DynamicWorld, team: u8, block: i16) -> Option<
         }
         _ => {}
     }
-    let mut sync = crate::engine::save_io::write_building_all_body(&tile).ok()?;
-    let offset = 9
-        + usize::from(s.has_items) * 2
-        + usize::from(s.has_power) * 6
-        + usize::from(s.has_liquids) * 2;
-    sync.get_mut(offset..offset + 2)?.fill(0);
+    // This sample also survives rebuilding the wire body after a transfer
+    // into a disabled holder, before the first consumption pass.
+    tile.modifiers.carried = Some(Default::default());
+    let sync = crate::engine::save_io::write_building_all_body(&tile).ok()?;
     Some(CarriedPayload::Build(CarriedBuildPayload {
         tile,
         version: s.revision,
         sync,
     }))
-}
-
-/// Empty buildings are live even before placement. In particular, belts
-/// use global Time.time, while generators run on their own unboosted delta.
-pub(crate) fn update_empty(world: &DynamicWorld, b: &mut CarriedBuildPayload, dt: f32) {
-    let t = &mut b.tile;
-    match t.block {
-        306 | 307 | 345..=348 => sample_storage(t),
-        418 => crate::network::economy::update_heat_source(t, dt),
-        249 => crate::network::combat::force::set_force_broken(t, false),
-        308..=314 | 320..=322 => {
-            let duration = block_stats(t.block).fuel_duration;
-            let mut time = super::base::generator_state(t).map_or(0., |q| q.1);
-            if duration > 0. {
-                time -= dt / duration;
-            }
-            let efficiency = f32::from(matches!(t.block, 313 | 314));
-            t.building_data = Some(Box::new(BuildingData::Generation { efficiency, time }));
-        }
-        324 => {
-            let mut run = crate::network::economy::generators::Run::get(t).unwrap_or_default();
-            run.time -= dt / block_stats(t.block).fuel_duration;
-            t.building_data = Some(Box::new(BuildingData::LiveGenerator(run)));
-        }
-        386..=388 => t.config = crate::network::wire::tile_config::factory_plan_config(0),
-        398..=401 => {
-            t.payload_progress =
-                *world.game_state.simulation_time.read() % payload(t.block).unwrap().move_time
-        }
-        _ if crate::game::turrets::turret(t.block).is_some()
-            && crate::game::content::block_placement(t.block).rotate =>
-        {
-            t.rotation = ((t.mass_driver_rotation / 90.).round() as i32).rem_euclid(4) as u8;
-        }
-        _ => {}
-    }
-    b.sync.clear();
 }
 
 fn keys(world: &DynamicWorld, first: i16) -> Vec<BuildingIdentity> {
@@ -229,6 +191,7 @@ pub(super) fn build(
     let mut state = Motion::get(&t);
     let progress = t.production_progress;
     let was_busy = t.payload.is_some();
+    let work = LineTurn::slider(world, out, &mut t, dt);
     let mut consume = None;
     let mut active = 0.;
     if let Some((plan, multiplier)) = recipe(world, &t) {
@@ -246,11 +209,9 @@ pub(super) fn build(
                 t.production_progress %= 1.;
             }
         }
-    } else if let Some(CarriedPayload::Build(b)) = t.payload.as_deref_mut() {
-        update_empty(world, b, dt);
     }
     let moving = t.payload.is_some();
-    if !moving && active == 0. && state.sample.unwrap_or(0.) == 0. {
+    if !was_busy && !moving && active == 0. && state.sample.unwrap_or(0.) == 0. {
         return false;
     }
     let Some(mut live) = world.tiles.get_mut(&key.position).filter(|q| {
@@ -277,6 +238,7 @@ pub(super) fn build(
     state.sample = Some(active);
     state.store(&mut live);
     drop(live);
+    work.commit(world, out);
     if moving {
         move_out_payload(world, out, key.position, delta);
     }

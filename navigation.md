@@ -1749,9 +1749,13 @@ recompute eligibility when the machine updates.
 [CheckLineCargo](tools/inspect/CheckLineCargo.java) follows ten occupied
 machines through four conveyor types, two payload drivers and both
 deconstructors. It also checks the loader and unloader with compatible
-machines and the approach into a payload void. It compares 31,824 updates,
-158 shots and 1,044 cargo records with the outer building enabled or
-disabled and both values of `unitPayloadUpdate`. The held
+machines, the approach into a payload void, both constructors and a
+payload source. The comparison covers 44,784 updates, 214 shots and 1,404
+cargo records with the outer building enabled or disabled and both values
+of `unitPayloadUpdate`. Disabling a constructor leaves the cargo running.
+Disabling the source suspends the cargo too. A new machine retains its
+zero consumption sample until its first turn, even after re-encoding.
+The held
 building runs before the slide. It keeps its own power status and samples
 the position from the last slide. A conveyor runs its load even with unit
 payload updates disabled. `smoke_pilot.py --dock` reads three graphite

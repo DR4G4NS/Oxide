@@ -12,8 +12,8 @@ use crate::network::{
     },
     outbound::NOOP,
     simulation::{
-        simulate_payload_conveyors, simulate_payload_deconstructors, simulate_payload_loaders,
-        simulate_payload_mass_drivers,
+        simulate_payload_constructors, simulate_payload_conveyors, simulate_payload_deconstructors,
+        simulate_payload_loaders, simulate_payload_mass_drivers,
     },
 };
 use std::collections::HashMap;
@@ -88,7 +88,8 @@ fn trace(data: &mut Vec<u8>, host: i16, kind: i16, mode: u8) -> (usize, i32) {
             402 | 403 => simulate_payload_mass_drivers(&w, &NOOP, dt, &power),
             404 | 405 => simulate_payload_deconstructors(&w, &NOOP, dt, &power),
             408 | 409 => simulate_payload_loaders(&w, &NOOP, dt, &power),
-            417 => payload_source::advance(&w, &NOOP, dt),
+            406 | 407 => simulate_payload_constructors(&w, &NOOP, dt, &power),
+            416 | 417 => payload_source::advance(&w, &NOOP, dt),
             _ => unreachable!(),
         };
         let outer = w.tiles.get(&HOME).unwrap();
@@ -142,7 +143,7 @@ fn trace(data: &mut Vec<u8>, host: i16, kind: i16, mode: u8) -> (usize, i32) {
 fn building_holders_update_live_cargo_on_the_empty_tile_without_a_unit_rule() {
     let mut data = Vec::new();
     let mut totals = [0; 2];
-    for host in (398..=405).chain([408, 409, 417]) {
+    for host in (398..=409).chain([416, 417]) {
         for kind in [181, 183, 193, 257, 259, 274, 308, 313, 345, 349] {
             if matches!(host, 408 | 409) && !matches!(kind, 181 | 183 | 193 | 308 | 345 | 349) {
                 continue;
@@ -154,7 +155,7 @@ fn building_holders_update_live_cargo_on_the_empty_tile_without_a_unit_rule() {
             }
         }
     }
-    assert_eq!(totals, [30_904, 158]);
+    assert_eq!(totals, [42_416, 214]);
     if let Some(dir) = std::env::var_os("OXIDE_BUILDING_FIXTURES") {
         std::fs::write(std::path::Path::new(&dir).join("line-cargo.bin"), data).unwrap();
     }

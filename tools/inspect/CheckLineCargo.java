@@ -142,7 +142,7 @@ final class CheckLineCargo {
         }
         System.out.println("OK line cargo build="+Version.buildString()+" layouts="+layouts+
             " updates="+updates+" active="+active+" shots="+shots+" records="+records);
-        if(!errors.isEmpty() || layouts!=306 || updates!=31824 || active!=30904 || shots!=158 || records!=1044)
+        if(!errors.isEmpty() || layouts!=396 || updates!=44784 || active!=42416 || shots!=214 || records!=1404)
             throw new AssertionError("line coverage "+errors);
     }
 }
