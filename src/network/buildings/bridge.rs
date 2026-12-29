@@ -324,6 +324,10 @@ pub(crate) fn distance(from: i32, to: i32) -> Option<i32> {
     ((dx == 0) != (dy == 0)).then_some(dx + dy)
 }
 
+pub(crate) fn efficiency(t: &DynamicTile) -> f32 {
+    Bridge::current(t).and_then(|b| b.sample).unwrap_or(0.)
+}
+
 pub(crate) fn consumes_power(t: &DynamicTile) -> bool {
     t.enabled && Bridge::current(t).is_some_and(|b| b.linked)
 }

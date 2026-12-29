@@ -23,6 +23,10 @@ pub struct BuildingModifiers {
     /// buildings start without a sample, even if fuel is already present.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub power_ready: Option<bool>,
+    /// Last updateConsumption for buildings without a subclass-specific
+    /// cycle. The power graph can change before the next building turn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_efficiency: Option<f32>,
     pub visible_flags: u64,
     /// A stationary storage block has no update loop. Its base module
     /// retains the last efficiency sampled while inside a transporter.
@@ -40,6 +44,7 @@ impl Default for BuildingModifiers {
             disabled_by: None,
             editor_placed: false,
             power_ready: None,
+            base_efficiency: None,
             visible_flags: 0,
             storage_efficiency: [0; 2],
             carried: None,
@@ -47,8 +52,50 @@ impl Default for BuildingModifiers {
     }
 }
 
+/// The remaining consumers have a specialized update, optional inputs
+/// or a conditional shouldConsume. Those keep their own sample.
+pub(crate) enum BaseDemand {
+    Enabled,
+    Power,
+}
+
+pub(crate) fn base_demand(block: i16) -> Option<BaseDemand> {
+    use BaseDemand::*;
+    Some(match block {
+        // Conductors, doors, unpowered transport, cores and utility blocks.
+        206..=208
+        | 239
+        | 257..=261
+        | 266
+        | 267
+        | 270
+        | 272..=278
+        | 282
+        | 286..=291
+        | 296
+        | 298..=301
+        | 305
+        | 317
+        | 318
+        | 339..=344
+        | 398..=401
+        | 412..=419
+        | 421..=425
+        | 431..=433
+        | 437..=439
+        | 443
+        | 446 => Enabled,
+        // A direct, unbuffered power input is the only requirement.
+        255 | 256 | 271 | 279 | 280 | 396 | 402 | 403 | 411 | 420 => Power,
+        _ => return None,
+    })
+}
+
 impl BuildingModifiers {
     pub(crate) fn read_efficiency(&mut self, block: i16, efficiency: [u8; 2]) {
+        if base_demand(block).is_some() {
+            self.base_efficiency = Some(f32::from(efficiency[0]) / 255.);
+        }
         if matches!(block, 257 | 258 | 260 | 306 | 307 | 345..=348) {
             self.storage_efficiency = efficiency;
         }
@@ -63,6 +110,7 @@ impl BuildingModifiers {
             && self.time_scale >= 0.
             && self.remaining_ticks.is_finite()
             && self.remaining_ticks >= 0.
+            && self.base_efficiency.is_none_or(|n| (0. ..=1.).contains(&n))
     }
 
     pub fn apply_boost(&mut self, multiplier: f32, duration: f32) {

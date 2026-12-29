@@ -820,6 +820,14 @@ liquids and teams. `@config` on unit assemblers returns the selected unit
 in 160.9 and null in 160.5. Initial readings alone do not cover every
 consumer or production phase.
 
+* [CheckActiveEfficiency](tools/inspect/CheckActiveEfficiency.java)
+  samples `@efficiency` through `LExecutor.SenseI` after eight updates
+  for each of 213 permanent building types with an update loop. A battery
+  supplies power before and after a two-turn interruption. The 1,704
+  readings include 507 positive values and six nulls from a dry slag
+  incinerator. The test also compares 225 MSAV base records and 228 JSON
+  restores. These include switch edits after the last consumption sample.
+  Run `cargo test --locked --lib updated_buildings_report -- --test-threads=1`.
 * [CheckInputs](tools/inspect/CheckInputs.java) compares 230,400 player
   sensor readings, including 57,600 privileged camera values, on duplicate,
   missing and stale input. It also checks 300 close-range aim coordinates

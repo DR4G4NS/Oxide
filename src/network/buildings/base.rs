@@ -49,9 +49,16 @@ pub(crate) fn finish(
     } else {
         optional.min(efficiency)
     };
-    let values = fields
-        .carried
-        .map_or([efficiency, optional], |c| c.efficiency);
+    // A processor may have changed enabled or the power graph after
+    // this building's turn. Both bytes describe the last consumption,
+    // including a save made immediately after the edit.
+    let values = if let Some(held) = fields.carried {
+        held.efficiency
+    } else if let Some(value) = fields.base_efficiency {
+        [(value * 255.) as u8; 2]
+    } else {
+        [efficiency, optional]
+    };
     out.extend_from_slice(&values);
     if fields.visible_flags != 0 {
         out.write_l(fields.visible_flags as i64)?;

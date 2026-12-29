@@ -4325,6 +4325,7 @@ end",
 #[path = "property_tests.rs"]
 mod property_tests;
 
+mod efficiency;
 #[path = "sensor_tests.rs"]
 mod sensor_tests;
 

@@ -34,6 +34,10 @@ pub enum BuildingData {
         accumulator: f32,
     },
     Incinerator {
+        /// Empty slag divided by a zero consumption rate produces NaN
+        /// in Java. Preserve the null sensor result without a JSON NaN.
+        #[serde(default)]
+        dry: bool,
         heat: f32,
         efficiency: f32,
     },
@@ -246,8 +250,13 @@ impl DynamicTile {
                     super::construction::is_construct_block(self.block)
                         && self.payload_accum.is_empty()
                 }
-                Some(BuildingData::Incinerator { heat, efficiency }) => {
-                    (0.0..=1.0).contains(efficiency)
+                Some(BuildingData::Incinerator {
+                    heat,
+                    efficiency,
+                    dry,
+                }) => {
+                    (!dry || self.block == 209 && *efficiency == 0.)
+                        && (0.0..=1.0).contains(efficiency)
                         && match self.block {
                             198 => (0.0..=1.0).contains(heat),
                             209 => *heat == 0.0,

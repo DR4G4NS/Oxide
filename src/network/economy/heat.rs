@@ -314,7 +314,7 @@ pub(crate) fn erekir_heat_at(w: &DynamicWorld, pos: i32) -> f32 {
         .into_iter()
         .flatten()
         .map(|&l| net.contribution(pos, l))
-        .sum()
+        .fold(0., |sum, value| sum + value)
 }
 
 /// Heat links are built on the first thermal turn. An edit may replace a

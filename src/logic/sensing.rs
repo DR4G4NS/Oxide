@@ -556,6 +556,7 @@ impl WorldView<'_> {
             }
             Building | Breaking if matches!(block, 5..=20) => buildings::constructing(tile, item),
             Progress => buildings::progress(tile),
+            Efficiency if block == 209 && economy::disposal::dry(tile) => NULL,
             Efficiency => num(buildings::efficiency(tile)),
             FirstItem if economy::drill_parameters(block).is_some() => {
                 economy::drill_parameters(block)

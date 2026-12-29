@@ -598,6 +598,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "logic_sensor_values_match_initialized_entities_and_content",
         ], "CheckSensors", "OK LExecutor sensors=91116")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "updated_buildings_report_consumption_to_logic_before_and_after_disable",
+        ], "CheckActiveEfficiency", f"OK active efficiency build={target.build} blocks=213 steps=1704 active=507 nulls=6 saves=225")
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "building_properties_use_live_stacks_fluids_shields_and_batteries",
             "shared_setprop_reads_one_inventory_through_cores_and_linked_storage",

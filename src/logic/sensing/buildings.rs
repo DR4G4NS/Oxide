@@ -70,7 +70,13 @@ pub(super) fn progress(t: &DynamicTile) -> SensorValue {
 }
 
 pub(super) fn efficiency(t: &DynamicTile) -> f32 {
+    if let Some(value) = t.modifiers.base_efficiency {
+        return value;
+    }
     match t.block {
+        262 | 263 | 293 | 294 => crate::network::buildings::bridge::efficiency(t),
+        306 | 307 | 345..=348 => f32::from(t.modifiers.storage_efficiency[0]) / 255.,
+        426..=428 => crate::network::buildings::landing::sample(t, 0.),
         198 | 209 => economy::disposal::sample(t).map_or(0., |s| s.1),
         244 | 251 => t.transport_progress,
         245..=248 => Projector::of(t).consumption.map_or(0., |v| v.0),

@@ -68,15 +68,15 @@ pub(crate) fn advance(
     )
 }
 
-enum Pass {
+enum Pass<'a> {
     Isolated,
-    Live,
+    Live(&'a std::collections::HashMap<i32, f32>),
 }
 
 fn walk(
     w: &DynamicWorld,
     delta: f32,
-    pass: Pass,
+    pass: Pass<'_>,
     include: impl Fn(i32, u64, i16) -> bool,
     mut update: impl FnMut(DynamicTile) -> bool,
 ) -> bool {
@@ -143,11 +143,23 @@ fn walk(
         };
         // Building.update ages the modifier before consumption. Absent
         // buildings (including sleeping conveyors) keep the full duration.
-        if matches!(pass, Pass::Live)
-            && (t.modifiers.time_scale != 1. || t.modifiers.remaining_ticks > 0.)
-        {
-            t.modifiers.update(delta);
-            changed = true;
+        if let Pass::Live(power) = pass {
+            if t.modifiers.time_scale != 1. || t.modifiers.remaining_ticks > 0. {
+                t.modifiers.update(delta);
+                changed = true;
+            }
+            use crate::game::building::{base_demand, BaseDemand};
+            if let Some(demand) = base_demand(block) {
+                let value = match demand {
+                    _ if !t.enabled => 0.,
+                    BaseDemand::Enabled => 1.,
+                    BaseDemand::Power => power.get(&pos).copied().unwrap_or(0.).clamp(0., 1.),
+                };
+                if t.modifiers.base_efficiency != Some(value) {
+                    t.modifiers.base_efficiency = Some(value);
+                    changed = true;
+                }
+            }
         }
         // Sleep only if the belt was empty on entry. Sending its last
         // item still counts as activity for that entire tick.
@@ -196,7 +208,7 @@ pub(crate) fn simulate_active_buildings(
     let changed = walk(
         world,
         delta,
-        Pass::Live,
+        Pass::Live(power),
         |pos, age, block| {
             programs.contains_key(&(pos, age))
                 || has_turn(block)

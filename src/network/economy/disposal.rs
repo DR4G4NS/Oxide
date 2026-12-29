@@ -11,9 +11,18 @@ use crate::{
 
 pub(crate) fn sample(tile: &DynamicTile) -> Option<(f32, f32)> {
     match tile.building_data.as_deref() {
-        Some(BuildingData::Incinerator { heat, efficiency }) => Some((*heat, *efficiency)),
+        Some(BuildingData::Incinerator {
+            heat, efficiency, ..
+        }) => Some((*heat, *efficiency)),
         _ => None,
     }
+}
+
+pub(crate) fn dry(t: &DynamicTile) -> bool {
+    matches!(
+        t.building_data.as_deref(),
+        Some(BuildingData::Incinerator { dry: true, .. })
+    )
 }
 
 pub(super) fn update(world: &DynamicWorld, tile: &DynamicTile, dt: f32, power: f32) -> bool {
@@ -33,7 +42,8 @@ pub(super) fn update(world: &DynamicWorld, tile: &DynamicTile, dt: f32, power: f
     } else {
         0.
     };
-    if old == Some((heat, efficiency)) {
+    let empty = tile.block == 209 && tile.enabled && efficiency == 0. && dt > 0.;
+    if old == Some((heat, efficiency)) && dry(tile) == empty {
         return false;
     }
     if let Some(mut live) = world
@@ -41,7 +51,11 @@ pub(super) fn update(world: &DynamicWorld, tile: &DynamicTile, dt: f32, power: f
         .get_mut(&tile.position)
         .filter(|t| t.identity() == tile.identity())
     {
-        live.building_data = Some(Box::new(BuildingData::Incinerator { heat, efficiency }));
+        live.building_data = Some(Box::new(BuildingData::Incinerator {
+            heat,
+            efficiency,
+            dry: empty,
+        }));
         return true;
     }
     false
