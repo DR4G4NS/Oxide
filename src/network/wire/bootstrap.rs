@@ -685,9 +685,8 @@ pub enum HostMapSource {
 /// against the default maps directory (`../core/assets/maps/default` relative
 /// to the server working directory, matching the bundled repo layout).
 pub fn resolve_host_map(map: &str) -> std::io::Result<(HostMapSource, String)> {
-    // The bundled 300x300 template is the canonical maze; the `maze.msav`
-    // shipped in this repo is an unsupported pre-v5 save, so the template
-    // always wins for this name.
+    // A bare "maze" always selects the bundled template. Callers can
+    // still host another maze by supplying its explicit MSAV path.
     if map == "maze" {
         return Ok((HostMapSource::EmbeddedTemplate, "maze".to_owned()));
     }
@@ -701,8 +700,8 @@ pub fn resolve_host_map(map: &str) -> std::io::Result<(HostMapSource, String)> {
     for candidate in &candidates {
         match std::fs::read(candidate) {
             Ok(bytes) => {
-                // Skip files whose save version the MSAV codec cannot read
-                // (the default maps directory contains v1-3 legacy editor maps).
+                // Check metadata before choosing a candidate. Legacy editor
+                // saves also have a readable metadata region.
                 if crate::engine::save_io::SaveIO::read_meta(bytes.as_slice()).is_err() {
                     continue;
                 }

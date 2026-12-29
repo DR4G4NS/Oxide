@@ -2544,14 +2544,27 @@ mod tests {
     }
 
     #[test]
-    fn official_fortress_v4_map_loads_with_short_chunks() {
-        // Differential fixture: fortress.msav is a Save4 editor save shipped
-        // with the Java sources (256x256, short chunks, no entity mapping).
-        let path = std::path::Path::new("../core/assets/maps/default/fortress.msav");
-        if !path.exists() {
+    fn v4_editor_maps_use_short_chunks_and_have_no_entity_mapping() {
+        let verify = |bytes: &[u8]| {
+            let section = msav_world_entity_section(bytes).unwrap();
+            assert_eq!(section.save_version, 4);
+            assert!(section.mapping.is_empty());
+            let converted = replace_map_from_msav(embedded_template(), bytes).unwrap();
+            let map = inspect_map(&converted).unwrap();
+            assert_eq!(
+                map.blocks.len(),
+                usize::from(map.width) * usize::from(map.height)
+            );
+        };
+        verify(include_bytes!(
+            "../../tests/fixtures/msav-world-entities/v4.msav"
+        ));
+        let Some(root) = std::env::var_os("OXIDE_CATALOG_FIXTURES") else {
             return;
-        }
-        let msav = std::fs::read(path).unwrap();
+        };
+        let msav = std::fs::read(std::path::Path::new(&root).join("fortress.msav")).unwrap();
+        verify(&msav);
+        verify(&std::fs::read(std::path::Path::new(&root).join("shattered.msav")).unwrap());
         let converted = replace_map_from_msav(embedded_template(), &msav).unwrap();
         let map = inspect_map(&converted).unwrap();
         assert_eq!(map.width, 256);
@@ -2733,16 +2746,12 @@ mod tests {
     }
 
     #[test]
-    fn official_fortress_building_chunks_retain_base_modules() {
+    fn official_frontier_building_chunks_retain_base_modules() {
         // Official campaign map (GPLv3, Anuken) under third_party/mindustry-maps.
         // Parsing it exercises real SaveVersion entity chunks rather than a
         // hand-made stream, and verifies that module bytes are consumed before
         // subclass data is retained.
-        let path = std::path::Path::new("third_party/mindustry-maps/frontier.msav");
-        if !path.exists() {
-            return;
-        }
-        let msav = std::fs::read(path).unwrap();
+        let msav = std::fs::read("third_party/mindustry-maps/frontier.msav").unwrap();
         let converted = replace_map_from_msav(embedded_template(), &msav).unwrap();
         let map = inspect_map(&converted).unwrap();
         assert!(!map.buildings.is_empty());

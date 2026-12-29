@@ -4,23 +4,6 @@ use oxide::engine::spatial::SpatialHashGrid;
 use oxide::state::administration::Administration;
 use oxide::state::game_state::{GameMode, GameState};
 
-fn official_msav(name: &str) -> Option<Vec<u8>> {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let candidates = [
-        root.join("third_party/mindustry-maps").join(name),
-        root.join(name),
-    ];
-    for path in &candidates {
-        if path.is_file() {
-            return Some(std::fs::read(path).unwrap_or_else(|err| {
-                panic!("read {}: {err}", path.display());
-            }));
-        }
-    }
-    eprintln!("skip: {name} not present (expected under third_party/mindustry-maps/)");
-    None
-}
-
 #[test]
 fn test_command_parsing() {
     assert_eq!(ServerCommand::parse("help"), Some(ServerCommand::Help));
@@ -578,9 +561,7 @@ fn test_official_msav_map_region_replaces_network_template() {
     };
 
     let template = include_bytes!("../src/dummy_world.dat");
-    let Some(official_map) = official_msav("groundZero.msav") else {
-        return;
-    };
+    let official_map = std::fs::read("third_party/mindustry-maps/groundZero.msav").unwrap();
     let replaced = replace_map_from_msav(template, &official_map).unwrap();
     let original = inspect_map(template).unwrap();
     let selected = inspect_map(&replaced).unwrap();

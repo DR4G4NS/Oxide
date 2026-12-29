@@ -15,6 +15,7 @@ fn pilot() -> SessionPlayer {
     player.admin = true;
     player.color = -1;
     player.last_snapshot = 21;
+    player.viewport = [48., 72., 128., 160.];
     player.mouse_x = 190.;
     player.mouse_y = 210.;
     player.shooting = true;
@@ -105,6 +106,9 @@ fn run(data: &mut Vec<u8>, block: i16, team: u8, elapsed: u8, mode: u8, early: b
     let empty = p.unit_id;
     assert_ne!(empty, old);
     assert_eq!((p.carried_amount, p.last_snapshot), (0, 21));
+    assert_eq!(p.viewport, [48., 72., 128., 160.]);
+    assert_eq!((p.x, p.y, p.mouse_x, p.mouse_y), (0., 0., 190., 210.));
+    assert!(p.active_plans.is_empty());
     let mut full = Vec::new();
     write_player_body(&mut full, &p, team, 0., (p.x, p.y), true).unwrap();
     data.write_s(full.len() as i16).unwrap();

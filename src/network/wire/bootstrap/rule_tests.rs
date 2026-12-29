@@ -1,6 +1,27 @@
 use super::*;
 use serde_json::{json, Value};
 
+#[test]
+fn stock_map_names_resolve_the_same_bytes_with_or_without_the_extension() {
+    let mut paths = vec![PathBuf::from("third_party/mindustry-maps/archipelago.msav")];
+    if let Some(root) = std::env::var_os("OXIDE_CATALOG_FIXTURES") {
+        for name in ["shattered", "fortress"] {
+            paths.push(Path::new(&root).join(format!("{name}.msav")));
+        }
+    }
+    for path in paths {
+        let expected = std::fs::read(&path).unwrap();
+        for candidate in [path.clone(), path.with_extension("")] {
+            let (source, name) = resolve_host_map(candidate.to_str().unwrap()).unwrap();
+            let HostMapSource::Msav(data) = source else {
+                panic!("unexpected embedded template")
+            };
+            assert_eq!(name, path.file_stem().unwrap().to_str().unwrap());
+            assert_eq!(data, expected);
+        }
+    }
+}
+
 fn sample(field: &Value) -> Value {
     let key = field["name"].as_str().unwrap();
     let kind = field["type"].as_str().unwrap();

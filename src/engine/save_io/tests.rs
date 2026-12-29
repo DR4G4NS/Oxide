@@ -719,8 +719,14 @@ fn legacy_msav_fixture(version: i32, map: &[u8], entities: &[u8]) -> Vec<u8> {
         ("mapname", "legacy-fixture"),
         ("description", "synthetic legacy save"),
         ("author", "rust-tests"),
-        ("width", "4"),
-        ("height", "4"),
+        (
+            "width",
+            &u16::from_be_bytes(map[..2].try_into().unwrap()).to_string(),
+        ),
+        (
+            "height",
+            &u16::from_be_bytes(map[2..4].try_into().unwrap()).to_string(),
+        ),
         ("build", "126"),
         ("wave", "3"),
     ]);
@@ -934,40 +940,57 @@ fn legacy_entity_chunks_are_skipped_with_explicit_warnings() {
     assert_eq!(save2.warnings.len(), 1);
 }
 
-#[test]
-fn real_canyon_v2_save_parses_through_legacy_reader() {
-    // Differential fixture: canyon.msav is a genuine Save2 save shipped
-    // with the Java sources (250x250, legacy block format, one
-    // core-nucleus building chunk, zero-group entities region).
-    let path = std::path::Path::new("../core/assets/maps/default/canyon.msav");
-    if !path.exists() {
-        return;
+/// A centered Nucleus in a 7x7 Save2. Unlike the separate edge case,
+/// this small map can be hosted and rewritten by the current save writer.
+pub(in crate::engine) fn legacy_nucleus() -> Vec<u8> {
+    let mut map = vec![0, 7, 0, 7, 0, 33, 0, 0, 48, 0, 0, 23];
+    map.extend(341i16.to_be_bytes());
+    let mut body = vec![0, 0x0f, 0xa0, 0x10, 10];
+    for item in [0, 1, 2, 3, 6, 7, 9, 10, 11, 12] {
+        body.push(item);
+        body.extend(2000i32.to_be_bytes());
     }
-    let msav = std::fs::read(path).unwrap();
-    let save = SaveIO::read_legacy_save(&msav[..]).unwrap();
-    assert_eq!(save.version, 2);
-    assert_eq!(save.width, 250);
-    assert_eq!(save.height, 250);
-    assert_eq!(save.tiles.len(), 62500);
-    // The single legacy building chunk (old id 241 = core-nucleus) with
-    // the header verified byte-by-byte against the real save.
-    let chunks: Vec<&Tile> = save.tiles.iter().filter(|t| t.has_entity).collect();
-    assert_eq!(chunks.len(), 1);
-    assert_eq!(chunks[0].block_id, 241);
-    let header = decode_legacy_chunk_header(&chunks[0].entity_data).unwrap();
-    assert_eq!(header.revision, 0);
-    assert_eq!(header.health, 4000.0);
-    assert_eq!(header.team, 1);
-    assert_eq!(header.rotation, 0);
-    // Entities region has zero groups.
-    assert_eq!(save.skipped_entity_chunks, 0);
-    assert!(save.warnings.is_empty());
-    // read_map agrees.
-    let (meta, tiles) = SaveIO::read_map(&msav[..]).unwrap();
-    assert_eq!(meta.width, 250);
-    assert_eq!(meta.height, 250);
-    assert_eq!(tiles.len(), 62500);
-    assert_eq!(tiles.iter().filter(|t| t.has_entity).count(), 1);
+    body.push(1);
+    map.extend((body.len() as u16).to_be_bytes());
+    map.extend(body);
+    map.extend([0, 0, 23]);
+    legacy_msav_fixture(2, &map, &[0])
+}
+
+#[test]
+fn save2_nucleus_header_matches_the_map_reader() {
+    let check = |msav: Vec<u8>, side: u16, block: i16| {
+        let save = SaveIO::read_legacy_save(&msav[..]).unwrap();
+        assert_eq!(save.version, 2);
+        assert_eq!(save.width, side);
+        assert_eq!(save.height, side);
+        assert_eq!(save.tiles.len(), usize::from(side).pow(2));
+        let chunks: Vec<&Tile> = save.tiles.iter().filter(|t| t.has_entity).collect();
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(chunks[0].block_id, block);
+        let header = decode_legacy_chunk_header(&chunks[0].entity_data).unwrap();
+        assert_eq!(header.revision, 0);
+        assert_eq!(header.health, 4000.0);
+        assert_eq!(header.team, 1);
+        assert_eq!(header.rotation, 0);
+        // Entities region has zero groups.
+        assert_eq!(save.skipped_entity_chunks, 0);
+        assert!(save.warnings.is_empty());
+        // read_map agrees.
+        let (meta, tiles) = SaveIO::read_map(&msav[..]).unwrap();
+        assert_eq!(meta.width, side);
+        assert_eq!(meta.height, side);
+        assert_eq!(tiles.len(), usize::from(side).pow(2));
+        assert_eq!(tiles.iter().filter(|t| t.has_entity).count(), 1);
+    };
+    check(legacy_nucleus(), 7, 341);
+    if let Some(root) = std::env::var_os("OXIDE_CANYON_FIXTURES") {
+        check(
+            std::fs::read(Path::new(&root).join("canyon.msav")).unwrap(),
+            250,
+            241,
+        );
+    }
 }
 
 #[test]

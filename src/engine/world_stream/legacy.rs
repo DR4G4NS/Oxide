@@ -221,23 +221,37 @@ fn legacy_canyon_reconstructs_an_entire_nucleus_and_survives_a_current_save() {
         msav_roundtrip::{load_msav_world, save_msav_world},
         save_io::SaveIO,
     };
-    let Some(dir) = std::env::var_os("OXIDE_CANYON_FIXTURES").map(std::path::PathBuf::from) else {
-        return;
+    let dir = std::env::var_os("OXIDE_CANYON_FIXTURES").map(std::path::PathBuf::from);
+    let (raw, side, x, y, id) = if let Some(root) = dir.as_ref() {
+        (
+            std::fs::read(root.join("canyon.msav")).unwrap(),
+            250,
+            124,
+            35,
+            241,
+        )
+    } else {
+        (
+            crate::engine::save_io::tests::legacy_nucleus(),
+            7,
+            3,
+            3,
+            341,
+        )
     };
-    let raw = std::fs::read(dir.join("canyon.msav")).unwrap();
     let inspection = SaveIO::read_legacy_save(&raw[..]).unwrap();
     let (_, tiles) = SaveIO::read_map(&raw[..]).unwrap();
     assert_eq!(inspection.tiles, tiles);
     assert_eq!(inspection.version, 2);
-    assert_eq!(tiles[8874].block_id, 241);
+    assert_eq!(tiles[(y * i32::from(side) + x) as usize].block_id, id);
     assert_eq!(tiles.iter().filter(|t| t.has_entity).count(), 1);
     let stream = super::replace_map_from_msav(super::embedded_template(), &raw).unwrap();
     let map = super::inspect_map(&stream).unwrap();
-    assert_eq!((map.width, map.height), (250, 250));
+    assert_eq!((map.width, map.height), (side, side));
     assert_eq!(map.blocks.iter().filter(|&&b| b == 341).count(), 25);
     assert_eq!(map.buildings.len(), 1);
     let core = &map.buildings[0];
-    assert_eq!(core.position, (124 << 16) | 35);
+    assert_eq!(core.position, (x << 16) | y);
     assert_eq!((core.team, core.block, core.health), (1, 341, 4000.));
     assert_eq!(core.inventory.len(), 10);
     let mut trace = Vec::new();
@@ -262,8 +276,10 @@ fn legacy_canyon_reconstructs_an_entire_nucleus_and_survives_a_current_save() {
             assert_eq!(items[id], 2000);
         }
     }
-    std::fs::write(dir.join("canyon-tiles.bin"), trace).unwrap();
-    std::fs::write(dir.join("canyon-current.msav"), checkpoint).unwrap();
+    if let Some(root) = dir {
+        std::fs::write(root.join("canyon-tiles.bin"), trace).unwrap();
+        std::fs::write(root.join("canyon-current.msav"), checkpoint).unwrap();
+    }
 }
 
 #[cfg(test)]

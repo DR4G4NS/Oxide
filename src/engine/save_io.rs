@@ -2388,4 +2388,4 @@ pub fn msav_content_hash_hex(world: &MsavWorld<'_>) -> std::io::Result<String> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

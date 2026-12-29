@@ -14,23 +14,12 @@ use crate::network::buildings::plans::{assist_visual_plan, rebuild_plan};
 
 use super::*;
 
-/// Official vanilla campaign maps live under `third_party/mindustry-maps/`
-/// (GPLv3, Anuken). Tests skip only if that extract is missing.
-fn official_msav(name: &str) -> Option<Vec<u8>> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let candidates = [
-        root.join("third_party/mindustry-maps").join(name),
-        root.join(name),
-    ];
-    for path in &candidates {
-        if path.is_file() {
-            return Some(std::fs::read(path).unwrap_or_else(|err| {
-                panic!("read {}: {err}", path.display());
-            }));
-        }
-    }
-    eprintln!("skip: {name} not present (expected under third_party/mindustry-maps/)");
-    None
+/// These GPLv3 fixtures are checked in alongside the server.
+fn official_msav(name: &str) -> Vec<u8> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("third_party/mindustry-maps")
+        .join(name);
+    std::fs::read(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()))
 }
 
 #[test]
@@ -3470,15 +3459,12 @@ fn cave_survival_hosted_as_sandbox_overrides_map_rules() {
     // Survival-like map rules, then the explicit server mode is applied
     // AFTER map rules just like Gamemode.apply in the official server.
     // Prefer the user-reported cavesurvival.msav when present (gitignored);
-    // otherwise a local official-map extract if the operator has one.
+    // otherwise the tracked Ground Zero map.
     let cave = Path::new(env!("CARGO_MANIFEST_DIR")).join("cavesurvival.msav");
     let msav = if cave.is_file() {
         std::fs::read(&cave).unwrap()
     } else {
-        let Some(bytes) = official_msav("groundZero.msav") else {
-            return;
-        };
-        bytes
+        official_msav("groundZero.msav")
     };
     let template = crate::engine::world_stream::replace_map_from_msav(
         include_bytes!("../../dummy_world.dat"),
@@ -17037,9 +17023,7 @@ fn msav_cores_are_registered_per_team_from_frontier() {
     // (105,183), both core-shard (339) with 1100 HP — and
     // fresh_world_from_template must register one core per team.
     use crate::engine::world_stream::replace_map_from_msav;
-    let Some(frontier) = official_msav("frontier.msav") else {
-        return;
-    };
+    let frontier = official_msav("frontier.msav");
     let stream = replace_map_from_msav(include_bytes!("../../dummy_world.dat"), &frontier).unwrap();
     let state = GameState::new();
     state.start_hosting("frontier".into(), GameMode::Attack);
@@ -21010,9 +20994,7 @@ fn non_solid_mass_builds_do_not_invalidate_navigation() {
 #[test]
 fn map_wave_rules_parse_from_ground_zero_msav() {
     use crate::engine::world_stream::{inspect_metadata, replace_map_from_msav};
-    let Some(msav) = official_msav("groundZero.msav") else {
-        return;
-    };
+    let msav = official_msav("groundZero.msav");
     let template = include_bytes!("../../dummy_world.dat");
     let replaced = replace_map_from_msav(template, &msav).unwrap();
     let metadata = inspect_metadata(&replaced).unwrap();
@@ -21069,9 +21051,7 @@ fn map_wave_rules_parse_from_ground_zero_msav() {
 #[test]
 fn map_wave_spawns_use_loaded_rules_not_maze_table() {
     use crate::engine::world_stream::{inspect_metadata, replace_map_from_msav};
-    let Some(msav) = official_msav("groundZero.msav") else {
-        return;
-    };
+    let msav = official_msav("groundZero.msav");
     let template = include_bytes!("../../dummy_world.dat");
     let replaced = replace_map_from_msav(template, &msav).unwrap();
     let metadata = inspect_metadata(&replaced).unwrap();
@@ -21222,9 +21202,7 @@ fn spawn_group_amount_respects_map_max_not_fixed_40() {
 #[test]
 fn spawn_wave_uses_loaded_map_groups_and_applies_effects() {
     use crate::engine::world_stream::replace_map_from_msav;
-    let Some(msav) = official_msav("groundZero.msav") else {
-        return;
-    };
+    let msav = official_msav("groundZero.msav");
     let template = include_bytes!("../../dummy_world.dat");
     let replaced = replace_map_from_msav(template, &msav).unwrap();
     let state = GameState::new();
@@ -21301,9 +21279,7 @@ fn spawn_wave_uses_loaded_map_groups_and_applies_effects() {
 #[test]
 fn wave_spacing_after_spawn_uses_map_value() {
     use crate::engine::world_stream::replace_map_from_msav;
-    let Some(msav) = official_msav("frozenForest.msav") else {
-        return;
-    };
+    let msav = official_msav("frozenForest.msav");
     let template = include_bytes!("../../dummy_world.dat");
     let replaced = replace_map_from_msav(template, &msav).unwrap();
     let state = GameState::new();
@@ -21766,9 +21742,7 @@ fn wave_rules_parse_gameplay_multipliers_from_json() {
 fn hot_host_template_populates_authoritative_building_tiles_and_modules() {
     let state = GameState::new();
     state.start_hosting("frontier".into(), GameMode::Survival);
-    let Some(frontier) = official_msav("frontier.msav") else {
-        return;
-    };
+    let frontier = official_msav("frontier.msav");
     let network = crate::engine::world_stream::replace_map_from_msav(
         include_bytes!("../../dummy_world.dat"),
         &frontier,
@@ -22450,22 +22424,40 @@ fn survival_construction_persisted_load_and_finish() {
 }
 
 #[test]
-fn pruebas01_save_restores_core_items_to_game_state() {
-    let path = std::path::Path::new("world-pruebas01.json");
-    if !path.exists() {
-        return;
-    }
-    let loaded = load_tiles(path, None).unwrap();
-    let items = loaded
-        .core_items
-        .expect("world-pruebas01.json must have core_items");
-    assert_eq!(items[0], 220); // copper
-    assert_eq!(items[6], 307); // titanium
+fn legacy_core_items_reach_game_state_through_normal_startup() {
+    use crate::network::wire::bootstrap::checkpoint::startup;
 
-    let (world, _, _, _) = legacy_weapons_test_world();
-    *world.game_state.core_items.write() = items.clone();
-    assert_eq!(world.game_state.core_items.read()[0], 220);
-    assert_eq!(world.game_state.core_items.read()[6], 307);
+    // Reproduce the reported inventory without a private operator save.
+    let mut items = vec![0; 22];
+    items[0] = 220;
+    items[6] = 307;
+    let path = PathBuf::from(format!("target/core-inventory-{}.json", std::process::id()));
+    for revision in 1..=15 {
+        let save =
+            serde_json::json!({"version":revision,"map_name":"maze","tiles":[],"core_items":items});
+        std::fs::write(&path, serde_json::to_vec(&save).unwrap()).unwrap();
+        assert_eq!(
+            load_tiles(&path, None).unwrap().core_items.as_ref(),
+            Some(&items)
+        );
+        let state = GameState::new();
+        state.start_hosting("maze".to_owned(), GameMode::Survival);
+        let world = startup(
+            &state,
+            crate::engine::world_stream::embedded_template().to_vec(),
+            "maze".to_owned(),
+            &path,
+            None,
+            &Administration::with_file(path.with_extension("admin")),
+        )
+        .unwrap();
+        assert_eq!(
+            *world.game_state.core_items.read(),
+            items,
+            "revision {revision}"
+        );
+    }
+    std::fs::remove_file(&path).unwrap();
 }
 
 #[test]

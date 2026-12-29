@@ -92,6 +92,16 @@ desktop digest or start a server for Build 158.
 ### Fresh map generation
 
 The `maps` shard compares raw load, join and save for 114 maps.
+The Rust tests use the tracked Archipelago and Frontier maps and a
+7×7 Save2 with a loaded Nucleus. The JAR gate also supplies Canyon
+(Save2), Fortress and Shattered (Save4) from each pinned archive.
+No sibling game checkout is required. Run
+`cargo test --locked --test hot_host_tests -- --test-threads=1` to verify
+a live map replacement, including the cursor, Poly, confirmation barrier
+and the disconnect request for a client still loading the old map.
+`legacy_core_items_reach_game_state_through_normal_startup` checks a
+fixed inventory through normal startup on JSON revisions 1 through 15.
+
 [CheckCatalog](tools/inspect/CheckCatalog.java) also reopens Cruxscape
 and sectors 92, 242 and 263 through the server's JSON startup path.
 [CheckCheckpoint](tools/inspect/CheckCheckpoint.java) reads the resulting

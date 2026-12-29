@@ -7,8 +7,8 @@ use dashmap::DashMap;
 use oxide::console::command::ServerCommand;
 use oxide::engine::typeio::{TeamBlockPlan, TeamBlocks, TeamPlans};
 use oxide::engine::world_stream::{
-    embedded_template, inspect_map, personalize_current_with_state_mode_and_rand,
-    replace_map_from_msav,
+    embedded_template, inspect_custom_chunks, inspect_map, inspect_markers,
+    msav_world_entity_bytes, personalize_current_with_state_mode_and_rand, replace_map_from_msav,
 };
 use oxide::network::codec::read_packet;
 use oxide::network::listener::{
@@ -23,12 +23,7 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-/// Official default maps live next to this repo in a local Mindustry checkout.
-/// GitHub CI does not have that tree; skip those cases instead of failing.
-fn java_default_map(name: &str) -> Option<PathBuf> {
-    let path = PathBuf::from(format!("../core/assets/maps/default/{name}.msav"));
-    path.is_file().then_some(path)
-}
+const ARCHIPELAGO: &str = "third_party/mindustry-maps/archipelago.msav";
 
 /// Connection id whose player id is `1_000_000 + CONNECTION_ID`.
 const CONNECTION_ID: i32 = 7;
@@ -65,7 +60,7 @@ fn joined_session() -> SessionPlayer {
         uuid: "uuid-hot-host".to_string(),
         name: "Tester".to_string(),
         color: 0x11223344,
-        last_snapshot: 3, // stale; host_map must reset so the client can accept id 0 after restream
+        last_snapshot: 3, // retained across map changes
         viewport: [48., 72., 128., 160.],
         x: 320.0,
         y: 800.0,
@@ -95,14 +90,12 @@ fn joined_session() -> SessionPlayer {
 }
 
 fn temp_save_path(label: &str) -> std::path::PathBuf {
-    let mut path = std::env::temp_dir();
-    path.push(format!(
-        "mindustry-hot-host-{}-{}.json",
-        label,
-        std::process::id()
-    ));
-    let _ = std::fs::remove_file(&path);
-    path
+    let parent = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/hot-host");
+    std::fs::create_dir_all(&parent).unwrap();
+    parent.join(format!(
+        "mindustry-hot-host-{label}-{:016x}.json",
+        rand::random::<u64>()
+    ))
 }
 
 #[test]
@@ -140,40 +133,21 @@ fn resolve_host_map_finds_paths_names_and_maze_template() {
     assert!(matches!(source, HostMapSource::Msav(_)));
     assert_eq!(name, "groundZero");
 
-    if java_default_map("archipelago").is_some() {
-        // Bare official map name resolved against the default maps directory.
-        let (source, name) = resolve_host_map("archipelago").unwrap();
+    for (input, expected) in [
+        ("archipelago", "archipelago"),
+        (ARCHIPELAGO, "archipelago"),
+        ("tests/fixtures/msav-world-entities/v4.msav", "v4"),
+    ] {
+        let (source, name) = resolve_host_map(input).unwrap();
         assert!(matches!(source, HostMapSource::Msav(_)));
-        assert_eq!(name, "archipelago");
-
-        // Explicit relative path (with extension).
-        let (source, name) =
-            resolve_host_map("../core/assets/maps/default/archipelago.msav").unwrap();
-        assert!(matches!(source, HostMapSource::Msav(_)));
-        assert_eq!(name, "archipelago");
+        assert_eq!(name, expected);
     }
-
-    if java_default_map("fortress").is_some() {
-        // v4 editor saves (fortress, shattered) load through the short-chunk
-        // reader (Save4 layout: no markers/custom regions, no entity mapping).
-        let (source, name) = resolve_host_map("../core/assets/maps/default/fortress.msav").unwrap();
-        assert!(matches!(source, HostMapSource::Msav(_)));
-        assert_eq!(name, "fortress");
-    }
-    if java_default_map("shattered").is_some() {
-        let (source, name) = resolve_host_map("shattered").unwrap();
-        assert!(matches!(source, HostMapSource::Msav(_)));
-        assert_eq!(name, "shattered");
-    }
-
     assert!(resolve_host_map("no-such-map-xyz").is_err());
 }
 
 #[test]
 fn fresh_world_from_msav_uses_map_layout_and_core() {
-    let Some(path) = java_default_map("archipelago") else {
-        return;
-    };
+    let path = ARCHIPELAGO;
     let state = GameState::new();
     let msav = std::fs::read(path).unwrap();
     let template = replace_map_from_msav(embedded_template(), &msav).unwrap();
@@ -211,16 +185,14 @@ fn fresh_world_from_msav_uses_map_layout_and_core() {
         .unwrap()
         .to_string_lossy()
         .starts_with("mindustry-hot-host-fresh"));
-    // The network template is still a valid 158.1 world stream.
+    // The projected template can be decoded through the network map reader.
     assert_eq!(inspect_map(world.network_template()).unwrap().width, 500);
     assert_eq!(world.game_state().map_name.read().as_str(), "maze");
 }
 
 #[test]
 fn world_store_swaps_worlds_atomically() {
-    let Some(path) = java_default_map("archipelago") else {
-        return;
-    };
+    let path = ARCHIPELAGO;
     let state = GameState::new();
     let maze = fresh_world_from_template(
         &state,
@@ -250,9 +222,6 @@ fn world_store_swaps_worlds_atomically() {
 
 #[test]
 fn host_map_swaps_resets_persists_and_restreams_players() {
-    if java_default_map("archipelago").is_none() {
-        return;
-    }
     let save_path = temp_save_path("host");
     let state = GameState::new();
     state.start_hosting("maze".to_string(), GameMode::Survival);
@@ -302,33 +271,20 @@ fn host_map_swaps_resets_persists_and_restreams_players() {
     assert_eq!(&items[..4], &[400, 500, 400, 200]);
     assert!(items[4..].iter().all(|amount| *amount == 0));
 
-    // The shared world is the new map; the player respawns at its core.
+    drop(items);
+
+    // Both clients treat WorldDataBegin as a fresh join. No reserved
+    // player can build or respawn before the next ConnectConfirm.
     let world = store.load();
     assert_eq!(world.width(), 500);
-    let session = world
-        .player_sessions()
-        .get(&UNIT_ID)
-        .expect("player session re-inserted into the new world");
-    assert_eq!(session.id, PLAYER_ID);
-    assert_eq!(session.name, "Tester");
-    assert_eq!(
-        session.last_snapshot, -1,
-        "host_map must reset last_snapshot so restreamed ClientSnapshot id 0 is accepted"
-    );
-    assert!(session.active_plans.is_empty());
-    assert_eq!(session.viewport, [48., 72., 128., 160.]);
-    let (core_x, core_y) = (
-        (world.core_position() >> 16) as f32 * 8.0,
-        (world.core_position() as i16 as f32) * 8.0,
-    );
-    assert_eq!(session.x, core_x);
-    assert_eq!(session.y, core_y);
-    assert!(world.player_profiles().contains_key("uuid-hot-host"));
+    assert!(world.players().is_empty());
+    assert!(world.player_sessions().is_empty());
+    assert!(!world.player_profiles().contains_key("uuid-hot-host"));
 
     // Client frames: WorldDataBegin first, then the new personalized stream.
     let frame = outbound.try_recv().expect("WorldDataBegin frame");
     let decoded = read_packet(Cursor::new(&frame[2..])).unwrap();
-    assert_eq!(decoded[0], 164, "WorldDataBeginCallPacket id");
+    assert_eq!(decoded[0], 172, "WorldDataBeginCallPacket id");
     assert_eq!(decoded.len(), 1, "WorldDataBegin carries no payload");
     let mut stream = Vec::new();
     let mut chunks = 0;
@@ -369,26 +325,72 @@ fn host_map_swaps_resets_persists_and_restreams_players() {
         PLAYER_ID,
         "Tester",
         0x11223344,
-        (core_x, core_y),
+        (0., 0.),
         1,
         16800.0,
         0.0,
         world.game_state().extras.rand_seeds(),
     )
     .unwrap();
-    assert_eq!(stream, expected);
-    // The 159.7 wire format keeps the Save13 data-patch header (8 bytes)
-    // before the rules string — personalize_current retains the template's
-    // [0,0,0,2,0,0,0,0] prefix, unlike the legacy 158.1 helper which stripped it.
-    let mut decoder = flate2::read::ZlibDecoder::new(stream.as_slice());
-    let mut decoded = Vec::new();
-    std::io::Read::read_to_end(&mut decoder, &mut decoded).unwrap();
+    let identity = oxide::engine::world_stream::inspect(&stream).unwrap();
+    assert_eq!(
+        (identity.id, identity.name.as_str(), identity.color),
+        (PLAYER_ID, "Tester", 0x11223344)
+    );
+    assert_eq!(
+        oxide::engine::world_stream::inspect_timing(&stream).unwrap(),
+        (1, 16800., 0.)
+    );
+    assert_eq!(
+        oxide::engine::world_stream::inspect_map(&stream)
+            .unwrap()
+            .width,
+        500
+    );
+    // The static template has a zero world-entity count. Archipelago
+    // adds its Poly to the live stream. Compare its entire record with
+    // the independent native save and every other byte with the template.
+    let saved = oxide::engine::msav_roundtrip::save_msav_world(&world).unwrap();
+    let bodies = msav_world_entity_bytes(&saved).unwrap();
+    assert_eq!(&bodies[..4], &1i32.to_be_bytes());
+    assert_eq!(bodies[8], 18); // Poly
+    let tail =
+        inspect_markers(&expected).unwrap().len() + inspect_custom_chunks(&expected).unwrap().len();
+    let inflate = |input: &[u8]| {
+        let mut decoded = Vec::new();
+        std::io::Read::read_to_end(&mut flate2::read::ZlibDecoder::new(input), &mut decoded)
+            .unwrap();
+        decoded
+    };
+    let mut expected = inflate(&expected);
+    let end = expected.len() - tail;
+    assert_eq!(&expected[end - 4..end], &[0; 4]);
+    expected.splice(end - 4..end, bodies);
+    let decoded = inflate(&stream);
+    assert_eq!(decoded.len(), expected.len());
+    // On a reload the prior cursor survives while Player.x/y reset.
+    // Mouse coordinates precede the TypeIO name in Player.write.
+    let name = b"\x01\x00\x06Tester";
+    let cursor = expected
+        .windows(name.len())
+        .position(|bytes| bytes == name)
+        .unwrap()
+        - 8;
+    let player = joined_session();
+    expected[cursor..cursor + 4].copy_from_slice(&player.mouse_x.to_be_bytes());
+    expected[cursor + 4..cursor + 8].copy_from_slice(&player.mouse_y.to_be_bytes());
+    assert_eq!(
+        decoded.iter().zip(&expected).position(|(a, b)| a != b),
+        None,
+        "first differing stream byte"
+    );
+    // The 160.x wire format starts with the data-patch header.
     assert_eq!(&decoded[..8], &[0, 0, 0, 2, 0, 0, 0, 0]);
     let rules_length = u16::from_be_bytes(decoded[8..10].try_into().unwrap()) as usize;
     assert!(rules_length > 100, "rules JSON must be embedded");
     assert_eq!(decoded[10], b'{');
 
-    // The active save now belongs to the new map, revision 9, and loads back.
+    // The active save now belongs to the new map, revision 15, and loads back.
     let json: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&save_path).unwrap()).unwrap();
     assert_eq!(json["version"], 15);
@@ -405,7 +407,7 @@ fn host_map_swaps_resets_persists_and_restreams_players() {
     assert_eq!(loaded.map_name.as_deref(), Some("archipelago"));
     // Map buildings are live authoritative tiles (SOL-001): the fresh
     // archipelago world persists its prebuilt buildings, including the
-    // team-1 core-foundation (block 341), through the hot swap.
+    // team-1 core-nucleus (block 341), through the hot swap.
     assert!(!loaded.tiles.is_empty());
     assert!(loaded
         .tiles
@@ -420,9 +422,6 @@ fn host_map_swaps_resets_persists_and_restreams_players() {
 
 #[test]
 fn host_map_kicks_connections_still_loading_the_previous_world() {
-    if java_default_map("archipelago").is_none() {
-        return;
-    }
     let save_path = temp_save_path("kick");
     let state = GameState::new();
     state.start_hosting("maze".to_string(), GameMode::Survival);
@@ -458,9 +457,15 @@ fn host_map_kicks_connections_still_loading_the_previous_world() {
             kicked: 1,
         }
     );
-    let frame = rx8.try_recv().expect("kicked connection receives a frame");
-    let decoded = read_packet(Cursor::new(&frame[2..])).unwrap();
-    assert_eq!(decoded[0], 60, "KickCallPacket id");
+    // The socket owner serializes the reason and closes. The map
+    // replacement runs synchronously, before that task is polled.
+    let value = connections.get(&8).unwrap().disconnect.borrow().clone();
+    assert!(
+        matches!(value,Some(oxide::network::packets::KickReason::Custom(text)) if text.contains("switched maps"))
+    );
+    for id in [CONNECTION_ID, 9] {
+        assert!(connections.get(&id).unwrap().disconnect.borrow().is_none());
+    }
     assert!(rx8.try_recv().is_err(), "no world stream after the kick");
     assert!(
         rx9.try_recv().is_err(),

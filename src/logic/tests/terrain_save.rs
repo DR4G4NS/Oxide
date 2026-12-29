@@ -262,6 +262,15 @@ fn bundled_maps_stream_with_current_ids_and_one_body_per_center() {
 #[test]
 fn every_stock_map_can_resume_save_and_send_a_client_world() {
     let Some(dir) = std::env::var_os("OXIDE_CATALOG_FIXTURES") else {
+        // A full save and network projection even in a checkout without JARs.
+        let raw = std::fs::read("third_party/mindustry-maps/groundZero.msav").unwrap();
+        let world = save::load_msav_world(&raw, "groundZero").unwrap();
+        let projection = crate::network::buildings::construction::project_world(&world).unwrap();
+        let sent = world_stream::inspect_map(&personalize(&projection.template)).unwrap();
+        let saved = save::save_msav_world(&world).unwrap();
+        let restored = save::load_msav_world(&saved, "groundZero").unwrap();
+        let reload = crate::network::buildings::construction::project_world(&restored).unwrap();
+        assert_eq!(sent, world_stream::inspect_map(&reload.template).unwrap());
         return;
     };
     let root = std::path::Path::new(&dir);

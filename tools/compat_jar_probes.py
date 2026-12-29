@@ -347,6 +347,8 @@ def check_fixtures(jar_path, target, args, server) -> None:
             (tmp_path / "canyon.msav").write_bytes(archive.read("maps/default/canyon.msav"))
             catalog = tmp_path / "catalog"
             catalog.mkdir()
+            for name in ("fortress.msav","shattered.msav"):
+                (catalog / name).write_bytes(archive.read(f"maps/default/{name}"))
             names = sorted(name for name in archive.namelist()
                            if name.startswith("maps/") and name.endswith(".msav"))
             (catalog / "catalog.txt").write_text("\n".join(names) + "\n", encoding="utf-8")
@@ -357,6 +359,8 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckUnitHistory", f"OK unit history build={target.build} types=70 classes=25 bodies=532")
         fixture_probe(jar_path, catalog, "OXIDE_CATALOG_FIXTURES", [
             "every_stock_map_can_resume_save_and_send_a_client_world",
+            "stock_map_names_resolve_the_same_bytes_with_or_without_the_extension",
+            "v4_editor_maps_use_short_chunks_and_have_no_entity_mapping",
         ], "CheckCatalog", f"OK catalog build={target.build} maps=114 tiles=19586152 buildings=718732")
         fixture_probe(jar_path, catalog, "OXIDE_FILTER_FIXTURES", [
             "fresh_maps_apply_filters_in_registration_order_and_keep_packed_tile_data",
@@ -381,6 +385,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckMapScripts", f"OK map scripts build={target.build} cases=6 cells=6144")
         fixture_probe(jar_path, tmp_path, "OXIDE_CANYON_FIXTURES", [
             "legacy_canyon_reconstructs_an_entire_nucleus_and_survives_a_current_save",
+            "save2_nucleus_header_matches_the_map_reader",
         ], "CheckCanyonSave", f"OK canyon build={target.build} tiles=62500 footprint=25 items=20000 versions=2,13")
         fixture_probe(jar_path, tmp_path, "OXIDE_CLIENT_FIXTURES", [
             "armored_conveyor_progress_across_requested_snapshot",

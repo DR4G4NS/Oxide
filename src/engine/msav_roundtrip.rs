@@ -1657,11 +1657,8 @@ mod tests {
     #[test]
     fn archipelago_msav_hosts_its_poly() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../core/assets/maps/default/archipelago.msav");
-        if !path.is_file() {
-            return;
-        }
-        let msav = std::fs::read(&path).unwrap();
+            .join("third_party/mindustry-maps/archipelago.msav");
+        let msav = std::fs::read(path).unwrap();
         let section = world_stream::msav_world_entity_section(&msav).unwrap();
         assert_eq!(section.save_version, 5);
         let world = tiny_world("archipelago-entities");
