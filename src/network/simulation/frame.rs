@@ -28,7 +28,7 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
     let initial_hostiles = teams::sample(world);
     *world.strategy.frame_hostiles.lock() = Some(initial_hostiles);
     dirty |= crate::network::fog::update(world, delta);
-    dirty |= campaign::advance(world, delta);
+    dirty |= campaign::advance_clock(world, delta);
     dirty |= simulate_unit_collisions(world);
     dirty |= crate::network::units::interpolation::advance(world, std::time::Instant::now());
     crate::network::units::collision::sample_motion(world, delta);
@@ -56,7 +56,7 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
         // Logic records environmental attributes before Groups.all.
         // Weather then applies impulses and statuses before Groups.unit.
         crate::network::economy::sample_environment(world);
-        dirty |= weather::advance(world, delta);
+        dirty |= super::environment::update(world, out, delta);
         dirty |= crate::network::economy::payload::flight::pilots(world, delta);
     } else {
         dirty |= simulate_all_unit_statuses(world, out, delta);
@@ -129,20 +129,6 @@ fn buildings_and_projectiles(
     power: &Power,
 ) -> bool {
     let mut dirty = false;
-    crate::network::economy::liquids::refresh_spread_masks(world);
-    // P1: authoritative puddles (evaporation/spread/reactions) —
-    // classId 13 writeSync is emitted separately; this tick is the
-    // amount/spread pass. P1-14 then applies status/fire.
-    dirty |= crate::network::buildings::spills::tick(world, out, delta);
-    dirty |= crate::network::economy::simulate_puddle_tile_effects(world, delta);
-    let (fire_changed, puddle_destroyed) =
-        crate::network::economy::simulate_fires(world, out, delta);
-    dirty |= fire_changed;
-    for position in puddle_destroyed {
-        if let Ok(frame) = encode_build_destroyed_frame(position) {
-            out.broadcast(frame);
-        }
-    }
     dirty |= prune_tethers(world, out);
     dirty |=
         crate::network::buildings::activity::simulate_active_buildings(world, out, delta, power);

@@ -23,6 +23,7 @@ use crate::{
 };
 use std::{io::Write, sync::atomic::Ordering};
 
+mod surfaces;
 mod turns;
 
 fn event(id: i16, mode: usize) -> String {

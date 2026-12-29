@@ -454,6 +454,7 @@ pub fn update_pvp_auto_pause(world: &DynamicWorld) {
 }
 
 pub(crate) mod campaign;
+mod environment;
 pub(crate) mod frame;
 pub(crate) mod logic;
 pub(crate) mod objectives;

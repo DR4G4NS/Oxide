@@ -77,17 +77,21 @@ mod fires;
 pub(crate) mod generators;
 pub(crate) mod pumps;
 pub(crate) mod separation;
+#[cfg(test)]
 pub(crate) use fires::simulate_fires;
+pub(crate) use fires::update_fire;
 pub(crate) mod liquids;
 pub(crate) use liquids::{
     accept_liquid, accept_liquid_from, aligned_direction, base_block_at, dump_liquid_offer,
     floor_liquid_drop, is_conduit, is_liquid_bridge, is_liquid_junction, is_liquid_router, is_pump,
     liquid_capacity, memory_capacity, puddle_spread_passable, pump_floor_liquid,
-    resolve_liquid_destination, same_liquid_amount, set_crafter_liquid,
-    simulate_puddle_tile_effects, tile_block_at, tile_has_building, unit_receives_puddle_effect,
+    resolve_liquid_destination, same_liquid_amount, set_crafter_liquid, tile_block_at,
+    tile_has_building, unit_receives_puddle_effect,
 };
 #[cfg(test)]
-pub(crate) use liquids::{liquid_can_output, simulate_liquids, update_liquid_network};
+pub(crate) use liquids::{
+    liquid_can_output, simulate_liquids, simulate_puddle_tile_effects, update_liquid_network,
+};
 
 mod factories;
 pub(crate) use factories::{

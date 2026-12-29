@@ -78,6 +78,8 @@ impl Slots {
 struct Groups {
     sync: Slots,
     all: Slots,
+    cursor: usize,
+    tiles: HashMap<Member, i32>,
 }
 
 /// Rev. 15 stores the two independent orders, never live socket identity.
@@ -136,7 +138,19 @@ impl SyncGroup {
     }
 
     pub fn add(&self, actor: Member) {
+        self.append(actor, None);
+    }
+
+    pub fn add_at(&self, actor: Member, tile: i32) {
+        debug_assert!(matches!(actor, Member::Fire(_) | Member::Puddle(_)));
+        self.append(actor, Some(tile));
+    }
+
+    fn append(&self, actor: Member, tile: Option<i32>) {
         let mut groups = self.0.lock();
+        if let Some(tile) = tile {
+            groups.tiles.insert(actor, tile);
+        }
         if actor.sync() {
             groups.sync.add(actor);
         }
@@ -151,7 +165,39 @@ impl SyncGroup {
             groups.sync.remove(actor);
         }
         if actor.world() {
+            if groups
+                .all
+                .positions
+                .get(&actor)
+                .is_some_and(|&index| index < groups.cursor)
+            {
+                groups.cursor -= 1;
+            }
+            groups.tiles.remove(&actor);
             groups.all.remove(actor);
+        }
+    }
+
+    pub fn same_group(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// The game thread advances Groups.all before units. On removal,
+    /// visit the actor swapped into the current slot. Newly appended
+    /// members participate immediately. Never lock over an update.
+    pub fn update_world(&self, mut visit: impl FnMut(Member, Option<i32>)) {
+        self.0.lock().cursor = 0;
+        loop {
+            let (actor, tile) = {
+                let mut g = self.0.lock();
+                let Some(&member) = g.all.actors.get(g.cursor) else {
+                    g.cursor = 0;
+                    break;
+                };
+                g.cursor += 1;
+                (member, g.tiles.get(&member).copied())
+            };
+            visit(actor, tile);
         }
     }
 
@@ -191,6 +237,45 @@ impl SyncGroup {
 #[cfg(test)]
 mod tests {
     use super::{Member::*, SyncGroup};
+
+    #[test]
+    fn world_turn_removal_and_creation_apply_before_the_next_callback() {
+        let group = SyncGroup::default();
+        group.add_at(Puddle(1), 41);
+        group.add(Weather(2));
+        group.add(Player(3));
+        group.add(Launch(4));
+        group.add_at(Fire(5), 42);
+        let mut visited = Vec::new();
+        group.update_world(|actor, tile| {
+            visited.push((actor, tile));
+            match actor {
+                Puddle(1) => group.remove(actor),
+                Fire(5) => group.add_at(Puddle(6), 43),
+                Weather(2) => group.remove(Launch(4)),
+                _ => {}
+            }
+        });
+        assert_eq!(
+            visited,
+            [
+                (Puddle(1), Some(41)),
+                (Fire(5), Some(42)),
+                (Weather(2), None),
+                (Puddle(6), Some(43))
+            ]
+        );
+        visited.clear();
+        group.update_world(|actor, tile| visited.push((actor, tile)));
+        assert_eq!(
+            visited,
+            [
+                (Fire(5), Some(42)),
+                (Weather(2), None),
+                (Puddle(6), Some(43))
+            ]
+        );
+    }
 
     #[test]
     fn checkpoint_only_orders_saved_units_and_cannot_add_a_controller_or_launch_to_sync() {

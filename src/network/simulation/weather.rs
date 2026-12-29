@@ -157,55 +157,68 @@ impl Exposure {
     }
 }
 
-pub(crate) fn advance(w: &DynamicWorld, delta: f32) -> bool {
+pub(super) fn recycle(w: &DynamicWorld) {
     let mut state = w.game_state.extras.weather.write();
     state.free = (state.free + state.queued).min(LIMIT);
     state.queued = 0;
-    if state.entries.is_empty() {
-        return false;
+}
+
+pub(super) fn update(w: &DynamicWorld, id: i32, delta: f32) {
+    let mut state = w.game_state.extras.weather.write();
+    let Some(index) = state.entries.iter().position(|entry| entry.entity_id == id) else {
+        return;
+    };
+    let entry = &mut state.entries[index];
+    let Some(spec) = get(entry.weather_id) else {
+        return;
+    };
+    if entry.remaining < FADE {
+        entry.opacity = entry.opacity.min(entry.remaining / FADE);
+    } else {
+        entry.opacity += (1. - entry.opacity) * (0.004 * delta).clamp(0., 1.);
     }
-    let mut effects = vec![];
-    let count = state.entries.len();
-    state.entries.retain_mut(|entry| {
-        let Some(spec) = get(entry.weather_id) else {
-            w.strategy.synced.remove(Member::Weather(entry.entity_id));
-            return false;
-        };
-        if entry.remaining < FADE {
-            entry.opacity = entry.opacity.min(entry.remaining / FADE);
+    entry.remaining -= delta;
+    let speed = spec.force * entry.intensity * delta;
+    let apply = spec.status != 0 && entry.effect_time <= 0.;
+    if apply {
+        entry.effect_time = spec.status_duration - 5.;
+    } else if spec.status != 0 {
+        entry.effect_time -= delta;
+    }
+    let effect = if apply || speed > 0.001 {
+        let impulse = if speed > 0.001 {
+            (entry.wind.0 * speed, entry.wind.1 * speed)
         } else {
-            entry.opacity += (1. - entry.opacity) * (0.004 * delta).clamp(0., 1.);
-        }
-        entry.remaining -= delta;
-        let speed = spec.force * entry.intensity * delta;
-        let apply = spec.status != 0 && entry.effect_time <= 0.;
-        if apply {
-            entry.effect_time = spec.status_duration - 5.;
-        } else if spec.status != 0 {
-            entry.effect_time -= delta;
-        }
-        if apply || speed > 0.001 {
-            let impulse = if speed > 0.001 {
-                (entry.wind.0 * speed, entry.wind.1 * speed)
-            } else {
-                (0., 0.)
-            };
-            effects.push(Exposure {
-                spec,
-                apply,
-                impulse,
-            });
-        }
-        let live = entry.remaining >= 0.;
-        if !live {
-            w.strategy.synced.remove(Member::Weather(entry.entity_id));
-        }
-        live
-    });
-    state.queued = count - state.entries.len();
-    drop(state);
-    for effect in effects {
-        effect.apply(w)
+            (0., 0.)
+        };
+        Some(Exposure {
+            spec,
+            apply,
+            impulse,
+        })
+    } else {
+        None
+    };
+    if entry.remaining < 0. {
+        state.entries.swap_remove(index);
+        state.queued += 1;
+        w.strategy.synced.remove(Member::Weather(id));
     }
-    true
+    drop(state);
+    if let Some(effect) = effect {
+        effect.apply(w);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn advance(w: &DynamicWorld, delta: f32) -> bool {
+    recycle(w);
+    let mut changed = false;
+    w.strategy.synced.update_world(|member, _| {
+        if let Member::Weather(id) = member {
+            update(w, id, delta);
+            changed = true;
+        }
+    });
+    changed
 }

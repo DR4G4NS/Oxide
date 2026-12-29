@@ -174,6 +174,15 @@ that circle. Capturing a sector tests each floor independently. The
 index accumulates exposed types at load and on block changes. A floor
 edit alone leaves it unchanged. JSON also saves the observed types.
 
+[World entities](src/network/simulation/environment.rs) share an update
+cursor across fires, puddles, weather and launch payloads. A removal moves
+the last member into the vacated slot. Effects added during the pass can
+act before the units move. The [group index](src/state/strategy/sync.rs)
+maps hazards to tiles only while live. JSON and MSAV restore the group
+order independently of the periodic snapshot order. The environment for
+solar panels, thermal generation and fire rates uses the opacity sample
+from the start of the pass.
+
 [Building activity](src/network/buildings/activity.rs) walks the live group
 once for production, energy, heat, transport, payloads, defense, processors
 and construction sites. Each slot samples consumption before calling its

@@ -614,44 +614,50 @@ pub(crate) fn puddle_spread_passable(world: &DynamicWorld, position: i32, liquid
     tile_block_at(world, position).is_some_and(|block| block == 0 || moves_through_blocks)
 }
 
-/// Applies the effect pulse after the evaporation and spread pass.
-pub(crate) fn simulate_puddle_tile_effects(world: &DynamicWorld, delta_ticks: f32) -> bool {
+/// Standalone callers can advance the liquid amounts and contacts separately.
+#[cfg(test)]
+pub(crate) fn simulate_puddle_tile_effects(world: &DynamicWorld, dt: f32) -> bool {
+    let pulses = world.puddles.take_effect_pulses(dt);
+    let changed = !pulses.is_empty();
+    for pulse in pulses {
+        apply_pulse(world, pulse);
+    }
+    changed
+}
+
+pub(crate) fn apply_pulse(
+    world: &DynamicWorld,
+    pulse: crate::network::buildings::puddles::PuddleEffectPulse,
+) {
     use crate::network::buildings::puddles::{
         axis_aligned_overlap, ignite, liquid_ignites_from_puddle, liquid_status_effect,
         puddle_effect_rect_size, PUDDLE_STATUS_DURATION,
     };
 
-    let delta = delta_ticks.max(0.0);
-    let pulses = world.puddles.take_effect_pulses(delta);
-    let mut changed = !pulses.is_empty();
-    for pulse in pulses {
-        let (px, py) = pulse.center;
-        let rect_size = puddle_effect_rect_size(pulse.amount);
-        if let Some(status) = liquid_status_effect(pulse.liquid) {
-            for mut unit in world.enemies.iter_mut() {
-                if !unit_receives_puddle_effect(&unit) {
-                    continue;
-                }
-                let hit = crate::game::content::unit_movement(unit.unit_type).hit_size;
-                if axis_aligned_overlap(px, py, rect_size, unit.x, unit.y, hit) {
-                    crate::network::units::apply_status_in_world(
-                        &mut *unit,
-                        world,
-                        status,
-                        PUDDLE_STATUS_DURATION,
-                    );
-                    changed = true;
-                }
+    let (px, py) = pulse.center;
+    let rect_size = puddle_effect_rect_size(pulse.amount);
+    if let Some(status) = liquid_status_effect(pulse.liquid) {
+        for mut unit in world.enemies.iter_mut() {
+            if !unit_receives_puddle_effect(&unit) {
+                continue;
+            }
+            let hit = crate::game::content::unit_movement(unit.unit_type).hit_size;
+            if axis_aligned_overlap(px, py, rect_size, unit.x, unit.y, hit) {
+                crate::network::units::apply_status_in_world(
+                    &mut *unit,
+                    world,
+                    status,
+                    PUDDLE_STATUS_DURATION,
+                );
             }
         }
-        if liquid_ignites_from_puddle(pulse.liquid)
-            && tile_has_building(world, pulse.tile)
-            && world.game_state.extras.destruction.lock().rand.next_float() < 0.5
-        {
-            changed |= ignite(world, pulse.tile);
-        }
     }
-    changed
+    if liquid_ignites_from_puddle(pulse.liquid)
+        && tile_has_building(world, pulse.tile)
+        && world.game_state.extras.destruction.lock().rand.next_float() < 0.5
+    {
+        ignite(world, pulse.tile);
+    }
 }
 
 pub(crate) fn tile_has_building(world: &DynamicWorld, position: i32) -> bool {

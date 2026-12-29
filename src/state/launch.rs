@@ -42,26 +42,12 @@ impl Flight {
 
     /// Sample the visual timer before advancing the lifetime. Its two
     /// random offsets share the gameplay stream even on a headless server.
-    fn update(&mut self, now: f32, delta: f32, draws: &mut usize) -> bool {
+    pub(crate) fn update(&mut self, now: f32, delta: f32, draws: &mut usize) -> bool {
         if now < self.smoke_at || now - self.smoke_at >= 4. - self.elapsed / self.lifetime * 2. {
             self.smoke_at = now;
             *draws += 2;
         }
         self.elapsed += delta;
         self.elapsed >= self.lifetime
-    }
-
-    pub fn advance(entries: &mut Vec<Self>, now: f32, dt: f32) -> (Vec<Self>, usize) {
-        let mut removed = Vec::new();
-        let mut draws = 0;
-        let mut index = 0;
-        while index < entries.len() {
-            if entries[index].update(now, dt, &mut draws) {
-                removed.push(entries.swap_remove(index));
-            } else {
-                index += 1;
-            }
-        }
-        (removed, draws)
     }
 }

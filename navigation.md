@@ -2138,6 +2138,18 @@ production on 2,304 ticks. Light uses the opacity before the weather
 entity updates. Wind and status effects apply before the unit moves.
 Run `cargo test --locked --lib weather_impulses -- --test-threads=1`.
 
+[CheckSurfaceTurns](tools/inspect/CheckSurfaceTurns.java) combines
+rain, puddles and fire in ten creation orders. Dagger, Atrax, Flare and
+Elude move into or out of the affected area, or remain inside it. The
+test compares health, shield, wet and burning durations, speed multiplier,
+liquid amount, fire time and live group order over 5,760 updates. A
+puddle expiring on the first tick changes which actor goes next.
+Run `cargo test --locked --lib contact_with_fires -- --test-threads=1`
+and `cargo test --locked --lib world_turn_removal -- --test-threads=1`.
+[CheckFires](tools/inspect/CheckFires.java), [CheckSpills](tools/inspect/CheckSpills.java)
+and [CheckPuddles](tools/inspect/CheckPuddles.java) check the bodies,
+lifetime, spread, liquid interactions and evaporation independently.
+
 ### Numbered sectors
 
 The geography shard uses [CheckGeography](tools/inspect/CheckGeography.java)

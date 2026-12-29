@@ -208,26 +208,22 @@ pub(crate) fn add_launch(w: &DynamicWorld, flight: crate::state::launch::Flight)
         .add(crate::state::strategy::sync::Member::Launch(id));
 }
 
+#[cfg(test)]
 pub(crate) fn advance(w: &DynamicWorld, dt: f32) -> bool {
-    let extras = &w.game_state.extras;
-    let now = *w.game_state.simulation_time.read();
-    let mut launches = extras.launches.lock();
-    let flying = !launches.is_empty();
-    let (landed, draws) = crate::state::launch::Flight::advance(&mut launches, now, dt);
-    drop(launches);
-    for flight in &landed {
-        w.strategy
-            .synced
-            .remove(crate::state::strategy::sync::Member::Launch(flight.id));
-    }
-    if draws > 0 {
-        let mut state = extras.destruction.lock();
-        for _ in 0..draws {
-            state.rand.next_float();
+    let mut changed = advance_clock(w, dt);
+    let mut flights = super::environment::Flights::default();
+    w.strategy.synced.update_world(|actor, _| {
+        if let crate::state::strategy::sync::Member::Launch(id) = actor {
+            flights.update(w, id, dt);
+            changed = true;
         }
-    }
+    });
+    changed
+}
+
+pub(super) fn advance_clock(w: &DynamicWorld, dt: f32) -> bool {
+    let extras = &w.game_state.extras;
     let rules = w.wave_rules.read();
-    let team = rules.default_team;
     let sector = rules
         .details
         .sector
@@ -236,13 +232,10 @@ pub(crate) fn advance(w: &DynamicWorld, dt: f32) -> bool {
     drop(rules);
     let mut campaign = extras.campaign.lock();
     if campaign.active.is_none() && sector.is_none() {
-        return flying;
+        return false;
     }
     let (before, after) = campaign.advance_clock(dt);
     let (incoming, due) = campaign.advance(dt);
-    if !landed.is_empty() {
-        campaign.settle_launches(team, &landed);
-    }
     drop(campaign);
     if due {
         invasions::turn(w);
