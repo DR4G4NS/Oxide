@@ -232,6 +232,9 @@ end"""
         cells = [pos + (i << 16) + j for i in range(-1, 2) for j in range(-1, 2)]
         world["tiles"].append(dict(tile, position=pos, block=346, occupied=cells,
                                    config=[0], enabled=True, inventory=[], power_links=[], health=10.))
+        # The build tower rebuilds one large copper wall away from the players.
+        plan = dict(x=217, y=70, rotation=0, block=217, config=[0])
+        world["team_build_plans"] = {"teams": [dict(team=1, plans=[plan])]}
         # Track five active consumers. The Manifold constructor and
         # shockwave tower eventually stop consuming, so latch each run.
         meters = b"""getblock building store 118 98
@@ -240,6 +243,17 @@ getblock building turret 129 65
 getblock building tower 132 70
 getblock building wave 138 70
 getblock building hangar 144 70
+getblock building builder 210 70
+sensor goal builder @buildX
+op equal selected goal 217
+op max planned planned selected
+sensor effort builder @efficiency
+op max built built effort
+getblock block material 217 70
+op equal done material @copper-wall-large
+op add score planned built
+op add score score done
+setprop @blast-compound store score
 getblock building shipyard 82 64
 sensor total shipyard @payloadCount
 sensor value shipyard @efficiency
@@ -270,12 +284,14 @@ end"""
                                                     x=129. * 8., y=71. * 8., health=15.))
         for x, y, block, size, liquid in [(127, 70, 384, 1, None), (129, 65, 385, 2, 0),
                                           (132, 70, 397, 2, 7), (138, 70, 254, 3, 10),
-                                          (144, 70, 281, 3, 9)]:
+                                          (144, 70, 281, 3, 9), (210, 70, 252, 3, 9)]:
             pos = (x << 16) | y
             start = -((size - 1) // 2)
             cells = [pos + (i << 16) + j for i in range(start, start + size)
                      for j in range(start, start + size)]
             amount = {0: 20., 7: 6., 10: 2., 9: 100.}.get(liquid, 0.)
+            if block == 252:
+                amount = 10.
             supply = {} if liquid is None else dict(stored_liquid=liquid, liquid_amount=amount,
                                                     liquid_inventory=[[liquid, amount]])
             world["tiles"].append(dict(tile, position=pos, block=block, occupied=cells,
@@ -482,6 +498,8 @@ end"""
                         or f"SMOKE_OK mixed client={build} " not in text
                         or f"place=true idle=true break=true mode={args.mode} firingBuilder=true chat=true predictedShot=true duplicateCalls=0" not in text):
                     raise RuntimeError(f"missing success marker for {build}")
+                if args.mode == "survival" and f"SMOKE_OK rebuild client={build} checks=3 " not in text:
+                    raise RuntimeError(f"missing tower reconstruction for {build}")
                 if args.mode == "survival" and f"SMOKE_OK shipyard client={build} checks=28 " not in text:
                     raise RuntimeError(f"missing shipyard readings for {build}")
                 if args.mode == "survival" and f"SMOKE_OK station client={build} powered=5 " not in text:

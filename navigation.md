@@ -1652,7 +1652,9 @@ sites and 96 dummy spawns. The shared blueprint queue advances even when
 the embedded builder is out of power. It can accept a new blueprint only
 when powered. [CheckDummies](tools/inspect/CheckDummies.java) compares
 movement before the pedestal pulls its unit back and state after the pull
-over 8,640 updates, including 480 hits.
+over 8,640 updates, including 480 hits. In survival both clients inspect
+a processor's record of the selected goal, active construction and the
+completed large copper wall after a periodic block snapshot.
 
 [CheckCargoTurns](tools/inspect/CheckCargoTurns.java) tracks Manifold
 production, loss of the tethered unit, nitrogen consumption and unloading
