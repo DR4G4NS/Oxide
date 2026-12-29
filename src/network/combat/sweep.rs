@@ -153,6 +153,7 @@ impl Frame {
                 },
             );
         }
+        let mut mixed = [false; 256];
         let mut players: Vec<_> = w
             .players
             .iter()
@@ -173,6 +174,7 @@ impl Frame {
             if possessed_unit_id(w, id).is_some() {
                 continue;
             }
+            mixed[team as usize] = true;
             insert(
                 team,
                 unit_hit_size(kind),
@@ -185,18 +187,8 @@ impl Frame {
                 },
             );
         }
-        let falling = wrecks::physics_bodies(w);
-        let slots: HashMap<_, _> = if falling.is_empty() {
-            HashMap::new()
-        } else {
-            w.unit_group_order
-                .lock()
-                .iter()
-                .enumerate()
-                .map(|(i, &id)| (id, i))
-                .collect()
-        };
-        for b in falling {
+        for b in wrecks::physics_bodies(w) {
+            mixed[b.team as usize] = true;
             insert(
                 b.team,
                 unit_hit_size(b.kind),
@@ -213,12 +205,13 @@ impl Frame {
             teams
                 .into_iter()
                 .map(|(team, mut units)| {
-                    // A falling unit keeps its original group slot until
-                    // impact, even though it no longer has live commands.
-                    if !slots.is_empty() {
-                        units.sort_by_key(|entry| match entry.value.id {
-                            ProjectileHit::Unit(id) => {
-                                slots.get(&id).copied().unwrap_or(usize::MAX)
+                    // Pilots and falling hulls share Groups.unit slots with
+                    // autonomous units. Only these teams need a merge.
+                    if mixed[team as usize] && units.len() > 1 {
+                        let order = w.unit_group_order.lock();
+                        units.sort_by_cached_key(|entry| match entry.value.id {
+                            ProjectileHit::Unit(id) | ProjectileHit::Player(id) => {
+                                order.slot(id).unwrap_or(usize::MAX)
                             }
                             _ => usize::MAX,
                         });

@@ -367,47 +367,10 @@ pub(super) fn acquire_at(
     if range <= 0.0 {
         return None;
     }
-    let mut best: Option<(f32, f32, i32, Target)> = None;
-    let mut consider = |other: &EnemyUnit| {
-        if other.team == team || other.team == 0 || other.health <= 0.0 {
-            return;
-        }
-        if unit_stats(other.unit_type).is_none_or(|s| {
-            !(s.targetable || s.vulnerable_with_payloads && !other.payloads.is_empty())
-        }) {
-            return;
-        }
-        let t = Target::unit(other);
-        if !t.matches(air, ground) {
-            return;
-        }
-        let (dx, dy) = (other.x - at.0, other.y - at.1);
-        let d2 = dx * dx + dy * dy - (t.radius * 2.0).powi(2);
-        if d2 >= range * range || dx.abs() >= range + t.radius || dy.abs() >= range + t.radius {
-            return;
-        }
-        let priority = crate::game::unit_types::unit_target_priority(other.unit_type);
-        if best.is_none_or(|(prev, d, id, _)| {
-            priority > prev || (priority == prev && (d2, other.id) < (d, id))
-        }) {
-            best = Some((priority, d2, other.id, t));
-        }
+    let hit = super::targeting::closest_unit(world, team, at, range, air, ground)?;
+    use crate::network::world::ProjectileHit;
+    let (ProjectileHit::Unit(id) | ProjectileHit::Player(id)) = hit else {
+        return None;
     };
-    for candidate in world.enemies.iter() {
-        consider(&candidate);
-    }
-    if air {
-        let ids: Vec<_> = world
-            .players
-            .iter()
-            .filter(|p| !p.dead && p.team != team)
-            .map(|p| p.unit_id)
-            .collect();
-        for id in ids {
-            if let Some(body) = super::avatar::body(world, id) {
-                consider(&body);
-            }
-        }
-    }
-    best.map(|(_, _, id, t)| (id, t))
+    super::targeting::locked(world, team, hit).map(|target| (id, target))
 }

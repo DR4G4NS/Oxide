@@ -140,6 +140,70 @@ pub(super) fn locked(world: &DynamicWorld, team: u8, hit: ProjectileHit) -> Opti
     }
 }
 
+/// ClosestEnemy and turret scans stop at the first equally ranked
+/// candidate. Walk the spatial index only on a tie, after all map
+/// guards are released. Most searches need just the single winner.
+struct Choice<T> {
+    leader: Option<(f32, f32, i32, T)>,
+    equal: std::collections::BTreeMap<i32, T>,
+}
+
+impl<T: Copy> Choice<T> {
+    fn new() -> Self {
+        Self {
+            leader: None,
+            equal: Default::default(),
+        }
+    }
+
+    fn offer(&mut self, priority: f32, cost: f32, key: i32, entry: T) {
+        if let Some((old, score, first, candidate)) = self.leader {
+            if priority == old && cost == score {
+                self.equal.insert(first, candidate);
+                self.equal.insert(key, entry);
+                return;
+            }
+            if !(priority > old || priority == old && cost < score) {
+                return;
+            }
+            self.equal.clear();
+        }
+        self.leader = Some((priority, cost, key, entry));
+    }
+
+    fn finish(self, visit: impl FnOnce(&mut dyn FnMut(i32))) -> Option<T> {
+        let (_, _, _, first) = self.leader?;
+        if self.equal.is_empty() {
+            return Some(first);
+        }
+        let mut result = None;
+        visit(&mut |key| {
+            if result.is_none() {
+                result = self.equal.get(&key).copied();
+            }
+        });
+        // Entries outside the world bounds are not indexed. Fall back
+        // deterministically for detached worlds without a valid tree.
+        result.or_else(|| self.equal.first_key_value().map(|(_, v)| *v))
+    }
+}
+
+pub(super) fn closest_unit(
+    world: &DynamicWorld,
+    team: u8,
+    at: Point,
+    range: f32,
+    air: bool,
+    ground: bool,
+) -> Option<ProjectileHit> {
+    enemy_unit(world, team, air, ground, |_, _, t| {
+        let (dx, dy) = (t.point.0 - at.0, t.point.1 - at.1);
+        let d = dx * dx + dy * dy - (t.radius * 2.).powi(2);
+        (d < range * range && dx.abs() < range + t.radius && dy.abs() < range + t.radius)
+            .then_some(d)
+    })
+}
+
 /// Both standard and tractor turrets prioritize the unit type before the
 /// individual weapon's distance or cost. Avatars are stored separately.
 pub(super) fn enemy_unit(
@@ -191,7 +255,7 @@ fn best_unit(
         let rules = world.wave_rules.read();
         rules.fog && !rules.is_ai_team(team)
     };
-    let mut best: Option<(f32, f32, i32, ProjectileHit)> = None;
+    let mut best = Choice::new();
     let mut consider = |u: &EnemyUnit, hit: ProjectileHit| {
         if u.team == team || u.team == 0 || u.health <= 0.0 {
             return;
@@ -213,11 +277,7 @@ fn best_unit(
             return;
         }
         let priority = unit_target_priority(u.unit_type);
-        if best.is_none_or(|(prev, old, id, _)| {
-            priority > prev || (priority == prev && (score, u.id) < (old, id))
-        }) {
-            best = Some((priority, score, u.id, hit));
-        }
+        best.offer(priority, score, u.id, hit);
     };
     for u in world.enemies.iter() {
         consider(&u, ProjectileHit::Unit(u.id));
@@ -235,7 +295,16 @@ fn best_unit(
             }
         }
     }
-    best.map(|v| v.3)
+    best.finish(|visit| {
+        // The caller already applied the weapon's range and target mask.
+        let bounds = [
+            -250.,
+            -250.,
+            world.width as f32 * 8. + 500.,
+            world.height as f32 * 8. + 500.,
+        ];
+        super::sweep::Frame::new(world).nearby_enemies(team, bounds, |id, _, _| visit(id));
+    })
 }
 
 fn visible(world: &DynamicWorld, team: u8, target: Target) -> bool {
@@ -268,7 +337,7 @@ pub(super) fn building_matching(
     eligible: impl Fn(Structure) -> bool,
 ) -> Option<Structure> {
     let capture = !friend && world.wave_rules.read().core_capture;
-    let mut best: Option<(f32, f32, Structure)> = None;
+    let mut best = Choice::new();
     let consider = |s: Structure| {
         if (s.team == 0 && !capture)
             || (s.team == team) != friend
@@ -284,17 +353,20 @@ pub(super) fn building_matching(
         let t = s.target();
         let d = (t.point.0 - at.0).hypot(t.point.1 - at.1) - t.radius;
         let priority = if friend { 0.0 } else { b.target_priority };
-        if d < range
-            && (friend || crate::network::fog::discovered(world, team, s.pos, b.size))
-            && best.is_none_or(|(p, old, v)| {
-                priority > p || (priority == p && (d, s.pos) < (old, v.pos))
-            })
-        {
-            best = Some((priority, d, s));
+        if d < range && (friend || crate::network::fog::discovered(world, team, s.pos, b.size)) {
+            best.offer(priority, d, s.pos, s);
         }
     };
     visit_structures(world, consider);
-    best.map(|(_, _, s)| s)
+    best.finish(|visit| {
+        let area = [at.0 - range, at.1 - range, range * 2., range * 2.];
+        super::flight_index::FlightIndex::default().visit_buildings_in_rect(
+            world,
+            area,
+            |side| (side == team) == friend,
+            |s| visit(s.value.pos),
+        );
+    })
 }
 
 /// Visit every root building once, including static buildings and all cores.
@@ -348,3 +420,6 @@ pub(super) fn at_tile(world: &DynamicWorld, pos: i32) -> Option<Structure> {
     });
     found
 }
+
+#[cfg(test)]
+mod tests;

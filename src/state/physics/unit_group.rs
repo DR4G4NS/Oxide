@@ -44,6 +44,10 @@ impl UnitGroup {
         true
     }
 
+    pub fn slot(&self, id: i32) -> Option<usize> {
+        self.slots.get(&id).copied()
+    }
+
     pub fn contains(&self, id: &i32) -> bool {
         self.slots.contains_key(id)
     }
@@ -95,6 +99,10 @@ mod tests {
                 _ => &[3, 5],
             };
             assert_eq!(rest, expected);
+            assert_eq!(g.slot(removed), None);
+            for (i, &id) in g.iter().enumerate() {
+                assert_eq!(g.slot(id), Some(i));
+            }
             g.begin();
             assert_eq!(
                 std::iter::from_fn(|| g.next_turn()).collect::<Vec<_>>(),

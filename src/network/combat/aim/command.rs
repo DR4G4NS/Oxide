@@ -116,13 +116,7 @@ impl Search<'_> {
     }
 
     fn choose_unit(&self, at: Point, range: f32, air: bool, ground: bool) -> Option<ProjectileHit> {
-        let u = self.unit;
-        targeting::enemy_unit(self.world, u.team, air, ground, |_, _, t| {
-            let (dx, dy) = (t.point.0 - at.0, t.point.1 - at.1);
-            let d = dx * dx + dy * dy - (t.radius * 2.).powi(2);
-            (d < range * range && dx.abs() < range + t.radius && dy.abs() < range + t.radius)
-                .then_some(d)
-        })
+        targeting::closest_unit(self.world, self.unit.team, at, range, air, ground)
     }
 
     fn recall(&self, lock: Option<Lock>) -> Option<Sight> {

@@ -1403,6 +1403,16 @@ charge and neutral teams with core capture on and off. With waves disabled,
 the game seeds its attempts from a clock and the field's JVM identity.
 The probe supplies the same local identity as Oxide for this case.
 
+[CheckTargetOrder](tools/inspect/CheckTargetOrder.java) compares 720
+layouts with equal-cost buildings and 1,440 searches for enemy units.
+Two to eight bodies share a ring, including groups split between teams,
+core ships controlled by players and AI, and targets with different hit
+sizes. After removing the first unit the oracle rebuilds the team trees.
+The [Rust test](src/network/combat/targeting/tests.rs) checks the selected
+IDs for free aim, a turret and an Anthicus missile. Reproduce with
+`cargo test --locked --lib equal_cost_targets -- --test-threads=1`
+and the four-JAR gate.
+
 [CheckCoreChoices](tools/inspect/CheckCoreChoices.java) makes 5,440
 queries across eight layouts with equidistant targets. Ground units
 scan active teams in registration order. For a flagged target, aircraft
