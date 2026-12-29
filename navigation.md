@@ -1118,6 +1118,19 @@ the two internal BlockUnit types have no independent record. The other
 272 cases include mount controls, command defaults and abilities.
 [CheckWaveAI](tools/inspect/CheckWaveAI.java) then follows the unit-level
 aim and firing state for 77,347 ticks, including Crawler's final trigger.
+It also sends 11 unit types along 110 routes with randomized strategic
+orders or a neutral core. The 17,490 additional ticks check movement,
+aim, 13,600 mount firing requests and 770 full sync records.
+
+[CheckWaveFields](tools/inspect/CheckWaveFields.java) reads the source cells
+of the official ground pathfinder. In 2,560 fields, 915 add one category of
+targets to the core destinations. The test compares 8,068 source cells,
+including empty generators, disabled buildings, batteries with and without
+charge and neutral teams with core capture on and off. With waves disabled,
+the game seeds its attempts from a clock and the field's JVM identity.
+The probe supplies the same local identity as Oxide for this case.
+The station comparison samples repairs and strategic target eligibility
+together over 23,040 building updates.
 The same state backs `@shooting`, `@shootX` and `@shootY`, in tile units.
 A weapon can track a moving target even while the chassis retains its
 previous aim. A Retusa repair beam can be active while `@shooting` is

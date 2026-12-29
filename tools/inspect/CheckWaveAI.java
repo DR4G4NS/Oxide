@@ -31,8 +31,9 @@ public final class CheckWaveAI {
         Vars.state=new GameState();
         Vars.state.rules.unitCap=1000;
         Vars.state.rules.waves=true;
-        Vars.state.rules.randomWaveAI=mode==3;
-        Vars.state.wave=17;
+        Vars.state.rules.randomWaveAI=mode==3 || mode>=6 && mode<14;
+        Vars.state.rules.coreCapture=mode==15;
+        Vars.state.wave=mode>=6?mode-5:17;
         Vars.indexer=new BlockIndexer();
         Vars.pathfinder=new Pathfinder();
         Vars.spawner=new WaveSpawner();
@@ -49,6 +50,7 @@ public final class CheckWaveAI {
             if(tile.build instanceof CoreBuild core)Vars.state.teams.registerCore(core);
             if(block==308||block==315||block==182)tile.build.items.set(mindustry.content.Items.copper,1);
             tile.build.efficiency=1f;
+            if(mode>=6 && (block==325||block==345||block==384||block==426))tile.build.enabled=false;
             Vars.indexer.addIndex(tile);
             buildings.add(tile);
         }
@@ -174,7 +176,7 @@ public final class CheckWaveAI {
         if(adjacent!=null)adjacent.remove();
     }
 
-    public static void main(String[] args)throws Exception{
+    static void init()throws Exception{
         Version.init();
         CheckPathfinder.init(72,72);
         Vars.collisions=new EntityCollisions();
@@ -187,11 +189,27 @@ public final class CheckWaveAI {
         fallback=AIController.class.getDeclaredField("fallback");
         target.setAccessible(true);
         fallback.setAccessible(true);
+    }
+
+    static void diversions(String folder)throws Exception{
+        int old=routes,steps=ticks,prior=shots,bodies=CheckUnitFocus.samples;
+        var file=Path.of(folder,"wave-diversions-"+Version.buildString()+".bin");
+        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))){
+            while(in.available()>0)trace(in);
+        }
+        if(errors>0 || routes-old!=110 || ticks-steps!=17490 || shots-prior!=13600 || CheckUnitFocus.samples-bodies!=770)throw new AssertionError(errors+" strategic routes differ out of "+(routes-old));
+        System.out.println("Strategic routes="+(routes-old)+" ticks="+(ticks-steps)+" shots="+(shots-prior)+
+            " sync="+(CheckUnitFocus.samples-bodies));
+    }
+
+    public static void main(String[] args)throws Exception{
+        init();
         var file=Path.of(args[0],"wave-ai-"+Version.buildString()+".bin");
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))){
             while(in.available()>0)trace(in);
         }
         if(errors>0)throw new AssertionError(errors+" routes differ out of "+routes);
         System.out.println("OK wave AI build="+Version.buildString()+" routes="+routes+" ticks="+ticks+" shots="+shots+" triggers="+triggers+" crawler-steps="+crawling+" consumed-pool-samples="+drained+" weapon-sensors="+(3*ticks)+" sync="+CheckUnitFocus.samples);
+        diversions(args[0]);
     }
 }

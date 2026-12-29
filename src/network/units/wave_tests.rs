@@ -62,11 +62,18 @@ fn target_key(hit: Option<ProjectileHit>) -> i32 {
 #[test]
 fn wave_controllers_track_chassis_mounts_flag_priorities_and_escorts() {
     for version in [SimulationVersion::Current, SimulationVersion::Previous] {
-        compare(version);
+        compare(version, false);
     }
 }
 
-fn compare(version: SimulationVersion) {
+#[test]
+fn strategic_wave_targets_drive_actual_routes_and_mount_locks() {
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        compare(version, true);
+    }
+}
+
+fn compare(version: SimulationVersion, strategic: bool) {
     let mut data = Vec::new();
     let (mut routes, mut ticks, mut shots, mut triggers) = (0, 0, 0, 0);
     for kind in 0..UNIT_COUNT as i16 {
@@ -85,8 +92,17 @@ fn compare(version: SimulationVersion) {
             .collect();
         // Compare both a fully repacked map and the normal incremental
         // TileChange events when a tank destroys a wall under its tracks.
-        let modes = if (38..=42).contains(&kind) { 6 } else { 5 };
-        for scenario in 0..modes {
+        let modes = if strategic {
+            if !matches!(kind, 0 | 10 | 11 | 15 | 25 | 38 | 43 | 45 | 49 | 52 | 54) {
+                continue;
+            }
+            6..16
+        } else if (38..=42).contains(&kind) {
+            0..6
+        } else {
+            0..5
+        };
+        for scenario in modes {
             let live = scenario == 5;
             let mode = if live { 1 } else { scenario };
             if matches!(mode, 2 | 3)
@@ -111,9 +127,29 @@ fn compare(version: SimulationVersion) {
             world.overlays = vec![0; 72 * 72];
             world.core_position = (58 << 16) | 36;
             world.wave_rules.write().waves_enabled = true;
-            world.wave_rules.write().random_wave_ai = mode == 3;
-            world.game_state.wave.store(17, Ordering::Relaxed);
+            world.wave_rules.write().random_wave_ai = mode == 3 || (6..14).contains(&mode);
+            world.wave_rules.write().core_capture = mode == 15;
+            world.game_state.wave.store(
+                if strategic { mode as u32 - 5 } else { 17 },
+                Ordering::Relaxed,
+            );
             let mut buildings = vec![(58, 36, 339, 1)];
+            if (6..14).contains(&mode) {
+                // Lead different movement classes away from the core.
+                buildings.extend([
+                    (39, 10, 308, 1),
+                    (32, 58, 345, 1),
+                    (41, 56, 182, 1),
+                    (55, 16, 315, 1),
+                    (31, 52, 426, 1),
+                    (45, 61, 325, 1),
+                    (46, 15, 384, 1),
+                    (44, 56, 345, 1),
+                    (25, 27, 345, 2),
+                ]);
+            } else if mode >= 14 {
+                buildings.push((32, 13, 339, 0));
+            }
             if mode == 1 {
                 buildings.extend((21..=36).map(|y| (32, y, 216, 1)));
                 buildings.push((25, 36, 217, 1));
@@ -181,6 +217,9 @@ fn compare(version: SimulationVersion) {
             for (x, y, block, team) in buildings {
                 let pos = (x << 16) | y;
                 place(&world, pos, block, team);
+                if strategic && matches!(block, 325 | 345 | 384 | 426) {
+                    world.tiles.get_mut(&pos).unwrap().enabled = false;
+                }
                 data.write_i(pos).unwrap();
                 data.write_s(block).unwrap();
                 data.write_b(team).unwrap();
@@ -199,7 +238,8 @@ fn compare(version: SimulationVersion) {
             let mut frames = Vec::new();
             let mut duration = 0;
             crate::network::buildings::construction::index_world(&mut world);
-            for tick in 1..=480 {
+            let steps = if strategic { 159 } else { 480 };
+            for tick in 1..=steps {
                 *world.game_state.simulation_time.write() = 1000. + tick as f32;
                 world
                     .game_state
@@ -318,10 +358,16 @@ fn compare(version: SimulationVersion) {
         "wave controllers {} routes={routes} ticks={ticks} shots={shots} triggers={triggers}",
         version.name()
     );
-    assert_eq!((routes, ticks, shots, triggers), (162, 77_347, 103_277, 2));
+    let group = if strategic {
+        assert_eq!((routes, ticks, shots, triggers), (110, 17_490, 13_600, 0));
+        "wave-diversions"
+    } else {
+        assert_eq!((routes, ticks, shots, triggers), (162, 77_347, 103_277, 2));
+        "wave-ai"
+    };
     if let Some(dir) = std::env::var_os("OXIDE_WAVE_FIXTURES") {
         std::fs::write(
-            std::path::Path::new(&dir).join(format!("wave-ai-{}.bin", version.name())),
+            std::path::Path::new(&dir).join(format!("{group}-{}.bin", version.name())),
             data,
         )
         .unwrap();

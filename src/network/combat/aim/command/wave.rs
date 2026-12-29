@@ -1,6 +1,7 @@
 //! Autonomous movement and targeting for waves. The mount commands are
 //! computed at the pre-steering pivot. Ground units can then redirect their
 //! *next* lock to a nearby core without redirecting this tick's shot.
+mod fields;
 mod flight;
 mod ground;
 use super::*;
@@ -28,6 +29,8 @@ pub(crate) struct Lanes {
     default_team: u8,
     wave_team: u8,
     waves: bool,
+    random: bool,
+    capture: bool,
     pvp: bool,
     exclusion: f32,
 }
@@ -36,7 +39,7 @@ impl Lanes {
     pub(crate) fn new(world: &DynamicWorld) -> Self {
         let mut cores = Vec::new();
         targeting::visit_cores(world, |c| {
-            if c.team != 0 && c.health > 0. {
+            if c.health > 0. {
                 cores.push(c);
             }
         });
@@ -56,6 +59,8 @@ impl Lanes {
             default_team: rules.default_team,
             wave_team: rules.wave_team,
             waves: rules.waves_enabled,
+            random: rules.random_wave_ai,
+            capture: rules.core_capture,
             pvp: rules.pvp,
             exclusion: rules.drop_zone_radius,
         }

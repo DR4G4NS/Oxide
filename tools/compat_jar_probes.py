@@ -651,7 +651,11 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "legacy_units_fire_authoritative_volleys_over_complete_attack_cycles",
         ], "CheckVolleys", f"OK wave volleys build={target.build} ticks=3060 shots=325")
         fixture_probe(jar_path, tmp_path, "OXIDE_WAVE_FIXTURES", [
+            "random_ground_fields_choose_one_live_group_plus_all_enemy_core_tiles",
+        ], "CheckWaveFields", f"OK wave fields build={target.build} fields=2560 cells=8068 diversions=915")
+        fixture_probe(jar_path, tmp_path, "OXIDE_WAVE_FIXTURES", [
             "wave_controllers_track_chassis_mounts_flag_priorities_and_escorts",
+            "strategic_wave_targets_drive_actual_routes_and_mount_locks",
         ], "CheckWaveAI", f"OK wave AI build={target.build} routes=162 ticks=77347 shots=103277 triggers=2 crawler-steps=1920 consumed-pool-samples=4975")
         fixture_probe(jar_path, tmp_path, "OXIDE_WAVE_FIXTURES", [
             "mobile_wave_attackers_launch_after_steering_and_apply_instant_damage",

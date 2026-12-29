@@ -270,6 +270,19 @@ pub(crate) fn initialize(t: &mut DynamicTile, game: &GameState) {
 pub(crate) fn efficiency(t: &DynamicTile) -> f32 {
     Cycle::get(t).map_or(0., |c| c.efficiency)
 }
+/// Strategic target selection excludes BlockStatus.noInput. A beam
+/// with no potential power reports that status even while disabled.
+/// The tower uses the normal consumer check, including its idle state.
+pub(crate) fn targetable(t: &DynamicTile, tick: f64) -> bool {
+    let cycle = Cycle::get(t);
+    if matches!(t.block, 384 | 385) && cycle.is_none_or(|c| c.potential <= 0.01) {
+        return false;
+    }
+    !t.enabled
+        || cycle
+            .is_none_or(|c| c.targets.is_empty() || (tick / 30.).fract() < f64::from(c.efficiency))
+}
+
 pub(crate) fn supplied(t: &DynamicTile) -> bool {
     Cycle::get(t).is_none_or(|c| c.supplied)
 }

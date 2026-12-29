@@ -14,6 +14,9 @@ use crate::{
     },
 };
 
+#[cfg(test)]
+mod tests;
+
 impl Lanes {
     fn field(&self, u: &EnemyUnit) -> Option<&crate::network::combat::enemy::NavigationGrid> {
         let class = NavigationClass::for_unit(u.unit_type);
@@ -29,19 +32,7 @@ impl Lanes {
             return;
         }
         let class = NavigationClass::for_unit(u.unit_type);
-        let mut goals: Vec<_> = self
-            .cores
-            .iter()
-            .filter(|c| c.team != u.team)
-            .filter_map(|c| navigation_index(world, c.pos >> 16, c.pos as i16 as i32))
-            .collect();
-        if self.waves && self.default_team == u.team {
-            goals.extend(
-                self.spawns.iter().filter_map(|p| {
-                    navigation_index(world, world_to_tile(p.0), world_to_tile(p.1))
-                }),
-            );
-        }
+        let goals = self.goals(world, u.team, class);
         if goals.is_empty() {
             return;
         }
@@ -50,6 +41,25 @@ impl Lanes {
             class,
             enemy_goals_field(world, class, u.team, goals),
         ));
+    }
+    fn goals(&self, world: &DynamicWorld, team: u8, class: NavigationClass) -> Vec<usize> {
+        let mut goals: Vec<_> = self
+            .cores
+            .iter()
+            .filter(|c| c.team != team && (c.team != 0 || self.capture))
+            .filter_map(|c| navigation_index(world, c.pos >> 16, c.pos as i16 as i32))
+            .collect();
+        if self.random && self.wave_team == team {
+            fields::extend(self, world, team, class, &mut goals);
+        }
+        if self.waves && self.default_team == team {
+            goals.extend(
+                self.spawns.iter().filter_map(|p| {
+                    navigation_index(world, world_to_tile(p.0), world_to_tile(p.1))
+                }),
+            );
+        }
+        goals
     }
 }
 

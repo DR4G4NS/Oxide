@@ -9,7 +9,7 @@ use crate::network::{
 
 /// A generator with no input drops out of strategic selection. A disabled
 /// generator or one with stored items stays visible to targetFlagActive.
-fn available(world: &DynamicWorld, b: Structure) -> bool {
+pub(super) fn available(world: &DynamicWorld, b: Structure) -> bool {
     let stats = block_stats(b.block);
     if !stats.targetable {
         return false;
@@ -19,6 +19,12 @@ fn available(world: &DynamicWorld, b: Structure) -> bool {
     };
     if stats.flags & (1 << 6) != 0 && stats.power_capacity > 0. {
         return t.power_stored / stats.power_capacity > 0.001;
+    }
+    if matches!(t.block, 384 | 385 | 397) {
+        return crate::network::economy::stations::targetable(
+            &t,
+            world.game_state.simulation_time.tick(),
+        );
     }
     if !t.enabled || t.stored_amount > 0 || t.inventory.iter().any(|&(_, n)| n > 0) {
         return true;
@@ -35,9 +41,10 @@ fn flagged(search: &Search<'_>, at: Point, flag: u8, active: bool) -> Option<Sig
     if team == 0 || flag >= 32 {
         return None;
     }
+    let capture = world.wave_rules.read().core_capture;
     let mut candidates = Vec::new();
     let mut collect = |b: Structure| {
-        if b.team != 0
+        if (b.team != 0 || capture)
             && b.team != team
             && b.health > 0.
             && block_stats(b.block).flags & (1 << flag) != 0

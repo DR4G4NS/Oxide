@@ -51,6 +51,15 @@ building generation or origin instead. The first outlet among pre-existing
 neighbours can therefore differ between two processes, including two JVMs.
 Oxide JSON checkpoints retain the actual ordered list and per-item cursors.
 
+### Ground destinations without waves
+
+With `randomWaveAI` enabled and waves disabled, the official pathfinder
+uses the Java object's identity hash in addition to the current time.
+[Oxide](src/network/combat/aim/command/wave/fields.rs) uses the team and
+movement class as a stable local key. [CheckWaveFields](tools/inspect/CheckWaveFields.java)
+compares equal keys. Independent processes can select different destinations
+in this mode. With waves enabled, the seed is the wave number.
+
 ### Campaign transitions
 
 [Managed sectors](src/network/wire/bootstrap/campaign.rs) generate the
