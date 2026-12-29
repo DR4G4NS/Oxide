@@ -108,6 +108,12 @@ getblock building plant 125 83
 control enabled source 1 0 0 0
 getblock building dock 107 83
 setprop @water dock 1500
+getblock building gun 145 100
+sensor speed gun @timescale
+op mul percent speed 100
+setprop @metaglass store percent
+sensor repaired gun @health
+setprop @sand store repaired
 sensor landed dock @copper
 setprop @titanium store landed
 sensor heat plant @heat
@@ -127,6 +133,19 @@ jump 27 always 0 0"""
         world["tiles"].append(dict(tile, position=pos, block=428, occupied=cells,
                                    config=[5, 0, 0, 0], enabled=True,
                                    inventory=[], power_links=[], health=10.0))
+        # A damaged, empty Duo within both pulses. Outside the range of
+        # the other lines so the shipment and heat meters run independently.
+        node = (144 << 16) | 97
+        fast = (141 << 16) | 100
+        mend = (144 << 16) | 100
+        gun = (145 << 16) | 100
+        for pos, block, links in [(fast, 247, [node]), (mend, 245, [node]),
+                                  (node, 410, [fast, mend]), (gun, 349, [])]:
+            width = 2 if block == 247 else 1
+            cells = [pos + (i << 16) + j for i in range(width) for j in range(width)]
+            world["tiles"].append(dict(tile, position=pos, block=block, occupied=cells,
+                                       inventory=[], power_links=links, config=[0],
+                                       enabled=True, health=70.0 if block == 349 else 10.0))
         # One heat source, two redirectors, a three-way split and the
         # atmospheric concentrator. The vault reports its received heat.
         for x, y, block, side in [(115, 83, 418, 1), (116, 82, 207, 2), (119, 83, 206, 3),
@@ -268,6 +287,8 @@ jump 27 always 0 0"""
                         or f"SMOKE_OK mixed client={build} " not in text
                         or f"place=true idle=true break=true mode={args.mode} firingBuilder=true chat=true predictedShot=true duplicateCalls=0" not in text):
                     raise RuntimeError(f"missing success marker for {build}")
+                if args.mode == "survival" and f"SMOKE_OK projector client={build} speed=150 " not in text:
+                    raise RuntimeError(f"missing overdrive and repair readings for {build}")
                 if args.mode == "survival" and f"SMOKE_OK landing client={build} calls=1 copper=100 " not in text:
                     raise RuntimeError(f"missing landing pad shipment for {build}")
                 if args.mode == "survival" and f"SMOKE_OK heat client={build} source=1000 plant=333 " not in text:

@@ -1062,7 +1062,9 @@ public final class SmokeJoin1597 {
         static final int dryTank = 117 << 16 | 91, logicVault = 118 << 16 | 98;
         static final int bank = 116 << 16 | 88, board = 116 << 16 | 93, half = 115 << 16 | 93;
         static final int heater = 115 << 16 | 83, landing = 107 << 16 | 83;
-        static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked, factory, upgrade, dryTank, bank, board, half, heater, landing};
+        static final int gun = 145 << 16 | 100;
+        int percent, repaired;
+        static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked, factory, upgrade, dryTank, bank, board, half, heater, landing, gun};
         int mirrored, energy, temperature, arrivals, landed;
         float charge;
         float filled;
@@ -1229,6 +1231,12 @@ public final class SmokeJoin1597 {
                     var build = block.newBuilding().create(block, mindustry.game.Team.sharded);
                     build.readSync(arc.util.io.Reads.get(in), build.version());
                     int x = pos >> 16;
+                    if (pos == gun && elapsed - correctedAt > 360) {
+                        if (block.id != 349 || build.timeScale()!=1.5f || !(build.health > 70 && build.health<=build.maxHealth))
+                            throw new AssertionError("target speed " + build.timeScale() + " health " + build.health);
+                        flow |= 32768;
+                        continue;
+                    }
                     if (pos == landing && elapsed - correctedAt > 360) {
                         if (!(build instanceof mindustry.world.blocks.campaign.LandingPad.LandingPadBuild b)
                                 || b.arriving != null || b.config != mindustry.content.Items.copper
@@ -1281,6 +1289,10 @@ public final class SmokeJoin1597 {
                         lastReading = reading;
                         logicSamples++;
                         if (elapsed - correctedAt > 360 && reading > firstReading) {
+                            percent = build.items.get(mindustry.content.Items.metaglass);
+                            repaired = build.items.get(mindustry.content.Items.sand);
+                            if (percent!=150 || repaired<=70)
+                                throw new AssertionError("projector reads " + percent + "% health " + repaired);
                             landed = build.items.get(mindustry.content.Items.titanium);
                             if (landed != 100) throw new AssertionError("logic reads " + landed + " delivered items");
                             temperature = build.items.get(mindustry.content.Items.thorium);
@@ -1441,6 +1453,8 @@ public final class SmokeJoin1597 {
             System.out.println("SMOKE_OK mass driver client=" + Version.buildString() + " cargo=35/18"
                 + " senderSnapshots=" + sent + " receiverSnapshots=" + delivered + " ticks=" + elapsed);
             if (energy != Math.round(charge)) throw new AssertionError("battery " + charge + " meter " + energy);
+            System.out.println("SMOKE_OK projector client=" + Version.buildString() + " speed=" + percent
+                + " health=" + repaired + " ticks=" + (elapsed - correctedAt));
             if (arrivals != 1) throw new AssertionError("landing calls " + arrivals);
             System.out.println("SMOKE_OK landing client=" + Version.buildString() + " calls=" + arrivals
                 + " copper=" + landed + " ticks=" + (elapsed - correctedAt));
