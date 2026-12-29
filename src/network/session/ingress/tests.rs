@@ -224,3 +224,43 @@ fn registry_boundary_and_framework_lengths_match_the_arcnet_reader() {
         std::fs::write(std::path::Path::new(&dir).join("registry.bin"), bytes).unwrap();
     }
 }
+
+#[test]
+fn repeated_world_transfers_use_distinct_headers_and_matching_chunks() {
+    use crate::network::{codec::read_tcp_packet, session::world_stream_frames};
+    let sizes = [
+        1usize, 31, 35, 36, 250, 1023, 1024, 1025, 2048, 4096, 14037, 100001,
+    ];
+    let mut trace = (sizes.len() as i32).to_be_bytes().to_vec();
+    let mut previous: Option<i32> = None;
+    for size in sizes {
+        let source: Vec<u8> = (0..size).map(|i| (i % 131) as u8).collect();
+        let frames = world_stream_frames(&source).unwrap();
+        let begin = read_tcp_packet(frames[0].as_slice()).unwrap();
+        assert_eq!(begin[0], 0);
+        assert_eq!(begin[9], 2);
+        let id = i32::from_be_bytes(begin[1..5].try_into().unwrap());
+        if let Some(old) = previous {
+            assert_eq!(id, old.wrapping_add(1));
+        }
+        previous = Some(id);
+        assert_eq!(
+            i32::from_be_bytes(begin[5..9].try_into().unwrap()),
+            size as i32
+        );
+        assert_eq!(frames.len(), 1 + size.div_ceil(1024));
+        for (frame, expected) in frames[1..].iter().zip(source.chunks(1024)) {
+            let chunk = read_tcp_packet(frame.as_slice()).unwrap();
+            assert_eq!(chunk[0], 1);
+            assert_eq!(chunk[1..5], id.to_be_bytes());
+            assert_eq!(chunk[5..7], (expected.len() as u16).to_be_bytes());
+            assert_eq!(&chunk[7..], expected);
+        }
+        trace.extend((size as i32).to_be_bytes());
+        trace.extend(source);
+        trace.extend(frames.into_iter().flatten());
+    }
+    if let Some(dir) = std::env::var_os("OXIDE_RPC_FIXTURES") {
+        std::fs::write(std::path::Path::new(&dir).join("streams.bin"), trace).unwrap();
+    }
+}

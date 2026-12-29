@@ -641,6 +641,7 @@ public final class SmokeJoin1597 {
     /** Two world resets on the same connection, with a rejected request
      * between them. The server must keep the existing unit and sequence. */
     private static final class Refresh {
+        final java.util.Set<Integer> transfers=new java.util.HashSet<>();
         int playerID=-1,starts;
         volatile int loads, notices, welcomes;
         final CountDownLatch cooldown=new CountDownLatch(1);
@@ -680,7 +681,7 @@ public final class SmokeJoin1597 {
             if(notices!=1 || welcomes!=1)
                 throw new AssertionError("sync notices="+notices+" private welcomes="+welcomes);
             System.out.println("SMOKE_OK presence client="+Version.buildString()+" public=1 private=1");
-            System.out.println("SMOKE_OK sync client="+Version.buildString()+" worlds="+loads+
+            System.out.println("SMOKE_OK sync client="+Version.buildString()+" worlds="+loads+" streams="+transfers.size()+
                 " cooldown=true reconnect=false spawns="+spawns);
         }
     }
@@ -1738,6 +1739,8 @@ public final class SmokeJoin1597 {
                     refresh.begin();
                     confirmed.set(false);
                 } else if (object instanceof Packets.StreamBegin begin) {
+                    if(refresh!=null && !refresh.transfers.add(begin.id))
+                        throw new AssertionError("duplicate world transfer ID "+begin.id);
                     streams.incrementAndGet();
                     streamId.set(begin.id);
                     streamTotal.set(begin.total);

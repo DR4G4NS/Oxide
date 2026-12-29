@@ -90,7 +90,7 @@ trap cleanup EXIT
 # Binding the sockets precedes map and checkpoint restoration. Start the
 # discovery timer only after the listener has installed the live world.
 for ((attempt=0; attempt<450; ++attempt)); do
-    if grep -q 'Headless Console Ready' "$server_log"; then break; fi
+    if [[ -f "$server_log" ]] && grep -q 'Headless Console Ready' "$server_log"; then break; fi
     if ! kill -0 "$server_pid" 2>/dev/null; then break; fi
     sleep 0.1
 done

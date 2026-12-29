@@ -102,6 +102,7 @@ public final class CheckRegistry {
             compare(input);
         }
         exchange();
+        CheckWorldStreams.verify(dir);
         System.out.println("OK registry build=" + Version.buildString()
             + " unknown=82 framework=2048 replies=256 udpIsolated=1 tcpClosed=1");
     }

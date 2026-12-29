@@ -445,6 +445,12 @@ ports. With one registered peer, an unknown ID in UDP leaves the session
 open and the same ID over TCP closes it. The [Rust session test](src/network/session/diagnostics.rs)
 also exercises a live switch to the previous permissive policy and back.
 Only the flag byte 1 denotes a ping reply.
+[CheckWorldStreams](tools/inspect/CheckWorldStreams.java) captures 12 consecutive
+world transfers (123,607 input bytes) through the JAR's ArcNet connection and
+compares every framed byte of the 12 headers and 127 chunks. Stream IDs start
+at 1 for a fresh server and advance across joins, map changes and `/sync`.
+Run `cargo test --locked --lib repeated_world_transfers -- --test-threads=1`
+or `OXIDE_SMOKE_SCENARIO=sync bash tools/smoke/smoke_join_1597.sh` for a live refresh.
 [CheckForwarding](tools/inspect/CheckForwarding.java) runs all 13 generated
 forwarders with three connections through the default NetProvider delivery
 methods. It compares packet bytes and 35 recipients. Four calls exclude the

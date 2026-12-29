@@ -92,10 +92,19 @@ pub fn framework_ping_reply(id: i32) -> [u8; 9] {
 /// re-streaming connected players after a hot map swap (frames are queued
 /// through the per-connection outbound channel).
 pub fn world_stream_frames(world: &[u8]) -> std::io::Result<Vec<Vec<u8>>> {
-    let stream_id = 1i32;
+    // The vanilla registry consumes ID 0 when it registers StreamBegin.
+    // All peers, including refreshes and new maps, share the counter.
+    static NEXT_STREAM_ID: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(1);
+    let total = i32::try_from(world.len()).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "world stream exceeds signed length",
+        )
+    })?;
+    let stream_id = NEXT_STREAM_ID.fetch_add(1, Ordering::Relaxed);
     let mut begin = Vec::with_capacity(9);
     begin.extend_from_slice(&stream_id.to_be_bytes());
-    begin.extend_from_slice(&(world.len() as i32).to_be_bytes());
+    begin.extend_from_slice(&total.to_be_bytes());
     begin.push(2); // Net.packetIdWorldStream
     let mut frames = Vec::new();
     let mut frame = Vec::new();

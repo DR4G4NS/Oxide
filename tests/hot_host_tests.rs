@@ -292,11 +292,7 @@ fn host_map_swaps_resets_persists_and_restreams_players() {
     let begin = outbound.try_recv().expect("StreamBegin frame");
     let decoded = read_packet(Cursor::new(&begin[2..])).unwrap();
     assert_eq!(decoded[0], 0, "StreamBegin packet id");
-    assert_eq!(
-        i32::from_be_bytes(decoded[1..5].try_into().unwrap()),
-        1,
-        "stream id"
-    );
+    let stream_id = i32::from_be_bytes(decoded[1..5].try_into().unwrap());
     let total = i32::from_be_bytes(decoded[5..9].try_into().unwrap()) as usize;
     assert_eq!(decoded[9], 2, "Net.packetIdWorldStream");
     // Remaining frames: StreamChunk (packet id 1), 1024-byte slices.
@@ -305,7 +301,7 @@ fn host_map_swaps_resets_persists_and_restreams_players() {
         assert_eq!(decoded[0], 1, "StreamChunk packet id");
         assert_eq!(
             i32::from_be_bytes(decoded[1..5].try_into().unwrap()),
-            1,
+            stream_id,
             "stream id"
         );
         let length = i16::from_be_bytes(decoded[5..7].try_into().unwrap()) as usize;
@@ -549,11 +545,7 @@ fn world_stream_frames_match_handshake_layout() {
 
     let begin = read_packet(Cursor::new(&frames[0][2..])).unwrap();
     assert_eq!(begin[0], 0, "StreamBegin packet id");
-    assert_eq!(
-        i32::from_be_bytes(begin[1..5].try_into().unwrap()),
-        1,
-        "stream id"
-    );
+    let stream_id = i32::from_be_bytes(begin[1..5].try_into().unwrap());
     assert_eq!(
         i32::from_be_bytes(begin[5..9].try_into().unwrap()),
         stream.len() as i32,
@@ -567,7 +559,7 @@ fn world_stream_frames_match_handshake_layout() {
         assert_eq!(chunk[0], 1, "StreamChunk packet id");
         assert_eq!(
             i32::from_be_bytes(chunk[1..5].try_into().unwrap()),
-            1,
+            stream_id,
             "stream id"
         );
         let length = i16::from_be_bytes(chunk[5..7].try_into().unwrap()) as usize;
