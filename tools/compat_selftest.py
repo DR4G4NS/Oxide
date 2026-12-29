@@ -892,6 +892,75 @@ test "$FAIL_PROFILE" != "$profile"
                   and first[1] == second[1] and run.returncode == int(failed != "none"), run.stderr)
 
 
+def test_dual_exports() -> None:
+    """Run two profile gates concurrently against one synthetic paired export."""
+    import os
+    import subprocess
+    from concurrent.futures import ThreadPoolExecutor
+    import compat_jar_probes as probes
+
+    if not sys.platform.startswith("linux"):
+        return
+    builds = [probes.target_from_file(REPO_ROOT / "compat/current.toml", key).build
+              for key in ("target", "previous")]
+    with tempfile.TemporaryDirectory() as temp:
+        pool = Path(temp)
+        jobs = []
+        comparisons = []
+
+        def command(cmd, **kwargs):
+            if cmd[0] == "java":
+                directory = Path(cmd[-1])
+                build = directory.name
+                src = directory / f"march-{build}.bin"
+                if list(directory.iterdir()) != [src] or src.read_text() != build:
+                    raise AssertionError("wrong profile export")
+                comparisons.append((build, Path(cmd[-3].split(os.pathsep)[0]).name))
+                output = "tested"
+            else:
+                jobs.append(cmd)
+                directory = Path(kwargs["env"]["OXIDE_MARCH_FIXTURES"])
+                for build in builds:
+                    (directory / f"march-{build}.bin").write_text(build)
+                output = "1 passed; 0 failed"
+            return subprocess.CompletedProcess(cmd, 0, output, "")
+
+        def replay(build):
+            directory = pool / build
+            directory.mkdir()
+            probes.check_fixture(Path("desktop"), directory, "OXIDE_MARCH_FIXTURES", ["march"],
+                                 "CheckMarch", "tested", server=Path("server"), build=build)
+
+        with patch.dict(os.environ, OXIDE_PAIRED_EXPORTS=temp, OXIDE_FIXTURE_RUNNER="/runner",
+                        OXIDE_FIXTURE_LOCK="/lock"), patch.object(subprocess, "run", command), \
+                ThreadPoolExecutor(max_workers=2) as workers:
+            list(workers.map(replay, builds))
+        check("two profiles share one full Rust export",
+              jobs == [["flock", "/lock", "/runner", "march", "--test-threads=1"]])
+        check("both profiles still run on desktop and server",
+              sorted(comparisons) == sorted((b, e) for b in builds for e in ("desktop", "server")))
+        (pool / builds[0] / f"march-{builds[0]}.bin").write_text("changed")
+        check("gate receives a private copy", (pool / "CheckMarch" /
+              f"march-{builds[0]}.bin").read_text() == builds[0])
+
+        for case in ("missing", "empty", "unexpected", "interrupted"):
+            def broken(output):
+                (output / f"escort-{builds[0]}.bin").write_text("one")
+                if case != "missing":
+                    (output / f"escort-{builds[1]}.bin").write_text("" if case == "empty" else "two")
+                if case == "unexpected":
+                    (output / "extra").write_text("extra")
+                if case == "interrupted":
+                    raise RuntimeError("interrupted")
+
+            rejected = False
+            try:
+                probes.share_export(pool, "CheckEscort", builds[0], pool, broken)
+            except (ValueError, RuntimeError):
+                rejected = True
+            check(f"reject {case} dual output", rejected and not (pool / "CheckEscort").exists())
+
+
 def test_jar_shards() -> None:
     """Replay only the registry. The JAR gate still runs every actual export."""
     import contextlib
@@ -932,6 +1001,8 @@ def test_jar_shards() -> None:
                   Counter(p for part in SECTOR_PARTS for p in registry(part, previous)) == Counter(by_group["sectors"]))
             check(f"{profile} shard hints refer to registered comparisons",
                   set(COST).union(MAP_PROBES).issubset(names))
+            check(f"{profile} paired exports exclude readbacks",
+                  probes.DUAL_EXPORTS.keys() <= {row[0] for row in expected if not row[-1]})
             check(f"{profile} shard placement ignores registration order",
                   fixture_shards(names) == fixture_shards(reversed(names)))
 
@@ -941,6 +1012,7 @@ def main() -> int:
     test_supported_clients()
     test_smoke_cache()
     test_paired_gates()
+    test_dual_exports()
     test_jar_shards()
     test_transports()
     test_classifier()

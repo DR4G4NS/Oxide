@@ -13,6 +13,10 @@ pair="$(mktemp -d)"
 trap 'rm -rf -- "$pair"' EXIT
 git ls-files -z | tar --null -T - -cf - | tar -C "$pair" -xf -
 export OXIDE_FIXTURE_RUNNER="$runner" OXIDE_FIXTURE_LOCK="$pair/libtest.lock"
+# This directory lives only for this job. Never restore simulation
+# outputs from another run, even when the pinned JAR cache is warm.
+export OXIDE_PAIRED_EXPORTS="$pair/paired-exports"
+mkdir "$OXIDE_PAIRED_EXPORTS"
 export PYTHONUNBUFFERED=1
 case "$shard" in
     maps|terrain|sectors) ;;  # Long probes benefit from full JIT compilation.
