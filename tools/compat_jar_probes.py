@@ -1321,6 +1321,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDER_FIXTURES", [
             "core_builder_retreat_queue_delivery_and_payments",
         ], "CheckCoreBuilders", f"OK core builders build={target.build} ticks=38880 finishes=36")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "construction_and_dummy_recovery_run_in_building_order",
+        ], "CheckTowerTurns", f"OK tower turns build={target.build} cases=24 steps=7680 "
+            "active=1956 spawned=96 working=3060 finished=14970")
         fixture_probe(jar_path, tmp_path, "OXIDE_TOWER_FIXTURES", [
             "build_tower_rebuilds_one_plan_at_a_time_and_matches_resource_and_queue_snapshots",
         ], "CheckBuildTower", f"OK build towers build={target.build} cases=16 ticks=7680 finished=39 packets=75 active=2069")

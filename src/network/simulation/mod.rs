@@ -54,10 +54,10 @@ use crate::network::economy::payload::{
 };
 use crate::network::economy::power_role;
 use crate::network::economy::projectile_position;
+use crate::network::economy::prune_tethers;
 use crate::network::economy::simulate_auto_doors;
 use crate::network::economy::simulate_navanax_suppression;
 use crate::network::economy::simulate_shock_mines;
-use crate::network::economy::simulate_tethers;
 use crate::network::economy::spec::{
     angle_near, generator_fuel, inventory_add, inventory_count, inventory_remove, inventory_total,
     move_toward_angle, offset_position, storage_capacity, valid_mass_driver_link,

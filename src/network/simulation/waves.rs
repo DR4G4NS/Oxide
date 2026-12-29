@@ -143,6 +143,8 @@ fn run(
             cargo.update(world, out, &enemy, delta_ticks);
         } else if live && enemy.unit_type == 63 && enemy.tether.is_some() {
             crate::network::economy::fly_assembler_drone(world, out, id, delta_ticks);
+        } else if live && enemy.unit_type == crate::network::buildings::dummy::UNIT {
+            crate::network::buildings::dummy::motion(world, out, enemy, delta_ticks);
         } else if live && enemy.entity_class == 39 {
             crate::network::combat::unit_combat::missile_turn(world, out, delta_ticks, enemy);
         } else if !controlled

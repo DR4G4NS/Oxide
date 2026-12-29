@@ -31,7 +31,6 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
     io::{Cursor, Error, ErrorKind, Result},
     sync::atomic::Ordering,
 };
@@ -490,8 +489,12 @@ impl Tower {
             }
             self.scan = now;
             if let Some(p) = blueprint(w, t, range) {
-                self.blueprint = Some(p.position);
-                self.plans.push(p);
+                // The team queue rotates even when the embedded builder
+                // lacks power. Only a working builder accepts the order.
+                if self.multiplier > 0. {
+                    self.blueprint = Some(p.position);
+                    self.plans.push(p);
+                }
             } else {
                 self.following = follow(w, t, range);
             }
@@ -553,7 +556,13 @@ impl Tower {
     }
 }
 
-fn tick(w: &DynamicWorld, out: &dyn FrameEmit, t: &DynamicTile, dt: f32, power: f32) -> bool {
+pub(crate) fn tick(
+    w: &DynamicWorld,
+    out: &dyn FrameEmit,
+    t: &DynamicTile,
+    dt: f32,
+    power: f32,
+) -> bool {
     let Some(stats) = unit_stats(BUILDER) else {
         return false;
     };
@@ -620,16 +629,18 @@ fn tick(w: &DynamicWorld, out: &dyn FrameEmit, t: &DynamicTile, dt: f32, power: 
         if before != after {
             set_liquid(&mut live, NITROGEN, after);
         }
+        live.modifiers.power_ready = Some(s.supplied);
         s.store(&mut live);
     }
     changed
 }
 
+#[cfg(test)]
 pub(crate) fn advance(
     w: &DynamicWorld,
     out: &dyn FrameEmit,
     dt: f32,
-    power: &HashMap<i32, f32>,
+    power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
     let mut keys: Vec<_> = w
         .tiles

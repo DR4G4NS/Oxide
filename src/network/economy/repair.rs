@@ -271,24 +271,19 @@ pub(crate) fn simulate_repair_and_cargo(
 ) -> bool {
     super::stations::advance(world, dt, power)
         | crate::network::units::cargo::advance(world, out, dt)
-        | simulate_tethers(world, out, dt, power)
+        | crate::network::buildings::build_tower::advance(world, out, dt, power)
+        | prune_tethers(world, out)
+        | crate::network::buildings::dummy::advance(world, out, dt)
         | super::loader::advance(world, out, dt, power)
         | super::loader::unload_points(world, dt)
         | simulate_assembler_drones(world, out, dt, power)
 }
 
-pub(crate) fn simulate_tethers(
+pub(crate) fn prune_tethers(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
-    delta_ticks: f32,
-    power: &HashMap<i32, f32>,
 ) -> bool {
-    let mut changed = false;
-    changed |= crate::network::buildings::build_tower::advance(world, out, delta_ticks, power);
-    changed |= crate::network::units::tether::prune(world, out);
-    changed |= crate::network::buildings::dummy::advance(world, out, delta_ticks);
-    changed |= prune_assemblers(world);
-    changed
+    crate::network::units::tether::prune(world, out) | prune_assemblers(world)
 }
 
 #[cfg(test)]

@@ -141,7 +141,7 @@ fn buildings_and_projectiles(
             out.broadcast(frame);
         }
     }
-    dirty |= simulate_tethers(world, out, delta, power);
+    dirty |= prune_tethers(world, out);
     dirty |=
         crate::network::buildings::activity::simulate_active_buildings(world, out, delta, power);
     dirty |= crate::network::simulation::remaining::simulate_remaining(world, out, delta);

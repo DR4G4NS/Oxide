@@ -252,7 +252,7 @@ pub(crate) fn sample_consumption(w: &DynamicWorld, t: &mut DynamicTile, dt: f32)
     // These consumers determine admission inside their own
     // consumption cycle, even if they have no current target. Reading
     // their previous cycle here adds a tick after power or fuel returns.
-    if matches!(t.block, 253 | 254 | 384 | 385 | 393..=395 | 397)
+    if matches!(t.block, 252..=254 | 384 | 385 | 393..=395 | 397)
         || !crate::game::content::block_stats(t.block).unbuffered_consumer
     {
         return false;
