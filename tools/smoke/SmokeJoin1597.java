@@ -1695,7 +1695,8 @@ public final class SmokeJoin1597 {
         AtomicInteger coreBullet = new AtomicInteger(-1);
         AtomicBoolean sawEnemyDeath = new AtomicBoolean();
         AtomicBoolean sawPlayerDeath = new AtomicBoolean();
-        CountDownLatch playerLifecycle = new CountDownLatch(2);
+        CountDownLatch playerDied = new CountDownLatch(1);
+        CountDownLatch playerRespawned = new CountDownLatch(1);
         CountDownLatch replacementUnprivileged = new CountDownLatch(1);
         CountDownLatch replacementGranted = new CountDownLatch(1);
         CountDownLatch consolePackets = new CountDownLatch(4);
@@ -1901,8 +1902,8 @@ public final class SmokeJoin1597 {
                 } else if (object instanceof PlayerSpawnCallPacket spawn) {
                     if (pilot != null) pilot.spawn(spawn);
                     joinedTraffic.countDown();
-                    if (playerSpawns.incrementAndGet() == 2) {
-                        playerLifecycle.countDown();
+                    if (playerSpawns.incrementAndGet() == 2 && sawPlayerDeath.get()) {
+                        playerRespawned.countDown();
                     }
                 } else if (object instanceof EntitySnapshotCallPacket packet) {
                     joinedTraffic.countDown();
@@ -2115,7 +2116,7 @@ public final class SmokeJoin1597 {
                     if (death.uid == 3_000_000 && sawEnemyDeath.compareAndSet(false, true)) {
                         combatResponses.countDown();
                     } else if (death.uid == initialShip && sawPlayerDeath.compareAndSet(false, true)) {
-                        playerLifecycle.countDown();
+                        playerDied.countDown();
                         if (deadBuildSent.compareAndSet(false, true)) {
                             Thread deadBuild = new Thread(() -> {
                                 try {
@@ -2412,11 +2413,16 @@ public final class SmokeJoin1597 {
                         + " coreBullet=" + sawCoreBullet + " enemyDeath=" + sawEnemyDeath
                         + " protocolError=" + client.getLastProtocolError());
             }
-            if (!playerLifecycle.await(10, TimeUnit.SECONDS)) {
-                throw new AssertionError(
-                    "missing player death/respawn=" + playerLifecycle.getCount()
-                        + " playerDeath=" + sawPlayerDeath + " spawns=" + playerSpawns
-                        + " protocolError=" + client.getLastProtocolError());
+            // The Zenith travels across the map before it can kill the
+            // pilot. Only start the respawn deadline once that death is
+            // observed. A premature second spawn cannot satisfy the wait.
+            if (!playerDied.await(15, TimeUnit.SECONDS)) {
+                throw new AssertionError("missing player death for " + initialShip
+                    + " spawns=" + playerSpawns + " protocolError=" + client.getLastProtocolError());
+            }
+            if (!playerRespawned.await(4, TimeUnit.SECONDS) || playerSpawns.get() != 2) {
+                throw new AssertionError("expected one replacement after player death, spawns="
+                    + playerSpawns + " protocolError=" + client.getLastProtocolError());
             }
             if (!respawnMovement.await(4, TimeUnit.SECONDS)) {
                 throw new AssertionError("missing movement for replacement unit=" + replacementUnit);
