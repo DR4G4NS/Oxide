@@ -162,12 +162,20 @@ impl CoreOrder {
     }
 
     pub fn sort(&self, teams: &mut [u8]) {
+        self.sort_by_team(teams, |team| *team);
+    }
+
+    pub fn sort_by_team<T>(&self, values: &mut [T], team: impl Fn(&T) -> u8) {
+        if values.len() < 2 {
+            return;
+        }
         let order = self.0.lock();
         let mut ranks = [usize::MAX; 256];
         for (i, &team) in order.iter().enumerate() {
             ranks[usize::from(team)] = i;
         }
-        teams.sort_by_key(|&team| ranks[usize::from(team)]);
+        drop(order);
+        values.sort_by_key(|v| ranks[usize::from(team(v))]);
     }
 }
 

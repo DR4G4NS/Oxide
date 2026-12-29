@@ -1,5 +1,7 @@
 //! Flying units can navigate to a remote production building and still
 //! use the nearest in-range enemy for individual multi-target weapons.
+#[cfg(test)]
+mod choices;
 use super::*;
 use crate::network::{
     economy::{payload::drop_last, strategic},
@@ -45,7 +47,24 @@ fn flagged(search: &Search<'_>, at: Point, flag: u8, active: bool) -> Option<Sig
         .min_by(|a, b| {
             distance2(at, a.target().point)
                 .total_cmp(&distance2(at, b.target().point))
-                .then(a.pos.cmp(&b.pos))
+                // BlockIndexer visits teams by ID. Within one flag, a
+                // tie goes to the first registered building. Loaded
+                // buildings have generation zero and enter in map order.
+                .then(a.team.cmp(&b.team))
+                .then_with(|| {
+                    if flag == 0 {
+                        // visit_cores already walks each ordered core list.
+                        return std::cmp::Ordering::Equal;
+                    }
+                    let order = |s: &Structure| {
+                        (
+                            targeting::lock_on(world, s.id()).generation,
+                            s.pos as i16,
+                            s.pos >> 16,
+                        )
+                    };
+                    order(a).cmp(&order(b))
+                })
         })?;
     Some(Sight {
         lock: targeting::lock_on(world, b.id()),

@@ -64,7 +64,10 @@ pub(super) fn visit_cores(world: &DynamicWorld, mut emit: impl FnMut(Structure))
             });
         }
     }
-    if !registered && world.core_position >= 0 {
+    // A legacy single-core fixture only has a spawn and a health mirror.
+    // On a map the mirror belongs to Sharded, even if the default team is
+    // someone else and has just lost its last core.
+    if !world.strategy.map_has_cores && !registered && world.core_position >= 0 {
         let block = effective_block(world, world.core_position);
         emit(Structure {
             pos: world.core_position,

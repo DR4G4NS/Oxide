@@ -1129,6 +1129,16 @@ including empty generators, disabled buildings, batteries with and without
 charge and neutral teams with core capture on and off. With waves disabled,
 the game seeds its attempts from a clock and the field's JVM identity.
 The probe supplies the same local identity as Oxide for this case.
+
+[CheckCoreChoices](tools/inspect/CheckCoreChoices.java) makes 5,440
+queries across eight layouts with equidistant targets. Ground units
+scan active teams in registration order. For a flagged target, aircraft
+visit teams by ID and pick the first registered building in a tie.
+Miners lose their destination when the last core disappears.
+The test also checks 80 queries after four MSAV loads and eight JSON
+restarts. A native load indexes buildings in map order. A JSON restart
+keeps the current order, including placements made after loading a map.
+
 The station comparison samples repairs and strategic target eligibility
 together over 23,040 building updates. [TraceTargets](tools/inspect/TraceTargets.java)
 checks the same decision at every production sensor read for drills,

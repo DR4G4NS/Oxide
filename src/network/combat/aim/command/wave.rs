@@ -43,6 +43,12 @@ impl Lanes {
                 cores.push(c);
             }
         });
+        // Closest enemy core scans active teams, then each team's
+        // own core list. Keep the insertion order within each team.
+        world
+            .strategy
+            .core_order
+            .sort_by_team(&mut cores, |c| c.team);
         let avoidance = unit_avoidance_requests(world);
         let spawns = world
             .enemy_spawns

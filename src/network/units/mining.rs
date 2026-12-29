@@ -348,7 +348,8 @@ pub(crate) fn nearest_mining_core(
     unit: &EnemyUnit,
 ) -> Option<(i32, f32, f32)> {
     let cores = team_core_snapshot(world, unit.team);
-    if cores.is_empty() && unit.team == 1 && world.cores.is_empty() {
+    if !world.strategy.map_has_cores && cores.is_empty() && unit.team == 1 && world.cores.is_empty()
+    {
         let (x, y) = core_world_for_team(world, 1);
         return Some((world.core_position, x, y));
     }

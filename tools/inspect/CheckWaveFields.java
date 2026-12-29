@@ -81,6 +81,7 @@ public final class CheckWaveFields {
             }
             if(in.read()!=-1)throw new AssertionError("trailing wave field records");
         }
+        CheckCoreChoices.run(args[0]);
         System.out.println("OK wave fields build="+Version.buildString()+" fields="+samples+" cells="+cells+
             " diversions="+diversions+" differences="+Arrays.toString(misses));
         if(errors!=0)throw new AssertionError(errors+" different wave fields");
