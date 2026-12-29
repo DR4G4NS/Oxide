@@ -135,6 +135,7 @@ def main():
             lane = (128 << 16) | y
             world["tiles"].append(dict(tower, position=lane, occupied=[lane], block=0, team=0, health=0.))
         cargo = [held(404, payload=held(216), payload_accum=[0.]), held(410), held(245), held(354),
+                 held(193, stored_liquid=1, liquid_amount=10.),
                  held(377, config=[1, 0, 0, 0, 0], inventory=[[9, 10], [1, 10]], production_progress=896.)]
         world["terrain"]["floors"].extend([[(x << 16) | y, 33] for x in range(126, 134)
                                            for y in range(118, 123)])
@@ -312,6 +313,8 @@ stop"""
                     if args.dock:
                         if "AIR_READY" not in text or "copper=6" not in text:
                             raise RuntimeError(f"missing airborne refund on {build}")
+                        if "separator=4" not in text:
+                            raise RuntimeError(f"missing separator outputs on {build}")
                         if "mobileRepair=true mobileDamage=true" not in text:
                             raise RuntimeError(f"missing airborne defense on {build}")
                         result = re.search(r"factory=(\d+) outputs=1", text)

@@ -210,7 +210,7 @@ final class SmokePilot {
     private boolean frozenScrap,lateScrap;
     private int multiPacket,product;
     private boolean mobileRepair,mobileDamage,lateGun;
-    private boolean lateProduct;
+    private boolean lateProduct,lateBatch;
     private boolean observedIdle;
     private float first=Float.NaN,elapsed;
     private boolean lost,restored,rejoining;
@@ -252,7 +252,7 @@ final class SmokePilot {
         if(problem!=null||!done.getAsBoolean())throw new AssertionError(me+" awaiting "+stage+
             " last="+last+" claimed="+claimed+" removed="+removed+" rebuilt="+rebuilt+
             " waiting="+waiting+" spawns="+spawns+" replacement="+replacement+
-            " airborne="+mobileRepair+"/"+mobileDamage+"/"+lateGun+" cargo="+lateScrap+"/"+lateProduct+
+            " airborne="+mobileRepair+"/"+mobileDamage+"/"+lateGun+" cargo="+lateScrap+"/"+lateProduct+"/"+lateBatch+
             " samples="+rainSamples+"/"+flameSamples+"/"+fireHits+"/"+armedMining+" last="+guardState,problem);
     }
     synchronized boolean lifecycle(Object packet) {
@@ -545,7 +545,7 @@ final class SmokePilot {
                 if(entities.fragments>1)multiPacket++;
                 var air=entities.units.get(3005705);
                 if(air!=null){
-                    if(!(air instanceof Payloadc carrier) || carrier.payloads().size!=5 ||
+                    if(!(air instanceof Payloadc carrier) || carrier.payloads().size!=6 ||
                         !(carrier.payloads().first() instanceof mindustry.world.blocks.payloads.BuildPayload held) ||
                         !(held.build instanceof mindustry.world.blocks.payloads.PayloadDeconstructor.PayloadDeconstructorBuild machine))
                         throw new AssertionError("missing carried deconstructor");
@@ -558,9 +558,15 @@ final class SmokePilot {
                         gun.block()!=Blocks.lancer ||
                         !(gun.build instanceof mindustry.world.blocks.defense.turrets.Turret.TurretBuild laser))
                         throw new AssertionError("lost mobile defenses");
+                    if(!(carrier.payloads().get(4) instanceof mindustry.world.blocks.payloads.BuildPayload batch) ||
+                        batch.block()!=Blocks.separator)throw new AssertionError("lost separator");
+                    int outputs=batch.build.items.total();
+                    float supply=batch.build.liquids.get(mindustry.content.Liquids.slag);
+                    if(elapsed>360 && outputs==4 && supply<0.0001f)lateBatch=true;
                     if(elapsed>360 && laser.reloadCounter>0 && laser.rotation!=90f)lateGun=true;
                     int refund=machine.items.get(mindustry.content.Items.copper);
                     if(!frozenScrap){
+                        if(outputs!=0 || supply!=10f)throw new AssertionError("unexpected initial separator");
                         if(machine.progress!=0f || refund!=0 ||
                             !(machine.deconstructing instanceof mindustry.world.blocks.payloads.BuildPayload wall) ||
                             wall.block()!=Blocks.copperWall)throw new AssertionError("unfrozen cargo at join");
@@ -908,7 +914,7 @@ final class SmokePilot {
             if(owner)stale(client,1);
             until("docked across a normal sync",()->elapsed>361 && blocks>0 && post>10 &&
                 observedIdle && plasmaBlocks>0 && plasmaSamples>=10 && armedMining>=10 &&
-                mobileRepair && mobileDamage && lateGun && multiPacket>0 && lateProduct && lateScrap && lateRain && lateFire && lateDamage && rainSamples>=10 && flameSamples>=10 && fireHits>=10);
+                mobileRepair && mobileDamage && lateGun && lateBatch && multiPacket>0 && lateProduct && lateScrap && lateRain && lateFire && lateDamage && rainSamples>=10 && flameSamples>=10 && fireHits>=10);
             meet("checked");
             if(!client.isConnected()||spawns!=0||waiting!=0||problem!=null)
                 throw new AssertionError("unexpected launch while docking",problem);
@@ -916,7 +922,7 @@ final class SmokePilot {
                 " old="+original+" new="+replacement+" incite ticks="+(int)elapsed+" blocks="+blocks+" spawns="+spawns+
                 " plasma="+plasmaSamples+" hp=121.25 miningFire="+armedMining+
                 " rain="+rainSamples+" flames="+flameSamples+" hits="+fireHits+" copper=6 splitFrames="+multiPacket+
-                " factory="+product+" outputs=1 mobileRepair="+mobileRepair+" mobileDamage="+mobileDamage);
+                " separator=4 factory="+product+" outputs=1 mobileRepair="+mobileRepair+" mobileDamage="+mobileDamage);
             return;
         }
         if(loss){
