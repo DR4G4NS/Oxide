@@ -462,7 +462,7 @@ pub fn detach_building_from_world(
         &occupied_cells(carried.position, &carried),
     );
     let origin = carried.position;
-    crate::network::combat::move_barrels(
+    crate::network::combat::relocate_turret(
         world,
         &mut carried,
         origin,
@@ -504,7 +504,7 @@ pub fn attach_building_to_world(
     // A failed drop must leave the old vacancies and the hold untouched.
     // Commit only after the entire destination has passed the checks.
     super::construction::replacement::clear_covered(world, &occupied);
-    crate::network::combat::move_barrels(
+    crate::network::combat::relocate_turret(
         world,
         &mut tile,
         crate::network::economy::payload::EMPTY_TILE,

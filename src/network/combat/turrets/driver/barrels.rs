@@ -111,7 +111,11 @@ impl Gun<'_> {
         };
         let angle = shot.angle - self.rotation;
         let id = shot.launch(self.world, self.out, None, self.control.aim);
-        if let Some(id) = id {
+        if let Some(id) = id.filter(|_| s.block == 374) {
+            // Scathe returns a unit ID. An unrelated projectile in the
+            // other registry can have the very same numeric ID.
+            guidance::mounted(self.world, &mut self.tile, id, self.control.aim);
+        } else if let Some(id) = id {
             if let Some(TurretTarget::Body(
                 ProjectileHit::Unit(target) | ProjectileHit::Player(target),
             )) = self.control.target

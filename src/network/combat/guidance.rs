@@ -1,7 +1,10 @@
 //! A launcher's identity outlasts its presence in the unit group or grid.
 //! Preserve its last aim on its own missiles, without retaining the launcher.
 use super::projectiles::current_unit_weapon_aim;
-use crate::network::world::{DynamicTile, DynamicWorld, EnemyUnit, MissileIntent};
+use crate::network::{
+    economy::payload::EMPTY_TILE,
+    world::{next_building_generation, DynamicTile, DynamicWorld, EnemyUnit, MissileIntent},
+};
 
 pub(super) fn intent(w: &DynamicWorld, m: &EnemyUnit) -> Option<MissileIntent> {
     if let Some(intent) = m.missile_intent {
@@ -85,5 +88,58 @@ pub(crate) fn retire(w: &DynamicWorld, tile: &DynamicTile, alive: bool) {
         {
             m.missile_intent = Some(MissileIntent { aim, alive });
         }
+    }
+}
+
+/// A Scathe in a payload has no entry in the world tile map. Its missile
+/// holds the last aim directly, including across a save or a split.
+pub(super) fn mounted(w: &DynamicWorld, t: &mut DynamicTile, id: i32, aim: (f32, f32)) {
+    if t.position != EMPTY_TILE {
+        return;
+    }
+    if t.generation == 0 {
+        t.generation = next_building_generation();
+    }
+    if let Some(mut m) = w.enemies.get_mut(&id) {
+        m.missile_source_generation = Some(t.generation);
+        m.missile_intent = Some(MissileIntent { aim, alive: true });
+    }
+}
+
+pub(super) fn aim(w: &DynamicWorld, t: &DynamicTile, previous: (f32, f32), point: (f32, f32)) {
+    if t.position != EMPTY_TILE {
+        w.weapon_aims.insert((true, t.position), point);
+    } else if t.block == 374 && t.generation != 0 && point != previous {
+        for mut m in w.enemies.iter_mut() {
+            if m.missile_source_position == Some(EMPTY_TILE)
+                && m.missile_source_generation == Some(t.generation)
+            {
+                m.missile_intent = Some(MissileIntent {
+                    aim: point,
+                    alive: true,
+                });
+            }
+        }
+    }
+}
+
+pub(super) fn move_launcher(w: &DynamicWorld, t: &DynamicTile, old: u64, from: i32, to: i32) {
+    // Pickup has already frozen the last aim. On release the turret can
+    // move again and uses its new world address from this point forward.
+    let mut released = None;
+    for mut m in w.enemies.iter_mut() {
+        if m.missile_source_position == Some(from)
+            && m.missile_source_generation == Some(old)
+            && m.missile_intent.is_some_and(|i| i.alive)
+        {
+            m.missile_source_position = Some(to);
+            m.missile_source_generation = Some(t.generation);
+            if to != EMPTY_TILE {
+                released = m.missile_intent.take();
+            }
+        }
+    }
+    if let Some(i) = released {
+        w.weapon_aims.insert((true, to), i.aim);
     }
 }

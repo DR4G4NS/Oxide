@@ -106,7 +106,11 @@ A picked-up gun shares the empty tile with the rest of the cargo. Its
 position in the queue. The instance generation identifies the gun in a
 moving or falling hold, then follows it to the new tile on placement.
 The JSON reader requires exactly one matching carried gun per pending
-burst. Player locks expire with the owning session.
+burst. A carried Scathe [updates the aim](src/network/combat/guidance.rs)
+of its own missiles by generation, including split rounds. On placement
+the missiles follow its new tile. Updating one carried turret cannot
+overwrite the aim of another at the shared empty tile. Player locks expire
+with the owning session.
 
 [Logic controllers](src/network/combat/checkpoint/logic.rs) retain the active
 mine tile, boost, firing target, last build plan and fractional progress for

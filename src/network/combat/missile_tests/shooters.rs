@@ -13,7 +13,7 @@ fn missiles_keep_intent_after_owner_removal_and_track_live_passengers() {
     let belt = (17 << 16) | 16;
     let source = (8 << 16) | 8;
     for bullet in [92, 104, 106, 186, 189, 192, 194] {
-        for case in 0..6 {
+        for case in 0..7 {
             let mut w =
                 crate::engine::msav_roundtrip::load_msav_world(&map, "missile-owner").unwrap();
             let tower = case >= 3;
@@ -58,6 +58,12 @@ fn missiles_keep_intent_after_owner_removal_and_track_live_passengers() {
                             assert!(!w.enemies.contains_key(&owner));
                             w.weapon_aims.remove(&(false, owner));
                         }
+                        6 => {
+                            payload::pickup_underneath(&w, carrier, false).unwrap();
+                            insert_wall_at_team(&w, source, 374, 1, 1000.);
+                            w.tiles.get_mut(&source).unwrap().generation = 43;
+                            w.weapon_aims.insert((true, source), (128., 240.));
+                        }
                         3 | 4 => {
                             if case == 3 {
                                 assert!(crate::network::buildings::placement::teardown_building_in_place(&w,source));
@@ -77,7 +83,17 @@ fn missiles_keep_intent_after_owner_removal_and_track_live_passengers() {
                 if matches!(tick, 4 | 12 | 15) {
                     w = std::sync::Arc::new(restarted(&w, "missile-owner", &map));
                 }
-                if tick == 14 && matches!(case, 0 | 2 | 5) {
+                if tick == 14 && matches!(case, 0 | 2 | 5 | 6) {
+                    if case == 6 {
+                        let oct = {
+                            let mut u = w.enemies.get_mut(&carrier).unwrap();
+                            (u.x, u.y) = (196., 68.);
+                            u.clone()
+                        };
+                        assert!(payload::drop_last(&w, &oct).unwrap().dropped);
+                        owner = (24 << 16) | 8;
+                        assert_eq!(w.tiles.get(&owner).unwrap().generation, 42);
+                    }
                     if case == 2 {
                         let oct = w.enemies.get(&carrier).unwrap().clone();
                         assert!(payload::drop_last(&w, &oct).unwrap().dropped);

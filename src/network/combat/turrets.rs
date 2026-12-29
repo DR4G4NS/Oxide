@@ -3,7 +3,7 @@
 use super::*;
 use crate::network::world::*;
 mod airborne;
-pub(crate) use airborne::move_barrels;
+pub(crate) use airborne::relocate_turret;
 mod defense;
 pub(crate) use defense::carried_defense;
 mod driver;

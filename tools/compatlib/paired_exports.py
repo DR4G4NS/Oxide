@@ -21,7 +21,7 @@ DUAL_EXPORTS = {
     "CheckMarch": ("march",),
     "CheckMixedDefense": ("mixed", "replaced"),
     "CheckPathfinder": ("pathfinder",),
-    "CheckScathe": ("scathe",),
+    "CheckScathe": ("scathe", "air-scathe"),
     "CheckSkirmish": ("skirmish",),
     "CheckTurretHits": ("turret-hits-40", "turret-hits-128"),
     "CheckWaveAI": ("wave-ai", "wave-diversions"),

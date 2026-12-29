@@ -15,9 +15,10 @@ MAP_PROBES = {
 }
 
 # Approximate seconds for the Rust export and both JARs, rounded from
-# Actions runs 52272024772 and 52273147622. These are scheduling hints only.
+# Actions runs 52272024772 and 52273147622, adjusted for larger replays
+# of portable buildings and missiles. These are scheduling hints only.
 COST = {
-    "CheckAirPower": 15, "CheckAirTurrets": 7,
+    "CheckAirPower": 15, "CheckAirTurrets": 7, "CheckScathe": 9,
     "CheckUnitLimits": 38, "CheckBattery": 33, "CheckAttackOrders": 26,
     "CheckMarch": 24, "CheckConvoy": 22, "CheckOrderFlow": 21,
     "CheckEscort": 14, "CheckTurretHits": 13, "CheckRecovery": 12,

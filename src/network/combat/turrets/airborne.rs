@@ -1,4 +1,4 @@
-//! Time.run callbacks follow their turret through pickup and placement.
+//! Timers and live missiles follow their turret through pickup and placement.
 //! All payloads share a single empty tile. A nonzero generation identifies
 //! the actual gun, including when two identical turrets share a hold.
 use super::driver;
@@ -12,13 +12,20 @@ use crate::{
     state::weapons::{ScheduledBarrel, ScheduledShot},
 };
 
-pub(crate) fn move_barrels(w: &DynamicWorld, t: &mut DynamicTile, from: i32, to: i32) {
-    if !t.turret.as_ref().is_some_and(|s| s.control.pending > 0) {
+pub(crate) fn relocate_turret(w: &DynamicWorld, t: &mut DynamicTile, from: i32, to: i32) {
+    let delayed = t.turret.as_ref().is_some_and(|s| s.control.pending > 0);
+    if !delayed && t.block != 374 {
         return;
     }
     let old = t.generation;
     if old == 0 {
         t.generation = next_building_generation();
+    }
+    if t.block == 374 {
+        crate::network::combat::guidance::move_launcher(w, t, old, from, to);
+    }
+    if !delayed {
+        return;
     }
     for shot in w.game_state.extras.rounds.lock().iter_mut() {
         if let ScheduledShot::Turret(r) = shot {

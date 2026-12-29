@@ -18,6 +18,7 @@ use crate::network::{
     },
     combat::{
         aim::{self, Target},
+        guidance,
         mounts::{angle_distance, translate, turn},
         secondary::{Owner, Shot},
         targeting,
@@ -281,10 +282,8 @@ impl Gun<'_> {
                 target = self.control.target.and_then(|id| self.resolve(id));
             }
             if let Some((point, shoot)) = self.intent(manual, target, a) {
+                guidance::aim(self.world, &self.tile, self.control.aim, point);
                 self.control.aim = point;
-                self.world
-                    .weapon_aims
-                    .insert((true, self.tile.position), point);
                 let angle = arc_angle(point.0 - self.origin.0, point.1 - self.origin.1);
                 if s.turn_charging || !self.charging() {
                     let speed = if s.duration > 0.0 || s.continuous {
