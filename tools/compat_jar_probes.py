@@ -655,6 +655,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_WAVE_FIXTURES", [
             "wave_origins_group_loadouts_controller_timers_and_spawn_effect_packets",
             "wave_shockwave_clears_every_hostile_cell_before_the_next_tick",
+            "spawn_repulsion_accounts_for_radius_multiple_markers_and_wave_eligibility",
             "latum_death_places_renale_with_independent_heading_and_controller_clocks",
         ], "CheckDeployment", f"OK wave deployment build={target.build} cases=32 units=3076 children=160 puddles=882 cleared=73 maps=3")
         fixture_probe(jar_path, tmp_path, "OXIDE_BASE_FIXTURES", [

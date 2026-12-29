@@ -116,6 +116,7 @@ pub(crate) fn integrate_world_velocity(
         bound_chassis(world, unit, delta_ticks);
     }
     crate::network::combat::abilities::after_motion(world, out, unit);
+    super::spawn::repel(world, unit, delta_ticks, false);
     super::terrain::sample_chassis(world, out, unit, delta_ticks);
     crate::network::buildings::conveyor::push(world, unit, delta_ticks);
     if unit.elevation < 0.09
@@ -129,8 +130,15 @@ pub(crate) fn integrate_world_velocity(
 /// Remote players still run VelComp. Slide and drag affect the velocity
 /// seen by weapons even though synchronization restores the reported pose.
 pub(crate) fn bound_controlled(world: &DynamicWorld, session: &mut SessionPlayer, dt: f32) -> bool {
-    let limited = world.wave_rules.read().limit_map_area;
-    if !limited && session.velocity_x == 0. && session.velocity_y == 0. {
+    let (limited, waves) = {
+        let rules = world.wave_rules.read();
+        (rules.limit_map_area, rules.waves_enabled)
+    };
+    if !limited
+        && session.velocity_x == 0.
+        && session.velocity_y == 0.
+        && (!waves || world.enemy_spawns.read().is_empty())
+    {
         return false;
     }
     let mut unit = match session.controlled_unit {
@@ -154,6 +162,7 @@ pub(crate) fn bound_controlled(world: &DynamicWorld, session: &mut SessionPlayer
     if limited && crate::game::unit_types::unit_stats(kind).is_some_and(|s| s.bounded) {
         bound_chassis(world, unit, dt);
     }
+    super::spawn::repel(world, unit, dt, true);
     if before == (unit.x, unit.y) && velocity == (unit.velocity_x, unit.velocity_y) {
         return false;
     }

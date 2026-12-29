@@ -31,6 +31,7 @@ impl FrameEmit for Effects {
 
 mod counters;
 mod hosting;
+mod repulsion;
 
 const HOME: i32 = (17 << 16) | 34;
 const RED: i32 = (92 << 16) | 83;

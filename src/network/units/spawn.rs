@@ -10,6 +10,53 @@ use dashmap::DashMap;
 
 use super::*;
 
+/// Each active spawn pushes hittable non-wave units after their move.
+/// This runs even between waves. For remote ships VelComp also updates
+/// the reported position, so a later marker sees the first displacement.
+pub(super) fn repel(world: &DynamicWorld, u: &mut EnemyUnit, dt: f32, remote: bool) {
+    let (team, radius, needs_core) = {
+        let rules = world.wave_rules.read();
+        if !rules.waves_enabled || rules.wave_team == u.team {
+            return;
+        }
+        let empty = rules.empty_spawn_override && rules.spawn_groups.is_empty();
+        if empty && !rules.attack_mode {
+            return;
+        }
+        (rules.wave_team, rules.drop_zone_radius, empty)
+    };
+    if needs_core && !world.cores.contains_key(&team) {
+        return;
+    }
+    let markers = world.enemy_spawns.read();
+    if markers.is_empty() {
+        return;
+    }
+    let Some(size) =
+        crate::network::combat::avatar::hittable_size(u.unit_type, !u.payloads.is_empty())
+    else {
+        return;
+    };
+    let reach = radius + size * 0.5 + 1.;
+    for &(col, row) in markers.iter() {
+        let dx = u.x - f32::from(col) * 8.;
+        let dy = u.y - f32::from(row) * 8.;
+        let d2 = dx * dx + dy * dy;
+        if d2 == 0. || d2 >= reach * reach {
+            continue;
+        }
+        let strength = 1.1 - d2.sqrt() / reach;
+        let scale = (strength * strength / d2).sqrt();
+        let impulse = (dx * scale * (0.45 * dt), dy * scale * (0.45 * dt));
+        u.velocity_x += impulse.0;
+        u.velocity_y += impulse.1;
+        if remote {
+            u.x += impulse.0;
+            u.y += impulse.1;
+        }
+    }
+}
+
 pub(crate) fn parse_unit_type(name: &str) -> Option<i16> {
     // P1: delegate to the single unit content registry (desktop 160.5 JAR
     // dump, 70 ids) instead of keeping a second name table here. Numeric

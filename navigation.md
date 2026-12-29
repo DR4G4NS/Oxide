@@ -1683,6 +1683,11 @@ save loader in both servers. The JAR repeats the wave after loading,
 including a blocked route, an explicit core rally and a map with
 `wavesSpawnAtCores` disabled. The [restart test](src/network/units/deployment_tests/hosting.rs)
 checks that a JSON checkpoint can replace or clear the rally.
+[CheckSpawnPush](tools/inspect/CheckSpawnPush.java) compares 3,900 updates
+between waves with the countdown stopped. Its 780 cases vary hit size,
+distance, overlapping markers and wave eligibility in attack mode. The
+two builds move autonomous units on 651 updates and remote pilots on 170.
+For remote pilots the impulse changes the position and velocity together.
 
 All five difficulties include regular enemies
 and bosses, whose fractional spawn counts round differently. A live

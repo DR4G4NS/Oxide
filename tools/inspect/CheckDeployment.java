@@ -332,6 +332,7 @@ public final class CheckDeployment {
         if(errors>0)throw new AssertionError(errors+" wave deployment errors");
         int cleared = checkShockwaves(Path.of(args[0]));
         savedAttacks(Path.of(args[0]));
+        CheckSpawnPush.run(args[0]);
         System.out.println("OK wave deployment build="+Version.buildString()+" cases="+cases+" units="+units+" children="+spawned+" puddles="+spills+" cleared="+cleared+" maps="+attacks.size());
     }
 }
