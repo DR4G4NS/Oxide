@@ -112,7 +112,14 @@ fn generate_stats(name: &str, ty: &str) {
             assert!(
                 matches!(value, "true" | "false") || value.parse::<f32>().is_ok_and(f32::is_finite)
             );
-            write!(&mut rows, "{key}: {value},").unwrap();
+            if name == "unit_movement" && *key == "hit_size" {
+                // Preserve the Java float even when its TSV spelling contains
+                // more digits than the shortest Rust literal.
+                let bits = value.parse::<f32>().unwrap().to_bits();
+                write!(&mut rows, "hit_size: f32::from_bits({bits}),").unwrap();
+            } else {
+                write!(&mut rows, "{key}: {value},").unwrap();
+            }
         }
         assert!(values.next().is_none(), "extra content stat");
         rows.push_str("},\n");
