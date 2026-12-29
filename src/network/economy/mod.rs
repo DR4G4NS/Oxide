@@ -140,7 +140,9 @@ pub(crate) use power::{
 };
 
 pub(crate) mod heat;
-pub(crate) use heat::{erekir_heat_at, simulate_heat_network, update_heat_source};
+#[cfg(test)]
+pub(crate) use heat::simulate_heat_network;
+pub(crate) use heat::{erekir_heat_at, update_heat_source};
 pub(crate) mod assembly;
 mod erekir;
 pub(crate) use erekir::{

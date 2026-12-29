@@ -864,6 +864,16 @@ supply and demand on 824 steps through a disable and reactivation.
 A launch pad that has not finished charging can still request power on
 the frame it is disabled.
 
+[CheckHeatTurns](tools/inspect/CheckHeatTurns.java) places a processor
+at six positions in the update order of a heat source, three conductors
+and an atmospheric concentrator. It compares the processor readings,
+source controls and final temperatures across 4,608 frames in both
+directions with fixed and fractional updates. Conductors reached through
+another building publish their results immediately and run once per frame.
+[CheckThermalRoutes](tools/inspect/CheckThermalRoutes.java) covers partial
+contact, orientation, splits and cycles over 7,200 ticks with 270 periodic
+snapshots and 54 native reloads.
+
 [CheckGeneratorTurns](tools/inspect/CheckGeneratorTurns.java) advances
 the real power and building groups in that order. It checks six types
 of generators, both battery sizes, an illuminator and a fuel source

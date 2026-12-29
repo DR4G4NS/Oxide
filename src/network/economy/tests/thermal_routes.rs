@@ -168,3 +168,36 @@ fn thermal_routes_follow_rotation_partial_overlap_reverse_order_and_cycles() {
         std::fs::write(format!("{dir}/heat.bin"), trace).unwrap();
     }
 }
+
+#[test]
+fn a_mid_turn_edit_keeps_the_latch_only_on_the_original_conductor() {
+    use crate::network::{
+        buildings::placement::{attach_building_to_world, remove_building_from_world},
+        outbound::NOOP,
+    };
+    let w = erekir_test_world();
+    let source = Site(418, 9, 16, 0);
+    let relay = Site(207, 10, 15, 0);
+    let place = |site: Site, generation: u64| {
+        let mut t = erekir_tile(site.key(), site.0, site.3);
+        t.generation = generation;
+        attach_building_to_world(&w, t, site.key()).unwrap();
+    };
+    place(source, 1);
+    place(relay, 2);
+    let mut turns = heat::Turns::default();
+    let mut step = |site: Site| {
+        let tile = w.tiles.get(&site.key()).unwrap().clone();
+        turns.update(&w, &NOOP, tile, 1., 1.);
+        heat::sense(&w.tiles.get(&site.key()).unwrap())
+    };
+    // This relay has already sampled the cold source. A remote edit
+    // changes the adjacency index but leaves its update ID alone.
+    assert_eq!(step(relay), 0.);
+    assert_eq!(step(source), 1000.);
+    place(Site(418, 23, 23, 0), 3);
+    assert_eq!(step(relay), 0.);
+    assert!(remove_building_from_world(&w, relay.key()).is_some());
+    place(relay, 4);
+    assert_eq!(step(relay), 1000.);
+}

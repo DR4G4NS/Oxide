@@ -1,7 +1,7 @@
 //! Empty conveyors and conduits leave Groups.build after a second. The
 //! building remains present in the tile map and can still accept input.
 use crate::network::{
-    economy::{generators, is_conduit, is_plain_conveyor, liquids, sample_consumption},
+    economy::{generators, heat, is_conduit, is_plain_conveyor, liquids, sample_consumption},
     world::{DynamicTile, DynamicWorld},
 };
 
@@ -143,6 +143,7 @@ fn has_turn(block: i16) -> bool {
     combat_turret(block)
         || block == FORCE.block
         || matches!(block, 255 | 256)
+        || heat::handles(block)
         || generators::building_turn(block)
         || liquids::handles(block)
         || crate::network::economy::active::Update::for_block(block).is_some()
@@ -159,6 +160,7 @@ pub(crate) fn simulate_active_buildings(
     use crate::network::{combat::defense_driver, economy::active::Update};
     let programs = crate::network::simulation::logic::building_turns(world);
     let mut defend = defense_driver(world, out, delta);
+    let mut thermal = heat::Turns::default();
     walk(
         world,
         delta,
@@ -177,6 +179,8 @@ pub(crate) fn simulate_active_buildings(
             // block and recorded its input check in their own cycle.
             let updated = if !has_turn(tile.block) {
                 false
+            } else if heat::handles(tile.block) {
+                thermal.update(world, out, tile, delta, energy.unwrap_or(0.))
             } else if generators::building_turn(tile.block) {
                 generators::update(world, out, tile, delta, energy.unwrap_or(0.))
             } else if liquids::handles(tile.block) {
