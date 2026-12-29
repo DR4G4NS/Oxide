@@ -1076,11 +1076,14 @@ public final class SmokeJoin1597 {
         int laserReplay, edits;
         static final int belt = 185 << 16 | 150, peerBelt = 186 << 16 | 150;
         boolean sentTurn, rotated;
+        static final int receiverLane = 189 << 16 | 155, passenger = 3_000_100;
+        Unit waiting;
+        float admittedAt = Float.NaN;
         static final int editNode = 180 << 16 | 140, editBattery = 185 << 16 | 140;
         static final int barrier = 164 << 16 | 100, scanner = 166 << 16 | 102;
         int percent, repaired, operating, active, stock, progress, production, salvage, shipped, poweredStations, shipyard, rebuilt;
         float radarHealth, wallHealth;
-        static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked, factory, upgrade, dryTank, bank, board, half, heater, landing, gun, barrier, scanner, accelerator, laser, oldEnd, newEnd, editNode, editBattery, belt, peerBelt};
+        static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked, factory, upgrade, dryTank, bank, board, half, heater, landing, gun, barrier, scanner, accelerator, laser, oldEnd, newEnd, editNode, editBattery, belt, peerBelt, receiverLane};
         int mirrored, energy, temperature, arrivals, landed;
         float charge;
         float filled;
@@ -1115,6 +1118,24 @@ public final class SmokeJoin1597 {
             if (build.block.id != 319 || !java.util.Arrays.equals(build.power.links.toArray(), expected))
                 throw new AssertionError("BeamLink at " + pos + " got " + build.power.links + " expected "
                     + java.util.Arrays.toString(expected));
+        }
+
+        void admit(mindustry.gen.UnitBuildingControlSelectCallPacket packet) {
+            try {
+                if (waiting == null || !Float.isNaN(admittedAt))
+                    throw new AssertionError("absent or duplicate passenger");
+                waiting.add();
+                packet.handled();
+                if (packet.unit != waiting || packet.build.pos() != receiverLane)
+                    throw new AssertionError("wrong payEnter selection");
+                packet.handleClient();
+                if (waiting.isAdded() || !(packet.build.getPayload() instanceof mindustry.world.blocks.payloads.UnitPayload cargo)
+                        || cargo.unit != waiting) throw new AssertionError("lost predicted passenger");
+                admittedAt = elapsed;
+            } catch (Throwable error) {
+                failure = error;
+                done.countDown();
+            }
         }
 
         void rotate(mindustry.gen.RotateBlockCallPacket packet) {
@@ -1339,6 +1360,15 @@ public final class SmokeJoin1597 {
                     if ((pos == laser || pos == oldEnd || pos == newEnd) && elapsed - correctedAt > 360) {
                         laserState(pos, build, true);
                         flow |= 1 << (pos == laser ? 19 : pos == oldEnd ? 20 : 21);
+                        continue;
+                    }
+                    if (pos == receiverLane && elapsed - admittedAt > 360) {
+                        if (block.id != 398 || build.enabled || waiting.type != mindustry.content.UnitTypes.mace
+                                || !(build.getPayload() instanceof mindustry.world.blocks.payloads.UnitPayload cargo)
+                                || cargo.unit.type != waiting.type || cargo.unit.team != waiting.team
+                                || cargo.unit.health != waiting.health)
+                            throw new AssertionError("passenger drift after payEnter");
+                        flow |= 1 << 26;
                         continue;
                     }
                     if (rotated && (pos == belt || pos == peerBelt) && elapsed - correctedAt > 360) {
@@ -1613,7 +1643,7 @@ public final class SmokeJoin1597 {
             if (!done.await(22, TimeUnit.SECONDS) || failure != null || rate == 0)
                 throw new AssertionError("router samples=" + samples + " elapsed=" + elapsed
                     + " copper=" + north + "/" + south + " sources=" + sources
-                    + " logic=" + lastReading + "/" + copper + " disposal=" + disposal + " flow=" + flow + " corrections=" + corrections + " verified=" + switchChecked, failure);
+                    + " logic=" + lastReading + "/" + copper + " disposal=" + disposal + " flow=" + flow + " payEnter=" + admittedAt + " corrections=" + corrections + " verified=" + switchChecked, failure);
             System.out.println("SMOKE_OK switches client=" + Version.buildString()
                 + " received=" + (requester ? "undo" : "forward") + " ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK commands client=" + Version.buildString()
@@ -1631,6 +1661,8 @@ public final class SmokeJoin1597 {
             System.out.println("SMOKE_OK mass driver client=" + Version.buildString() + " cargo=35/18"
                 + " senderSnapshots=" + sent + " receiverSnapshots=" + delivered + " ticks=" + elapsed);
             if (energy != Math.round(charge)) throw new AssertionError("battery " + charge + " meter " + energy);
+            System.out.println("SMOKE_OK payEnter client=" + Version.buildString()
+                + " mace=1 ticks=" + (elapsed - admittedAt));
             System.out.println("SMOKE_OK turn client=" + Version.buildString()
                 + " rotation=1 peer=0 ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK setblock client=" + Version.buildString()
@@ -1725,6 +1757,8 @@ public final class SmokeJoin1597 {
         final CountDownLatch preview = new CountDownLatch(1);
         int previewGroup = -1, chunks;
         int firingUnit;
+        String lastBuilder = "";
+        int readings, together;
         final boolean sandbox;
         Mixed(boolean sandbox){this.sandbox=sandbox;}
         volatile Throwable failure;
@@ -1733,6 +1767,12 @@ public final class SmokeJoin1597 {
 
         void accept(Entities entities) {
             if (builderReleased.getCount()==0) return;
+            if (firingUnit != 0 && entities.units.containsKey(firingUnit)) {
+                readings++;
+                var actor = entities.units.get(firingUnit);
+                lastBuilder = " ship=" + firingUnit + " active=" + actor.updateBuilding + " plans=" + actor.plans.size
+                    + " players=" + entities.shipRefs + " controller=" + entities.controllers.get(firingUnit);
+            }
             for (var player : entities.players.values()) {
                 var unit = entities.ship(player);
                 if (unit != null) observe(unit, player);
@@ -1743,6 +1783,7 @@ public final class SmokeJoin1597 {
             try {
                 int id=unit.id;
                 if(building.getCount()==0){
+                    if (id==firingUnit) together++;
                     if(id==firingUnit && !player.shooting && !unit.updateBuilding && unit.plans.isEmpty()){
                         builderReleased.countDown();
                     }
@@ -2222,6 +2263,8 @@ public final class SmokeJoin1597 {
                     joinedTraffic.countDown();
                     if (trace != null || campaign!=null) return;
                     var entities = new Entities(packet);
+                    if (router != null && Float.isNaN(router.admittedAt) && entities.units.containsKey(RouterTrace.passenger))
+                        router.waiting = entities.units.get(RouterTrace.passenger);
                     if (initialShip == -1 && confirmed.get()) {
                         var body = entities.ship(entities.players.get(Vars.player.id));
                         if (body != null && body.spawnedByCore) {
@@ -2284,6 +2327,8 @@ public final class SmokeJoin1597 {
                 } else if (router != null && object instanceof mindustry.gen.LandingPadLandedCallPacket packet) {
                     packet.handled();
                     if (packet.tile != null && packet.tile.pos() == RouterTrace.landing) router.arrivals++;
+                } else if (router != null && object instanceof mindustry.gen.UnitBuildingControlSelectCallPacket packet) {
+                    router.admit(packet);
                 } else if (router != null && object instanceof mindustry.gen.RotateBlockCallPacket packet) {
                     router.rotate(packet);
                 } else if (router != null && object instanceof mindustry.gen.SetTileCallPacket packet) {
@@ -2640,7 +2685,9 @@ public final class SmokeJoin1597 {
                 // must see this transition, whichever unit updates first.
                 if (builder) client.sendUDP(snapshot(client, 8, 0));
                 if (!peers.builderReleased.await(10, TimeUnit.SECONDS) || peers.failure!=null) {
-                    throw new AssertionError("missing idle builder after placement",peers.failure);
+                    throw new AssertionError("missing idle builder after placement" + peers.lastBuilder
+                            + " readings=" + peers.readings + " together=" + peers.together,
+                            router!=null && router.failure!=null ? router.failure : peers.failure);
                 }
                 if (breaker) client.sendUDP(snapshot(client, 1, 2));
                 if (!deconstructionResponses.await(10, TimeUnit.SECONDS) || !client.isConnected()) {

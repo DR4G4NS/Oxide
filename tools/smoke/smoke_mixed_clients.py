@@ -126,6 +126,8 @@ setblock block @power-node 180 140 1 0
 setblock block @battery 185 140 1 0
 setblock block @battery 185 140 1 0
 wait 1.2
+ubind @mace
+ucontrol payEnter 0 0 0 0 0
 getblock building faucet 121 91
 getblock building tank 117 91
 getblock building store 118 98
@@ -529,6 +531,14 @@ end"""
             world["tiles"].append(dict(tile, position=pos, block=257, occupied=[pos],
                                        rotation=0, inventory=[], enabled=True, power_links=[],
                                        health=30., config=[0]))
+        # The last row of the footprint starts half a tile before its
+        # center. The passenger stays in the paused belt after selection.
+        pos = 189 << 16 | 155
+        cells = [pos + (i << 16) + j for i in range(-1, 2) for j in range(-1, 2)]
+        world["tiles"].append(dict(tile, position=pos, block=398, occupied=cells,
+                                   enabled=False, inventory=[], power_links=[], config=[0]))
+        world["enemies"].append(dict(seed["enemies"][0], id=3_000_100, unit_type=1, health=550.,
+                                     x=189 * 8. + 3.25, y=155 * 8. - 11.75, rotation=27.))
         # The one-slot BeamLink starts full. Replace its only connection
         # while both clients predict the change on their loaded grid.
         laser, old, new = [(x << 16) | 123 for x in (174, 198, 222)]
@@ -616,6 +626,8 @@ end"""
                     raise RuntimeError(f"missing conduit wake trace for {build}")
                 if args.mode == "survival" and f"SMOKE_OK logic belt client={build} " not in text:
                     raise RuntimeError(f"missing processor vault trace for {build}")
+                if args.mode == "survival" and f"SMOKE_OK payEnter client={build} mace=1 " not in text:
+                    raise RuntimeError(f"missing live payEnter trace for {build}")
                 if args.mode == "survival" and f"SMOKE_OK router client={build} " not in text:
                     raise RuntimeError(f"missing live router trace for {build}")
                 if args.mode == "survival" and f"SMOKE_OK mass driver client={build} cargo=35/18" not in text:

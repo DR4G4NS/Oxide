@@ -1624,7 +1624,11 @@ outgoing body. The passenger uses its new identity on subsequent turns.
 `payTake` and `payDrop` calls including 394 pickups and 394 drop attempts.
 Each operation uses a separate executor. Both the timer and the deadline
 are rounded as Arc floats, including the tick immediately after 90 and
-a simulated clock 68 million ticks into the match.
+a simulated clock 68 million ticks into the match. In the survival run
+of [mixed clients](tools/smoke/smoke_mixed_clients.py), a world processor
+boards a Mace near the edge of a disabled payload conveyor. Both peers
+apply the selection and check the passenger against a later building
+snapshot after more than 360 ticks and a scheduled storage update.
 
 [CheckAssemblyCycle](tools/inspect/CheckAssemblyCycle.java) exercises all six
 plans over 11,520 ticks, including 72 completions and 1,512 block snapshots.
