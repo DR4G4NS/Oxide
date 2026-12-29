@@ -10,7 +10,6 @@ use crate::network::world::{
 
 pub(crate) fn simulate_remaining(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
     let mut changed = false;
-    changed |= super::weather::advance(world, delta);
     changed |= emit_calls(world, out);
     changed |= tick_ground_items(world, delta);
     changed

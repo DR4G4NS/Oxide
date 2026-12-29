@@ -69,6 +69,7 @@ pub(crate) use transport::{
 
 pub(crate) mod active;
 mod attributes;
+pub(crate) use attributes::sample_environment;
 pub(crate) mod crafting;
 pub(crate) mod disposal;
 pub(crate) mod drilling;

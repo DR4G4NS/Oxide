@@ -35,22 +35,41 @@ pub(super) fn sum(w: &DynamicWorld, t: &DynamicTile, attr: i8) -> f32 {
     sum
 }
 
+const NAMES: [&str; 7] = ["heat", "spores", "water", "oil", "light", "sand", "steam"];
+
+fn add_weather(base: f32, attr: usize, entries: &[crate::state::weather::WeatherEntry]) -> f32 {
+    entries.iter().fold(base, |v, state| {
+        let amount =
+            crate::game::weather::get(state.weather_id).map_or(0., |spec| spec.attrs[attr]);
+        v + amount * state.opacity
+    })
+}
+
+pub(crate) fn sample_environment(w: &DynamicWorld) {
+    let mut values = {
+        let rules = w.wave_rules.read();
+        NAMES.map(|name| rules.attribute(name))
+    };
+    {
+        let front = w.game_state.extras.weather.read();
+        if !front.entries.is_empty() {
+            for (index, value) in values.iter_mut().enumerate() {
+                *value = add_weather(*value, index, &front.entries);
+            }
+        }
+    }
+    *w.strategy.frame_environment.lock() = Some(values);
+}
+
 pub(super) fn ambient(w: &DynamicWorld, attr: i8) -> f32 {
-    let Some(name) =
-        ["heat", "spores", "water", "oil", "light", "sand", "steam"].get(attr as usize)
-    else {
+    let index = attr as usize;
+    let Some(name) = NAMES.get(index) else {
         return 0.;
     };
+    if let Some(values) = *w.strategy.frame_environment.lock() {
+        return values[index];
+    }
+    // Outside a live tick, tools and reconstruction sample current values.
     let base = w.wave_rules.read().attribute(name);
-    w.game_state
-        .extras
-        .weather
-        .read()
-        .entries
-        .iter()
-        .fold(base, |v, state| {
-            let amount = crate::game::weather::get(state.weather_id)
-                .map_or(0., |spec| spec.attrs[attr as usize]);
-            v + amount * state.opacity
-        })
+    add_weather(base, index, &w.game_state.extras.weather.read().entries)
 }

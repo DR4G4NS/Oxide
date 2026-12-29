@@ -43,6 +43,9 @@ pub(crate) struct Strategy {
     /// Teams.present is refreshed only on an unpaused update. The core
     /// list itself can still change between that sample and a state packet.
     pub present_teams: parking_lot::RwLock<Option<[bool; 256]>>,
+    /// Environment sampled once before the entity pass. Buildings in
+    /// the same frame observe it even if the last weather entity expires.
+    pub frame_environment: parking_lot::Mutex<Option<[f32; 7]>>,
     pub frame_hostiles: parking_lot::Mutex<Option<u32>>,
     pub winner: parking_lot::Mutex<Option<u8>>,
     pub activity: parking_lot::Mutex<super::administration::hosting::Activity>,

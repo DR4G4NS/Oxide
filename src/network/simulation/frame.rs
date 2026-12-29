@@ -53,6 +53,10 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
     // last tick's `ucontrol` / CommandAI orders; this tick's logic
     // processors assign the next tick's destination.
     if !editing {
+        // Logic records environmental attributes before Groups.all.
+        // Weather then applies impulses and statuses before Groups.unit.
+        crate::network::economy::sample_environment(world);
+        dirty |= weather::advance(world, delta);
         dirty |= crate::network::economy::payload::flight::pilots(world, delta);
     } else {
         dirty |= simulate_all_unit_statuses(world, out, delta);
@@ -106,6 +110,7 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
         outcome::finish(world, out, Some(initial_hostiles));
     }
     *world.strategy.frame_hostiles.lock() = None;
+    *world.strategy.frame_environment.lock() = None;
     for (position, _) in health_updates {
         world.strategy.health.mark_building(position);
     }

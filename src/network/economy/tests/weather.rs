@@ -23,6 +23,8 @@ use crate::{
 };
 use std::{io::Write, sync::atomic::Ordering};
 
+mod turns;
+
 fn event(id: i16, mode: usize) -> String {
     let name = get(id).unwrap().name;
     let (cooldown, min, max, strength, always) = match mode {

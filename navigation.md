@@ -2131,6 +2131,13 @@ seeded cooldowns. Play resets the schedule with a shuffled copy. The
 ticks, effect refreshes, packets and native reloads. A status can expire
 long before the weather event ends.
 
+[CheckWeatherTurns](tools/inspect/CheckWeatherTurns.java) runs all six
+weather types over Dagger, Atrax and Flare. It compares movement, status
+durations, multipliers, event expiry and the solar panel's simultaneous
+production on 2,304 ticks. Light uses the opacity before the weather
+entity updates. Wind and status effects apply before the unit moves.
+Run `cargo test --locked --lib weather_impulses -- --test-threads=1`.
+
 ### Numbered sectors
 
 The geography shard uses [CheckGeography](tools/inspect/CheckGeography.java)

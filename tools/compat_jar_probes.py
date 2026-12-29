@@ -506,6 +506,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "objective_graph_tracks_live_statistics_flags_scripts_dependencies_and_reload",
         ], "CheckObjectives", f"OK objectives build={target.build} cases=16 ticks=1728 completions=320 flags=34 states=43200 reloads=80")
         fixture_probe(jar_path, tmp_path, "OXIDE_WEATHER_FIXTURES", [
+            "weather_impulses_precede_unit_motion_while_solar_reads_initial_light",
+        ], "CheckWeatherTurns", f"OK weather turns build={target.build} cases=18 ticks=2304 "
+            "moved=1250 wet=384 spores=128 shade=1815")
+        fixture_probe(jar_path, tmp_path, "OXIDE_WEATHER_FIXTURES", [
             "weather_schedule_logic_sensors_wind_opacity_and_native_bodies",
         ], "CheckWeather", f"OK weather build={target.build} cases=42 ticks=21840 calls=42 snapshots=14432 reloads=233 hits=156")
         fixture_probe(jar_path, tmp_path, "OXIDE_FORCE_FIXTURES", [
