@@ -964,7 +964,7 @@ impl<'a> WorldView<'a> {
         match rule {
             LogicRule::WaveTimer => self.world.wave_rules.write().wave_timer = lvar_bool(value),
             LogicRule::Wave => {
-                let wave = (value.num() as i64).max(1) as u32;
+                let wave = (value.num() as i32).max(1) as u32;
                 self.world
                     .game_state
                     .wave
@@ -982,34 +982,22 @@ impl<'a> WorldView<'a> {
                 self.world.wave_rules.write().enemy_core_build_radius = value.num() as f32 * 8.0;
             }
             LogicRule::UnitCap => {
-                self.world.wave_rules.write().unit_cap = (value.num() as i64).max(0) as i32;
+                self.world.wave_rules.write().unit_cap = (value.num() as i32).max(0);
             }
             LogicRule::CanGameOver => {
                 self.world.wave_rules.write().can_game_over = lvar_bool(value);
             }
             LogicRule::Ban | LogicRule::Unban => {
-                let name = match &value.objval {
-                    LObject::Str(s) => s.as_str(),
+                let mut rules = self.world.wave_rules.write();
+                let (banned, id) = match (value.isobj, &value.objval) {
+                    (true, LObject::Block(id)) => (&mut rules.banned_blocks, *id),
+                    (true, LObject::UnitType(id)) => (&mut rules.banned_units, *id),
                     _ => return,
                 };
-                let add = rule == LogicRule::Ban;
-                let mut rules = self.world.wave_rules.write();
-                if let Some(unit) = crate::network::units::parse_unit_type(name) {
-                    if add {
-                        if !rules.banned_units.contains(&unit) {
-                            rules.banned_units.push(unit);
-                        }
-                    } else {
-                        rules.banned_units.retain(|id| *id != unit);
-                    }
-                } else if let Some(block) = crate::game::block_names::block_id_from_name(name) {
-                    if add {
-                        if !rules.banned_blocks.contains(&block) {
-                            rules.banned_blocks.push(block);
-                        }
-                    } else {
-                        rules.banned_blocks.retain(|id| *id != block);
-                    }
+                if rule == LogicRule::Unban {
+                    banned.retain(|&other| other != id);
+                } else if !banned.contains(&id) {
+                    banned.push(id);
                 }
             }
             LogicRule::BuildSpeed
@@ -1027,7 +1015,8 @@ impl<'a> WorldView<'a> {
                 };
                 let num = value.num() as f32;
                 let mut rules = self.world.wave_rules.write();
-                let team_rule = rules.team_rules.entry(team).or_default();
+                let default = rules.team_rule(team).clone();
+                let team_rule = rules.team_rules.entry(team).or_insert(default);
                 match rule {
                     LogicRule::BuildSpeed => {
                         team_rule.build_speed_multiplier = num.clamp(0.001, 50.0);
@@ -1092,9 +1081,10 @@ impl<'a> WorldView<'a> {
                 self.world.wave_rules.write().music_volume = (value.num() as f32).clamp(0., 1.)
             }
         }
+        // World processors run on each peer. Their local rule writes don't
+        // generate a SetRules call. New joins and saves read the live rules.
         self.world
-            .game_state
-            .rules_dirty
+            .persistence_dirty
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 

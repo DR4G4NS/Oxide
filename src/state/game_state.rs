@@ -519,7 +519,7 @@ pub struct GameState {
     pub world_tick_max_us: Arc<AtomicU64>,
     /// Total outbound frames dropped across connections (slow consumers).
     pub dropped_frames_total: Arc<AtomicU64>,
-    /// Set when `setrule` mutates live Rules; the world loop broadcasts SetRules.
+    /// Pending authoritative SetRules broadcast, e.g. after a sector invasion.
     pub rules_dirty: Arc<AtomicBool>,
     /// Fog/weather/objectives/queued Call packets (audit M11/M13–M19).
     pub extras: Arc<WorldExtras>,

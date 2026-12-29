@@ -118,8 +118,10 @@ public final class CheckLiveRules {
             }
             if (in.read() != -1) throw new AssertionError("trailing data");
         }
+        int messageCount = messages(Path.of(args[0]));
+        CheckLogicRules.check(Path.of(args[0]));
         System.out.println("OK live rules build=" + Version.buildString() + " maps=" + fields.size()
             + " frames=" + fields.size() + " reloads=" + fields.size() + " planets=" + Vars.content.planets().size
-            + " messages=" + messages(Path.of(args[0])));
+            + " messages=" + messageCount);
     }
 }

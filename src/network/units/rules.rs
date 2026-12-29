@@ -1738,20 +1738,12 @@ pub(crate) fn parse_wave_rules_with_defaults(
             vec!["rules JSON does not parse".to_string()],
         );
     };
-    let spacing = |key: &str, default: f32| -> f32 {
-        value
-            .get(key)
-            .and_then(serde_json::Value::as_f64)
-            .filter(|spacing| spacing.is_finite() && *spacing > 0.0)
-            .map(|spacing| spacing as f32)
-            .unwrap_or(default)
-    };
     let mult = |key: &str, default: f32| -> f32 {
         value
             .get(key)
             .and_then(serde_json::Value::as_f64)
-            .filter(|v| v.is_finite())
             .map(|v| v as f32)
+            .filter(|v| v.is_finite())
             .unwrap_or(default)
     };
     let team = |key: &str, default: u8| -> u8 {
@@ -1790,7 +1782,7 @@ pub(crate) fn parse_wave_rules_with_defaults(
                 .get("spawns")
                 .and_then(serde_json::Value::as_array)
                 .is_some_and(Vec::is_empty),
-            wave_spacing: spacing("waveSpacing", defaults.wave_spacing),
+            wave_spacing: mult("waveSpacing", defaults.wave_spacing),
             // Logic.play() (Rules.java:151-153, Logic.java:268-273): the value
             // used for the first countdown is
             // `(initialWaveSpacing <= 0 ? waveSpacing * 2 : initialWaveSpacing)`
@@ -1799,8 +1791,8 @@ pub(crate) fn parse_wave_rules_with_defaults(
             // consumer uses the same first-wave delay as the official server.
             initial_wave_spacing_setting: mult("initialWaveSpacing", 0.0),
             initial_wave_spacing: {
-                let base = spacing("waveSpacing", defaults.wave_spacing);
-                let raw = spacing("initialWaveSpacing", base * 2.0);
+                let base = mult("waveSpacing", defaults.wave_spacing);
+                let raw = mult("initialWaveSpacing", 0.0);
                 if raw <= 0.0 {
                     base * 2.0
                 } else {
@@ -1876,18 +1868,8 @@ pub(crate) fn parse_wave_rules_with_defaults(
                 })
                 .unwrap_or_default(),
             unit_whitelist: flag("unitWhitelist", false),
-            enemy_core_build_radius: value
-                .get("enemyCoreBuildRadius")
-                .and_then(serde_json::Value::as_f64)
-                .filter(|value| value.is_finite() && *value >= 0.0)
-                .map(|value| value as f32)
-                .unwrap_or(defaults.enemy_core_build_radius),
-            drop_zone_radius: value
-                .get("dropZoneRadius")
-                .and_then(serde_json::Value::as_f64)
-                .filter(|value| value.is_finite() && *value >= 0.0)
-                .map(|value| value as f32)
-                .unwrap_or(300.0),
+            enemy_core_build_radius: mult("enemyCoreBuildRadius", defaults.enemy_core_build_radius),
+            drop_zone_radius: mult("dropZoneRadius", defaults.drop_zone_radius),
             // Rules.teams: `teams:{1:{buildSpeedMultiplier:2.0},2:{...}}`.
             // Unknown team keys are skipped (they cannot gate anything the
             // server simulates without a registered team).

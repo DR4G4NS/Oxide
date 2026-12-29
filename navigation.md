@@ -1857,6 +1857,21 @@ each vanilla planet. Run `python3 tools/smoke/smoke_rules.py` for real client
 joins, hot edits, discovery, reconnects, a saved world and a fresh match with
 the same administration data.
 
+[CheckLogicRules](tools/inspect/CheckLogicRules.java) exercises all
+31 `setrule` options in 317 privileged programs. It compares the live
+rules, wave and countdown, the save projection and the presence of
+`SetRules` traffic. A processor changes the peer's own rules without a
+full rules broadcast. A map area change can emit `SetMapArea`.
+
+Another 517 programs pass block and unit names through a variable and
+through the stable `lookup` table before banning and unbanning them.
+Of the 517 names, 509 resolve directly. Five legacy blocks and three
+internal units have no global. The test also covers 318 valid lookup
+results. Text containing a name does not hold a content object.
+The standalone Oxide compiler still accepts historical name aliases.
+The [mixed survival test](tools/smoke/smoke_mixed_clients.py) saves live
+processor edits and compares both clients' rules after a paused restart.
+
 ### The 25 additional rule fields
 
 The 93 original operator fields and these 25 share one path through

@@ -352,18 +352,21 @@ impl Assembler {
         self.put_var(&cleaned, false)
     }
 
-    /// Team operand for `fetch`/`setblock`: official team content constants
-    /// (`@sharded` -> 1, Team.all ordinal) resolve to const numbers; any
-    /// other token is a runtime expression (numeric team ids are valid).
+    /// Installed processors keep Team objects distinct from numeric IDs.
     fn team_expr(&mut self, token: &str) -> Expr {
-        if let Some(team) = team_id_from_token(token) {
-            return Expr::Num(team);
+        if self.legacy_aliases {
+            if let Some(team) = team_id_from_token(token) {
+                return Expr::Num(team);
+            }
         }
         self.expr(&[token.to_string()])
     }
 
     /// Spawn type operand: resolves literal unit names to UnitType objects.
     fn unit_type_expr(&mut self, token: &str) -> Expr {
+        if !self.legacy_aliases {
+            return self.expr(&[token.to_owned()]);
+        }
         let token = token.trim();
         // Only registered @name content constants are UnitType objects.
         // `parse_unit_type` also accepts numeric console IDs, which must not
@@ -1363,12 +1366,18 @@ impl Assembler {
                 // setrule <rule> <value> [p1 p2 p3 p4]
                 if args.len() >= 2 {
                     if let Some(rule) = LogicRule::parse(&args[0]) {
-                        let value = if matches!(rule, LogicRule::Ban | LogicRule::Unban) {
-                            let name = args[1]
-                                .trim_start_matches('@')
-                                .trim_matches('"')
-                                .to_string();
-                            Expr::Str(name)
+                        let value = if self.legacy_aliases
+                            && matches!(rule, LogicRule::Ban | LogicRule::Unban)
+                        {
+                            // Standalone callers historically supplied bare or quoted names.
+                            let name = args[1].trim_start_matches('@').trim_matches('"');
+                            crate::network::units::parse_unit_type(name)
+                                .map(Expr::UnitType)
+                                .or_else(|| {
+                                    crate::game::block_names::block_id_from_name(name)
+                                        .map(|id| Expr::Content(LObject::Block(id)))
+                                })
+                                .unwrap_or_else(|| self.expr(&args[1..2]))
                         } else {
                             self.expr(&args[1..2])
                         };
@@ -1580,15 +1589,29 @@ impl Assembler {
                     return Expr::Content(LObject::Liquid(id));
                 }
                 if let Some(id) = crate::game::block_names::block_id_from_name(name) {
-                    return Expr::Content(LObject::Block(id));
+                    // LegacyBlock records remain in saves but have no global.
+                    if self.legacy_aliases || !(421..=425).contains(&id) {
+                        return Expr::Content(LObject::Block(id));
+                    }
                 }
             }
             if let Some(name) = token.strip_prefix('@') {
-                if let Some(id) = crate::game::unit_types::unit_id_from_name(name) {
-                    return Expr::UnitType(id);
+                use crate::game::unit_types::{
+                    unit_id_from_name, unit_name_from_id, unit_type_internal,
+                };
+                if let Some(id) = unit_id_from_name(name) {
+                    if self.legacy_aliases
+                        || (!unit_type_internal(id) && unit_name_from_id(id) == Some(name))
+                    {
+                        return Expr::UnitType(id);
+                    }
                 }
-                if let Some(team) = crate::logic::ops::team_id_from_token(&token) {
-                    return Expr::Team(team as u8);
+                if let Some(team) = team_id_from_token(&token) {
+                    if self.legacy_aliases
+                        || (team < 6. && !name.bytes().any(|b| b.is_ascii_uppercase()))
+                    {
+                        return Expr::Team(team as u8);
+                    }
                 }
             }
         }

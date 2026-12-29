@@ -7,11 +7,33 @@ import sys
 import zlib
 
 from client_smoke import ROOT, prepare_clients, running, wait_ready
+from smoke_rules import check_clients
 
 
 def processor_config(code):
     payload = zlib.compress(struct.pack(">Bi", 1, len(code)) + code + bytes(4))
     return list(struct.pack(">Bi", 14, len(payload)) + payload)
+
+
+def check_processor_rules(trial, clients, command, save):
+    # Restart paused so a new tick cannot mask a missing checkpoint field.
+    path = trial / "world-processor.json"
+    stored = json.loads(json.loads(path.read_text())["rules_json"])
+    if (stored["bannedBlocks"] != ["phase-wall"] or stored["bannedUnits"] != ["oct"]
+            or stored["waveSpacing"] != 0 or stored["dropZoneRadius"] != -18):
+        raise RuntimeError("world processor rules lost on save")
+    neutral = stored["teams"]["0"]
+    if neutral["unitCostMultiplier"] != 0.75 or neutral["protectCores"] or neutral["checkPlacement"]:
+        raise RuntimeError("wrong derelict team defaults")
+    restore = trial / "processor-restart"
+    restore.mkdir()
+    launch = [path if arg == save else arg for arg in command]
+    log = restore / "server.log"
+    with running([*launch, "--start-paused"], log, console=True) as server:
+        wait_ready(server, log, "Headless Console Ready")
+        check_clients(server, clients, restore,
+                      "survival:" + json.dumps(stored, separators=(",", ":")), [])
+    print("SMOKE_OK processor rules clients=2 bans=2 broadcasts=0")
 
 
 def main():
@@ -21,6 +43,7 @@ def main():
     parser.add_argument("--mode", choices=["survival", "sandbox"], default="sandbox")
     args = parser.parse_args()
     binary, trial, clients = prepare_clients("mixed", args.port)
+    rejoin = {key: (list(java), log, build) for key, (java, log, build) in clients.items()}
     clients["previous"][0].extend(["mixed-breaker", args.mode])
     clients["target"][0].extend(["mixed-builder", args.mode])
     save = trial / "world.json"
@@ -88,6 +111,17 @@ end"""
         monitor = b"""getblock building gate 88 115
 sensor closed gate @enabled
 jump 0 notEqual closed 0
+set hidden @oct
+setrule ban hidden
+setrule ban @retusa
+setrule ban "dagger"
+set hidden @retusa
+setrule unban hidden
+set hidden @phase-wall
+setrule ban hidden
+setrule unitCost 0.75 0
+setrule waveSpacing 0
+setrule dropZoneRadius -2.25
 setblock block @power-node 180 140 1 0
 setblock block @battery 185 140 1 0
 setblock block @battery 185 140 1 0
@@ -602,8 +636,14 @@ end"""
                 if args.mode == "survival" and f"SMOKE_OK access client={build} direct=0 linked=1 " not in text:
                     raise RuntimeError(f"missing core access trace for {build}")
                 print(text.strip())
+            if args.mode == "survival":
+                server.stdin.write(b"save processor\n")
+                server.stdin.flush()
+                wait_ready(server, trial / "server.log", "Saved runtime world to")
+        if args.mode == "survival":
+            check_processor_rules(trial, rejoin, command, save)
     except Exception:
-        for path in trial.glob("*.log"):
+        for path in trial.rglob("*.log"):
             print(path, path.read_text()[-5000:], file=sys.stderr)
         raise
 

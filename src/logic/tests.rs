@@ -13,6 +13,7 @@ mod processor;
 mod queries;
 mod radars;
 mod roster;
+mod rules;
 mod source;
 mod spawn;
 mod statements;
