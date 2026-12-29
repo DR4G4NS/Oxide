@@ -248,13 +248,8 @@ pub(crate) fn simulate_active_buildings(
                     energy.unwrap_or(0.),
                 )
             } else if matches!(tile.block, 393..=395) {
-                crate::network::economy::assembly::tick(
-                    world,
-                    out,
-                    &tile,
-                    delta,
-                    energy.unwrap_or(0.),
-                )
+                let energy = energy.unwrap_or(0.);
+                crate::network::economy::assembly::update(world, out, &tile, delta, energy)
             } else if tile.block == 396 {
                 crate::network::economy::update_assembler_module(
                     world,

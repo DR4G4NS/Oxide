@@ -150,7 +150,6 @@ fn assembly_consumption_tracks_module_arrivals_and_processor_order() {
                         .lock()
                         .rand
                         .set_seed(9854 + tick as i64);
-                    crate::network::economy::simulate_repair_and_cargo(&world, &NOOP, dt, &power);
                     activity::simulate_active_buildings(&world, &NOOP, dt, &power);
                     {
                         let state = world.logic_executors.get(&POS[2]).unwrap();

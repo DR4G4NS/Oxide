@@ -176,7 +176,18 @@ fn deliver(tile: &mut DynamicTile, delta: f32, occupied: bool) -> bool {
     false
 }
 
-pub(crate) fn tick(
+pub(crate) fn update(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    tile: &DynamicTile,
+    dt: f32,
+    power: f32,
+) -> bool {
+    let assigned = super::repair::assign_drones(world, tile, dt, power);
+    tick(world, out, tile, dt, power) || assigned
+}
+
+fn tick(
     world: &DynamicWorld,
     out: &dyn FrameEmit,
     snapshot: &DynamicTile,

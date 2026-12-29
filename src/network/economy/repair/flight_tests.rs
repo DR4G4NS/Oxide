@@ -1,4 +1,4 @@
-use super::{assembler_positioned_drone_fraction, simulate_assembler_drones};
+use super::{assembler_positioned_drone_fraction, fly_assembler_drone};
 use crate::{
     engine::save_io::{read_unit_write, write_unit_entity_body},
     network::{
@@ -91,7 +91,14 @@ fn assembly_flight_and_formation_follow_live_tethers_through_power_changes() {
             data.write_b(drop as u8).unwrap();
             data.write_f(impulse).unwrap();
             assert!(!tether::prune(&world, &NOOP));
-            simulate_assembler_drones(&world, &NOOP, dt, &power);
+            // Use the live entity cursor and production pass. A drone
+            // born in this building pass must not move until the next one.
+            crate::network::combat::update_unit_group(&world, &NOOP, dt, |id| {
+                fly_assembler_drone(&world, &NOOP, id, dt);
+            });
+            crate::network::buildings::activity::simulate_active_buildings(
+                &world, &NOOP, dt, &power,
+            );
             let tile = world.tiles.get(&POS).unwrap().clone();
             let ids = world.assembler_drone_ids(POS);
             let fraction = assembler_positioned_drone_fraction(&world, &tile);

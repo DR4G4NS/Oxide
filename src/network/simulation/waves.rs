@@ -138,7 +138,9 @@ fn run(
         if controlled && !crate::network::units::terrain::ensure_passable(world, out, &mut enemy) {
             return;
         }
-        if live && enemy.entity_class == 39 {
+        if live && enemy.unit_type == 63 && enemy.tether.is_some() {
+            crate::network::economy::fly_assembler_drone(world, out, id, delta_ticks);
+        } else if live && enemy.entity_class == 39 {
             crate::network::combat::unit_combat::missile_turn(world, out, delta_ticks, enemy);
         } else if !controlled
             && !super::units::builder::autonomous(world, out, &enemy, delta_ticks)
