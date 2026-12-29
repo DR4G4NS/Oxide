@@ -232,6 +232,15 @@ end"""
         cells = [pos + (i << 16) + j for i in range(-1, 2) for j in range(-1, 2)]
         world["tiles"].append(dict(tile, position=pos, block=346, occupied=cells,
                                    config=[0], enabled=True, inventory=[], power_links=[], health=10.))
+        # An accelerator is not flagged for periodic sync. Check a
+        # requested full state as well as the periodic logic vault.
+        pos = (231 << 16) | 88
+        cells = [pos + (i << 16) + j for i in range(-3, 4) for j in range(-3, 4)]
+        world["tiles"].append(dict(tile, position=pos, block=429, occupied=cells,
+                                   inventory=[[0, 8000], [1, 8000], [7, 4000], [9, 5000]],
+                                   power_links=[pos - 6], enabled=True, health=10., config=[0]))
+        world["tiles"].append(dict(tile, position=pos - 6, block=410, occupied=[pos - 6],
+                                   inventory=[], power_links=[pos], enabled=True, health=10., config=[0]))
         # The build tower rebuilds one large copper wall away from the players.
         plan = dict(x=217, y=70, rotation=0, block=217, config=[0])
         world["team_build_plans"] = {"teams": [dict(team=1, plans=[plan])]}
@@ -243,6 +252,12 @@ getblock building turret 129 65
 getblock building tower 132 70
 getblock building wave 138 70
 getblock building hangar 144 70
+getblock building launch 231 88
+sensor charging launch @efficiency
+sensor fraction launch @progress
+op strictEqual hidden fraction null
+op add report hidden charging
+setprop @carbide store report
 getblock building builder 210 70
 sensor goal builder @buildX
 op equal selected goal 217
@@ -498,6 +513,8 @@ end"""
                         or f"SMOKE_OK mixed client={build} " not in text
                         or f"place=true idle=true break=true mode={args.mode} firingBuilder=true chat=true predictedShot=true duplicateCalls=0" not in text):
                     raise RuntimeError(f"missing success marker for {build}")
+                if args.mode == "survival" and f"SMOKE_OK accelerator client={build} capacity=21000 " not in text:
+                    raise RuntimeError(f"missing accelerator state for {build}")
                 if args.mode == "survival" and f"SMOKE_OK rebuild client={build} checks=3 " not in text:
                     raise RuntimeError(f"missing tower reconstruction for {build}")
                 if args.mode == "survival" and f"SMOKE_OK shipyard client={build} checks=28 " not in text:

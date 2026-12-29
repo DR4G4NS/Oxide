@@ -1063,10 +1063,12 @@ public final class SmokeJoin1597 {
         static final int bank = 116 << 16 | 88, board = 116 << 16 | 93, half = 115 << 16 | 93;
         static final int heater = 115 << 16 | 83, landing = 107 << 16 | 83;
         static final int gun = 145 << 16 | 100;
+        static final int accelerator = 231 << 16 | 88;
+        int capacity;
         static final int barrier = 164 << 16 | 100, scanner = 166 << 16 | 102;
         int percent, repaired, operating, active, stock, progress, production, salvage, shipped, poweredStations, shipyard, rebuilt;
         float radarHealth, wallHealth;
-        static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked, factory, upgrade, dryTank, bank, board, half, heater, landing, gun, barrier, scanner};
+        static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked, factory, upgrade, dryTank, bank, board, half, heater, landing, gun, barrier, scanner, accelerator};
         int mirrored, energy, temperature, arrivals, landed;
         float charge;
         float filled;
@@ -1233,6 +1235,15 @@ public final class SmokeJoin1597 {
                     var build = block.newBuilding().create(block, mindustry.game.Team.sharded);
                     build.readSync(arc.util.io.Reads.get(in), build.version());
                     int x = pos >> 16;
+                    if (pos == accelerator && elapsed - correctedAt > 360) {
+                        if (!(build instanceof mindustry.world.blocks.campaign.Accelerator.AcceleratorBuild pad)
+                                || pad.progress()!=1f || pad.items.total()!=25000)
+                            throw new AssertionError("accelerator " + build.progress() + " stock " + build.items.total());
+                        capacity = pad.getMaximumAccepted(mindustry.content.Items.copper);
+                        if (capacity!=21000) throw new AssertionError("accelerator capacity " + capacity);
+                        flow |= 1 << 18;
+                        continue;
+                    }
                     if (pos == barrier && elapsed - correctedAt > 360) {
                         if (!(build instanceof mindustry.world.blocks.defense.ShieldWall.ShieldWallBuild wall)
                                 || !(wall.shield>0 && wall.health>300))
@@ -1307,6 +1318,8 @@ public final class SmokeJoin1597 {
                         lastReading = reading;
                         logicSamples++;
                         if (elapsed - correctedAt > 360 && reading > firstReading) {
+                            if (build.items.get(mindustry.content.Items.carbide)!=2)
+                                throw new AssertionError("accelerator efficiency or progress sensor");
                             rebuilt = build.items.get(mindustry.content.Items.blastCompound);
                             if (rebuilt!=3)
                                 throw new AssertionError("tower plan, efficiency and wall " + rebuilt);
@@ -1495,6 +1508,8 @@ public final class SmokeJoin1597 {
             System.out.println("SMOKE_OK mass driver client=" + Version.buildString() + " cargo=35/18"
                 + " senderSnapshots=" + sent + " receiverSnapshots=" + delivered + " ticks=" + elapsed);
             if (energy != Math.round(charge)) throw new AssertionError("battery " + charge + " meter " + energy);
+            System.out.println("SMOKE_OK accelerator client=" + Version.buildString() + " capacity=" + capacity
+                + " ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK rebuild client=" + Version.buildString() + " checks=" + rebuilt
                 + " ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK shipyard client=" + Version.buildString() + " checks=" + shipyard
