@@ -648,6 +648,13 @@ Regenerate the constants with
 [ExportLogicLiterals](tools/inspect/ExportLogicLiterals.java) and the
 `colors` or `access` argument on each supported JAR.
 
+[CheckLogicText](tools/inspect/CheckLogicText.java) compares 81,893 UTF-16
+units after 737 instructions in 196 programs. `format` consumes the first
+occurrence of the lowest single-digit placeholder. A pair issued by two
+`printchar` calls can span ticks. The probe includes 53 intermediate buffers
+ending in a high surrogate, numeric rounding and object truncation at 400
+units. Run `cargo test --locked --lib logic::tests::text -- --test-threads=1`.
+
 ### Logic variable IDs and versioned status operands
 
 [CheckStatementFields](tools/inspect/CheckStatementFields.java) reads

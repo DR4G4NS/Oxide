@@ -1,5 +1,7 @@
 //! Logic executor: variables, instructions, and the per-tick loop.
 
+mod text;
+
 use super::compiler::{Expr, Program, RuntimeGlobal};
 use super::ops::{
     item_name_from_id, liquid_name_from_id, unit_name_from_id, Cond, LAccess, LookupKind, Op,
@@ -15,8 +17,7 @@ use std::sync::Arc;
 /// pending commands after `drawflush`.
 const MAX_GRAPHICS_BUFFER: usize = 256;
 pub(crate) const MAX_DISPLAY_BUFFER: usize = 1024;
-/// The print buffer is truncated at 400 characters; printchar refuses to
-/// append past it.
+/// Object prints and format use this UTF-16 bound. Numeric prints may overrun it.
 const MAX_TEXT_BUFFER: usize = 400;
 
 /// Object value carried by a logic variable.
@@ -199,9 +200,7 @@ pub enum Instr {
     /// Flushes the executor graphics buffer to a same-team logic display.
     DrawFlush(Expr),
     PrintFlush(Expr),
-    /// stop — halts execution at this instruction (counter back to self,
-    /// yield). The official `exec.stop` flag only matters for LogicScript,
-    /// which this port does not run.
+    /// Reset the counter to this instruction, yield and stop script execution.
     Stop,
     /// packcolor result r g b a — Color.toDoubleBits(clamp01(x) each channel).
     PackColor(usize, Expr, Expr, Expr, Expr),
@@ -652,6 +651,7 @@ pub struct ExecutorState {
     pub ipt_cap: u32,
     /// print/printflush text buffer.
     pub text_buffer: String,
+    unpaired_text: Option<Vec<u16>>,
     /// Packed `DisplayCmd` values waiting for `drawflush`.
     pub graphics_buffer: Vec<u64>,
     /// Hash of the config bytes this executor was compiled from.
@@ -696,6 +696,7 @@ impl ExecutorState {
             rate: 0.0,
             ipt_cap: 8,
             text_buffer: String::new(),
+            unpaired_text: None,
             graphics_buffer: Vec::new(),
             config_hash: None,
             instance_id: {
@@ -883,7 +884,7 @@ fn draw_print(state: &mut ExecutorState, x: i32, y: i32, align: i32) {
     }
     const ADVANCE: i32 = 7;
     const LINE_HEIGHT: i32 = 14;
-    let utf16: Vec<u16> = state.text_buffer.encode_utf16().collect();
+    let utf16 = state.text_units();
     let mut max_width = 0i32;
     let mut lines = 1i32;
     let mut line_width = 0i32;
@@ -933,7 +934,7 @@ fn draw_print(state: &mut ExecutorState, x: i32, y: i32, align: i32) {
         }
         cur_x += ADVANCE;
     }
-    state.text_buffer.clear();
+    state.clear_text();
 }
 
 /// Runs one instruction; side effects touch the world through the provided
@@ -1071,25 +1072,17 @@ pub fn run_instruction(
             state.write_sensor(*dest, value);
         }
         Instr::Print(exprs) => {
-            let mut space =
-                MAX_TEXT_BUFFER.saturating_sub(state.text_buffer.encode_utf16().count());
             for e in exprs {
+                let space = state.text_space();
                 if space == 0 {
                     break;
                 }
                 let v = state.eval(e);
                 if v.isobj {
-                    for c in printi_to_string(&v, world).chars() {
-                        if c.len_utf16() > space {
-                            break;
-                        }
-                        space -= c.len_utf16();
-                        state.text_buffer.push(c);
-                    }
+                    state.append_object(&printi_to_string(&v, world), space);
                 } else {
-                    let text = format_number(v.numval);
-                    state.text_buffer.push_str(&text);
-                    space = space.saturating_sub(text.len());
+                    // Numeric prints may cross the limit if the first digit fits.
+                    state.append_text(&format_number(v.numval));
                 }
             }
         }
@@ -1155,7 +1148,7 @@ pub fn run_instruction(
             state.graphics_buffer.clear();
         }
         Instr::PrintChar(value) => {
-            if state.text_buffer.encode_utf16().count() >= MAX_TEXT_BUFFER {
+            if state.text_space() == 0 {
                 return !state.yield_flag;
             }
             let v = state.eval(value);
@@ -1170,16 +1163,10 @@ pub fn run_instruction(
                         | LObject::Status(_)
                         | LObject::Weather(_)
                 ) {
-                    state.text_buffer.push('\0');
+                    state.append_unit(0);
                 }
             } else {
-                // Java narrows double -> int (truncate) then int -> char
-                // (mod 2^16); lone surrogates cannot be represented in a Rust
-                // String and are dropped.
-                let code = (v.num().floor() as i32) & 0xFFFF;
-                if let Some(c) = char::from_u32(code as u32) {
-                    state.text_buffer.push(c);
-                }
+                state.append_unit(v.numval.floor() as i32 as u16);
             }
         }
         Instr::Stop => {
@@ -1228,6 +1215,7 @@ pub fn run_instruction(
         }
         Instr::PrintFlush(target) => {
             let target = state.eval(target);
+            state.unpaired_text = None;
             let text = std::mem::take(&mut state.text_buffer);
             if let Some(w) = world {
                 w.write_message(&target, &text, state.privileged);
@@ -1267,7 +1255,7 @@ pub fn run_instruction(
                     }
                 }
             }
-            state.text_buffer.clear();
+            state.clear_text();
         }
         Instr::ControlShoot(target, x, y, shoot) => {
             if let Some(w) = world {
@@ -1534,14 +1522,17 @@ pub fn run_instruction(
                 let id = state.eval(&spec.id).num() as i32;
                 let args = std::array::from_fn(|i| state.eval(&spec.operands[i]));
                 view.marker(action, id, &args, &mut state.text_buffer);
+                if state.text_buffer.is_empty() {
+                    state.unpaired_text = None;
+                }
             }
         }
         Instr::LocalePrint(key) => {
             if let Some(view) = world.filter(|_| state.privileged) {
                 let name = state.eval(key);
-                if name.isobj && state.text_buffer.encode_utf16().count() < MAX_TEXT_BUFFER {
+                if name.isobj && state.text_space() > 0 {
                     let key = printi_to_string(&name, Some(view));
-                    state.text_buffer.push_str(&view.localize(&key));
+                    state.append_text(&view.localize(&key));
                 }
             }
         }
@@ -1595,52 +1586,14 @@ pub fn run_instruction(
             state.write_sensor(*result, value);
         }
         Instr::Format(value) => {
-            // Official FormatI.run (JAR offsets 0-292): scan the runtime
-            // textBuffer for the LAST `{d}` (d a single digit), replace it
-            // with the formatted value, then truncate to 400 chars.
             let value = state.eval(value);
-            // Operate in UTF-16 code units exactly like the Java
-            // StringBuilder (a `{d}` marker is ASCII, but everything before
-            // it may not be).
-            let buffer: Vec<u16> = state.text_buffer.encode_utf16().collect();
-            let mut position: Option<usize> = None;
-            for (i, ch) in buffer.iter().enumerate() {
-                if *ch == '{' as u16
-                    && buffer.len() - i > 2
-                    && (b'0' as u16..=b'9' as u16).contains(&buffer[i + 1])
-                    && buffer[i + 2] == '}' as u16
-                {
-                    position = Some(i);
+            state.substitute(|| {
+                if value.isobj {
+                    printi_to_string(&value, world)
+                } else {
+                    format_number(value.numval)
                 }
-            }
-            let Some(index) = position else {
-                return !state.yield_flag;
-            };
-            let replacement = if value.isobj {
-                printi_to_string(&value, world)
-            } else if (value.numval - java_round(value.numval) as f64).abs() < 1e-5 {
-                java_round(value.numval).to_string()
-            } else {
-                java_double_to_string(value.numval)
-            };
-            let mut units: Vec<u16> = buffer;
-            let replacement: Vec<u16> = replacement.encode_utf16().collect();
-            units.splice(index..index + 3, replacement);
-            state.text_buffer = String::from_utf16_lossy(&units);
-            // Official FormatI: `if (textBuffer.length() > 400)
-            // textBuffer.setLength(400)` — a UTF-16 code-unit cut.
-            if state.text_buffer.encode_utf16().count() > MAX_TEXT_BUFFER {
-                let mut units = 0usize;
-                let mut boundary = 0usize;
-                for (index, character) in state.text_buffer.char_indices() {
-                    units += character.len_utf16();
-                    if units > MAX_TEXT_BUFFER {
-                        break;
-                    }
-                    boundary = index + character.len_utf8();
-                }
-                state.text_buffer.truncate(boundary);
-            }
+            });
         }
         Instr::GetBlock(layer, result, x, y) => {
             if state.privileged {
@@ -1848,7 +1801,7 @@ pub fn java_round(value: f64) -> i64 {
 /// `String.valueOf(round(num))` long path, everything else goes through
 /// `String.valueOf(double)`. This implements the official shortest-digit
 /// decimal/scientific switching: plain notation for 1e-3 <= |v| < 1e7,
-/// otherwise `d.dddE<sign><exp>` with at least one fraction digit.
+/// otherwise `d.dddE[-]<exp>` with at least one fraction digit.
 pub fn java_double_to_string(value: f64) -> String {
     if value.is_nan() {
         return "NaN".to_string();
@@ -1904,9 +1857,7 @@ pub fn java_double_to_string(value: f64) -> String {
             out.push_str(".0");
         }
         out.push('E');
-        if exponent >= 0 {
-            out.push('+');
-        } else {
+        if exponent < 0 {
             out.push('-');
         }
         out.push_str(&exponent.abs().to_string());
@@ -2063,17 +2014,11 @@ pub fn lvar_content_filter(value: &LVar) -> Option<ContentFilter> {
 }
 
 pub fn format_number(value: f64) -> String {
-    if !value.is_finite() {
-        return "0".to_string();
-    }
-    let rounded = value.round();
-    if (value - rounded).abs() < 1e-9 {
-        format!("{:.0}", rounded)
+    let rounded = java_round(value);
+    if (value - rounded as f64).abs() < 1e-5 {
+        rounded.to_string()
     } else {
-        format!("{:.6}", value)
-            .trim_end_matches('0')
-            .trim_end_matches('.')
-            .to_string()
+        java_double_to_string(value)
     }
 }
 

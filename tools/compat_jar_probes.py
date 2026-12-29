@@ -562,6 +562,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "assembler_source_limits_literal_bits_and_control_flow_follow_each_step",
         ], "CheckLogicSource", f"OK logic source build={target.build} programs=1558 rejected=18 steps=2745")
+        fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
+            "processor_print_and_format_preserve_utf16_units_between_instructions",
+        ], "CheckLogicText", f"OK logic text build={target.build} programs=196 steps=737 units=81893 partial=53")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "access_constants_survive_variable_sync_sensing_and_native_reload",
         ], "CheckLogicAccess", f"OK logic properties build={target.build} access=77 sync=77 sensors=385")

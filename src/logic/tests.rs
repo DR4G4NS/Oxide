@@ -318,12 +318,13 @@ fn printchar_appends_floor_char() {
     // budget 1: one statement per tick; 67 = 'C', 65.9 floors to 65 = 'A'.
     let state = run("print \"AB\"\nprintchar 67\nprintchar 65.9", 3, 1);
     assert_eq!(state.text_buffer, "ABCA");
-    // char cast is modulo 2^16 like Java: 65536 -> 0 (NUL), 55296 is a
-    // lone surrogate and is dropped (not representable in UTF-8).
+    // Character conversion wraps at 2^16. Each half of a pair takes one step.
     let state = run("printchar 65536", 1, 1);
     assert_eq!(state.text_buffer, "\0");
     let state = run("printchar 55296", 1, 1);
-    assert_eq!(state.text_buffer, "");
+    assert_eq!(state.text_units(), [55296]);
+    let state = run("printchar 55357\nprintchar 56832", 2, 1);
+    assert_eq!(state.text_buffer, "😀");
 }
 
 #[test]
@@ -615,18 +616,13 @@ fn fetch_and_format_compile() {
 }
 
 #[test]
-fn format_substitutes_the_last_placeholder_in_the_runtime_buffer() {
-    // JAR 158.1 FormatI.run: the value is substituted into the runtime
-    // textBuffer (LAST `{d}` wins), never into a compile-time template.
-    // Budget 2 = exactly one pass over the two-instruction program
-    // (the executor loops the program every tick like the official).
-    // The LAST `{d}` in the buffer wins: `{1}` here.
+fn format_substitutes_the_first_occurrence_of_the_lowest_digit() {
     let state = run("print \"hp {0} / {1}\"\nformat 100", 1, 2);
-    assert_eq!(state.text_buffer, "hp {0} / 100");
-    // The last `{d}` in the buffer wins; the value formats like Java
-    // (round path for integer values).
+    assert_eq!(state.text_buffer, "hp 100 / {1}");
     let state = run("print \"a {0} b {0}\"\nformat 7", 1, 2);
-    assert_eq!(state.text_buffer, "a {0} b 7");
+    assert_eq!(state.text_buffer, "a 7 b {0}");
+    let state = run("print \"{9} {0} {8} {10}\"\nformat 1\nformat 2", 1, 3);
+    assert_eq!(state.text_buffer, "{9} 1 2 {10}");
     // Non-integer values use Java Double.toString.
     let state = run("print \"v {0}\"\nformat 1.5", 1, 2);
     assert_eq!(state.text_buffer, "v 1.5");
@@ -4408,3 +4404,5 @@ fn objective_flag_instructions_filter_operands_privilege_and_duplicates() {
     assert!(!world.wave_rules.read().objective_flags.contains("gate"));
     assert!(!world.logic_flags.contains_key("gate"));
 }
+
+mod text;
