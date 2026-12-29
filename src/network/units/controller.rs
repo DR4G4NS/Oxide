@@ -48,6 +48,9 @@ pub(crate) fn controlling_session_for_unit(
     world: &DynamicWorld,
     unit_id: i32,
 ) -> Option<SessionPlayer> {
+    if world.player_sessions.is_empty() {
+        return None;
+    }
     world.player_sessions.iter().find_map(|session| {
         (session.controlled_unit.standard_id() == Some(unit_id)).then(|| session.value().clone())
     })
@@ -61,6 +64,9 @@ pub(crate) fn controlling_session_for_building(
     world: &DynamicWorld,
     position: i32,
 ) -> Option<SessionPlayer> {
+    if world.player_sessions.is_empty() {
+        return None;
+    }
     world.player_sessions.iter().find_map(|session| {
         (session.controlled_unit.building_position() == Some(position))
             .then(|| session.value().clone())

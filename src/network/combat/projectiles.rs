@@ -528,14 +528,17 @@ pub(crate) fn simulate_projectiles(
     let mut group = super::flight_order::Group::begin(world);
     while let Some(slot) = group.next(world) {
         let id = slot.id;
-        let delta_ticks = newly_launched.get(&id).copied().unwrap_or(delta_ticks);
-        if newly_launched.contains_key(&id) && delta_ticks <= 0.0 {
-            continue;
-        }
-        let candidate = world
+        let delta_ticks = match newly_launched.get(&id) {
+            Some(&dt) if dt <= 0. => continue,
+            Some(&dt) => dt,
+            None => delta_ticks,
+        };
+        // Sample the moving body once for guidance and flight. Release
+        // the map guard before querying any target or applying damage.
+        let mut candidate = world
             .projectiles
             .get(&id)
-            .filter(|p| p.homing_range > 0.0 && p.homing_power > 0.0001)
+            .filter(|p| p.damage_interval.is_none())
             .map(|p| p.clone());
         let homing_aim = candidate
             .as_ref()
@@ -586,25 +589,21 @@ pub(crate) fn simulate_projectiles(
                         }
                     }
                 }
-                // turn_rate <= 0 cannot happen here (gate above), and even if
-                // it could, vanilla would keep the bullet ballistic instead
-                // of snapping onto the aim point.
+                // Legacy endpoints turn in place before the swept pass.
+                candidate = Some(projectile.clone());
+            } else {
+                continue;
             }
         }
         // LightningBulletType and spawnUnit carriers execute an immediate
         // effect/creation path; their default collides flag does not make
         // them moving bullet entities.
-        let ballistic = world
-            .projectiles
-            .get(&id)
-            .filter(|p| {
-                p.damage_interval.is_none()
-                    && (p.motion.is_some()
-                        || (p.bullet_id != 15
-                            && spawn_unit_bullet_payload(p.bullet_id).is_none()
-                            && crate::game::bullet_catalog::bullet_collision(p.bullet_id).collides))
-            })
-            .map(|p| p.clone());
+        let ballistic = candidate.filter(|p| {
+            p.motion.is_some()
+                || (p.bullet_id != 15
+                    && spawn_unit_bullet_payload(p.bullet_id).is_none()
+                    && crate::game::bullet_catalog::bullet_collision(p.bullet_id).collides)
+        });
         if let Some(projectile) = ballistic {
             if let Some(m) = projectile.motion {
                 if crate::game::bullet_catalog::bullet_collision(projectile.bullet_id).collides {
@@ -1114,6 +1113,9 @@ pub(crate) fn simulate_projectiles(
 }
 
 fn advance_pending_projectiles(world: &DynamicWorld, delta: f32) -> HashMap<i32, f32> {
+    if world.pending_projectiles.is_empty() {
+        return HashMap::new();
+    }
     let mut ids: Vec<_> = world.pending_projectiles.iter().map(|p| *p.key()).collect();
     ids.sort_unstable();
     let mut launched = HashMap::new();
@@ -1231,6 +1233,9 @@ pub(crate) fn current_unit_weapon_aim(
 }
 
 fn prune_weapon_aims(world: &DynamicWorld) {
+    if world.weapon_aims.is_empty() {
+        return;
+    }
     let owners: Vec<_> = world.weapon_aims.iter().map(|entry| *entry.key()).collect();
     for owner in owners {
         let alive = if owner.0 {
