@@ -678,6 +678,15 @@ The [processor fixtures](src/logic/tests/processor.rs) also check
 `@thisx` and `@thisy` on four processor sizes through native reloads.
 Run `cargo test --locked --lib logic::tests::processor -- --test-threads=1`.
 
+[CheckLogicTurns](tools/inspect/CheckLogicTurns.java) runs a micro,
+logic or world processor alongside an item source, a belt and a vault.
+Four placement orders include a map load and a sleeping belt that changes
+the active order. The 24 traces compare 13,824 variable readings, the
+instruction budget, belt state, vault contents and group slots across
+3,456 updates. In survival, both [real clients](tools/smoke/smoke_mixed_clients.py)
+read a second vault through periodic snapshots. Lead tracks the processor's
+last copper reading while it switches the belt on and off.
+
 [CheckLogicSpawns](tools/inspect/CheckLogicSpawns.java) executes `spawn`
 under 12 sets of conditions for each of 70 unit types. They include typed
 variables, privileged and regular processors, caps, bans, PvP, numeric

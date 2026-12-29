@@ -4,6 +4,7 @@ import argparse
 import json
 import struct
 import sys
+import zlib
 
 from client_smoke import ROOT, prepare_clients, running, wait_ready
 
@@ -51,6 +52,28 @@ def main():
             world["tiles"].append(dict(tile, position=(x << 16) | y, block=block, occupied=cells,
                                        inventory=[], power_links=[], enabled=True, health=10.0,
                                        config=[5, 0, 0, 0] if block == 412 else [0]))
+        # Sample the receiving vault after the belt has had its turn.
+        # Lead mirrors the last copper reading, including across pauses
+        # issued by the same processor. Never request this vault explicitly.
+        code = b"""getblock building belt 116 98
+getblock building store 118 98
+sensor seen store @copper
+setprop @lead store seen
+op mod phase @tick 60
+op greaterThan run phase 15
+control enabled belt run 0 0 0
+end"""
+        payload = zlib.compress(struct.pack(">Bi", 1, len(code)) + code + bytes(4))
+        for x, y, block in [(115, 98, 412), (116, 98, 257), (118, 98, 346), (120, 100, 443)]:
+            pos = (x << 16) | y
+            radius = int(block == 346)
+            cells = [pos + (i << 16) + j for i in range(-radius, radius+1)
+                     for j in range(-radius, radius+1)]
+            config = [5, 0, 0, 0] if block == 412 else [0]
+            if block == 443:
+                config = list(struct.pack(">Bi", 14, len(payload)) + payload)
+            world["tiles"].append(dict(tile, position=pos, block=block, occupied=cells, config=config,
+                                       inventory=[], power_links=[], enabled=True, health=10.0))
         # Both clients predict this shot. Only the receiving driver can
         # own the two stacks after the first ordinary six-second sync.
         for x in (80, 100):
@@ -164,6 +187,8 @@ def main():
                         or f"SMOKE_OK mixed client={build} " not in text
                         or f"place=true idle=true break=true mode={args.mode} firingBuilder=true chat=true predictedShot=true duplicateCalls=0" not in text):
                     raise RuntimeError(f"missing success marker for {build}")
+                if args.mode == "survival" and f"SMOKE_OK logic belt client={build} " not in text:
+                    raise RuntimeError(f"missing processor vault trace for {build}")
                 if args.mode == "survival" and f"SMOKE_OK router client={build} " not in text:
                     raise RuntimeError(f"missing live router trace for {build}")
                 if args.mode == "survival" and f"SMOKE_OK mass driver client={build} cargo=35/18" not in text:

@@ -1061,6 +1061,8 @@ public final class SmokeJoin1597 {
         static final int factory = 104 << 16 | 110, upgrade = 110 << 16 | 110;
         static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked, factory, upgrade};
         int orderReplies;
+        int logicSamples, firstReading = -1, lastReading, copper;
+        boolean logicVerified;
 
         static int command(mindustry.gen.Building building) {
             var value = building instanceof mindustry.world.blocks.units.UnitFactory.UnitFactoryBuild f ?
@@ -1210,6 +1212,18 @@ public final class SmokeJoin1597 {
                     var build = block.newBuilding().create(block, mindustry.game.Team.sharded);
                     build.readSync(arc.util.io.Reads.get(in), build.version());
                     int x = pos >> 16;
+                    if (pos == (118 << 16 | 98)) {
+                        if (block != mindustry.content.Blocks.vault) throw new AssertionError("missing logic vault");
+                        copper = build.items.get(mindustry.content.Items.copper);
+                        int reading = build.items.get(mindustry.content.Items.lead);
+                        if (reading < lastReading || reading > copper || copper - reading > 1)
+                            throw new AssertionError("processor read " + reading + " with " + copper + " delivered");
+                        if (firstReading < 0) firstReading = reading;
+                        lastReading = reading;
+                        logicSamples++;
+                        if (elapsed - correctedAt > 360 && reading > firstReading) logicVerified = true;
+                        continue;
+                    }
                     if ((pos == factory || pos == upgrade) && elapsed - correctedAt > 360) {
                         int expected = pos == factory ? 4 : 7;
                         if (block.id != (pos == factory ? 378 : 380) || command(build) != expected
@@ -1329,7 +1343,7 @@ public final class SmokeJoin1597 {
                     if (elapsed - correctedAt > 360) periodic = true;
                 }
                 if (samples >= 2 && periodic && prior > 360 && sent > 0 && delivered > 0
-                        && sources == 7 && disposal == 7 && flow == completeFlow && switchChecked)
+                        && sources == 7 && disposal == 7 && flow == completeFlow && switchChecked && logicVerified)
                     done.countDown();
             } catch (Throwable error) {
                 failure = error;
@@ -1341,7 +1355,7 @@ public final class SmokeJoin1597 {
             if (!done.await(22, TimeUnit.SECONDS) || failure != null || rate == 0)
                 throw new AssertionError("router samples=" + samples + " elapsed=" + elapsed
                     + " copper=" + north + "/" + south + " sources=" + sources
-                    + " disposal=" + disposal + " flow=" + flow + " corrections=" + corrections + " verified=" + switchChecked, failure);
+                    + " logic=" + lastReading + "/" + copper + " disposal=" + disposal + " flow=" + flow + " corrections=" + corrections + " verified=" + switchChecked, failure);
             System.out.println("SMOKE_OK switches client=" + Version.buildString()
                 + " received=" + (requester ? "undo" : "forward") + " ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK commands client=" + Version.buildString()
@@ -1358,6 +1372,8 @@ public final class SmokeJoin1597 {
                 + " hot=9990 cold=10000 slag=10 ticks=" + elapsed);
             System.out.println("SMOKE_OK mass driver client=" + Version.buildString() + " cargo=35/18"
                 + " senderSnapshots=" + sent + " receiverSnapshots=" + delivered + " ticks=" + elapsed);
+            System.out.println("SMOKE_OK logic belt client=" + Version.buildString()
+                + " lead=" + lastReading + " copper=" + copper + " samples=" + logicSamples + " ticks=" + elapsed);
             System.out.println("SMOKE_OK router client=" + Version.buildString()
                 + " snapshots=" + samples + " tps=" + rate + " ticks=" + elapsed + " copper=" + north + "/" + south);
         }
