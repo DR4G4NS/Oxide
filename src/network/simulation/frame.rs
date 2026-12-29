@@ -11,6 +11,11 @@ pub(crate) struct Step {
     pub destroyed: Vec<i32>,
 }
 
+pub(crate) fn paused(world: &DynamicWorld, out: &dyn FrameEmit) {
+    let hostiles = crate::network::combat::enemy::sample_hostiles(world);
+    outcome::check(world, out, Some(hostiles));
+}
+
 pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> Step {
     // Logic samples this permission before any objective or processor can
     // change it. The resulting wave and core topology are checked last.
@@ -20,7 +25,7 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
     };
     let mut dirty = world.persistence_dirty.swap(false, Ordering::Relaxed);
     crate::logic::roster::begin(world);
-    let initial_hostiles = hostile_unit_count(world);
+    let initial_hostiles = crate::network::combat::enemy::sample_hostiles(world);
     *world.strategy.frame_hostiles.lock() = Some(initial_hostiles);
     dirty |= crate::network::fog::update(world, delta);
     dirty |= campaign::advance(world, delta);
@@ -106,11 +111,11 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
     }
     dirty |= simulate_unit_elevation(world, delta);
     campaign::discoveries(world, out);
-    *world.strategy.frame_hostiles.lock() = None;
     crate::logic::roster::end(world);
     if check_outcome {
         outcome::finish(world, out, Some(initial_hostiles));
     }
+    *world.strategy.frame_hostiles.lock() = None;
     for (position, _) in health_updates {
         world.strategy.health.mark_building(position);
     }

@@ -3,7 +3,7 @@
 
 use crate::network::world::*;
 use crate::network::{
-    combat::{enemy::hostile_unit_count, limits::Additions},
+    combat::{enemy::refresh_hostiles, limits::Additions},
     outbound::FrameEmit,
 };
 use dashmap::DashMap;
@@ -132,10 +132,7 @@ pub(crate) fn spawn_enemy_units(
         world.enemies.insert(unit.id, unit);
         spawned += 1;
     }
-    world
-        .game_state
-        .enemies_count
-        .store(hostile_unit_count(world), Ordering::Relaxed);
+    refresh_hostiles(world);
     world.persistence_dirty.store(true, Ordering::Relaxed);
     spawned
 }
@@ -154,10 +151,7 @@ pub(crate) fn spawn_unit_world(
     let id = unit.id;
     world.enemies.insert(id, unit);
     world.register_unit_group(id);
-    world
-        .game_state
-        .enemies_count
-        .store(hostile_unit_count(world), Ordering::Relaxed);
+    refresh_hostiles(world);
     world.persistence_dirty.store(true, Ordering::Relaxed);
     Some(id)
 }

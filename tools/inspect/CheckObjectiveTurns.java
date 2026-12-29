@@ -38,6 +38,7 @@ public final class CheckObjectiveTurns {
         System.out.println("OK objective turns build="+Version.buildString()+
             " cases=96 ticks=288 first="+first+" immediate="+immediate+" second="+next+" calls="+messages);
         if(errors!=0)throw new AssertionError(errors+" different objective turns");
+        CheckHostileClock.run(args[0]);
     }
 
     static void run(DataInputStream in,int n)throws Exception{

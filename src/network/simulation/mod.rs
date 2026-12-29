@@ -23,7 +23,7 @@ use crate::network::combat::apply_incoming_unit_damage;
 use crate::network::combat::damage_player;
 use crate::network::combat::enemy::{
     apply_enemy_support_abilities, base_building_at, base_building_tombstone, damage_building,
-    enemy_max_health, hostile_unit_count, navigation_index, spawn_wave,
+    enemy_max_health, navigation_index, spawn_wave,
 };
 use crate::network::combat::force::advance as simulate_force_projectors;
 use crate::network::combat::kill_enemy;
@@ -575,7 +575,7 @@ pub fn spawn_world_simulation(
             if world.game_state.is_hosting.load(Ordering::Acquire)
                 && world.game_state.is_paused.load(Ordering::Relaxed)
             {
-                outcome::check(&world, &connections, Some(hostile_unit_count(&world)));
+                frame::paused(&world, &connections);
             }
             // The headless server schedules a real-time timer. A manual
             // pause or a low TPS limit cannot stall map rotation.

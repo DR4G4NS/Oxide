@@ -214,10 +214,7 @@ pub(crate) fn spawn_wave_at(world: &DynamicWorld, out: &dyn FrameEmit, x: f32, y
 }
 
 fn refresh_count(world: &DynamicWorld) {
-    world
-        .game_state
-        .enemies_count
-        .store(super::hostile_unit_count(world), Ordering::Relaxed);
+    super::refresh_hostiles(world);
     world.persistence_dirty.store(true, Ordering::Relaxed);
 }
 

@@ -699,6 +699,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckCoreCapture", f"OK core capture build={target.build} layouts=96 samples=774 destroyed=168 published=138 saves=1")
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
             "objective_scripts_see_filled_cores_and_prebuild_before_the_round_check",
+            "wave_clock_and_state_snapshot_share_the_pre_update_enemy_count",
         ], "CheckObjectiveTurns", f"OK objective turns build={target.build} cases=96 ticks=288 first=216 immediate=48 second=96 calls=360")
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
             "server_outcomes_use_live_rules_and_distinguish_sector_capture_from_game_over",

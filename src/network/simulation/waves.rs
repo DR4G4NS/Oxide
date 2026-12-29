@@ -169,10 +169,7 @@ fn run(
     for id in exploded {
         kill_enemy(world, out, id);
     }
-    world
-        .game_state
-        .enemies_count
-        .store(hostile_unit_count(world), Ordering::Relaxed);
+    crate::network::combat::enemy::refresh_hostiles(world);
     super::outcome::check(world, out, Some(hostiles));
     // Preserve the public result shape. Damage queues the position in the
     // world. Destruction notifications are sent during hit resolution.

@@ -49,11 +49,23 @@ pub(crate) fn hostile_unit_count(world: &DynamicWorld) -> u32 {
     (live + falling).try_into().unwrap_or(u32::MAX)
 }
 
+/// Logic samples the wave team's group once per server update, even
+/// when paused. The wave clock and next StateSnapshot share this value.
+pub(crate) fn sample_hostiles(world: &DynamicWorld) -> u32 {
+    let count = hostile_unit_count(world);
+    world
+        .game_state
+        .enemies_count
+        .store(count, std::sync::atomic::Ordering::Relaxed);
+    count
+}
+
+/// Direct commands and standalone updates do not have a surrounding
+/// frame. During a frame, a spawn or removal becomes visible next time.
 pub(crate) fn refresh_hostiles(world: &DynamicWorld) {
-    world.game_state.enemies_count.store(
-        hostile_unit_count(world),
-        std::sync::atomic::Ordering::Relaxed,
-    );
+    if world.strategy.frame_hostiles.lock().is_none() {
+        sample_hostiles(world);
+    }
 }
 
 fn packed_tile(tx: i32, ty: i32) -> i32 {

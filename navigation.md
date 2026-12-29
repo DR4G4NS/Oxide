@@ -1646,6 +1646,11 @@ updates on two teams and all six core types. Team supplies and prebuild ships
 can complete an objective in the same tick. A completion script that changes
 `canGameOver` affects the next tick's check. The 96 scenarios compare the
 order of 360 spawn, completion and game-over calls, inventory and counts.
+[CheckHostileClock](tools/inspect/CheckHostileClock.java) then compares
+384 generated `StateSnapshot` payloads to `NetServer.writeStateSnapshot`
+for enemy count, wave, timer, pause, outcome and core inventory. The wave
+timer and the packet use the count from the start of the turn. The test
+includes 24 mid-turn count changes and 64 paused updates.
 
 [CheckRoundState](tools/inspect/CheckRoundState.java) compares the active
 [rules and roster](src/network/units/team_tests/rounds.rs) in 328 paused
