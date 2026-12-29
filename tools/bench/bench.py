@@ -22,9 +22,9 @@ import zipfile
 import zlib
 
 if __package__:
-    from .report import validate_flight
+    from .report import ARENAS, validate_arena, validate_flight
 else:
-    from report import validate_flight
+    from report import ARENAS, validate_arena, validate_flight
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -40,11 +40,11 @@ CLOCK_TICKS = os.sysconf("SC_CLK_TCK")
 def fixed_map(payload):
     """Keep the pinned MSAV world body and suppress random spawn-time filters.
 
-    Maze/Archipelago are SaveVersion 4/5 maps. Preserve modified UTF-8 tag
+    Maze, Archipelago and Domain use versions 4, 5 and 7. Preserve modified UTF-8 tag
     bytes verbatim, including localized names, except the two selected tags.
     """
     raw = zlib.decompress(payload)
-    if raw[:4] != b"MSAV" or int.from_bytes(raw[4:8]) not in (4, 5):
+    if raw[:4] != b"MSAV" or int.from_bytes(raw[4:8]) not in (4, 5, 7):
         raise ValueError("unexpected benchmark map format")
     end = 12 + int.from_bytes(raw[8:12])
     pos = 14
@@ -112,6 +112,8 @@ def parse_clients(raw, args, count):
         if name in ("RTT_US", "TPS", "JOIN_US"):
             data[name] = json.loads(value)
         if name in ("SITES", "MAP"):
+            if name in data:
+                raise ValueError(f"duplicate {name}")
             data[name] = value.split()
         if name == "RX":
             group, *fields = value.split()
@@ -151,16 +153,15 @@ def parse_clients(raw, args, count):
     if len(traffic) != len(TRAFFIC) or sum(v["bytes"] for v in traffic.values()) != down:
         raise ValueError("missing traffic class or inconsistent download total")
     data["traffic"] = traffic
-    if (len(bots) != count or len(data["JOIN_US"]) != count or data["MAP"][-1] != "true"
+    validate_arena(data, args.map, args.workload, count)
+    if (len(bots) != count or len(data["JOIN_US"]) != count
             or any(bot[0] != i or bot[1] != args.duration * args.hz or bot[3] != args.duration
                    or not all(bot[4:7]) for i, bot in enumerate(bots))):
         raise ValueError("incomplete map, join, snapshot or latency samples")
     if args.workload == "flight":
         validate_flight(data.get("flight"), count)
-    if args.workload == "build" and (
-        len(set(data.get("SITES", []))) != count or any(not all((b[2], b[8], b[9])) for b in bots)
-    ):
-        raise ValueError("missing build sites, shooting or construction/demolition acknowledgements")
+    if args.workload == "build" and any(not all((b[2], b[8], b[9])) for b in bots):
+        raise ValueError("missing shooting or construction/demolition acknowledgements")
     if sum(bot[4] for bot in bots) != len(data["RTT_US"]) or len(data["TPS"]) != bots[0][5]:
         raise ValueError("missing RTT samples")
     if data["worst_batch_ms"] >= 1000:
@@ -298,7 +299,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--previous", action="store_true")
     parser.add_argument("--players", type=int, nargs="+", default=[8, 32])
-    parser.add_argument("--map", choices=["maze", "archipelago"], default="maze")
+    parser.add_argument("--map", choices=sorted(ARENAS), default="maze")
     parser.add_argument("--workload", choices=["build", "idle", "flight"], default="build")
     parser.add_argument("--duration", type=int, default=60)
     parser.add_argument("--warmup", type=int, default=10)

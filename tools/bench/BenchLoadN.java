@@ -26,6 +26,7 @@ public final class BenchLoadN {
     static BenchFlight flight;
     static boolean build;
     static List<Tile> sites;
+    static mindustry.world.Block wall;
     static float x, y;
     static volatile long from, to;
     static volatile boolean closing;
@@ -122,10 +123,14 @@ public final class BenchLoadN {
         var core = Objects.requireNonNull(team.core(), "missing starting core");
         x = core.x;
         y = core.y;
+        // Domain has a Bastion and the Erekir build catalog. Compare the
+        // same material on each server and check it in the received map ID.
+        wall = Vars.state.rules.planet == mindustry.content.Planets.erekir
+            ? Blocks.berylliumWall : Blocks.copperWall;
         sites = new ArrayList<>();
         for (Tile cell : Vars.world.tiles) {
             if (cell.block() == Blocks.air && cell.within(x, y, 144f)
-                && Build.validPlace(Blocks.copperWall, team, cell.x, cell.y, 0)) sites.add(cell);
+                && Build.validPlace(wall, team, cell.x, cell.y, 0)) sites.add(cell);
         }
         sites.sort(Comparator.comparingDouble(cell -> cell.dst2(x, y)));
         if (build && sites.size() < players) throw new IOException("only " + sites.size() + " buildable cells");
@@ -134,8 +139,9 @@ public final class BenchLoadN {
             terrain.putShort(tile.floor().id).putShort(tile.overlay().id).putShort(tile.block().id);
         }
         var hash = java.security.MessageDigest.getInstance("SHA-256").digest(terrain.array());
-        System.out.printf("MAP %d %d %d %d %s %b%n", Vars.world.width(), Vars.world.height(),
-            core.tileX(), core.tileY(), HexFormat.of().formatHex(hash), Vars.state.rules.infiniteResources);
+        System.out.printf("MAP %d %d %d %d %s %s %s %b%n", Vars.world.width(), Vars.world.height(),
+            core.tileX(), core.tileY(), HexFormat.of().formatHex(hash), core.block.name, wall.name,
+            Vars.state.rules.infiniteResources);
         if (build) {
             System.out.print("SITES");
             for (var cell : sites.subList(0, players)) System.out.print(" " + cell.x + "," + cell.y);
@@ -283,7 +289,7 @@ public final class BenchLoadN {
                 if (phase == 0 || phase == 2) {
                     input.building = true;
                     if (phase == 0) {
-                        input.selectedBlock = Blocks.copperWall;
+                        input.selectedBlock = wall;
                         input.plans.add(new BuildPlan(tile.x, tile.y, 0, input.selectedBlock, null));
                     } else {
                         var plan = new BuildPlan();

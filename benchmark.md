@@ -105,6 +105,13 @@ python3 tools/bench/bench.py --players 32 --map archipelago --warmup 20 --durati
 python3 tools/bench/bench.py --previous --players 32 --map archipelago --warmup 20 --duration 1800 --out target/longprevious
 ```
 
+For an Erekir comparison, use `--map domain` in both commands. Domain
+has a 494 × 494 grid and a Bastion. Clients build beryllium walls there.
+On Maze and Archipelago they build copper walls. The CSV records the
+source MSAV, the prepared MSAV and the terrain read by the first client
+with separate SHA-256 digests. A fourth digest covers the ordered list
+of work sites as space-separated `x,y` pairs.
+
 Use `--workload flight` for moving pilots, `--workload idle` for stationary
 input, `--map maze` for 256 × 256,
 `--interval 200` for the official state interval and `--trials 2` to

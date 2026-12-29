@@ -1,13 +1,39 @@
 """Print an aggregate CSV from complete, paired bench.py runs."""
 import argparse
 import csv
+import hashlib
 import json
 import math
+import re
 from pathlib import Path
 import sys
 
 
 FLIGHT_FIELDS = ("ships", "completed", "samples", "corrections", "rms")
+
+
+ARENAS = {
+    "archipelago": (500, 500, "core-nucleus", "copper-wall"),
+    "maze": (256, 256, "core-shard", "copper-wall"),
+    "domain": (494, 494, "core-bastion", "beryllium-wall"),
+}
+
+
+def validate_arena(data, arena, workload, count):
+    fields = data.get("MAP", [])
+    if len(fields) != 8 or fields[7] != "true" or not re.fullmatch("[0-9a-f]{64}", fields[4]):
+        raise ValueError("missing map evidence or infinite resources")
+    width, height, x, y = map(int, fields[:4])
+    if ((width, height, *fields[5:7]) != ARENAS[arena] or not 0 <= x < width or not 0 <= y < height):
+        raise ValueError(f"unexpected map dimensions, spawn, core or wall in {arena}")
+    if workload == "build":
+        sites = data.get("SITES", [])
+        if len(sites) != count or len(set(sites)) != count:
+            raise ValueError("missing or duplicate work sites")
+        for site in sites:
+            sx, sy = map(int, site.split(","))
+            if not 0 <= sx < width or not 0 <= sy < height or site != f"{sx},{sy}":
+                raise ValueError("invalid work site")
 
 
 def validate_flight(metrics, count):
@@ -36,6 +62,11 @@ def rows(report):
                 or first.get("SITES") != second.get("SITES")):
             raise ValueError("different profile, loaded map or work sites")
         for entry in pair:
+            arena = entry["MAP"]
+            # Earlier reports lack core and wall names, some also lack a terrain hash.
+            if len(arena) not in (5, 6):
+                validate_arena(entry, config["map"], config["workload"], count)
+            sites = entry.get("SITES") if config["workload"] == "build" else None
             if config["workload"] == "flight":
                 validate_flight(entry.get("flight"), count)
             elif "flight" in entry:
@@ -55,6 +86,10 @@ def rows(report):
             yield {
                 "revision": report["revision"], "binary_sha256": report["binary_sha256"],
                 "profile": entry["profile"], "map": config["map"], "map_sha256": report["map_sha256"],
+                "original_sha256": report.get("original_sha256", ""),
+                "loaded_sha256": arena[4] if len(arena) >= 6 else "",
+                "core": arena[5] if len(arena) == 8 else "", "wall": arena[6] if len(arena) == 8 else "",
+                "sites_sha256": hashlib.sha256(" ".join(sites).encode()).hexdigest() if sites else "",
                 "trial": index // len(config["players"]) + 1, "case": entry["case"],
                 "server": entry["server"], "clients": count, "workload": config["workload"],
                 "warmup_s": config["warmup"], "duration_s": config["duration"], "input_hz": config["hz"],

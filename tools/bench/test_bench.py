@@ -1,4 +1,5 @@
 """The benchmark must reject incomplete or unrepresentative measurements."""
+import hashlib
 import unittest
 import zlib
 from types import SimpleNamespace
@@ -7,7 +8,8 @@ from bench import distribution, fixed_map, parse_clients, resources
 from report import rows
 
 
-DATA = """MAP 500 500 126 93 true
+TERRAIN = "ab" * 32
+DATA = f"""MAP 500 500 126 93 {TERRAIN} core-nucleus copper-wall true
 SITES 123,93 129,93
 JOIN_US [10000, 50000]
 RTT_US [1000, 1500, 2000, 5000]
@@ -22,12 +24,13 @@ RESULT 8192 32768 8100 0
 BOT 0 80 20 8 2 2 3 1 4 4 300000 true
 BOT 1 80 20 8 2 3 4 2 4 4 900000 true
 """
-BUILD = SimpleNamespace(workload="build", duration=8, hz=10)
+BUILD = SimpleNamespace(map="archipelago", workload="build", duration=8, hz=10)
 
 
 class BenchTest(unittest.TestCase):
     def test_benchmark_map_keeps_world_regions_and_other_tags(self):
-        for version, original in [(4, {}), (5, {b"genfilters": b"[{class:scatter}]"})]:
+        for version, original in [(4, {}), (5, {b"genfilters": b"[{class:scatter}]"}),
+                                  (7, {b"genfilters": b"[]"})]:
             tags = {b"name": b"Original", b"mapname": b"\xc0\x80", **original}
             head = b"MSAV" + version.to_bytes(4)
             meta = len(tags).to_bytes(2) + b"".join(
@@ -89,7 +92,7 @@ class BenchTest(unittest.TestCase):
         self.assertEqual(result["duplicate_calls"], 0)
 
     def test_flight_requires_each_assigned_ship_in_all_quadrants(self):
-        args = SimpleNamespace(workload="flight", duration=8, hz=10)
+        args = SimpleNamespace(map="archipelago", workload="flight", duration=8, hz=10)
         line = "FLIGHT 2 2 300 1 1.25"
         raw = DATA.replace("WEAPONS true", "WEAPONS false").replace("80 20", "80 0") + line + "\n"
         record = parse_clients(raw, args, 2)
@@ -104,15 +107,26 @@ class BenchTest(unittest.TestCase):
 
     def test_failed_samples_never_become_a_successful_pair(self):
         for old, new in [
-                ("129,93", "123,93"), ("500 500 126 93 true", "500 500 126 93 false"),
+                ("129,93", "123,93"), ("copper-wall true", "copper-wall false"),
+                ("129,93", "129,93 123,93"), ("129,93", "500,93"), ("129,93", "0123,93"),
+                (TERRAIN, "bad"), ("core-nucleus", "core-bastion"), ("copper-wall", "beryllium-wall"),
+                ("500 500", "500 499"), ("126 93", "126 500"), ("SITES", "SITES 10,10\nSITES"),
                 ("900000 true", "900000 false"), ("80 20", "79 20"), ("4 4 900000", "0 4 900000"),
                 ("TPS [59, 60]", "TPS [59]"), ("8100 0", "1000100 0"), ("RTT_US", "MISSING"),
                 ("1000, 1500", "1000"), ("BOT 1", "BOT 0")]:
             with self.subTest(old=old), self.assertRaises(ValueError):
                 parse_clients(DATA.replace(old, new), BUILD, 2)
 
+    def test_erekir_uses_its_own_build_catalog(self):
+        args = SimpleNamespace(**(vars(BUILD) | {"map": "domain"}))
+        raw = DATA.replace("500 500", "494 494").replace("core-nucleus", "core-bastion")
+        with self.assertRaises(ValueError):
+            parse_clients(raw, args, 2)
+        result = parse_clients(raw.replace("copper-wall", "beryllium-wall"), args, 2)
+        self.assertEqual(result["MAP"][5:7], ["core-bastion", "beryllium-wall"])
+
     def test_idle_has_no_build_acknowledgements(self):
-        idle = SimpleNamespace(workload="idle", duration=8, hz=10)
+        idle = SimpleNamespace(map="archipelago", workload="idle", duration=8, hz=10)
         raw = DATA.replace("80 20", "80 0").replace("4 4 300000", "0 0 300000").replace("SITES", "IDLE")
         raw = raw.replace("WEAPONS true", "WEAPONS false")
         self.assertEqual(parse_clients(raw, idle, 2)["places"], 0)
@@ -122,10 +136,17 @@ class BenchTest(unittest.TestCase):
         stats.update(resources([(0, 5, 16.), (8, 9, 24.)]))
         stats.update(players=2, profile="160.9")
         records = [dict(stats, case=name, server=name) for name in ("oxide", "java")]
-        options = dict(vars(BUILD), players=[2], trials=1, map="maze", warmup=10, interval=50)
+        options = dict(vars(BUILD), players=[2], trials=1, warmup=10, interval=50)
         report = dict(options=options, revision="rev", binary_sha256="sha", map_sha256="map", runs=records)
         first, second = rows(report)
         self.assertEqual((first["server"], second["server"]), ("oxide", "java"))
+        twice = dict(report, options=dict(options, trials=2), runs=records + records[::-1])
+        self.assertEqual([(row["trial"], row["server"]) for row in rows(twice)],
+                         [(1, "oxide"), (1, "java"), (2, "java"), (2, "oxide")])
+        with self.assertRaises(ValueError):
+            list(rows(dict(twice, runs=twice["runs"][:-1])))
+        self.assertEqual(first["loaded_sha256"], TERRAIN)
+        self.assertEqual(first["sites_sha256"], hashlib.sha256(b"123,93 129,93").hexdigest())
         self.assertEqual(first["cpu_pct"], 50)
         self.assertEqual(first["rss_mean_mib"], 20)
         self.assertEqual(first["rss_peak_mib"], 24)
@@ -152,7 +173,12 @@ class BenchTest(unittest.TestCase):
             rec.pop("traffic")
             for key in ("firing", "duplicate_calls", "fireballs"):
                 rec.pop(key)
-        self.assertEqual(next(rows(dict(report, runs=historical)))["firing"], "")
+        for suffix in (["true"], [TERRAIN, "true"]):
+            legacy = [dict(rec, MAP=rec["MAP"][:4] + suffix) for rec in historical]
+            sample = next(rows(dict(report, runs=legacy)))
+            self.assertEqual(sample["loaded_sha256"], TERRAIN if len(suffix) == 2 else "")
+            self.assertEqual(sample["core"], "")
+            self.assertEqual(sample["firing"], "")
         self.assertEqual(next(rows(dict(report, runs=historical)))["preview_kib_s"], "")
         self.assertEqual(first["pings"] - first["replies"], 12)
         for change in [dict(MAP=[]), dict(SITES=[]), dict(profile="160.5"), dict(server="oxide"),
