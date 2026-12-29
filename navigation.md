@@ -2257,7 +2257,11 @@ Fire propagation uses the live group cursor even when a fire expires and
 another takes its slot. The eight layouts yield 7,613 complete fire records.
 Both clients in `smoke_pilot.py --dock` decode rain and fire and observe
 a Dagger losing shield and burning on the same tile after 360 ticks and
-at least one automatic block snapshot.
+at least one automatic block snapshot. The same run starts an Oct with
+a paused deconstructor and a wall in its hold. Both clients must observe
+the six copper after the operator enables `unitPayloadUpdate`. The probe
+combines entity fragments at the 800-byte boundary and requires at least
+one split update, so a unit on a different packet from its owner counts.
 
 ### Numbered sectors
 

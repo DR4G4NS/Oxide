@@ -115,6 +115,15 @@ def main():
                                      damage_timer=39., puddle_flammability=0., spread_timer=0.,
                                      fireball_timer=0., entity_id=3005703)]]
         world["enemies"].append(dict(template, id=3005704, x=720., y=480., shield=500.))
+        # Carry a wall in the deconstructor's work slot. The two peers
+        # first see it frozen, then the operator enables in-flight updates.
+        def held(block, **extra):
+            building = dict(tower, position=-1, occupied=[], block=block, **extra)
+            return dict(tile=building, version=0, sync=[])
+
+        cargo = [held(404, payload=held(216), payload_accum=[0.]), held(410)]
+        world["enemies"].append(dict(template, id=3005705, unit_type=24, entity_class=26,
+                                     x=1024., y=960., health=24000., elevation=1., payloads=cargo))
         world["unit_orders"] = [dict(unit_id=3005701, command=4, stances=1 << 8)]
         wall = (35 << 16) | 110
         cells = [(x << 16) | y for x in (35, 36) for y in (110, 111)]
@@ -165,7 +174,7 @@ stop"""
     try:
         with ExitStack() as stack:
             log = trial / "server.log"
-            server = stack.enter_context(running(command, log, console=args.rounds or args.environment or args.editor))
+            server = stack.enter_context(running(command, log, console=args.rounds or args.environment or args.editor or args.dock))
             if args.environment:
                 wait_ready(server, log, "Game paused at startup.")
             wait_ready(server, log, "Headless Console Ready")
@@ -211,6 +220,11 @@ stop"""
                         wait_ready(client, output, f"ROUND_WAITING {step+1} ")
                     server.stdin.write(b"pause off\n")
                     server.stdin.flush()
+            if args.dock:
+                for client, output, _ in peers:
+                    wait_ready(client, output, "AIR_READY")
+                server.stdin.write(b"rules add unitPayloadUpdate true\n")
+                server.stdin.flush()
             if args.editor:
                 for client, output, _ in peers:
                     wait_ready(client, output, "EDITOR_FROZEN")
@@ -279,6 +293,8 @@ stop"""
                     if not m or m[1] == m[2] or int(m[3]) <= 360 or int(m[4]) == 0:
                         raise RuntimeError(f"incomplete {action} trace for {build}")
                     if args.dock:
+                        if "AIR_READY" not in text or "copper=6" not in text:
+                            raise RuntimeError(f"missing airborne refund on {build}")
                         match = re.search(r"plasma=(\d+) hp=121\.25", text)
                         if not match or int(match[1]) < 10:
                             raise RuntimeError(f"incomplete Oxynoe trace for {build}")

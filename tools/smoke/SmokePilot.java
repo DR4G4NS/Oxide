@@ -207,6 +207,8 @@ final class SmokePilot {
     private String guardState = "missing";
     private int rainSamples, flameSamples, fireHits;
     private boolean lateRain,lateFire,lateDamage;
+    private boolean frozenScrap,lateScrap;
+    private int multiPacket;
     private boolean observedIdle;
     private float first=Float.NaN,elapsed;
     private boolean lost,restored,rejoining;
@@ -513,6 +515,23 @@ final class SmokePilot {
         try{
             if(environment!=null){environment.observe(entities);return;}
             if(dock){
+                if(entities.fragments>1)multiPacket++;
+                var air=entities.units.get(3005705);
+                if(air!=null){
+                    if(!(air instanceof Payloadc carrier) || carrier.payloads().size!=2 ||
+                        !(carrier.payloads().first() instanceof mindustry.world.blocks.payloads.BuildPayload held) ||
+                        !(held.build instanceof mindustry.world.blocks.payloads.PayloadDeconstructor.PayloadDeconstructorBuild machine))
+                        throw new AssertionError("missing carried deconstructor");
+                    int refund=machine.items.get(mindustry.content.Items.copper);
+                    if(!frozenScrap){
+                        if(machine.progress!=0f || refund!=0 ||
+                            !(machine.deconstructing instanceof mindustry.world.blocks.payloads.BuildPayload wall) ||
+                            wall.block()!=Blocks.copperWall)throw new AssertionError("unfrozen cargo at join");
+                        frozenScrap=true;
+                        System.out.println("AIR_READY");
+                    }
+                    if(elapsed>360 && machine.deconstructing==null && refund==6)lateScrap=true;
+                }
                 var front=entities.weather.get(3005702);
                 if(front!=null){
                     if(front.weather!=mindustry.content.Weathers.rain || front.life<=0 || front.opacity<.5f)
@@ -842,14 +861,14 @@ final class SmokePilot {
             if(owner)stale(client,1);
             until("docked across a normal sync",()->elapsed>361 && blocks>0 && post>10 &&
                 observedIdle && plasmaBlocks>0 && plasmaSamples>=10 && armedMining>=10 &&
-                lateRain && lateFire && lateDamage && rainSamples>=10 && flameSamples>=10 && fireHits>=10);
+                multiPacket>0 && lateScrap && lateRain && lateFire && lateDamage && rainSamples>=10 && flameSamples>=10 && fireHits>=10);
             meet("checked");
             if(!client.isConnected()||spawns!=0||waiting!=0||problem!=null)
                 throw new AssertionError("unexpected launch while docking",problem);
             System.out.println("SMOKE_OK dock client="+Version.buildString()+" owner="+pilot+
                 " old="+original+" new="+replacement+" incite ticks="+(int)elapsed+" blocks="+blocks+" spawns="+spawns+
                 " plasma="+plasmaSamples+" hp=121.25 miningFire="+armedMining+
-                " rain="+rainSamples+" flames="+flameSamples+" hits="+fireHits);
+                " rain="+rainSamples+" flames="+flameSamples+" hits="+fireHits+" copper=6 splitFrames="+multiPacket);
             return;
         }
         if(loss){

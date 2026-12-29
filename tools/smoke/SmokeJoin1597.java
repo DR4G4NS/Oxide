@@ -132,7 +132,9 @@ public final class SmokeJoin1597 {
 
         final java.util.Map<Integer,Integer> shipRefs = new java.util.HashMap<>();
 
-        Entities(EntitySnapshotCallPacket packet) {
+        int fragments;
+        void append(EntitySnapshotCallPacket packet) {
+            fragments++;
             try {
                 packet.handled();
                 var in = new java.io.DataInputStream(new java.io.ByteArrayInputStream(packet.data));
@@ -2085,8 +2087,36 @@ public final class SmokeJoin1597 {
                 else connection.sendTCP(packet);
             }
 
+            // A player and its unit can straddle NetServer's 800-byte
+            // boundary. Keep duplicate checks across every fragment of
+            // one update. A final oversized fragment ends at the next
+            // state snapshot. Never carry observations into a new world.
+            private Entities pendingEntities;
+
+            private void firstAvatar(Entities entities) {
+                if (initialShip == -1 && confirmed.get()) {
+                    var body = entities.ship(entities.players.get(Vars.player.id));
+                    if (body != null && body.spawnedByCore) {
+                        initialShip = body.id;
+                        avatarReady.countDown();
+                    }
+                }
+            }
+
+            private void observe(Entities entities) {
+                if (router != null && Float.isNaN(router.admittedAt) && entities.units.containsKey(RouterTrace.passenger))
+                    router.waiting = entities.units.get(RouterTrace.passenger);
+                firstAvatar(entities);
+                if (pilot!=null) pilot.entity(entities);
+                if (peers!=null) peers.accept(entities);
+            }
+
             @Override
             public synchronized void received(Connection connection, Object object) {
+                if (pendingEntities!=null && object instanceof StateSnapshotCallPacket) {
+                    observe(pendingEntities);
+                    pendingEntities=null;
+                }
                 if (mixed && object instanceof mindustry.gen.DebugStatusClientCallPacket status) {
                     status.handled();
                     diagnostics.incrementAndGet();
@@ -2129,6 +2159,7 @@ public final class SmokeJoin1597 {
                     Vars.logic.reset();
                     confirmed.set(false);
                 }else if(pilot!=null && pilot.rounds && object instanceof mindustry.gen.WorldDataBeginCallPacket){
+                    pendingEntities=null;
                     pilot.reset();
                     Vars.logic.reset();
                     confirmed.set(false);
@@ -2149,6 +2180,7 @@ public final class SmokeJoin1597 {
                     streams.incrementAndGet();
                     streamId.set(begin.id);
                     streamTotal.set(begin.total);
+                    pendingEntities=null;
                     world.reset();
                 } else if (object instanceof Packets.StreamChunk chunk
                         && chunk.id == streamId.get()) {
@@ -2262,16 +2294,15 @@ public final class SmokeJoin1597 {
                 } else if (object instanceof EntitySnapshotCallPacket packet) {
                     joinedTraffic.countDown();
                     if (trace != null || campaign!=null) return;
-                    var entities = new Entities(packet);
-                    if (router != null && Float.isNaN(router.admittedAt) && entities.units.containsKey(RouterTrace.passenger))
-                        router.waiting = entities.units.get(RouterTrace.passenger);
-                    if (initialShip == -1 && confirmed.get()) {
-                        var body = entities.ship(entities.players.get(Vars.player.id));
-                        if (body != null && body.spawnedByCore) {
-                            initialShip = body.id;
-                            avatarReady.countDown();
-                        }
+                    var entities = pendingEntities==null ? new Entities() : pendingEntities;
+                    pendingEntities=null;
+                    entities.append(packet);
+                    if(pilot!=null || peers!=null){
+                        if(packet.data.length>800)pendingEntities=entities;
+                        else observe(entities);
+                        return;
                     }
+                    firstAvatar(entities);
                     if (takeover && confirmed.get()) {
                         var self = entities.players.get(Vars.player.id);
                         if (self != null && entities.ship(self) != null) {
@@ -2284,14 +2315,9 @@ public final class SmokeJoin1597 {
                         operator.roles(connection, entities);
                         return;
                     }
-                    if (pilot != null) {pilot.entity(entities);return;}
                     if(cargo!=null){cargo.entity(entities);return;}
                     if(mining!=null){
                         mining.entity(entities);
-                        return;
-                    }
-                    if(peers!=null){
-                        peers.accept(entities);
                         return;
                     }
                     if(refresh!=null){
