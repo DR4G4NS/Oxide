@@ -17,6 +17,9 @@ public final class CheckPayloadDump {
         Vars.headless = true;
         Core.app = new arc.mock.MockApplication();
         Core.settings = new arc.Settings();
+        Core.audio = new arc.mock.MockAudio();
+        Core.camera = new arc.graphics.Camera();
+        Core.graphics = new arc.mock.MockGraphics();
         Vars.content = new ContentLoader();
         Vars.content.createBaseContent();
         Vars.state = new GameState();
@@ -196,10 +199,62 @@ public final class CheckPayloadDump {
         System.out.println("OK passenger discharge cases="+count+" spawns="+launches);
     }
 
+    static void equal(DataInputStream in,int kind,String field,float jar)throws IOException{
+        float rust=in.readFloat();
+        if(jar!=rust)throw new AssertionError("Oct passenger="+kind+" "+field+" Rust="+rust+" JAR="+jar);
+    }
+
+    @SuppressWarnings("unchecked")
+    static void drops(Path dir)throws Exception{
+        var net=new Delivery();
+        Vars.net=net;
+        Vars.state.rules.unitCap=1;
+        int cases=0, feet=0;
+        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(dir.resolve("oct-drops.bin"))))){
+            while(in.available()>0){
+                Groups.clear();
+                Groups.unit.tree().clear();
+                Vars.state.teams=new mindustry.game.Teams();
+                int kind=in.readShort();
+                Vars.world.tile(28,28).setFloor(Vars.content.block(in.readShort()).asFloor());
+                var carrier=Vars.content.unit(24).create(Team.sharded);
+                carrier.rotation=in.readFloat();
+                carrier.set(224f,224f);
+                var u=Vars.content.unit(kind).create(Team.sharded);
+                u.vel.set(.75f,-1.25f);
+                u.team.data().updateCount(u.type,1);
+                int before=u.id;
+                arc.math.Mathf.rand.setSeed(in.readLong());
+                boolean dropped=((Payloadc)carrier).dropUnit(new UnitPayload(u));
+                if(!dropped || !u.isAdded() || u.id==before || u.rotation!=carrier.rotation || peek()!=in.readLong() || net.record.length!=0)
+                    throw new AssertionError("Oct cargo "+u.type+" release or random state");
+                equal(in,kind,"x",u.x);
+                equal(in,kind,"y",u.y);
+                equal(in,kind,"vx",u.vel.x);
+                equal(in,kind,"vy",u.vel.y);
+                int n=in.readUnsignedByte();
+                if(u instanceof Legsc walker){
+                    if(walker.legs().length!=n)throw new AssertionError("leg count");
+                    equal(in,kind,"base",walker.baseRotation());
+                    equal(in,kind,"distance",walker.totalLength());
+                    for(var leg : walker.legs()){
+                        equal(in,kind,"foot x",leg.base.x);
+                        equal(in,kind,"foot y",leg.base.y);
+                        feet++;
+                    }
+                }else if(n!=0)throw new AssertionError("unexpected legs "+kind);
+                cases++;
+            }
+        }
+        if(cases!=52 || feet==0)throw new AssertionError("incomplete drop coverage");
+        System.out.println("OK Oct drops="+cases+" feet="+feet);
+    }
+
     public static void main(String[] args) throws Exception {
         init();
         checkDumps(Path.of(args[0]));
         checkCarrier();
         discharge(Path.of(args[0]));
+        drops(Path.of(args[0]));
     }
 }

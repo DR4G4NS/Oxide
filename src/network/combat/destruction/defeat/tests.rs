@@ -368,12 +368,17 @@ fn neutralization_preserves_internal_wires_and_splits_packets_at_a_thousand() {
 #[test]
 fn eliminated_conveyors_destroy_passengers_but_keep_carried_buildings() {
     use crate::network::{
-        combat::tests::enemy_unit, protocol::DESTROY_PAYLOAD_PACKET_ID, world::CarriedBuildPayload,
+        protocol::{DESTROY_PAYLOAD_PACKET_ID, UNIT_SPAWN_PACKET_ID},
+        world::CarriedBuildPayload,
     };
     let mut data = Vec::new();
-    for layout in 0..16 {
+    let mut falls = 0;
+    let mut kills = 0;
+    let mut announced = 0;
+    for layout in 0..64 {
         let w = world(true);
-        if layout >= 8 {
+        let kind = [0, 11, 15, 24][layout as usize / 16];
+        if layout % 16 >= 8 {
             w.wave_rules.write().unit_cap_variable = false;
             w.wave_rules.write().unit_cap = 0;
         }
@@ -386,7 +391,11 @@ fn eliminated_conveyors_destroy_passengers_but_keep_carried_buildings() {
             w.tiles.get_mut(&origin).unwrap().generation = generation;
             after_placement(&w, origin, &[0]);
         }
-        let mut passenger = enemy_unit(801);
+        let block = w.tiles.get(&pos).unwrap().clone();
+        let mut passenger =
+            crate::network::economy::create_unit_for_block(&w, &block, kind).unwrap();
+        passenger.id = 801;
+        passenger.rotation = 0.;
         passenger.x = 164.;
         passenger.y = 144.;
         if layout % 2 != 0 {
@@ -436,6 +445,34 @@ fn eliminated_conveyors_destroy_passengers_but_keep_carried_buildings() {
         data.write_l(seed).unwrap();
         data.write_i(packets[cargo].len() as i32).unwrap();
         data.extend_from_slice(&packets[cargo]);
+        data.write_s(kind).unwrap();
+        let events: Vec<_> = packets
+            .iter()
+            .filter(|p| matches!(p[0], DESTROY_PAYLOAD_PACKET_ID | UNIT_SPAWN_PACKET_ID))
+            .collect();
+        data.write_b(events.len() as u8).unwrap();
+        for packet in &events {
+            if packet[0] == UNIT_SPAWN_PACKET_ID {
+                announced += 1;
+            }
+            data.write_s(packet.len() as i16).unwrap();
+            data.extend_from_slice(packet);
+        }
+        let falling = w
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .visible_falls()
+            .any(|body| body.unit.id == 801);
+        let destroyed = w.game_state.game_stats.read().enemy_units_destroyed;
+        assert_eq!(w.unit_group_order.lock().contains(&801), falling);
+        assert_eq!(events.len(), 1 + usize::from(falling || destroyed != 0));
+        assert_eq!(events.last().unwrap()[0], DESTROY_PAYLOAD_PACKET_ID);
+        data.write_bool(falling).unwrap();
+        data.write_i(destroyed as i32).unwrap();
+        falls += i32::from(falling);
+        kills += destroyed;
         data.write_l(
             w.game_state
                 .extras
@@ -447,6 +484,7 @@ fn eliminated_conveyors_destroy_passengers_but_keep_carried_buildings() {
         )
         .unwrap();
     }
+    assert_eq!((announced, falls, kills), (28, 16, 12));
     if let Some(dir) = std::env::var_os("OXIDE_DEFEAT_FIXTURES") {
         std::fs::write(std::path::Path::new(&dir).join("defeat-cargo.bin"), data).unwrap();
     }

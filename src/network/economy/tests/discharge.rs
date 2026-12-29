@@ -123,3 +123,95 @@ fn passenger_discharge_preserves_velocity_rng_and_spawn_notification() {
         std::fs::write(std::path::PathBuf::from(dir).join("discharge.bin"), bytes).unwrap();
     }
 }
+
+/// A passenger already occupies a place on the team. A drop from Oct
+/// bypasses the production cap and uses a random position instead of a push.
+#[test]
+fn oct_drops_restore_foot_positions_and_keep_the_passengers_velocity() {
+    let mut data = Vec::new();
+    let mut kinds = 0;
+    for &(kind, _) in crate::game::unit_types::UNIT_NAMES {
+        let legs = crate::game::unit_types::unit_stats(kind).unwrap().leg_count;
+        if legs == 0 && !matches!(kind, 0 | 15 | 25) {
+            continue;
+        }
+        kinds += 1;
+        for (i, rotation) in [0., 90., 143.75, 270.].into_iter().enumerate() {
+            let seed = (i64::from(kind) + 1) * 71 + i as i64;
+            let mut world = erekir_test_world();
+            let floor = if crate::game::content::unit_movement(kind).naval {
+                21
+            } else {
+                33
+            };
+            world.floors.fill(floor);
+            world.wave_rules.write().unit_cap = 1;
+            world.wave_rules.write().unit_cap_variable = false;
+            let oct = EnemyUnit {
+                id: 250,
+                unit_type: 24,
+                team: 1,
+                rotation,
+                x: 224.,
+                y: 224.,
+                ..Default::default()
+            };
+            let mut passenger = passenger_body(&world, kind, 1, 251, 0.).unwrap();
+            passenger.velocity_x = 0.75;
+            passenger.velocity_y = -1.25;
+            world
+                .game_state
+                .extras
+                .destruction
+                .lock()
+                .rand
+                .set_seed(seed);
+            assert!(payload::drop_passenger(&world, &oct, passenger));
+            let body = world.enemies.iter().next().unwrap().clone();
+            assert_ne!(body.id, 251);
+            assert_eq!(
+                (body.rotation, body.velocity_x, body.velocity_y),
+                (rotation, 0.75, -1.25)
+            );
+            assert!((body.x - oct.x).hypot(body.y - oct.y) <= 2.0001);
+            data.write_s(kind).unwrap();
+            data.write_s(floor).unwrap();
+            data.write_f(rotation).unwrap();
+            data.write_l(seed).unwrap();
+            data.write_l(
+                world
+                    .game_state
+                    .extras
+                    .destruction
+                    .lock()
+                    .rand
+                    .clone()
+                    .next_long(),
+            )
+            .unwrap();
+            for v in [body.x, body.y, body.velocity_x, body.velocity_y] {
+                data.write_f(v).unwrap();
+            }
+            data.write_b(legs).unwrap();
+            if legs > 0 {
+                let contact = world
+                    .game_state
+                    .extras
+                    .ground_contacts
+                    .get(&body.id)
+                    .unwrap();
+                data.write_f(contact.base_angle).unwrap();
+                data.write_f(contact.distance).unwrap();
+                assert_eq!(contact.feet.len(), usize::from(legs));
+                for &(x, y) in &contact.feet {
+                    data.write_f(x).unwrap();
+                    data.write_f(y).unwrap();
+                }
+            }
+        }
+    }
+    assert_eq!(kinds, 13);
+    if let Some(dir) = std::env::var_os("OXIDE_DUMP_FIXTURES") {
+        std::fs::write(std::path::PathBuf::from(dir).join("oct-drops.bin"), data).unwrap();
+    }
+}

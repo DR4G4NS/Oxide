@@ -315,7 +315,7 @@ pub(crate) fn initial_legs(world: &DynamicWorld, u: &EnemyUnit, unloaded: bool) 
             }
             state.rand.next_float() * 100.
         };
-        super::terrain::initial_stride(world, u, distance);
+        super::terrain::initial_stride(world, u, distance, unloaded);
     }
 }
 

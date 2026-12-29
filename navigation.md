@@ -823,6 +823,11 @@ admission decisions and exercises both a factory and a conveyor with
 67 unit types. The 402 additional cases compare the random state after
 creation and after discharge. They include 118 blocked exits and 284
 releases with complete spawn notifications and both velocity components.
+Another 52 drops from Oct verify the release offset, preserved velocity,
+random state and 232 foot positions. [CheckFootfalls](tools/inspect/CheckFootfalls.java)
+follows four kinds of walkers for 7,800 ticks, including their first
+steps after unloading. The comparison covers 258 damage events and 719
+pieces of scenery removed.
 Run `cargo test --locked --lib economy::tests::discharge -- --test-threads=1`.
 
 [CheckPayloadLoaders](tools/inspect/CheckPayloadLoaders.java) now follows
@@ -1471,7 +1476,10 @@ state checks against `Logic.update`. This covers 140 game overs, 48 captures,
 packets. The dedicated server uses `UpdateGameOver` for the rotation wait.
 [CheckDefeat](tools/inspect/CheckDefeat.java) follows the conversion of enemy
 buildings and the delayed removal of units for 18 layouts, including six
-captures, plus 16 loaded payload conveyors.
+captures, plus 64 loaded payload conveyors. The defeat check captures
+the bytes and order of the spawn and destruction calls. Of 28 passengers
+that leave their conveyors, 16 fall and 12 die on the ground. The other
+36 fail the clearance or cap check and leave no body or kill credit.
 [CheckCaptureTerrain](tools/inspect/CheckCaptureTerrain.java) compares
 1,620,000 tiles across 162 losses on Serpulo, Erekir and standalone maps.
 It checks 16,404 floor changes and 231,498 copper overlays. Eight edits

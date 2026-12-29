@@ -190,17 +190,25 @@ fn convert(
             continue;
         };
         if let Some(mut u) = passenger {
-            if let Ok(frame) = encode_destroy_payload_frame(pos) {
-                out.broadcast(frame);
-            }
+            // The server executes the dump locally before publishing
+            // destroyPayload. A rejected unit was never in the group, so
+            // it cannot fall, deal impact damage or count as a kill.
             if can_create_unit(world, u.team, u.unit_type)
                 && payload_dump_world_clear(world, &u, u.x, u.y)
             {
-                let mut state = world.game_state.extras.destruction.lock();
-                u.velocity_x += state.rand.range(0.5);
-                u.velocity_y += state.rand.range(0.5);
+                crate::network::economy::payload::launch_unit_payload(world, &mut u);
+                world.register_unit_group(u.id);
+                if let Ok(frame) = crate::network::wire::encode::encode_unit_spawn_frame(world, &u)
+                {
+                    out.broadcast(frame);
+                }
+                if !super::unit_death(world, out, &u) {
+                    world.unregister_unit_group(u.id);
+                }
             }
-            super::unit_death(world, out, &u);
+            if let Ok(frame) = encode_destroy_payload_frame(pos) {
+                out.broadcast(frame);
+            }
         }
         {
             let mut state = world.game_state.extras.destruction.lock();

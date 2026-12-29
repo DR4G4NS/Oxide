@@ -859,10 +859,12 @@ fn heavy_walkers_hit_grounded_enemies_and_break_scenery_on_foot_contact() {
     let mut data = Vec::new();
     let mut contacts = 0;
     let mut broken = 0;
+    let mut unloading = (0, 0);
     for kind in [13, 14, 47, 48] {
-        for scenario in 0..if kind == 47 { 3 } else { 2 } {
+        for scenario in 0..if kind == 47 { 4 } else { 3 } {
+            let unloaded = scenario == if kind == 47 { 3 } else { 2 };
             let disarmed = scenario == 1;
-            let charged = scenario == 2;
+            let charged = !unloaded && scenario == 2;
             let mut world = authority_world();
             world.width = 64;
             world.height = 64;
@@ -885,9 +887,15 @@ fn heavy_walkers_hit_grounded_enemies_and_break_scenery_on_foot_contact() {
             world.tile_footprint.insert(pos, pos);
             let source = spawn_unit_world(&world, kind, 1, 184., 184., 0.).unwrap();
             // CheckFootfalls seeds the generator at add(), after construction.
-            let mut phase = crate::engine::arc_rand::ArcRand::new(i64::from(source));
+            world
+                .game_state
+                .extras
+                .destruction
+                .lock()
+                .rand
+                .set_seed(i64::from(source));
             let walker = world.enemies.get(&source).unwrap().clone();
-            terrain::initial_stride(&world, &walker, phase.next_float() * 100.);
+            initial_legs(&world, &walker, unloaded);
             if disarmed {
                 world
                     .enemies
@@ -899,6 +907,7 @@ fn heavy_walkers_hit_grounded_enemies_and_break_scenery_on_foot_contact() {
             data.write_i(source).unwrap();
             data.write_bool(disarmed).unwrap();
             data.write_bool(charged).unwrap();
+            data.write_bool(unloaded).unwrap();
             if kind == 47 && !charged {
                 world.enemies.get_mut(&source).unwrap().ability_data = vec![-10_000.];
             }
@@ -965,7 +974,11 @@ fn heavy_walkers_hit_grounded_enemies_and_break_scenery_on_foot_contact() {
                     if target.health != previous[i] {
                         assert!(!disarmed && target.team != 1 && target.elevation == 0.);
                         previous[i] = target.health;
-                        contacts += 1;
+                        if unloaded {
+                            unloading.0 += 1;
+                        } else {
+                            contacts += 1;
+                        }
                     }
                     for value in [
                         target.x,
@@ -995,12 +1008,17 @@ fn heavy_walkers_hit_grounded_enemies_and_break_scenery_on_foot_contact() {
                     assert!(tombstones.is_empty());
                 }
                 if tick == 599 {
-                    broken += tombstones.len();
+                    if unloaded {
+                        unloading.1 += tombstones.len();
+                    } else {
+                        broken += tombstones.len();
+                    }
                 }
             }
         }
     }
     assert_eq!((contacts, broken), (138, 398));
+    assert_eq!(unloading, (120, 321));
     save("footfalls.bin", data);
 }
 

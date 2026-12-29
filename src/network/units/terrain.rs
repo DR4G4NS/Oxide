@@ -133,9 +133,9 @@ impl Landings {
 }
 
 /// resetLegs chooses a new stride both on entry and on unloading.
-pub(super) fn initial_stride(world: &DynamicWorld, u: &EnemyUnit, distance: f32) {
+pub(super) fn initial_stride(world: &DynamicWorld, u: &EnemyUnit, distance: f32, unloaded: bool) {
     if let Some(body) = Body::sample(u) {
-        let mut contact = body.first_contact();
+        let mut contact = body.first_contact(unloaded);
         contact.distance = distance;
         world
             .game_state
@@ -256,7 +256,7 @@ impl Body {
                             (initial.x, initial.y) = m.position;
                         }
                     }
-                    initial.first_contact()
+                    initial.first_contact(false)
                 });
             if !controller && contact.sampled {
                 let deep = contact.deep_floor;
@@ -290,16 +290,19 @@ impl Body {
         floor
     }
 
-    fn first_contact(&self) -> GroundContact {
+    fn first_contact(&self, unloaded: bool) -> GroundContact {
         let base_angle = if self.stats.lock_leg_base {
             self.rotation
         } else {
             0.0
         };
+        // A just-unloaded walker starts with its feet tucked in. Only
+        // the initial spread changes, not the range of its first stride.
+        let reach = if unloaded { 1. } else { self.stats.leg_length };
         let feet = (0..self.stats.leg_count)
             .map(|index| {
                 let (pivot, angle) = self.leg_geometry(index, base_angle);
-                add(pivot, polar(angle, self.stats.leg_length))
+                add(pivot, polar(angle, reach))
             })
             .collect();
         GroundContact {

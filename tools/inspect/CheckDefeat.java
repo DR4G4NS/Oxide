@@ -142,9 +142,27 @@ public final class CheckDefeat {
             }
         }
     }
+    static int destroyed, deaths, falls, launches;
+    static final class Events extends mindustry.net.Net {
+        final java.util.List<byte[]> records = new java.util.ArrayList<>();
+        Events(){super(null);}
+        public boolean active(){return true;}
+        public boolean client(){return false;}
+        public boolean server(){return true;}
+        public void send(Object p, boolean reliable){
+            if(!(p instanceof UnitSpawnCallPacket || p instanceof DestroyPayloadCallPacket))return;
+            if(reliable)throw new AssertionError("reliable cargo packet "+p);
+            var bytes=new ByteArrayOutputStream();
+            var packet=(mindustry.net.Packet)p;
+            bytes.write(getPacketId(packet));
+            packet.write(Writes.get(new DataOutputStream(bytes)));
+            records.add(bytes.toByteArray());
+            if(p instanceof UnitSpawnCallPacket) launches++;
+        }
+    }
     static void cargo(DataInputStream in,int n)throws Exception{
         reset(true);
-        if(n>=8){
+        if(n%16>=8){
             Vars.state.rules.unitCapVariable=false;
             Vars.state.rules.unitCap=0;
         }
@@ -154,7 +172,10 @@ public final class CheckDefeat {
         a.setBlock(Blocks.payloadConveyor,team,0);
         b.setBlock(Blocks.payloadConveyor,team,0);
         if(n%2!=0)Vars.world.tile(21,18).setBlock(Blocks.copperWall,team,0);
-        var unit=UnitTypes.dagger.create(team);
+        long seed=in.readLong();
+        var raw=in.readNBytes(in.readInt());
+        int kind=in.readShort();
+        var unit=Vars.content.unit(kind).create(team);
         unit.id=801;
         unit.set(164,144);
         unit.rotation=0;
@@ -163,8 +184,7 @@ public final class CheckDefeat {
         CheckPathfinder.pack();
         Vars.state.teams.updateTeamStats();
         Vars.state.set(GameState.State.playing);
-        Mathf.rand.setSeed(in.readLong());
-        var raw=in.readNBytes(in.readInt());
+        Mathf.rand.setSeed(seed);
         same("destroy payload",44,raw[0]&255);
         var packet=new DestroyPayloadCallPacket();
         packet.read(Reads.get(new DataInputStream(new ByteArrayInputStream(raw,1,raw.length-1))),raw.length-1);
@@ -174,7 +194,22 @@ public final class CheckDefeat {
         bytes.write(44);
         packet.write(Writes.get(new DataOutputStream(bytes)));
         same("payload reencoded",-1,Arrays.mismatch(raw,bytes.toByteArray()));
+        var events=new Events();
+        var old=Vars.net;
+        Vars.net=events;
+        destroyed=0;
         team.data().destroyToDerelict();
+        Vars.net=old;
+        int count=in.readUnsignedByte();
+        same("notifications "+n,count,events.records.size());
+        for(int i=0;i<count;i++){
+            var record=in.readNBytes(in.readUnsignedShort());
+            if(i<events.records.size())same("cargo bytes "+n+" #"+i,-1,Arrays.mismatch(record,events.records.get(i)));
+        }
+        same("fall "+n,in.readBoolean()?1:0,unit.isAdded()?1:0);
+        same("destroyed "+n,in.readInt(),destroyed);
+        if(unit.isAdded()) falls++;
+        deaths+=destroyed;
         if(a.build.team!=Team.derelict || b.build.team!=Team.derelict || a.build.getPayload()!=null || !unit.dead
             || !(b.build.getPayload() instanceof BuildPayload))throw new AssertionError("lost cargo "+n);
         same("cargo "+n,in.readLong(),new Rand(Mathf.rand.seed0,Mathf.rand.seed1).nextLong());
@@ -193,7 +228,11 @@ public final class CheckDefeat {
         Core.camera=new arc.graphics.Camera();
         Groups.resize(-250,-250,1400,1400);
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"defeat-cargo.bin"))))){
-            for(int n=0;n<16;n++)cargo(in,n);
+            arc.Events.on(mindustry.game.EventType.UnitDestroyEvent.class, e -> {
+                if(e.unit.id==801)destroyed++;
+            });
+            for(int n=0;n<64;n++)cargo(in,n);
+            System.out.println("Payload defeat launches="+launches+" falling="+falls+" destroyed="+deaths);
             if(in.read()!=-1)throw new AssertionError("trailing cargo");
         }
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"defeat.bin"))))){

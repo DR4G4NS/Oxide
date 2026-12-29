@@ -541,6 +541,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_DUMP_FIXTURES", [
             "unit_payload_dump_matches_solidity_front_offset_bounds_and_occupancy",
             "passenger_discharge_preserves_velocity_rng_and_spawn_notification",
+            "oct_drops_restore_foot_positions_and_keep_the_passengers_velocity",
         ], "CheckPayloadDump", "OK UnitPayload.dump cases=2100")
         fixture_probe(jar_path, tmp_path, "OXIDE_PATH_FIXTURES", [
             "pathfinder_costs_and_first_steps_cover_every_tile_before_and_after_refresh",
@@ -614,7 +615,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckTerrain", "OK crossing channels walkers=10 ticks=480")
         fixture_probe(jar_path, tmp_path, "OXIDE_TERRAIN_FIXTURES", [
             "heavy_walkers_hit_grounded_enemies_and_break_scenery_on_foot_contact",
-        ], "CheckFootfalls", f"OK footfalls build={target.build} ticks=5400 contacts=138 cleared=398 max-error=0.0")
+        ], "CheckFootfalls", f"OK footfalls build={target.build} ticks=7800 contacts=258 cleared=719 max-error=0.0")
         fixture_probe(jar_path, tmp_path, "OXIDE_TERRAIN_FIXTURES", [
             "treads_crush_fragile_enemies_walls_and_props_while_crawlers_follow_motion",
         ], "CheckTracks", f"OK tracks build={target.build} ticks=10080 comparisons=157920 destroyed=266")
@@ -786,7 +787,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "capture_distinguishes_an_indexed_floor_from_a_newly_painted_floor_across_reload",
             "eliminated_conveyors_destroy_passengers_but_keep_carried_buildings",
         ], "CheckDefeat", f"OK defeat build={target.build} layouts=18 plans=570 wallTicks=21189 "
-            "unitTicks=30467 wallsLost=115 unitsLost=144 cargos=16")
+            "unitTicks=30467 wallsLost=115 unitsLost=144 cargos=64")
         fixture_probe(jar_path, tmp_path, "OXIDE_CONVOY_FIXTURES", [
             "escort_fields_and_naval_fire_follow_a_single_move_order",
         ], "CheckConvoy", f"OK convoy build={target.build} bodies=63360 healed=198 shielded=3152 "
