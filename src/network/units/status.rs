@@ -320,7 +320,7 @@ pub(crate) fn floor_id_under_unit(
 ) -> i16 {
     use crate::network::combat::world_to_tile;
     let (tx, ty) = (world_to_tile(x), world_to_tile(y));
-    if super::terrain::surface_block(world, tx, ty).is_some_and(|(block, _)| block == 0) {
+    if super::terrain::exposed(world, tx, ty) {
         crate::network::combat::floor_at_tile(world, tx, ty)
     } else {
         0
@@ -339,9 +339,10 @@ pub(crate) fn reapply_floor_status<T: StatusContainer>(
     if !unit_receives_floor_status(unit_type, elevation) {
         return false;
     }
-    let floor_id = floor_id_under_unit(world, x, y);
-    let (status, duration) = crate::game::content::floor_status(floor_id);
-    if status < 0 || duration <= 0.0 {
+    use crate::network::combat::{floor_at_tile, world_to_tile};
+    let (tx, ty) = (world_to_tile(x), world_to_tile(y));
+    let (status, duration) = crate::game::content::floor_status(floor_at_tile(world, tx, ty));
+    if status < 0 || duration <= 0.0 || !super::terrain::exposed(world, tx, ty) {
         return false;
     }
     apply_status_in_world(unit, world, status, duration);

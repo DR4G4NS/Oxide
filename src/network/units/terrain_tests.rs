@@ -98,6 +98,61 @@ fn live_floor_overrides_and_covered_tiles_affect_speed_drag_and_status_together(
 }
 
 #[test]
+fn movement_uses_only_exposed_modifiers_in_both_map_indexes() {
+    use crate::game::content::{floor_drag_multiplier, BLOCK_COUNT};
+    use crate::network::{combat::effective_unit_speed_on_floor, world::BaseBuildingState};
+    let mut world = authority_world();
+    let pos = (16 << 16) | 16;
+    let base = BaseBuildingState {
+        position: pos,
+        block: 239,
+        team: 1,
+        health: 100.,
+        occupied: vec![pos],
+        inventory: vec![],
+    };
+    world.base_buildings.insert(pos, base.clone());
+    for indexed in [false, true] {
+        if indexed {
+            world.strategy.base_origins = Some(crate::network::combat::enemy::base_origins(
+                std::slice::from_ref(&base),
+            ));
+        }
+        for covered in [true, false] {
+            if covered {
+                world.tiles.remove(&pos);
+            } else {
+                world.tiles.insert(
+                    pos,
+                    DynamicTile {
+                        position: pos,
+                        ..Default::default()
+                    },
+                );
+            }
+            for floor in 0..BLOCK_COUNT as i16 {
+                world.game_state.extras.floor_overrides.insert(pos, floor);
+                let expected = if covered { 0 } else { floor };
+                assert_eq!(floor_id_under_unit(&world, 128., 128.), expected);
+                let resolved = terrain::movement_floor(&world, 128., 128.);
+                assert_eq!(
+                    floor_drag_multiplier(resolved),
+                    floor_drag_multiplier(expected)
+                );
+                for kind in 0..UNIT_COUNT as i16 {
+                    let u = unit(kind);
+                    assert_eq!(
+                        effective_unit_speed_on_floor(&u, Some(resolved)),
+                        effective_unit_speed_on_floor(&u, Some(expected)),
+                        "unit {kind}, floor {floor}, covered {covered}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn shoreline_contacts_include_treads_legs_and_large_mechs() {
     use crate::network::{combat::simulate_drowning, outbound::NOOP};
     let mut world = authority_world();

@@ -715,6 +715,14 @@ pub fn block_armor(block: i16) -> f32 {
 
 /// Floor movement values are initialized by the content loader. Treat
 /// unknown terrain in old saves as neutral ground.
+/// Only these floor properties can change speed or drag relative to air.
+/// Includes the naval and crawler exceptions in unit movement.
+pub(crate) fn modifies_motion(floor: i16) -> bool {
+    BLOCK_STATS.get(floor as usize).is_some_and(|s| {
+        s.floor_speed != 1.0 || s.floor_drag != 1.0 || s.shallow || s.drown_time > 0.0
+    })
+}
+
 pub fn floor_speed_multiplier(floor: i16) -> f32 {
     BLOCK_STATS
         .get(floor as usize)

@@ -28,9 +28,18 @@ pub(super) fn surface_block(world: &DynamicWorld, x: i32, y: i32) -> Option<(i16
             (0, false)
         });
     }
-    if let Some(base) = world.base_buildings.get(&position) {
-        let block = if base.health > 0. { base.block } else { 0 };
-        return Some((block, building_check_solid(block, false)));
+    // Only a map origin can have a base_buildings entry. Worlds created
+    // without the template index still need the direct lookup.
+    if world
+        .strategy
+        .base_origins
+        .as_ref()
+        .is_none_or(|index| index.get(&position) == Some(&position))
+    {
+        if let Some(base) = world.base_buildings.get(&position) {
+            let block = if base.health > 0. { base.block } else { 0 };
+            return Some((block, building_check_solid(block, false)));
+        }
     }
     let block = world.base_blocks.get(index).copied().unwrap_or_default();
     // Map buildings only store their live state at the origin. Destruction
@@ -45,6 +54,23 @@ pub(super) fn surface_block(world: &DynamicWorld, x: i32, y: i32) -> Option<(i16
         }
     }
     Some((block, building_check_solid(block, false)))
+}
+
+pub(super) fn exposed(world: &DynamicWorld, x: i32, y: i32) -> bool {
+    surface_block(world, x, y).is_some_and(|(block, _)| block == 0)
+}
+
+/// A covered floor and a neutral floor give the same movement result.
+/// Always read editor overrides, but resolve the footprint only for
+/// non-neutral floors. Contacts still need the actual floor ID.
+pub(crate) fn movement_floor(world: &DynamicWorld, x: f32, y: f32) -> i16 {
+    let (tx, ty) = (world_to_tile(x), world_to_tile(y));
+    let floor = floor_at_tile(world, tx, ty);
+    if crate::game::content::modifies_motion(floor) && exposed(world, tx, ty) {
+        floor
+    } else {
+        0
+    }
 }
 
 /// Geometry.circle clips to the map bounds for wave core clearance.

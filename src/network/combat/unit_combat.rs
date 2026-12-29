@@ -183,7 +183,7 @@ pub(crate) fn player_strafe(unit_type: i16, rotation: f32, velocity: (f32, f32))
 }
 
 pub(crate) fn player_speed(world: &DynamicWorld, unit: &EnemyUnit) -> f32 {
-    let floor = floor_id_under_unit(world, unit.x, unit.y);
+    let floor = terrain::movement_floor(world, unit.x, unit.y);
     let speed = speed_on_floor(unit, Some(floor), true);
     speed * ground_slowdown(world, unit)
 }
@@ -238,7 +238,7 @@ pub(crate) fn terrain_speed(world: &DynamicWorld, unit: &EnemyUnit) -> f32 {
     let floor = if unit.elevation >= 0.09 {
         0
     } else {
-        floor_id_under_unit(world, unit.x, unit.y)
+        terrain::movement_floor(world, unit.x, unit.y)
     };
     effective_unit_speed_on_floor(unit, Some(floor)) * ground_slowdown(world, unit)
 }
@@ -260,7 +260,7 @@ fn ground_slowdown(world: &DynamicWorld, unit: &EnemyUnit) -> f32 {
 
 pub(crate) fn terrain_drag(world: &DynamicWorld, unit: &EnemyUnit) -> f32 {
     let floor_drag = if unit_is_grounded(unit.elevation) {
-        crate::game::content::floor_drag_multiplier(floor_id_under_unit(world, unit.x, unit.y))
+        crate::game::content::floor_drag_multiplier(terrain::movement_floor(world, unit.x, unit.y))
     } else {
         1.0
     };
