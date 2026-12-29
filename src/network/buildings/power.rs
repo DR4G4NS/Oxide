@@ -30,10 +30,9 @@ pub fn valid_configuration(config: &[u8]) -> bool {
     matches!(config, [1, _, _, _, _])
         || matches!(config, [7, _, _, _, _, _, _, _, _])
         || matches!(config, [8, count, rest @ ..]
-            // PowerSource is the largest official PowerNode at 100 links.
-            // Keep the wire bound aligned with node_spec so a valid source
-            // schematic is never rejected or silently truncated.
-            if *count <= 100 && rest.len() == *count as usize * 4)
+            // TypeIO's unsigned count bounds this list to 255 toggles.
+            // The limit on simultaneous links applies after each toggle.
+            if rest.len() == *count as usize * 4)
 }
 
 fn tile_at(world: &DynamicWorld, position: i32) -> Option<DynamicTile> {
@@ -76,14 +75,13 @@ fn footprints_adjacent(left: &DynamicTile, right: &DynamicTile) -> bool {
 
 fn node_reaches(node: &DynamicTile, other: &DynamicTile, range: f32) -> bool {
     // PowerNode.overlaps tests the range circle against the target block's
-    // hitbox. Approximate that rectangle exactly in tile coordinates instead
-    // of comparing centers, which incorrectly drops large targets at the edge.
+    // hitbox. Arc's circle/rectangle test excludes exact tangency.
     let (nx, ny) = center(node);
     let (ox, oy) = center(other);
     let half = f32::from(crate::game::content::block_size(other.block)) / 2.0;
     let dx = ((nx - ox).abs() - half).max(0.0);
     let dy = ((ny - oy).abs() - half).max(0.0);
-    dx * dx + dy * dy <= range * range
+    dx * dx + dy * dy < range * range
 }
 
 fn node_autolinks(block: i16) -> bool {
@@ -160,6 +158,16 @@ pub fn link_valid_for_node(world: &DynamicWorld, tile: &DynamicTile, target: i32
     let Some(other) = tile_at(world, target) else {
         return false;
     };
+    let Some((_, maximum)) = node_spec(tile.block) else {
+        return false;
+    };
+    (tile.power_links.len() < maximum || tile.power_links.contains(&other.position))
+        && eligible_peer(tile, &other)
+}
+
+/// The caller owns the source's remaining capacity. While processing a
+/// Point2 array it changes after each entry, including repeated points.
+fn eligible_peer(tile: &DynamicTile, other: &DynamicTile) -> bool {
     if other.position == tile.position
         || other.team != tile.team
         // Every hasPower block in the local 158.1 metadata also has
@@ -170,18 +178,15 @@ pub fn link_valid_for_node(world: &DynamicWorld, tile: &DynamicTile, target: i32
     {
         return false;
     }
-    let Some((range, maximum)) = node_spec(tile.block) else {
+    let Some((range, _)) = node_spec(tile.block) else {
         return false;
     };
     if node_requires_same_block(tile.block) && other.block != tile.block {
         return false;
     }
-    if tile.power_links.len() >= maximum && !tile.power_links.contains(&other.position) {
-        return false;
-    }
-    if !node_reaches(tile, &other, range)
+    if !node_reaches(tile, other, range)
         && node_spec(other.block)
-            .is_none_or(|(other_range, _)| !node_reaches(&other, tile, other_range))
+            .is_none_or(|(other_range, _)| !node_reaches(other, tile, other_range))
     {
         return false;
     }
@@ -222,20 +227,22 @@ fn toggle_link(
     reverse_ops: &mut Vec<ReverseLinkOp>,
     requested: i32,
 ) {
-    let target = tile_at(world, requested)
-        .map(|target| target.position)
-        .unwrap_or(requested);
-    if links.contains(&target) {
-        links.retain(|position| *position != target);
-        if tile_at(world, target).is_some_and(|other| power_role(other.block).is_some()) {
-            reverse_ops.push(ReverseLinkOp::Remove(target));
+    // The integer command toggles the exact packed position. Clicking a
+    // different cell of a linked multiblock resolves to the same building
+    // for addition, but does not remove an existing origin link.
+    let other = tile_at(world, requested);
+    if links.contains(&requested) {
+        links.retain(|position| *position != requested);
+        if let Some(other) = other.filter(|t| power_role(t.block).is_some()) {
+            reverse_ops.push(ReverseLinkOp::Remove(other.position));
         }
-    } else if link_valid_for_node(world, tile, target)
-        && links.len() < node_spec(tile.block).map_or(0, |(_, maximum)| maximum)
-    {
-        links.push(target);
-        if tile_at(world, target).is_some_and(|other| other.team == tile.team) {
-            reverse_ops.push(ReverseLinkOp::Add(target));
+    } else if let Some(other) = other {
+        if links.len() < node_spec(tile.block).map_or(0, |(_, maximum)| maximum)
+            && eligible_peer(tile, &other)
+            && !links.contains(&other.position)
+        {
+            links.push(other.position);
+            reverse_ops.push(ReverseLinkOp::Add(other.position));
         }
     }
 }
@@ -257,8 +264,8 @@ fn configuration_plan(world: &DynamicWorld, tile: &DynamicTile, config: &[u8]) -
             }
             let dx = i32::from_be_bytes(rest[0..4].try_into().ok()?);
             let dy = i32::from_be_bytes(rest[4..8].try_into().ok()?);
-            let x = (tile.position >> 16) as i16 as i32 + dx;
-            let y = tile.position as i16 as i32 + dy;
+            let x = (tile.position >> 16).wrapping_add(dx);
+            let y = i32::from(tile.position as i16).wrapping_add(dy);
             toggle_link(
                 world,
                 tile,
@@ -318,8 +325,13 @@ pub fn apply_configuration(world: &DynamicWorld, position: i32, config: &[u8]) -
                 }
             }
         }
+        if is_power_node(other.block) {
+            other.config = node_config(&other);
+        }
     }
-    changed || sync_node_config_with_links(world, tile.position)
+    // An integer toggle or a rejected/duplicate target cannot be replayed
+    // as the session's link set. Always refresh the canonical Point2[].
+    sync_node_config_with_links(world, tile.position) || changed
 }
 
 /// Rebuilds a power node's TypeIO Point2[] config (`[8, count, dx,dy ...]`,

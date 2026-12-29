@@ -100,14 +100,11 @@ pub(crate) fn valid_tile_config(block: i16, config: &[u8]) -> bool {
                         if (0..22).contains(&i16::from_be_bytes([*high, *low]))
                 )
         }
-        // Power nodes accept a TypeIO Integer toggle (tag 1, absolute packed
-        // position), a single Point2 (tag 7) or a Point2[] link set (tag 8).
-        // The official client sends tag 1 when the player taps a link target
-        // (PowerNodeBuild.onConfigureBuildTapped -> configure(other.pos()),
-        // PowerNode.java:419-428) and tag 8 when auto-linking or clearing
-        // (PowerNode.java:429-438); TypeIO tags verified against
-        // TypeIO.writeObject (TypeIO.java:45-80).
-        302..=304 | 410 => power_nodes::valid_configuration(config),
+        // PowerNode registers Integer and Point2[]. The older single
+        // Point2 form remains readable by Oxide's saved-state importer.
+        id if power_nodes::is_power_node(id) => {
+            config.first() != Some(&7) && power_nodes::valid_configuration(config)
+        }
         // Item/liquid bridges and Mass Driver accept an absolute integer or relative Point2.
         262 | 263 | 271 | 293 | 294 | 402 | 403 => {
             matches!(config, [1, _, _, _, _] | [7, _, _, _, _, _, _, _, _])
@@ -316,12 +313,14 @@ pub(crate) fn apply_authorized_config(
             return true;
         }
     }
-    // A power-node toggle (Integer/Point2) is stateful: the SAME bytes toggle
-    // the link back OFF, so the config-equality no-op check cannot apply
-    // (PowerNode.java:60-75 Integer handler). Point2[] replacements are
-    // idempotent and keep the check.
-    let power_toggle = power_node && matches!(config, [1, ..] | [7, ..]);
-    if !power_toggle && live.config == config {
+    if power_node {
+        // A valid request can name an absent or unreachable peer. Accept
+        // and relay it, but only persist the links the node actually made.
+        let submitted = live.config != config;
+        drop(live);
+        return power_nodes::apply_configuration(world, tile.position, config) || submitted;
+    }
+    if live.config == config {
         return false;
     }
     if live.block == 420 {
@@ -362,13 +361,6 @@ pub(crate) fn apply_authorized_config(
     }
     live.config.clear();
     live.config.extend_from_slice(config);
-    drop(live);
-    if power_node {
-        // The domain service performs both sides without retaining a tile
-        // guard, so packet handling cannot reintroduce the old DashMap lock
-        // inversion while adding/removing reverse links.
-        power_nodes::apply_configuration(world, tile.position, config);
-    }
     true
 }
 

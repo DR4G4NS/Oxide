@@ -40,15 +40,19 @@ fn configure_and_rotate_calls_check_ownership_before_filters_and_undo_private_pr
         (377, Some(vec![5, 6, 0, 10])),
         (262, Some(vec![1, 0, 22, 0, 18])),
         (420, Some(vec![1, 4, 9, 8, 3])),
+        (319, Some(vec![1, 0, 32, 0, 18])),
+        (304, Some(vec![7, 0, 0, 0, 4, 0, 0, 0, 0])),
+        (302, Some(vec![8, 1, 0, 100, 0, 200])),
+        (319, Some([vec![8, 255], [0, 6, 0, 0].repeat(255)].concat())),
         (257, None),
         (267, None),
     ];
     let permission_cases = actions.len();
     for block in [
         216, 228, 229, 262, 263, 264, 265, 270, 271, 274, 278, 280, 282, 293, 294, 302, 303, 304,
-        377, 378, 379, 380, 381, 382, 383, 386, 387, 388, 389, 390, 391, 392, 399, 401, 402, 403,
-        406, 407, 410, 412, 414, 416, 419, 420, 428, 430, 431, 432, 433, 434, 440, 441, 442, 443,
-        445, 446,
+        319, 377, 378, 379, 380, 381, 382, 383, 386, 387, 388, 389, 390, 391, 392, 399, 401, 402,
+        403, 406, 407, 410, 412, 414, 416, 419, 420, 428, 430, 431, 432, 433, 434, 440, 441, 442,
+        443, 445, 446,
     ] {
         actions.push((block, Some(vec![0])));
     }
@@ -196,7 +200,7 @@ fn configure_and_rotate_calls_check_ownership_before_filters_and_undo_private_pr
     }
     assert_eq!(
         (fixtures, filter_calls, rejected, forwarded),
-        (1168, 969, 631, 497)
+        (1297, 1065, 712, 545)
     );
     if let Some(dir) = std::env::var_os("OXIDE_RPC_FIXTURES") {
         std::fs::write(

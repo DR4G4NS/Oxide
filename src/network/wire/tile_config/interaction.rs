@@ -35,7 +35,7 @@ pub(crate) fn value(t: &DynamicTile) -> io::Result<Vec<u8>> {
             point.write_i(i32::from(link as i16) - i32::from(t.position as i16))?;
             point
         }
-        302..=304 | 410 => power_nodes::node_config(t),
+        id if power_nodes::is_power_node(id) => power_nodes::node_config(t),
         377..=379 | 386..=388 => {
             let plan = resolved_unit_factory_plan(t.block, &t.config).map_or(-1, |(plan, _)| plan);
             factory_plan_config(plan)
@@ -161,6 +161,8 @@ pub(crate) fn process(
                             && decode_unit_command_config(config).is_some()
                 } else {
                     scalar_object(config)
+                        || (power_nodes::is_power_node(tile.block)
+                            && matches!(config, [7, _, _, _, _, _, _, _, _]))
                 };
                 if !forward {
                     return Ok(Reply::Ignore);

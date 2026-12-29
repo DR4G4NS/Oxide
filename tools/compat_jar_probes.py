@@ -457,6 +457,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "beam_nodes_join_each_side_before_their_first_diode_transfer",
         ], "CheckBeamTurns", f"OK beam turns build={target.build} layouts=96 steps=1536 first=32 charged=1472 links=3072")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "power_node_reach_and_reconfiguration_follow_live_link_capacity",
+        ], "CheckNodeLinks", f"OK power links build={target.build} reach=21801 valid=8957 actions=80 links=427 reverse=427")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "power_rays_preserve_independent_links_when_an_obstacle_changes",
         ], "CheckPowerRays", f"OK power rays build={target.build} layouts=10 changes=320 ticks=4800 "
            "observations=26880 snapshots=40")
@@ -1451,7 +1454,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckPlanPreviews", f"OK plan previews build={target.build} requests=17 polls=14 frames=162 empty=54 plans=7102")
         fixture_probe(jar_path, tmp_path, "OXIDE_RPC_FIXTURES", [
             "configure_and_rotate_calls_check_ownership_before_filters_and_undo_private_predictions",
-        ], "CheckBuildingActions", f"OK building actions build={target.build} cases=1168 filters=969 undos=631 forwarded=497")
+        ], "CheckBuildingActions", f"OK building actions build={target.build} cases=1297 filters=1065 undos=712 forwarded=545")
         fixture_probe(jar_path, tmp_path, "OXIDE_TRANSFER_FIXTURES", [
             "player_inventory_calls_preserve_request_filter_and_campaign_quantities",
         ], "CheckItemActions", f"OK inventory actions build={target.build} cases=10560 "

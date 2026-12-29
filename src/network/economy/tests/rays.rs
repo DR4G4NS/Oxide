@@ -14,6 +14,7 @@ use crate::{
     },
 };
 
+mod links;
 mod turns;
 
 const CENTER: i32 = 19 << 16 | 19;

@@ -3690,7 +3690,10 @@ fn power_node_range_uses_even_block_centers_and_refill_respects_capacity() {
     let large_tile = erekir_tile(large, 303, 0);
     world.tiles.insert(large, large_tile.clone());
     world.tiles.insert(tangent, erekir_tile(tangent, 306, 0));
-    assert!(nodes::link_valid_for_node(&world, &large_tile, tangent));
+    assert!(!nodes::link_valid_for_node(&world, &large_tile, tangent));
+    let inside = tangent - (1 << 16);
+    world.tiles.insert(inside, erekir_tile(inside, 306, 0));
+    assert!(nodes::link_valid_for_node(&world, &large_tile, inside));
 
     // A node with nine valid links may heal exactly one more, never all
     // candidates that passed validation against the pre-mutation snapshot.
