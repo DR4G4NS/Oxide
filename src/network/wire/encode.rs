@@ -777,6 +777,10 @@ pub(super) fn units_for_view(
             player
                 .weapon_aim
                 .unwrap_or((player.mouse_x, player.mouse_y))
+        } else if enemy.entity_class == 39 {
+            // MissileAI steers using its shooter's aim. It does not assign
+            // its own weapon aim to a nearby enemy or an opposing core.
+            (0., 0.)
         } else if let Some(aim) = world
             .game_state
             .extras
@@ -895,16 +899,16 @@ pub(crate) fn encode_spawn_effect(unit: &EnemyUnit) -> std::io::Result<Vec<u8>> 
     frame_generated_packet(SPAWN_EFFECT_PACKET_ID, &payload, false)
 }
 
-pub(crate) fn encode_unit_spawn_payload(
+pub(crate) fn encode_unit_spawn_frame(
     world: &DynamicWorld,
     unit: &EnemyUnit,
 ) -> std::io::Result<Vec<u8>> {
-    use crate::network::codec::{write_tcp_packet, Writes};
-    use crate::network::decoders::BuildPlan;
+    use crate::network::codec::Writes;
 
-    let (core_x, core_y) = core_world_for_team(world, world.wave_rules.read().default_team);
-    let (aim_x, aim_y) = if unit.team == world.wave_rules.read().wave_team {
-        (core_x, core_y)
+    let (aim_x, aim_y) = if unit.entity_class == 39 {
+        (0., 0.)
+    } else if unit.team == world.wave_rules.read().wave_team {
+        core_world_for_team(world, world.wave_rules.read().default_team)
     } else {
         nearest_opposing_unit(world, unit.team, unit.x, unit.y)
             .map(|(_, x, y)| (x, y))
@@ -914,7 +918,7 @@ pub(crate) fn encode_unit_spawn_payload(
     payload.write_i(unit.id)?;
     payload.write_b(unit.entity_class)?;
     write_unit_sync(&mut payload, Some(world), unit, aim_x, aim_y, None, None)?;
-    Ok(payload)
+    frame_generated_packet(UNIT_SPAWN_PACKET_ID, &payload, false)
 }
 
 pub(crate) fn write_unit_plans_queue(

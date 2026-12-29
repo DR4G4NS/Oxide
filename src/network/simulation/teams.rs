@@ -10,9 +10,8 @@ use crate::{
         core_inventory::{core_item_capacity, ITEM_COUNT},
         economy::items_for_team_mut,
         outbound::FrameEmit,
-        protocol::UNIT_SPAWN_PACKET_ID,
         units::{reinforce, spawn_unit_world},
-        wire::encode::{encode_unit_spawn_payload, frame_generated_packet},
+        wire::encode::encode_unit_spawn_frame,
         world::{team_core_snapshot, DynamicWorld, TeamCore},
     },
 };
@@ -77,10 +76,8 @@ fn prebuild(world: &DynamicWorld, out: &dyn FrameEmit, team: u8, cores: &[TeamCo
             u.clone()
         };
         created = true;
-        if let Ok(bytes) = encode_unit_spawn_payload(world, &unit) {
-            if let Ok(frame) = frame_generated_packet(UNIT_SPAWN_PACKET_ID, &bytes, false) {
-                out.broadcast(frame);
-            }
+        if let Ok(frame) = encode_unit_spawn_frame(world, &unit) {
+            out.broadcast(frame);
         }
     }
     created

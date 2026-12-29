@@ -135,9 +135,9 @@ pub(crate) use crate::network::wire::encode::{
     encode_enemy_entity_snapshots, encode_enemy_entity_snapshots_visible_to,
     encode_initial_entity_snapshot, encode_initial_entity_snapshot_in,
     encode_player_disconnect_frames, encode_set_rules_frame, encode_state_snapshot_for,
-    encode_unit_spawn_payload, finish_block_snapshot_batch, frame_generated_packet,
-    max_synced_plans, state_snapshot_teams, write_puddle_sync, write_unit_plans_queue,
-    write_unit_sync, ENEMY_SNAPSHOT_BATCH_BYTES, PUDDLE_ENTITY_CLASS_ID,
+    finish_block_snapshot_batch, frame_generated_packet, max_synced_plans, state_snapshot_teams,
+    write_puddle_sync, write_unit_plans_queue, write_unit_sync, ENEMY_SNAPSHOT_BATCH_BYTES,
+    PUDDLE_ENTITY_CLASS_ID,
 };
 pub use crate::network::wire::outbound::{ChatRateLimiter, OUTBOUND_QUEUE_CAPACITY};
 pub(crate) use crate::network::wire::outbound::{

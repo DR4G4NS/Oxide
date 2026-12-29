@@ -10,7 +10,7 @@ use crate::network::economy::spec::{
     offset_position,
 };
 use crate::network::units::*;
-use crate::network::wire::encode::{encode_unit_spawn_payload, frame_generated_packet};
+use crate::network::wire::encode::{encode_unit_spawn_frame, frame_generated_packet};
 use crate::network::wire::tile_config::configured_unit_command;
 use crate::network::world::*;
 use dashmap::DashMap;
@@ -793,11 +793,9 @@ fn insert_released_unit(
     }
     world.register_unit_group(unit.id);
     world.enemies.insert(unit.id, unit.clone());
-    // dashmap-guard: allow DM900 reason="encode_unit_spawn_payload reads rules and payload fields only; it does not access building_commands"
-    if let Ok(payload) = encode_unit_spawn_payload(world, &unit) {
-        if let Ok(frame) = frame_generated_packet(UNIT_SPAWN_PACKET_ID, &payload, false) {
-            out.broadcast(frame);
-        }
+    // dashmap-guard: allow DM900 reason="encode_unit_spawn_frame reads rules and payload fields only; it does not access building_commands"
+    if let Ok(frame) = encode_unit_spawn_frame(world, &unit) {
+        out.broadcast(frame);
     }
 }
 

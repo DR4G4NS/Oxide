@@ -19,12 +19,8 @@ use crate::{
             },
         },
         outbound::FrameEmit,
-        protocol::UNIT_SPAWN_PACKET_ID,
         units::{default_unit_authority, fresh_command_order},
-        wire::{
-            encode::{encode_unit_spawn_payload, frame_generated_packet},
-            encode_block_snapshot,
-        },
+        wire::{encode::encode_unit_spawn_frame, encode_block_snapshot},
         world::{BuildingIdentity, CarriedPayload, DynamicTile, DynamicWorld},
     },
 };
@@ -262,10 +258,8 @@ fn release(world: &DynamicWorld, out: &dyn FrameEmit, t: &DynamicTile) -> bool {
     world.unit_orders.insert(unit.id, order);
     world.register_unit_group(unit.id);
     world.enemies.insert(unit.id, unit.clone());
-    if let Ok(payload) = encode_unit_spawn_payload(world, &unit) {
-        if let Ok(frame) = frame_generated_packet(UNIT_SPAWN_PACKET_ID, &payload, false) {
-            out.broadcast(frame);
-        }
+    if let Ok(frame) = encode_unit_spawn_frame(world, &unit) {
+        out.broadcast(frame);
     }
     if let Ok(Some(frame)) = encode_block_snapshot(world, &snapshot, &Default::default()) {
         out.broadcast(frame);

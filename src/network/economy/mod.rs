@@ -15,9 +15,7 @@ use crate::network::protocol::*;
 use crate::network::units::mining::heal_building_for_team;
 use crate::network::units::*;
 use crate::network::wire::client_snapshot::raw_mine_result;
-use crate::network::wire::encode::{
-    encode_build_destroyed_frame, encode_unit_spawn_payload, frame_generated_packet,
-};
+use crate::network::wire::encode::{encode_build_destroyed_frame, frame_generated_packet};
 use crate::network::wire::tile_config::{configured_unit_command, unit_factory_plan};
 use crate::network::world::*;
 use dashmap::DashMap;

@@ -32,7 +32,7 @@ use crate::network::protocol::*;
 use crate::network::units::controller::unit_is_player_controlled;
 use crate::network::units::unit_orders::advance_unit_order;
 use crate::network::units::*;
-use crate::network::wire::encode::{encode_unit_spawn_payload, frame_generated_packet};
+use crate::network::wire::encode::frame_generated_packet;
 use crate::network::wire::tile_config::broadcast_placement_power_configs;
 use crate::network::world::*;
 use crate::state::game_state::GameState;

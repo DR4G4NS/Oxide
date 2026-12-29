@@ -233,10 +233,19 @@ impl Shot {
             let id = spawn_launcher_unit(
                 world, kind, owner.team, shooter, position, at.0, at.1, angle,
             )?;
-            if let Some(m) = owner.missile {
-                if let Some(mut split) = world.enemies.get_mut(&id) {
-                    split.missile_source_generation = m.generation;
+            let missile = {
+                let mut body = world.enemies.get_mut(&id)?;
+                if let Some(m) = owner.missile {
+                    body.missile_source_generation = m.generation;
                 }
+                body.clone()
+            };
+            // BulletType creates a short-lived carrier on the server.
+            // Its initial position and velocity precede the first update.
+            if let Ok(frame) =
+                crate::network::wire::encode::encode_unit_spawn_frame(world, &missile)
+            {
+                out.broadcast(frame);
             }
             return Some(id);
         }

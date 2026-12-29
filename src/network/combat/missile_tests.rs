@@ -1,12 +1,30 @@
 //! Exercise the complete TimedKillUnit update, including movement on the
 //! creation tick and the tick at which a missile expires.
 use super::{
-    projectiles::spawn_launcher_unit, tests::test_world, unit_combat::simulate_missile_units,
+    projectiles::spawn_launcher_unit,
+    secondary::{Owner, Shot},
+    tests::test_world,
+    unit_combat::simulate_missile_units,
 };
 use crate::{
     game::unit_types::unit_missile_spec,
     network::{codec::Writes, outbound::NOOP, units::spawn_unit_world},
 };
+
+/// The fixture has one owner followed by its missile. Extract the actual
+/// sync record from the normal encoder, including the ID and class byte.
+fn sync_record(world: &crate::network::world::DynamicWorld, id: i32, bytes: &mut Vec<u8>) {
+    let frames = crate::network::wire::encode::encode_enemy_entity_snapshots(world).unwrap();
+    let packet = frames.last().unwrap();
+    let mut key = id.to_be_bytes().to_vec();
+    key.push(39);
+    let start = packet
+        .windows(5)
+        .rposition(|v| v == key)
+        .expect("missing missile record");
+    bytes.write_s((packet.len() - start) as i16).unwrap();
+    bytes.extend(&packet[start..]);
+}
 
 #[test]
 fn launched_missiles_follow_moving_aim_until_expiry_or_shooter_loss() {
@@ -24,16 +42,21 @@ fn launched_missiles_follow_moving_aim_until_expiry_or_shooter_loss() {
             world.base_centers = vec![false; 128 * 128];
             world.core_position = -1;
             let owner = spawn_unit_world(&world, 45, 2, 500., 500., angle).unwrap();
-            let id = spawn_launcher_unit(
-                &world,
-                bullet,
-                2,
-                (scenario != 0).then_some(owner),
-                None,
-                512.,
-                512.,
+            let out = crate::network::outbound::capture::CapturedPackets::default();
+            let origin = Owner {
+                unit: if scenario == 0 { -1 } else { owner },
+                ..Owner::team(2)
+            };
+            let id = Shot {
+                owner: origin,
+                kind: bullet,
+                at: (512., 512.),
                 angle,
-            )
+                speed: 1.,
+                life: 1.,
+                damage: None,
+            }
+            .create(&world, &out)
             .unwrap();
             let kind = world.enemies.get(&id).unwrap().unit_type;
             let spec = unit_missile_spec(kind).unwrap();
@@ -46,6 +69,19 @@ fn launched_missiles_follow_moving_aim_until_expiry_or_shooter_loss() {
             bytes.write_i(id).unwrap();
             bytes.write_f(angle).unwrap();
             bytes.write_b(scenario as u8).unwrap();
+            let packets = out.0.into_inner();
+            assert_eq!(packets.len(), 1);
+            assert_eq!(
+                packets[0][0],
+                crate::network::protocol::UNIT_SPAWN_PACKET_ID
+            );
+            assert_eq!(&packets[0][1..5], &id.to_be_bytes());
+            bytes.write_b(packets.len() as u8).unwrap();
+            for packet in packets {
+                bytes.write_s(packet.len() as i16).unwrap();
+                bytes.extend(packet);
+            }
+            sync_record(&world, id, &mut bytes);
             let mut age = 0.;
             let mut step = 0;
             loop {
@@ -78,24 +114,29 @@ fn launched_missiles_follow_moving_aim_until_expiry_or_shooter_loss() {
                 bytes.write_f(dt).unwrap();
                 bytes.write_f(aim.0).unwrap();
                 bytes.write_f(aim.1).unwrap();
-                let body = world.enemies.get(&id);
-                assert_eq!(
-                    body.is_some(),
-                    age < spec.lifetime,
-                    "missile={kind} age={age}"
-                );
-                bytes.write_b(u8::from(body.is_some())).unwrap();
-                let Some(m) = body else { break };
-                for field in [
-                    m.x,
-                    m.y,
-                    m.velocity_x,
-                    m.velocity_y,
-                    m.rotation,
-                    spec.lifetime - m.missile_time,
-                ] {
-                    assert!(field.is_finite());
-                    bytes.write_f(field).unwrap();
+                {
+                    let body = world.enemies.get(&id);
+                    assert_eq!(
+                        body.is_some(),
+                        age < spec.lifetime,
+                        "missile={kind} age={age}"
+                    );
+                    bytes.write_b(u8::from(body.is_some())).unwrap();
+                    let Some(m) = body else { break };
+                    for field in [
+                        m.x,
+                        m.y,
+                        m.velocity_x,
+                        m.velocity_y,
+                        m.rotation,
+                        spec.lifetime - m.missile_time,
+                    ] {
+                        assert!(field.is_finite());
+                        bytes.write_f(field).unwrap();
+                    }
+                }
+                if matches!(step, 1 | 2 | 11 | 31 | 33 | 77 | 151) {
+                    sync_record(&world, id, &mut bytes);
                 }
             }
             routes += 1;

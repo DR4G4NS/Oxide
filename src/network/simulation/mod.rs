@@ -93,7 +93,7 @@ use crate::network::wire::bootstrap::emit_game_over_packet_with_winner;
 use crate::network::wire::client_snapshot::raw_mine_result;
 use crate::network::wire::encode::{
     encode_block_snapshot, encode_build_destroyed_frame, encode_build_health_update_frame,
-    encode_unit_spawn_payload, frame_generated_packet,
+    frame_generated_packet,
 };
 use crate::network::wire::persistence::{
     checkpoint_rules_json, encode_construct_finish_for_unit, PersistJob, PersistenceWorker,

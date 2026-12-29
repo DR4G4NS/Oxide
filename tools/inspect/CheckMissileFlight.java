@@ -1,4 +1,7 @@
 import arc.Core;
+import arc.util.io.Writes;
+import mindustry.net.Net;
+import java.util.Arrays;
 import arc.util.Time;
 import java.io.*;
 import java.nio.file.*;
@@ -12,7 +15,41 @@ import mindustry.gen.*;
 /** Create each carrier with the official BulletType, keep the original
  * MissileAI and run the entity through its last TimedKill update. */
 public final class CheckMissileFlight {
-    static int routes, frames, errors;
+    static int routes, frames, errors, syncs, notices;
+    static final class Launch extends Net {
+        final java.util.ArrayList<byte[]> packets=new java.util.ArrayList<>();
+        Launch(){super(null);}
+        public boolean active(){return true;}
+        public boolean client(){return false;}
+        public boolean server(){return true;}
+        public void send(Object packet,boolean reliable){
+            if(!(packet instanceof UnitSpawnCallPacket spawn) || reliable)
+                throw new AssertionError("unexpected launch packet "+packet);
+            var bytes=new ByteArrayOutputStream();
+            bytes.write(Net.getPacketId(spawn));
+            spawn.write(new Writes(new DataOutputStream(bytes)));
+            packets.add(bytes.toByteArray());
+            notices++;
+        }
+    }
+    static void same(int kind,int step,byte[] rust,byte[] jar) {
+        int offset=Arrays.mismatch(rust,jar);
+        if(offset!=-1){
+            if(++errors<=8)System.err.println("missile="+kind+" step="+step+" offset="+offset+
+                " Rust="+java.util.HexFormat.of().formatHex(rust)+" JAR="+java.util.HexFormat.of().formatHex(jar));
+        }
+    }
+    static void sync(DataInputStream in,Unit m,int step)throws IOException{
+        var bytes=new ByteArrayOutputStream();
+        var out=new DataOutputStream(bytes);
+        out.writeInt(m.id);
+        out.writeByte(m.classId());
+        m.beforeWrite();
+        m.writeSync(new Writes(out));
+        same(m.type.id,step,in.readNBytes(in.readUnsignedShort()),bytes.toByteArray());
+        syncs++;
+    }
+
     static String error;
 
     static void compare(String field, float rust, float actual) {
@@ -35,11 +72,25 @@ public final class CheckMissileFlight {
         var next = mindustry.entities.EntityGroup.class.getDeclaredField("lastId");
         next.setAccessible(true);
         next.setInt(null, id);
-        Vars.content.bullet(bullet).create(scenario == 0 ? null : owner, Team.crux, 512,512,angle);
+        var server=new Launch();
+        var old=Vars.net;
+        try{
+            Vars.net=server;
+            Vars.content.bullet(bullet).create(scenario == 0 ? null : owner, Team.crux, 512,512,angle);
+        }finally{
+            Vars.net=old;
+        }
+        int expected=in.readUnsignedByte();
+        if(server.packets.size()!=1)throw new AssertionError("launch calls="+server.packets.size());
+        if(expected!=server.packets.size()){
+            if(errors++<8)System.err.println("missile="+kind+" notices Rust="+expected+" JAR="+server.packets.size());
+        }
+        for(int n=0;n<expected;n++)same(kind,-1,in.readNBytes(in.readUnsignedShort()),server.packets.get(n));
         if(Groups.unit.size() != 1) throw new AssertionError("launcher " + bullet);
         Unit m = Groups.unit.index(0);
         if(m.type.id != kind) throw new AssertionError("missile " + kind);
         if(m.id != id) throw new AssertionError("missile id " + m.id + " expected " + id);
+        sync(in,m,0);
         m.updateLastPosition();
         int step = 0;
         boolean reported = false;
@@ -64,6 +115,7 @@ public final class CheckMissileFlight {
             compare("vy", in.readFloat(), m.vel.y);
             compare("angle", in.readFloat(), m.rotation);
             compare("age", in.readFloat(), ((TimedKillc)m).time());
+            if(step==1||step==2||step==11||step==31||step==33||step==77||step==151)sync(in,m,step);
             if(error != null && !reported) {
                 errors++;
                 reported = true;
@@ -270,6 +322,8 @@ public final class CheckMissileFlight {
         try(var in = new DataInputStream(new BufferedInputStream(input))) {
             while(in.available() > 0) run(in);
         }
+        if(notices != 28 || syncs != 204 || errors != 0) throw new AssertionError(errors+" differing calls or sync records in "+routes+" launches, "+syncs+" syncs");
+        System.out.println("OK missile sync notices="+notices+" records="+syncs);
         acquisition(Path.of(args[0]));
         contacts(Path.of(args[0]));
         if(errors != 0) throw new AssertionError(errors + " missile routes diverged");
