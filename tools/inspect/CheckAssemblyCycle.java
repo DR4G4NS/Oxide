@@ -18,7 +18,23 @@ import mindustry.world.blocks.units.UnitAssembler.UnitAssemblerBuild;
 
 /** Step independent consumers and production using exactly the external inputs sent to Rust. */
 public final class CheckAssemblyCycle {
-    static int scenario, tick, errors, steps, completed, blocked, active, snapshots;
+    static int scenario, tick, errors, steps, completed, blocked, active, snapshots, spawns;
+    static final class AssemblerNet extends mindustry.net.Net {
+        byte[] record=new byte[0];
+        AssemblerNet(){super(null);}
+        public boolean active(){return true;}
+        public boolean server(){return true;}
+        public boolean client(){return false;}
+        public void send(Object packet,boolean reliable){
+            if(!(packet instanceof UnitSpawnCallPacket spawn) || reliable || record.length!=0)
+                throw new AssertionError("unexpected assembler release "+packet);
+            var bytes=new ByteArrayOutputStream();
+            bytes.write(getPacketId(spawn));
+            spawn.write(new Writes(new DataOutputStream(bytes)));
+            record=bytes.toByteArray();
+            spawns++;
+        }
+    }
     static final Set<String> seen = new HashSet<>();
     static void fail(String field, String detail) {
         if (seen.add(scenario + "/" + field) && seen.size() <= 35)
@@ -184,7 +200,16 @@ public final class CheckAssemblyCycle {
                 boolean stored = in.readBoolean();
                 int kind = in.readUnsignedShort();
                 // Isolate the release itself from the preceding space check.
+                int id=in.readInt();
+                long seed=in.readLong(), next=in.readLong();
+                mindustry.entities.EntityGroup.checkNextId(id-1);
+                var net=new AssemblerNet();
+                var old=Vars.net;
+                Vars.net=net;
+                arc.math.Mathf.rand.setSeed(seed);
                 b.spawned();
+                Vars.net=old;
+                if(arc.math.Mathf.rand.nextLong()!=next)fail("random state",block.name);
                 if(dest.build==null) throw new IOException("missing receiver "+scenario+" "+receiver.name);
                 var cargo = dest.build.getPayload();
                 flag("transfer to " + receiver.name, cargo != null, stored);
@@ -195,6 +220,15 @@ public final class CheckAssemblyCycle {
                 } else if (cargo != null)
                     fail("cargo type", receiver.name);
                 for (Unit u : Groups.unit) expect("world", u.type.id, kind);
+                var unit=cargo instanceof mindustry.world.blocks.payloads.UnitPayload item?item.unit:Groups.unit.first();
+                if(unit.id!=id)fail("created ID",unit.id+" expected "+id);
+                expect("x",unit.x,in.readFloat());
+                expect("y",unit.y,in.readFloat());
+                expect("rotation",unit.rotation,in.readFloat());
+                expect("stride",unit instanceof Legsc legs && unit.isAdded()?legs.totalLength():-1f,in.readFloat());
+                byte[] rust=in.readNBytes(in.readUnsignedShort());
+                int offset=Arrays.mismatch(rust,net.record);
+                if(offset>=0)fail("spawn",unit.type+" "+receiver.name+" offset="+offset);
                 if (b.blocks.any() || b.progress != 0f)
                     fail("release state", receiver.name);
             }
@@ -222,9 +256,10 @@ public final class CheckAssemblyCycle {
         }
         int cases = scenario;
         int held = delivery(Path.of(args[0], "assembly-output.bin"));
-        if (errors > 0 || held != 10 || completed != 72 || blocked != 208 || snapshots != 1512 || active != 9344)
+        if (errors > 0 || spawns != 158 || held != 10 || completed != 72 || blocked != 208 || snapshots != 1512 || active != 9344)
             throw new AssertionError("cycle errors=" + errors + " completed=" + completed
                 + " blocked=" + blocked + " snapshots=" + snapshots + " active=" + active);
+        System.out.println("OK assembler spawns="+spawns+" seeded="+(held+spawns));
         System.out.println("OK assembly cycle build=" + Version.buildString() + " cases=" + cases
             + " ticks=" + steps + " released=" + completed + " blocked=" + blocked
             + " snapshots=" + snapshots + " active=" + active + " deliveries=168 held=" + held);

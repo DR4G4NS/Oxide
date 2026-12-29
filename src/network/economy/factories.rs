@@ -778,18 +778,26 @@ pub(crate) fn spawn_factory_unit(
     };
     (unit.x, unit.y) = factory_unit_spawn_position(factory);
     unit.rotation = f32::from(factory.rotation) * 90.0;
-    // An assembler can finish over another payload receiver. This is
-    // direct entry, with the receiving building itself as the source.
-    if matches!(factory.block, 393..=395) {
-        if let Some(receiver) =
-            dynamic_at(world, unit_tile_position(&unit)).filter(|t| t.team == factory.team)
-        {
-            if store_direct(world, &receiver, unit.clone()) {
-                return;
-            }
-        }
+    if !matches!(factory.block, 393..=395) {
+        insert_released_unit(world, out, factory, unit);
+        return;
     }
-    insert_released_unit(world, out, factory, unit);
+    // UnitAssembler samples the output position before trying to hand
+    // the passenger to a receiver. Only a world entry initializes its legs.
+    {
+        let mut state = world.game_state.extras.destruction.lock();
+        unit.x += state.rand.range(0.001);
+        unit.y += state.rand.range(0.001);
+    }
+    let received = dynamic_at(world, unit_tile_position(&unit))
+        .filter(|t| t.team == factory.team)
+        .is_some_and(|target| store_direct(world, &target, unit.clone()));
+    if !received {
+        initial_legs(world, &unit, false);
+        insert_released_unit(world, out, factory, unit);
+    }
+    // The create sound pitch is evaluated on headless hosts as well.
+    world.game_state.extras.destruction.lock().rand.next_float();
 }
 
 pub(crate) fn default_unit_command(unit_type: i16) -> u8 {

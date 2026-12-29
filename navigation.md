@@ -1233,6 +1233,12 @@ three assemblers. [CheckUnitEntry](tools/inspect/CheckUnitEntry.java)
 distinguishes both origins in 26,448 attempts to enter a payload block.
 The JAR accepts 1,757. The routes to entry cover 1,907 movement steps.
 
+[CheckAssemblyCycle](tools/inspect/CheckAssemblyCycle.java) exercises all six
+plans over 11,520 ticks, including 72 completions and 1,512 block snapshots.
+In 168 seeded releases it checks the position offsets, leg timing and next
+draw from the shared random stream. Ten units enter a receiver directly.
+The other 158 produce complete spawn records, compared byte for byte.
+
 ### Direct possession, explicit core selection and payload entry
 
 [CheckPossession](tools/inspect/CheckPossession.java) checks all 447
