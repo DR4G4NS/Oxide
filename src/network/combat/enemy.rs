@@ -7,7 +7,6 @@ mod deployment;
 pub(crate) use deployment::flyer_origin;
 pub(crate) use deployment::{last_ground_spawn, spawn_effect, spawn_wave, spawn_wave_at};
 
-use crate::network::buildings::power as power_nodes;
 use dashmap::DashMap;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
@@ -896,12 +895,6 @@ fn remove_base(world: &DynamicWorld, position: i32, building: BaseBuildingState)
             building.block,
         );
     }
-    power_nodes::relink_after_insulated_removed(
-        world,
-        building.position,
-        building.block,
-        &building.occupied,
-    );
 }
 
 pub(crate) fn base_building_tombstone(building: &BaseBuildingState) -> DynamicTile {

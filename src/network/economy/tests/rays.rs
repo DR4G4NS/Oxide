@@ -14,6 +14,7 @@ use crate::{
     },
 };
 
+mod auto;
 mod links;
 mod turns;
 

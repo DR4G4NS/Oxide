@@ -176,6 +176,13 @@ pub(crate) fn register(world: &DynamicWorld, position: i32, initial_config: &[u8
 
 fn attach(world: &DynamicWorld, position: i32, initial_config: &[u8]) -> PlacementChanges {
     register(world, position, initial_config);
+    if world
+        .tiles
+        .get(&position)
+        .is_none_or(|tile| !crate::game::content::block_stats(tile.block).has_power)
+    {
+        return PlacementChanges::default();
+    }
     let before: HashMap<i32, (Vec<i32>, Vec<u8>)> = world
         .tiles
         .iter()
@@ -195,10 +202,6 @@ fn attach(world: &DynamicWorld, position: i32, initial_config: &[u8]) -> Placeme
         && power::valid_configuration(initial_config)
         && power::apply_configuration(world, position, initial_config);
     let auto_linked_power = power::autolink_after_placement(world, position);
-    // Round 74g: instant autolink for machines placed near nodes (the user
-    // expects the link the moment the build completes, not on the next
-    // sweep pass).
-    let nearby_linked = power::relink_nearby_nodes(world, position);
     let mut affected: Vec<i32> = world
         .tiles
         .iter()
@@ -228,7 +231,7 @@ fn attach(world: &DynamicWorld, position: i32, initial_config: &[u8]) -> Placeme
         .collect();
     PlacementChanges {
         configured_power_links,
-        auto_linked_power: auto_linked_power || nearby_linked,
+        auto_linked_power,
         power_node_configs,
     }
 }
@@ -392,7 +395,6 @@ fn retire_building(
         .persistence_dirty
         .store(true, std::sync::atomic::Ordering::Relaxed);
     super::construction::terrain::block_changed(world, &cells, 0);
-    power::relink_after_insulated_removed(world, origin, tile.block, &cells);
 }
 
 /// P1-D1: permanent removal (break, deconstruct, same-tile replacement).
@@ -461,8 +463,8 @@ pub fn detach_building_from_world(
     Some(carried)
 }
 
-/// P0-09: materialize a carried building at `position`. New power links come
-/// from current neighbors. Previous links stay disconnected.
+/// A dropped payload regains proximity connections. BuildPayload.place
+/// calls dropped(), so it never runs the new-construction laser search.
 pub fn attach_building_to_world(
     world: &DynamicWorld,
     mut tile: crate::network::world::DynamicTile,
@@ -492,14 +494,15 @@ pub fn attach_building_to_world(
     for cell in occupied {
         world.tile_footprint.insert(cell, position);
     }
-    let changes = attach(world, position, &initial_config);
+    register(world, position, &initial_config);
+    power::sync_node_config_with_links(world, position);
     world
         .navigation_revision
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     world
         .persistence_dirty
         .store(true, std::sync::atomic::Ordering::Relaxed);
-    Some(changes)
+    Some(PlacementChanges::default())
 }
 
 /// SetTeams changes all owners before the graph is split. Retain both
@@ -579,7 +582,8 @@ pub fn change_building_team(world: &DynamicWorld, position: i32, team: u8) -> bo
         b.team = team;
     }
     crate::network::core_inventory::storage::change_owner(world, origin, block, current, team);
-    attach(world, origin, &[]);
+    register(world, origin, &[]);
+    power::sync_node_config_with_links(world, origin);
     world
         .persistence_dirty
         .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -1524,9 +1528,9 @@ mod tests {
     }
 
     #[test]
-    fn power_node_autolink_respects_los_team_capacity_and_restores_after_insulated_removed() {
+    fn power_node_autolink_checks_team_capacity_and_does_not_retry_on_wall_removal() {
         // P1-12: autolink path of PowerNode.getPotentialLinks / getNodeLinks
-        // 158.1 — range, insulated Bresenham, maxNodes, team, restore.
+        // Check radius, the insulated ray, maxNodes and team.
         let world = test_world();
 
         // 1. Valid link in range with clear line of sight.
@@ -1547,7 +1551,7 @@ mod tests {
         detach_building_from_world(&world, node);
 
         // 2. Plastanium wall on the Bresenham ray blocks autolink.
-        // 3. Removing it restores the laser on this same update.
+        // 3. Only a fresh placement runs the search after removal.
         let node = insert_building(&world, 10, 20, 302, 1);
         after_placement(&world, node, &[]);
         let wall = insert_building(&world, 12, 20, 220, 1);
@@ -1558,6 +1562,11 @@ mod tests {
             "insulated wall must block autolink"
         );
         detach_building_from_world(&world, wall);
+        assert!(world.tiles.get(&node).unwrap().power_links.is_empty());
+        assert!(world.tiles.get(&battery).unwrap().power_links.is_empty());
+        detach_building_from_world(&world, battery);
+        let battery = insert_building(&world, 14, 20, 306, 1);
+        after_placement(&world, battery, &[]);
         assert!(
             world
                 .tiles
@@ -1565,7 +1574,7 @@ mod tests {
                 .unwrap()
                 .power_links
                 .contains(&battery),
-            "removing insulated must restore autolink this tick"
+            "placing a machine again must test the unobstructed ray"
         );
         detach_building_from_world(&world, battery);
         detach_building_from_world(&world, node);
@@ -1581,6 +1590,11 @@ mod tests {
             "large insulated footprint must block the ray"
         );
         detach_building_from_world(&world, wall);
+        assert!(world.tiles.get(&node).unwrap().power_links.is_empty());
+        assert!(world.tiles.get(&battery).unwrap().power_links.is_empty());
+        detach_building_from_world(&world, battery);
+        let battery = insert_building(&world, 16, 50, 306, 1);
+        after_placement(&world, battery, &[]);
         assert!(
             world
                 .tiles
@@ -1588,7 +1602,7 @@ mod tests {
                 .unwrap()
                 .power_links
                 .contains(&battery),
-            "removing a large insulated wall restores autolink"
+            "placing a machine again must test the unobstructed ray"
         );
         detach_building_from_world(&world, battery);
         detach_building_from_world(&world, node);
@@ -1705,7 +1719,7 @@ mod tests {
     }
 
     #[test]
-    fn pickup_clears_power_links_and_drop_rebuilds_them() {
+    fn pickup_clears_power_links_and_drop_keeps_them_disconnected() {
         let world = test_world();
         world.enemies.insert(10, mega(10, 40.0, 40.0));
         let node = insert_building(&world, 5, 5, 302, 1);
@@ -1729,7 +1743,13 @@ mod tests {
             .iter()
             .find(|tile| tile.block == 306)
             .map(|tile| tile.position);
-        assert!(dropped.is_some());
+        assert!(world
+            .tiles
+            .get(&dropped.unwrap())
+            .unwrap()
+            .power_links
+            .is_empty());
+        assert!(world.tiles.get(&node).unwrap().power_links.is_empty());
     }
 
     #[test]

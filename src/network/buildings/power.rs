@@ -5,7 +5,7 @@
 //! create them. Keeping this lifecycle out of packet handling lets player,
 //! logic-unit and future plugin placement paths share the same invariant.
 
-use crate::network::economy::{power_graph_components, power_role, PowerRole};
+use crate::network::economy::{power_graph_components, power_role, power_role_vertices};
 use crate::network::world::{DynamicTile, DynamicWorld};
 
 pub fn node_spec(block: i16) -> Option<(f32, usize)> {
@@ -170,7 +170,7 @@ pub fn link_valid_for_node(world: &DynamicWorld, tile: &DynamicTile, target: i32
 fn eligible_peer(tile: &DynamicTile, other: &DynamicTile) -> bool {
     if other.position == tile.position
         || other.team != tile.team
-        // Every hasPower block in the local 158.1 metadata also has
+        // Every hasPower block in the 160.9 and 160.5 profiles also has
         // connectedPower=true. `power_role` is the server's exhaustive
         // hasPower/connectedPower registry, so this is the single gate used
         // by config, relink, persisted-state sanitation and snapshot fallback.
@@ -205,7 +205,11 @@ pub fn autolink_valid_for_node(world: &DynamicWorld, tile: &DynamicTile, target:
     let Some(other) = tile_at(world, target) else {
         return false;
     };
-    link_valid_for_node(world, tile, other.position)
+    node_autolinks(tile.block)
+        && node_spec(tile.block).is_some_and(|(range, max)| {
+            tile.power_links.len() < max && node_reaches(tile, &other, range)
+        })
+        && eligible_peer(tile, &other)
         && !insulated_between(world, tile.position, other.position)
 }
 
@@ -426,11 +430,10 @@ pub fn autolink_after_placement(world: &DynamicWorld, position: i32) -> bool {
     linked || config_synced
 }
 
-/// Self-healing relink for power nodes/sources (round 74): prunes stale
+/// Restore old checkpoints without explicit power topology. Prune stale
 /// links (targets that were deconstructed or lost their power role) and
-/// tops the link list up from nearby buildings, mirroring the official
-/// placement autolink. Only placement or a repair request should trigger
-/// this search. A deliberate disconnect must outlive subsequent ticks.
+/// refill open slots from nearby buildings. Live removal and team
+/// changes never run this pass. A deliberate disconnect must survive.
 pub fn relink_power_node(world: &DynamicWorld, position: i32) -> bool {
     let Some(placed) = tile_at(world, position) else {
         return false;
@@ -514,97 +517,6 @@ pub fn relink_power_node(world: &DynamicWorld, position: i32) -> bool {
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
     changed || linked || config_synced
-}
-
-/// Round 74g: instant autolink for machines placed near nodes — relinks
-/// every node/source whose range covers `position`. The periodic sweep is
-/// the safety net; this makes the links appear immediately at placement
-/// (the official links instantly at node placement, and the user expects
-/// the same when placing a machine next to a node).
-pub fn relink_nearby_nodes(world: &DynamicWorld, position: i32) -> bool {
-    let Some(placed) = tile_at(world, position) else {
-        return false;
-    };
-    if power_role(placed.block).is_none() {
-        return false;
-    }
-    let nodes: Vec<i32> = world
-        .tiles
-        .iter()
-        .filter(|tile| is_power_node(tile.block))
-        .filter_map(|tile| {
-            if !node_autolinks(tile.block) {
-                return None;
-            }
-            // dashmap-guard: allow DM900 reason="autolink_valid_for_node only reads world tile data while this shared iterator guard is live; no exclusive tiles operation occurs"
-            autolink_valid_for_node(world, &tile, placed.position).then_some(tile.position)
-        })
-        .collect();
-    let mut changed = false;
-    for node in nodes {
-        changed |= relink_power_node(world, node);
-    }
-    changed
-}
-
-fn node_covers_cell(node: &DynamicTile, cell: i32, range: f32) -> bool {
-    // Treat the cell as a size-1 hitbox so a node whose laser circle covers
-    // any footprint tile of a just-removed insulated wall is eligible to
-    // autolink through the gap this tick.
-    let (nx, ny) = center(node);
-    let cx = (cell >> 16) as i16 as f32;
-    let cy = cell as i16 as f32;
-    let dx = ((nx - cx).abs() - 0.5).max(0.0);
-    let dy = ((ny - cy).abs() - 0.5).max(0.0);
-    dx * dx + dy * dy <= range * range
-}
-
-/// Same-tick restore after an insulated obstacle disappears. PowerNode has
-/// `update=false` in 158.1, so Java only forms new lasers on the next
-/// `placed()`; the dedicated server's relink pass is that update. Restrict
-/// the sweep to nodes whose range covers a removed cell so a wall break
-/// does not walk every node on the map.
-pub fn relink_autolink_nodes_near(world: &DynamicWorld, cells: &[i32]) -> bool {
-    if cells.is_empty() {
-        return false;
-    }
-    let nodes: Vec<i32> = world
-        .tiles
-        .iter()
-        .filter(|tile| is_power_node(tile.block) && node_autolinks(tile.block))
-        .filter_map(|tile| {
-            let (range, _) = node_spec(tile.block)?;
-            cells
-                .iter()
-                .any(|cell| node_covers_cell(&tile, *cell, range))
-                .then_some(tile.position)
-        })
-        .collect();
-    let mut changed = false;
-    for node in nodes {
-        changed |= relink_power_node(world, node);
-    }
-    changed
-}
-
-/// Same-tick restore after an insulated obstacle disappears. PowerNode has
-/// `update=false` in 158.1, so Java only forms new lasers on the next
-/// `placed()`; the dedicated server's relink pass is that update.
-pub fn relink_after_insulated_removed(
-    world: &DynamicWorld,
-    origin: i32,
-    block: i16,
-    occupied: &[i32],
-) -> bool {
-    if !is_insulated_block(block) {
-        return false;
-    }
-    let cells = if occupied.is_empty() {
-        vec![origin]
-    } else {
-        occupied.to_vec()
-    };
-    relink_autolink_nodes_near(world, &cells)
 }
 
 /// Restore a saved graph without running PowerNode.placed. Reconnecting a
@@ -726,11 +638,7 @@ fn autolink_candidates(world: &DynamicWorld, placed: &DynamicTile) -> bool {
         return false;
     }
 
-    let vertices: Vec<(DynamicTile, PowerRole)> = world
-        .tiles
-        .iter()
-        .filter_map(|tile| power_role(tile.block).map(|role| (tile.value().clone(), role)))
-        .collect();
+    let vertices = power_role_vertices(world);
     let Some(placed_index) = vertices
         .iter()
         .position(|(tile, _)| tile.position == placed.position)
@@ -739,56 +647,94 @@ fn autolink_candidates(world: &DynamicWorld, placed: &DynamicTile) -> bool {
     };
     let components = power_graph_components(world, &vertices);
     let placed_component = components[placed_index];
-    let mut candidates: Vec<usize> = vertices
-        .iter()
-        .enumerate()
-        .filter_map(|(index, (other, _))| {
-            if index == placed_index
-                || other.team != placed.team
-                || components[index] == placed_component
-                || footprints_adjacent(placed, other)
-            {
-                return None;
-            }
-            let valid = if node_spec(placed.block).is_some() && node_autolinks(placed.block) {
-                autolink_valid_for_node(world, placed, other.position)
-            } else if node_spec(other.block).is_some() && node_autolinks(other.block) {
-                autolink_valid_for_node(world, other, placed.position)
-            } else {
-                false
-            };
-            valid.then_some(index)
-        })
-        .collect();
-    candidates.sort_by(|left, right| {
-        let left_tile = &vertices[*left].0;
-        let right_tile = &vertices[*right].0;
-        // Official ordering prefers nodes, then nearest buildings.
-        is_power_node(right_tile.block)
-            .cmp(&is_power_node(left_tile.block))
-            .then_with(|| {
-                distance_squared(placed, left_tile).total_cmp(&distance_squared(placed, right_tile))
-            })
-    });
+    let capacity = node_spec(placed.block).map_or(usize::MAX, |(_, maximum)| maximum);
+    let mut remaining = capacity.saturating_sub(placed.power_links.len());
+    let mut connected = std::collections::HashSet::from([placed_component]);
 
-    let maximum = node_spec(placed.block).map_or(usize::MAX, |(_, maximum)| maximum);
-    let remaining = maximum.saturating_sub(placed.power_links.len());
-    let mut linked_components = std::collections::HashSet::new();
-    let mut linked = 0usize;
-    for index in candidates {
-        if linked >= remaining || !linked_components.insert(components[index]) {
+    // A newly placed node scans its own radius. A newly placed machine
+    // instead asks existing nodes within their respective radii. PowerSource
+    // runs both searches because it is a node and an energy producer.
+    for outgoing in [true, false] {
+        if outgoing != is_power_node(placed.block) && placed.block != 410 {
             continue;
         }
-        let other = &vertices[index].0;
-        if let Some((_, other_maximum)) = node_spec(other.block) {
-            if other.power_links.len() >= other_maximum {
+        let mut candidates = Vec::new();
+        for (index, (other, _)) in vertices.iter().enumerate() {
+            if other.team != placed.team
+                || connected.contains(&components[index])
+                || footprints_adjacent(placed, other)
+            {
                 continue;
             }
+            let eligible = if outgoing {
+                autolink_valid_for_node(world, placed, other.position)
+            } else {
+                node_spec(other.block).is_some_and(|(range, cap)| {
+                    node_autolinks(other.block)
+                        && other.power_links.len() < cap
+                        && node_reaches(other, placed, range)
+                        && !insulated_between(world, placed.position, other.position)
+                })
+            };
+            if eligible {
+                candidates.push(index);
+            }
         }
-        add_bidirectional(world, placed.position, other.position);
-        linked += 1;
+        sort_candidates(world, placed, &vertices, &mut candidates);
+        for index in candidates {
+            if remaining == 0 {
+                break;
+            }
+            if connected.insert(components[index]) {
+                add_bidirectional(world, placed.position, vertices[index].0.position);
+                remaining -= 1;
+            }
+        }
     }
-    linked > 0
+    connected.len() > 1
+}
+
+/// The official sort is stable. Equal distances keep the order in which
+/// the team's building tree returns them, including its non-power blocks.
+fn sort_candidates(
+    world: &DynamicWorld,
+    placed: &DynamicTile,
+    vertices: &[(DynamicTile, crate::network::economy::PowerRole)],
+    candidates: &mut [usize],
+) {
+    use crate::network::units::nearby;
+    // Squared distances are nonnegative, so their bits sort numerically.
+    let rank = |i: usize| {
+        let other = &vertices[i].0;
+        (
+            !is_power_node(other.block),
+            distance_squared(placed, other).to_bits(),
+        )
+    };
+    candidates.sort_by_key(|&i| rank(i));
+    if !candidates
+        .windows(2)
+        .any(|pair| rank(pair[0]) == rank(pair[1]))
+    {
+        return;
+    }
+    let entries = nearby::building_entries(world, placed.team);
+    let mut slots = std::collections::HashMap::new();
+    nearby::Index::buildings(world, &entries).visit_rect(
+        &entries,
+        [0., 0., world.width as f32 * 8., world.height as f32 * 8.],
+        &mut |e| {
+            slots.insert(e.value.0, slots.len());
+        },
+    );
+    for tie in candidates.chunk_by_mut(|&a, &b| rank(a) == rank(b)) {
+        tie.sort_by_key(|&i| {
+            slots
+                .get(&vertices[i].0.position)
+                .copied()
+                .unwrap_or(usize::MAX)
+        });
+    }
 }
 
 /// P0-09: strip this building from every power component. Reverse links

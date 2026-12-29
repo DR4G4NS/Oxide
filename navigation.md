@@ -892,6 +892,14 @@ slots. The wire accepts up to 255 ordered toggles, including repeated
 points. A lone Point2 has no effect on a vanilla node. Older Oxide
 configurations with this encoding remain readable.
 
+[CheckAutoLinks](tools/inspect/CheckAutoLinks.java) checks 500 grids,
+1,660 edits and 4,100 power modules. A node searches within its own
+range when built. A new machine tests the ranges of existing nodes,
+starting the insulation ray at the machine. A pickup, a team change
+and the removal of an insulating wall leave former links disconnected.
+Legacy saves without a full topology still use the repair pass.
+Equal distances preserve team building tree order in the tested layouts.
+
 The mixed survival clients load a full BeamLink with one peer. They
 replay the two existing endpoints before replacing the connection.
 They inspect all three power modules after more than 360 ticks and
