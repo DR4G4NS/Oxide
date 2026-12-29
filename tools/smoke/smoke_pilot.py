@@ -38,12 +38,13 @@ def main():
         # the wave team, so both pilots should see its descent turn north.
         world["rules_json"] = json.dumps(dict(env=1, canGameOver=False, waves=True, waveTimer=True,
                                               waveTeam=5, dropZoneRadius=18))
-        world["terrain"] = dict(floors=[], overlays=[[(102 << 16) | 99, 1]])
+        world["terrain"] = dict(floors=[[(49 << 16) | 100, 21]], overlays=[[(102 << 16) | 99, 1]])
         # Pause at startup so both world streams contain the same interrupted
         # descent. Check an Oct passenger whose force field is recharging.
         template = json.loads((seeds / "smoke-unit-payload-world-1597.json").read_text())["enemies"][0]
         quasar = dict(template, id=0, unit_type=7, team=2, shield=-84.25, x=820., y=800.)
         world["enemies"] = [
+            dict(template, id=3005208, unit_type=0, team=1, x=392., y=800., drown_progress=.4),
             dict(template, id=3005205, unit_type=15, team=1, x=670., y=800., velocity_x=.125,
                  health=-11.5, elevation=.79, items=[[3, 7]]),
             dict(template, id=3005207, unit_type=24, team=2, x=820., y=800., velocity_x=-.125,
@@ -221,9 +222,9 @@ stop"""
                 if args.environment:
                     m = re.search(rf"SMOKE_OK environment client={re.escape(build)} old=(\[-?\d+, -?\d+\]) "
                                   r"new=(\[-?\d+, -?\d+\]) waiting=(\d+) ticks=(\d+) blocks=(\d+) "
-                                  r"landings=3005205,3005207 descent=(\d+),(\d+) steered=(\d+) repelled=(\d+)", text)
+                                  r"landings=3005205,3005207 descent=(\d+),(\d+) steered=(\d+) repelled=(\d+) drowned=3005208 samples=(\d+)", text)
                     if (not m or m[1] == m[2] or int(m[3]) < 10 or int(m[4]) <= 360 or not int(m[5])
-                            or min(int(m[6]), int(m[7]), int(m[8]), int(m[9])) < 2):
+                            or min(int(m[6]), int(m[7]), int(m[8]), int(m[9]), int(m[10])) < 2):
                         raise RuntimeError(f"incomplete environment trace for {build}")
                     evidence.add((m[1], m[2]))
                     print(text.strip(), flush=True)

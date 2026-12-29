@@ -53,7 +53,8 @@ final class SmokePilot {
             removed=new TreeSet<>(), respawned=new TreeSet<>(), after=new TreeSet<>();
         final java.util.Map<Integer,Integer> pilots=new java.util.HashMap<>();
         int changes, initial, waiting, returned;
-        static final int flare=3005205, oct=3005207;
+        static final int flare=3005205, oct=3005207, dagger=3005208;
+        int drowned, submerged;
         final int[] descent={0,0};
         final float[] lowest={2f,2f};
         int landed, steered, repelled;
@@ -90,6 +91,11 @@ final class SmokePilot {
         void world(){
             if(Vars.world.tile(102,99).overlay()!=Blocks.spawn || Vars.state.rules.waveTeam.id!=5 ||
                Vars.state.rules.dropZoneRadius!=18f)throw new AssertionError("missing drop zone");
+            Unit swimmer=Groups.unit.getByID(dagger);
+            if(swimmer==null || swimmer.type!=mindustry.content.UnitTypes.dagger ||
+               swimmer.tileOn()==null || swimmer.tileOn().pos()!=BELT ||
+               swimmer.drownFloor()==null || swimmer.drownFloor().id!=21)
+                throw new AssertionError("missing submerged Dagger");
             inspect(Groups.unit.getByID(flare),0);
             inspect(Groups.unit.getByID(oct),1);
             loaded=true;
@@ -110,8 +116,18 @@ final class SmokePilot {
                 death.handled();
                 if(death.unit==null||!before.contains(death.unit.id)||!rejected.add(death.unit.id))
                     throw new AssertionError("unexpected rejection "+death.unit);
+            }else if(packet instanceof UnitDeathCallPacket death){
+                death.handled();
+                if(death.uid!=dagger || changes!=0 || drowned!=0)
+                    throw new AssertionError("unexpected drowning "+death.uid);
+                drowned=1;
             }else if(packet instanceof UnitDestroyCallPacket death){
                 death.handled();
+                if(death.uid==dagger){
+                    if(changes!=0 || drowned!=1)throw new AssertionError("wrong drowning order");
+                    drowned=2;
+                    return true;
+                }
                 if(death.uid==flare || death.uid==oct){
                     if(changes!=0 || landed>=2 || death.uid!=(landed==0?flare:oct))
                         throw new AssertionError("wrong impact order or duplicate "+death.uid);
@@ -137,7 +153,15 @@ final class SmokePilot {
                     inspect(wreck,i);
                 }
             }
-            if(landed!=2 || frame.units.containsKey(flare) || frame.units.containsKey(oct))return;
+            var swimmer=frame.units.get(dagger);
+            if(swimmer!=null){
+                if(changes!=0 || initial>0 || swimmer.type!=mindustry.content.UnitTypes.dagger ||
+                   swimmer.team.id!=1 || swimmer.x!=392f || swimmer.y!=800f)
+                    throw new AssertionError("unexpected Dagger "+swimmer);
+                submerged++;
+            }
+            if(drowned!=2 || swimmer!=null || landed!=2 ||
+               frame.units.containsKey(flare) || frame.units.containsKey(oct))return;
             if(frame.players.size()!=2)return;
             if(!players.isEmpty() && !frame.players.keySet().equals(players))
                 throw new AssertionError("players changed");
@@ -682,7 +706,7 @@ final class SmokePilot {
             }else until("flight order",()->env.ordered);
             System.out.println("FALL_INITIAL");
             until("impact and two core avatars",()->env.initial>=5);
-            if(env.descent[0]<2 || env.descent[1]<2 || env.steered<2 || env.repelled<2)
+            if(env.descent[0]<2 || env.descent[1]<2 || env.steered<2 || env.repelled<2 || env.submerged<2)
                 throw new AssertionError("missing flight updates "+java.util.Arrays.toString(env.descent)
                     +" steered="+env.steered+" repelled="+env.repelled+" minX="+env.leftmost+" elevation="+java.util.Arrays.toString(env.lowest));
             System.out.println("ENV_INITIAL "+env.before);
@@ -694,7 +718,8 @@ final class SmokePilot {
             if(problem!=null||!client.isConnected())throw new AssertionError("environment change failed",problem);
             System.out.println("SMOKE_OK environment client="+Version.buildString()+" old="+env.before+
                 " new="+env.after+" waiting="+env.waiting+" ticks="+(int)elapsed+" blocks="+blocks+
-                " landings="+Environment.flare+","+Environment.oct+" descent="+env.descent[0]+","+env.descent[1]+" steered="+env.steered+" repelled="+env.repelled);
+                " landings="+Environment.flare+","+Environment.oct+" descent="+env.descent[0]+","+env.descent[1]+" steered="+env.steered+" repelled="+env.repelled+
+                " drowned="+Environment.dagger+" samples="+env.submerged);
             return;
         }
         until("first ship",()->started);
