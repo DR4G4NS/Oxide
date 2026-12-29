@@ -180,3 +180,97 @@ fn native_stock_above_capacity_survives_a_deposit_and_a_complete_checkpoint() {
     normalize_loaded_inventories(&resumed, false);
     assert_eq!(items_for_team(&resumed, 1)[0], capacity);
 }
+
+#[test]
+fn tick_tags_round_via_the_same_decimal_reader_as_logic_constants() {
+    // Accumulating two frames often puts the double clock exactly halfway
+    // between consecutive floats. The textual tag is not itself that tie.
+    let mut meta = NetworkMetadata {
+        rules: "{}".into(),
+        locales: "{}".into(),
+        tags: vec![
+            ("tick".into(), String::new()),
+            ("wavetime".into(), String::new()),
+        ],
+    };
+    let rules = WaveRules::default();
+    let mut out = Vec::new();
+    let mut sample = |tag: &str| {
+        meta.tags[0].1 = tag.into();
+        meta.tags[1].1 = tag.into();
+        let from_map = Round::read(&meta, &rules).map_or(f32::NAN, |v| {
+            assert_eq!(v.tick.to_bits(), v.countdown.to_bits());
+            v.tick
+        });
+        let decimal = crate::engine::arc_number::parse(tag).unwrap_or(f64::NAN);
+        out.extend_from_slice(&(tag.len() as u16).to_be_bytes());
+        out.extend_from_slice(tag.as_bytes());
+        out.extend_from_slice(&from_map.to_be_bytes());
+        out.extend_from_slice(&decimal.to_be_bytes());
+        from_map
+    };
+    let original = sample("1.0899813771247864");
+    for i in 0..4096 {
+        let bits = 0x3f80_0000 + i * 50_003;
+        let a = f64::from(f32::from_bits(bits));
+        let b = f64::from(f32::from_bits(bits + 1));
+        sample(&((a + b) * 0.5).to_string());
+        sample(&(a * 0.123456789).to_string());
+    }
+    for s in [
+        "0",
+        "-0",
+        "0.0",
+        "-0.0",
+        ".1",
+        "1.",
+        "+3.75",
+        "2F",
+        "17.625f",
+        ".25e+3",
+        "3E-3",
+        "-.500",
+        "1.001e9",
+        "0.0000000000000000005",
+        "0.99999999999999999999",
+        "12.345678901234567890987654321",
+        "9007199254740993",
+        "9223372036854775807",
+        "9223372036854775808",
+        "1..5",
+        "1e",
+        "1e999",
+        "1e-400",
+        "1.2e3.4",
+        "n/a",
+        ".",
+        "0.12345678901234567890x",
+        " 12",
+        "23 ",
+        "",
+        "5.2e20",
+        "3.2e-40",
+    ] {
+        sample(s);
+    }
+    if let Some(dir) = std::env::var_os("OXIDE_TIME_FIXTURES") {
+        std::fs::write(PathBuf::from(dir).join("decimal.bin"), out).unwrap();
+    }
+    assert_eq!(
+        original.to_bits(),
+        (1.0899813771247864_f64 as f32).to_bits()
+    );
+}
+
+#[test]
+fn checkpoint_keeps_subtick_values_without_decimal_drift() {
+    let times: Vec<_> = (0..4096)
+        .map(|tick| tick as f64 + 1.0899813771247864)
+        .collect();
+    let encoded = serde_json::to_vec(&times).unwrap();
+    let decoded: Vec<f64> = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(times.len(), decoded.len());
+    for (a, b) in times.into_iter().zip(decoded) {
+        assert_eq!(a.to_bits(), b.to_bits(), "tick={a} resumed={b}");
+    }
+}

@@ -528,9 +528,17 @@ cargo test --locked --lib -- --test-threads=1 rebuilt_map_drills per_item_router
 
 ### Logic source and execution
 
-[CheckLogicSource](tools/inspect/CheckLogicSource.java) compares 1,546
+[CheckTime](tools/inspect/CheckTime.java) compares the raw bits of 8,225
+[decimal inputs](src/engine/arc_number.rs) with Arc's numeric reader and
+the clock value with `StringMap.getFloat`. Cases include doubles midway
+between two floats, mantissa overflow and more than 18 digits after the
+decimal point. The MSAV reader checks both `tick` and `wavetime`.
+It rejects non-finite clocks. JSON stores both clocks with double precision.
+Run `cargo test --locked --lib msav_roundtrip::resume -- --test-threads=1`.
+
+[CheckLogicSource](tools/inspect/CheckLogicSource.java) compares 1,558
 programs including 18 rejected sources. It checks types, strings, branch
-destinations and the numeric value at each of 2,733 instruction boundaries.
+destinations and the numeric value at each of 2,745 instruction boundaries.
 The numeric comparison is exact except for a single representable step
 allowed for `log10`, `tan` and `atan`. The probe reports the number of
 such differences. It also checks 114 names from the headless palette.

@@ -1,6 +1,7 @@
 #![allow(unused_imports, dead_code)]
 
 pub(crate) mod arc_json;
+pub(crate) mod arc_number;
 pub mod arc_rand;
 pub mod base_parts;
 pub mod campaign_maps;

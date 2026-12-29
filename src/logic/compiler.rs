@@ -1722,7 +1722,7 @@ fn parse_number(token: &str) -> Option<f64> {
     if !matches!(first, b'0'..=b'9' | b'+' | b'-' | b'.') {
         return None;
     }
-    let value = token.parse::<f64>().ok()?;
+    let value = crate::engine::arc_number::parse(token)?;
     (!value.is_nan()).then_some(if value.is_finite() { value } else { 0. })
 }
 

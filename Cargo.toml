@@ -24,7 +24,7 @@ clap = { version = "4.5", features = ["derive"] }
 crossterm = "0.29"
 rand = "0.8"
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
 crc32fast = "1.4"
 log = "0.4.33"
 base64 = "0.22.1"

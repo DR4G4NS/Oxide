@@ -71,6 +71,32 @@ public final class CheckTime {
         }
     }
 
+    private static void decimals(Path root) throws Exception {
+        int read = 0, ticks = 0, literals = 0;
+        var tags = new arc.struct.StringMap();
+        try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(root.resolve("decimal.bin"))))) {
+            while (in.available() > 0) {
+                String value = in.readUTF();
+                tags.put("tick", value);
+                float fromMap = tags.getFloat("tick", Float.NaN);
+                double fromLogic = arc.util.Strings.parseDouble(value, Double.NaN);
+                float rustFloat = in.readFloat();
+                double rustDouble = in.readDouble();
+                // Oxide refuses non-finite clocks, including valid decimals
+                // that overflow when converted to the saved float.
+                if (!Float.isFinite(fromMap)) fromMap = Float.NaN;
+                if (Float.floatToIntBits(fromMap) != Float.floatToIntBits(rustFloat) && ++ticks <= 4)
+                    System.err.println("clock '" + value + "' Rust=" + rustFloat + " JAR=" + fromMap);
+                if (Double.doubleToLongBits(fromLogic) != Double.doubleToLongBits(rustDouble) && ++literals <= 4)
+                    System.err.println("decimal '" + value + "' Rust=" + rustDouble + " JAR=" + fromLogic);
+                read++;
+            }
+        }
+        if (read != 8225 || ticks != 0 || literals != 0)
+            throw new AssertionError("tested=" + read + " clock differences=" + ticks + " decimal differences=" + literals);
+        System.out.println("OK decimal clocks=" + read + " literals=" + read);
+    }
+
     public static void main(String[] args) throws Exception {
         Version.init();
         mindustry.graphics.CacheLayer.init();
@@ -109,6 +135,7 @@ public final class CheckTime {
             if (in.read() != -1) throw new AssertionError("trailing clock data");
         }
         random(Path.of(args[0]));
+        decimals(Path.of(args[0]));
         System.out.println("OK clock build=" + Version.buildString() + " frames=" + frames + " globals=" + frames * names.length
             + " draws=4096 snapshots=64");
     }
