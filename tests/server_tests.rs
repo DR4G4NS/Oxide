@@ -522,7 +522,11 @@ fn test_network_world_map_is_authoritatively_decoded() {
     assert_eq!(
         map.buildings,
         vec![oxide::engine::world_stream::NetworkBuilding {
-            modifiers: Default::default(),
+            modifiers: oxide::game::building::BuildingModifiers {
+                // The template includes an explicit zero efficiency byte before the first turn.
+                base_efficiency: Some(0.0),
+                ..Default::default()
+            },
             revision: 1,
             position: (40 << 16) | 100,
             block: 341,
