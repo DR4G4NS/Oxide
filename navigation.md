@@ -1778,6 +1778,30 @@ the server handler even though its client button is hidden. Run
 `cargo test --locked --lib possession_resolves -- --test-threads=1`.
 
 
+The [pilot test](tools/smoke/smoke_pilot.py) can repeat the last-core
+scenario on the official headless server. The `--official` run exports
+the paused starting world and loads it with the pinned server JAR. Both
+clients decode early broadcasts and wait for the world stream to establish
+their player IDs before acting. A processor waits for control of the Duo, damages it,
+captures an outpost and removes the last friendly core.
+
+The witness waits for three consecutive snapshots containing only its
+own ship before the same pilot reconnects. Both clients verify the
+coreless wait, control and release of the same damaged turret, at least
+361 ticks and a periodic `BlockSnapshot`. They check every core ship
+against its player reference and require exactly one spawn after
+restoration. The reader uses TypeIO's tile reference for the controlled
+building. Its local proxy can have the same numeric ID as an unrelated
+ship. When this happens the client prints `LOCAL_PROXY_AND_UNIT`.
+Player and ship IDs can differ between servers.
+
+```bash
+for profile in 160.9 160.5; do
+    python3 tools/smoke/smoke_pilot.py 6622 --core-loss --simulation-version "$profile" --official
+    python3 tools/smoke/smoke_pilot.py 6622 --core-loss --simulation-version "$profile"
+done
+```
+
 [CheckControlSelect](tools/inspect/CheckControlSelect.java) runs the generated
 server handler with 24 buildings, nine pilot states and six scenarios.
 It compares the action filter, the exact order and bytes of all three

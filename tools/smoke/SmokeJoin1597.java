@@ -185,7 +185,10 @@ public final class SmokeJoin1597 {
         }
 
         Unit ship(Player player) {
-            if (player == null || player.unit() == null) return null;
+            // TypeIO tag 1 identifies a tile. A client's local block
+            // proxy can have the same numeric ID as a ship.
+            if (player == null || player.unit() == null || player.unit() instanceof mindustry.gen.BlockUnitc)
+                return null;
             return units.get(player.unit().id);
         }
 
@@ -2179,6 +2182,12 @@ public final class SmokeJoin1597 {
                 }
             }
 
+            private void noteTraffic() {
+                // Keep decoding broadcasts that overtake StreamBegin. Only
+                // post-load packets can release the pilot with its real ID.
+                if (pilot == null || confirmed.get()) joinedTraffic.countDown();
+            }
+
             private void observe(Entities entities) {
                 if (router != null && Float.isNaN(router.admittedAt) && entities.units.containsKey(RouterTrace.passenger))
                     router.waiting = entities.units.get(RouterTrace.passenger);
@@ -2366,12 +2375,12 @@ public final class SmokeJoin1597 {
                     return;
                 } else if (object instanceof PlayerSpawnCallPacket spawn) {
                     if (pilot != null) pilot.spawn(spawn);
-                    joinedTraffic.countDown();
+                    noteTraffic();
                     if (playerSpawns.incrementAndGet() == 2 && sawPlayerDeath.get()) {
                         playerRespawned.countDown();
                     }
                 } else if (object instanceof EntitySnapshotCallPacket packet) {
-                    joinedTraffic.countDown();
+                    noteTraffic();
                     if (trace != null || campaign!=null || fog!=null) return;
                     var entities = pendingEntities==null ? new Entities() : pendingEntities;
                     pendingEntities=null;
@@ -2455,7 +2464,7 @@ public final class SmokeJoin1597 {
                     if(campaign!=null && confirmed.get())campaign.state(state);
                     if (router != null && confirmed.get()) router.state(connection, state);
                     if (operator != null && confirmed.get()) operator.check(state);
-                    joinedTraffic.countDown();
+                    noteTraffic();
                 } else if (operator != null && object instanceof mindustry.gen.TraceInfoCallPacket traceInfo) {
                     operator.trace(traceInfo, oldClient ? "CAcGBQQDAgE=" : "AQIDBAUGBwg=");
                 } else if (object instanceof PingResponseCallPacket reply) {

@@ -8,13 +8,38 @@ import zlib
 import sys
 from contextlib import ExitStack
 
-from client_smoke import ROOT, prepare_clients, running, wait_ready
+from client_smoke import ROOT, prepare_clients, running, target_from_file, verify_current_jar, wait_ready
+
+
+def reference_command(command, trial, profile, port):
+    """Give the pinned headless server an unplayed copy of the pilot scenario."""
+    target = target_from_file(ROOT / "compat/current.toml", profile, server=True)
+    jar = ROOT / ".cache/mindustry" / target.jar_filename
+    verify_current_jar(jar, target)
+    log = trial / "export.log"
+    with running([*command, "--bind", "127.0.0.1", "--start-paused"], log, console=True) as oxide:
+        wait_ready(oxide, log, "Game paused at startup.")
+        wait_ready(oxide, log, "Headless Console Ready")
+        oxide.stdin.write(b"save-msav pilot\n")
+        oxide.stdin.flush()
+        wait_ready(oxide, log, "Exported .msav world to ")
+        oxide.stdin.write(b"exit\n")
+        oxide.stdin.flush()
+        if oxide.wait(timeout=15):
+            raise RuntimeError("fixture export failed")
+
+    saves = trial / "config/saves"
+    saves.mkdir(parents=True, exist_ok=True)
+    (trial / "world-pilot.msav").rename(saves / "pilot.msav")
+    print(f"Running server.jar {target.build}", flush=True)
+    return ["java", "-jar", jar, f"config port {port},load pilot"]
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("port", nargs="?", type=int, default=6616)
     parser.add_argument("--simulation-version")
+    parser.add_argument("--official", action="store_true", help="run --core-loss on the pinned headless JAR")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--builder", action="store_true")
     mode.add_argument("--core-loss", action="store_true")
@@ -24,6 +49,8 @@ def main():
     mode.add_argument("--editor", action="store_true")
     mode.add_argument("--rounds", action="store_true")
     args = parser.parse_args()
+    if args.official and not args.core_loss:
+        parser.error("--official currently requires --core-loss")
     binary, trial, clients = prepare_clients("pilot", args.port)
     save = trial / "world.json"
     seeds = ROOT / "tools/smoke"
@@ -249,16 +276,18 @@ stop"""
     command = [binary, "--port", str(args.port), "--no-tui", "--mode", "survival" if (args.dock or args.editor or args.select or args.core_loss or args.environment) else "sandbox", "--save-file", save]
     if args.environment:
         command.append("--start-paused")
-    pilot = "previous" if args.simulation_version else "target"
+    pilot = "previous" if args.simulation_version == clients["previous"][2] else "target"
     if args.simulation_version:
         command += ["--simulation-version", args.simulation_version]
     try:
         with ExitStack() as stack:
             log = trial / "server.log"
+            if args.official:
+                command = reference_command(command, trial, pilot, args.port)
             server = stack.enter_context(running(command, log, console=args.rounds or args.environment or args.editor or args.dock))
             if args.environment:
                 wait_ready(server, log, "Game paused at startup.")
-            wait_ready(server, log, "Headless Console Ready")
+            wait_ready(server, log, "Opened a server" if args.official else "Headless Console Ready", timeout=45)
             if args.rounds:
                 server.stdin.write(b"save-msav teams\n")
                 server.stdin.flush()
@@ -339,9 +368,9 @@ stop"""
                 if args.core_loss:
                     m = re.search(rf"SMOKE_OK core-restored client={re.escape(build)} owner={pilot} "
                                   r"old=(-?\d+) new=(-?\d+) waiting=(\d+) spawn=1 "
-                                  r"reclaimed=(\d+) released=(\d+) ticks=(\d+) blocks=(\d+) hp=171\.25 captured=2", text)
+                                  r"reclaimed=(\d+) released=(\d+) ticks=(\d+) blocks=(\d+) hp=171\.25 captured=2 rosters=(\d+)", text)
                     if (not m or m[1] == m[2] or int(m[3]) < 8 or int(m[4]) <= 10
-                            or int(m[5]) < 8 or int(m[6]) <= 360 or not int(m[7])):
+                            or int(m[5]) < 8 or int(m[6]) <= 360 or not int(m[7]) or int(m[8]) < 35):
                         raise RuntimeError(f"missing core-loss trace for {build}")
                     evidence.add((m[1], m[2]))
                     print(text.strip(), flush=True)
