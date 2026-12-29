@@ -183,3 +183,54 @@ fn multiplayer_titles_survive_native_saves_and_the_next_network_world() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn named_slots_use_their_own_dimensions_and_require_an_identified_base_to_switch() {
+    let dir = directory();
+    let save = dir.join("world.json");
+    let admin = Administration::with_file(dir.join("admin.json"));
+    let raw = source("[{class:scatter,block:boulder,chance:0.25}]");
+    let store = WorldStore::new(boot(&save, &raw));
+    let switch = |source, name: &str| {
+        switch_match(
+            &store,
+            &DashMap::new(),
+            source,
+            name.into(),
+            Some(GameMode::Survival),
+            Some(&admin),
+            None,
+        )
+        .unwrap()
+    };
+    switch(HostMapSource::Msav(raw.clone()), "springs");
+    let small = dir.join("small.json");
+    fs::copy(&save, &small).unwrap();
+    let first = layers(&store.load());
+    switch(HostMapSource::EmbeddedTemplate, "maze");
+    let large = dir.join("large.json");
+    fs::copy(&save, &large).unwrap();
+    let active = store.load();
+    let second = layers(&active);
+    assert_ne!(active.width, 32);
+    let old_slot = dir.join("old.json");
+    let mut old: serde_json::Value = serde_json::from_slice(&fs::read(&small).unwrap()).unwrap();
+    old.as_object_mut().unwrap().remove("map_start");
+    fs::write(&old_slot, serde_json::to_vec(&old).unwrap()).unwrap();
+    let before = fs::read(&save).unwrap();
+    assert!(slot(&store, &old_slot, &admin).is_err());
+    assert!(Arc::ptr_eq(&active, &store.load()));
+    assert_eq!(fs::read(&save).unwrap(), before);
+
+    slot(&store, &small, &admin).unwrap();
+    assert_eq!(*active.game_state.map_name.read(), "springs");
+    assert_eq!(store.load().width, 32);
+    assert_eq!(layers(&store.load()), first);
+    slot(&store, &old_slot, &admin).unwrap();
+    assert_eq!(layers(&store.load()), first);
+    slot(&store, &large, &admin).unwrap();
+    assert_eq!(*active.game_state.map_name.read(), "maze");
+    assert_eq!(store.load().width, active.width);
+    assert_eq!(layers(&store.load()), second);
+    fs::remove_dir_all(dir).unwrap();
+}

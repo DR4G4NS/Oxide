@@ -435,6 +435,15 @@ hosts a custom map and consumes the queued one on the original port.
 The Rust regression repeats the handshake and port handoff three times
 on each loopback address family.
 
+The rotation test restores Archipelago (500 × 500) from a stopped Maze
+(256 × 256), registers a client and reloads Maze from a second named
+slot. It checks the listings and preset across three restarts, overwrites
+the original native slot and verifies a damaged base cannot replace the
+JSON. [Slot regressions](src/network/wire/bootstrap/checkpoint/tests/maps.rs)
+also cover two versions of the same map, legacy slots without a base,
+and renamed or externally supplied files. The [campaign test](src/network/wire/bootstrap/campaign/tests.rs)
+restores a Serpulo slot with partial freight history after hosting Onset.
+
 [CheckHosting](tools/inspect/CheckHosting.java) checks 18 updates of the
 dedicated server clock, eight due saves, file selection under distinct
 and tied modification times, and a live MSAV recorded at wave 47. The

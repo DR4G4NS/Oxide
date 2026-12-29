@@ -158,22 +158,72 @@ pub(in crate::network::wire::bootstrap) fn bind_round(
     Ok(())
 }
 
-pub(super) fn slot_template(
+pub(super) struct SlotMap {
+    pub name: String,
+    pub template: Vec<u8>,
+    pub size: (i32, i32),
+}
+
+impl SlotMap {
+    fn native(name: String, bytes: Vec<u8>) -> Result<Self> {
+        let meta = crate::engine::SaveIO::read_meta(bytes.as_slice())?;
+        Ok(Self {
+            name,
+            template: world_stream::replace_map_from_msav(
+                world_stream::embedded_template(),
+                &bytes,
+            )?,
+            size: (i32::from(meta.width), i32::from(meta.height)),
+        })
+    }
+}
+
+/// Resolve the immutable source first. Coordinates in a different slot
+/// can legitimately lie outside the current map, or vice versa.
+pub(super) fn slot_map(
     old: &DynamicWorld,
     path: &Path,
-    name: &str,
-    start: Option<MapStart>,
-) -> Result<Vec<u8>> {
-    let Some(start) = start else {
-        return Ok((*old.network_template).clone());
+    saved: &crate::network::world::PersistedWorldCompat,
+) -> Result<SlotMap> {
+    use crate::network::{
+        protocol::{MAP_HEIGHT, MAP_WIDTH},
+        world::PersistedWorldCompat,
     };
-    if *old.game_state.extras.map_base.lock() == Some(start.base) {
-        return Ok((*old.network_template).clone());
-    }
-    match selected(&old.game_state, path, name, start.base)? {
-        None => world_stream::embedded_map_template(),
-        Some(source) => {
-            world_stream::replace_map_from_msav(world_stream::embedded_template(), &source)
+    let active = old.game_state.map_name.read().clone();
+    if let PersistedWorldCompat::Current(saved) = saved {
+        let name = &saved.map_name;
+        if let Some((id, archive)) = campaign::restart_path(path, &saved.campaign, name)? {
+            return SlotMap::native(id, fs::read(archive)?);
+        }
+        if let Some(start) = saved.map_start {
+            if name.is_empty() {
+                return Err(mismatch());
+            }
+            // An explicit --map-file need not be installed in the catalog.
+            // An immutable archive must still exist for the next cold boot.
+            let same_file = active == *name
+                && matches!(start.base, MapBase::Msav { archive: None, .. })
+                && *old.game_state.extras.map_base.lock() == Some(start.base);
+            if !same_file {
+                return match selected(&old.game_state, path, name, start.base)? {
+                    Some(bytes) => SlotMap::native(name.clone(), bytes),
+                    None => Ok(SlotMap {
+                        name: name.clone(),
+                        template: world_stream::embedded_map_template()?,
+                        size: (MAP_WIDTH, MAP_HEIGHT),
+                    }),
+                };
+            }
+        } else if !name.is_empty() && *name != active {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "save slot belongs to a different map",
+            ));
         }
     }
+    Ok(SlotMap {
+        name: active,
+        template: (*old.network_template).clone(),
+        size: (old.width, old.height),
+    })
 }

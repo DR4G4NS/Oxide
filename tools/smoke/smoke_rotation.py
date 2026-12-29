@@ -131,7 +131,18 @@ def exercise(binary, trial, jar, build):
             port = int(re.search(r"listening on 127\.0\.0\.1:(\d+)", log.read_text())[1])
             check(key, title)
             if attempt == 1:
+                large = trial / "world-islands.json"
+                small = trial / "world-labyrinth.json"
+                send("save islands", f"Saved runtime world to {large}")
                 send("host maze sandbox", "Hot map swap complete: 'maze' [Sandbox]")
+                send("save labyrinth", f"Saved runtime world to {small}")
+                send("stop", "Stopped server")
+                send("load islands", f"Loaded runtime world from {large}")
+                check("archipelago", "Archipelago")
+                with register(("127.0.0.1", port)):
+                    pass
+                send("load labyrinth", f"Loaded runtime world from {small}")
+                check("maze", "Maze")
                 send("save-msav example", f"Exported .msav world to {native}")
             elif attempt == 2:
                 if json.loads(save.read_text())["map_start"]["mode"] != "sandbox":
@@ -151,8 +162,8 @@ def exercise(binary, trial, jar, build):
     if (failed.returncode == 0 or b"original map bytes" not in failed.stdout
             or save.read_bytes() != original):
         raise RuntimeError("damaged match base did not protect the last valid save")
-    print(f"SMOKE_OK rotation build={build} defaults=18 custom=1 swaps=5 listings=8 "
-          "stop=1 occupied=2 reopened=1 restarts=3 corrupt=1", flush=True)
+    print(f"SMOKE_OK rotation build={build} defaults=18 custom=1 swaps=5 listings=10 "
+          "stop=2 occupied=2 reopened=2 slots=2 restarts=3 corrupt=1", flush=True)
 
 
 def main():

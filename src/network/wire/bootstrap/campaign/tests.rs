@@ -167,8 +167,20 @@ fn startup_reseeds_sector_rates_while_named_slots_retain_the_partial_window() {
         json["campaign"] = serde_json::to_value(&progress).unwrap();
         let slot = dir.join("other.json");
         fs::write(&slot, serde_json::to_vec(&json).unwrap()).unwrap();
+        // A named checkpoint must carry the ledger and partial window back
+        // from another sector with a different planet and dimensions.
+        // Unit tests run without an installed Mindustry JAR.
+        play(&store, &DashMap::new(), "onset", Some("frontier")).unwrap();
+        assert_ne!(
+            store.load().width,
+            crate::engine::SaveIO::read_meta(fs::File::open(&archive).unwrap())
+                .unwrap()
+                .width as i32
+        );
+        assert_ne!(*store.load().game_state.map_name.read(), id);
         checkpoint::slot(&store, &slot, &admin).unwrap();
         let resumed = store.load();
+        assert_eq!(*resumed.game_state.map_name.read(), id);
         assert_eq!(*resumed.game_state.extras.campaign.lock(), progress);
         let source = fs::read(archive).unwrap();
         let template =

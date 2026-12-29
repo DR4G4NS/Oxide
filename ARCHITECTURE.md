@@ -273,7 +273,10 @@ explicit operator path comes from the CLI. The byte count and CRC32 detect
 changed inputs. A native load and an external hot host use immutable local
 files in `match-bases/` with the same commit and cleanup mechanism as
 sector generations. Archived sectors have their own identity and exclude
-`map_start`. Older slots continue to use the configured map.
+`map_start`. A named load decodes one JSON document, selects that
+document's base and uses its dimensions to validate the tile, entity and
+fog records. Older slots without a recorded base continue to use the
+configured map and must match its name if present.
 
 The [world entity limit](src/state/mod.rs) applies to the combined native MSAV and network entity lists on both read and write. JSON allows up to 50,000 entries each for top-level units, player profiles and launch payloads. A passenger belongs to the carrier record. Profile counts include disconnected visitors across map changes. The writer checks the same limits as the reader before replacing a checkpoint, including separate limits for puddles, fires, flags and rules. Older readers cannot restore more than 4,096 units or 1,024 profiles.
 

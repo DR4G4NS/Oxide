@@ -123,13 +123,26 @@ def main():
         host.stdin.write(b"campaign play groundZero\ncampaign pads modern\ncampaign status\n")
         host.stdin.flush()
         wait_ready(host, log, "serpulo-170 core=true captured=false captures=1 losses=1")
-        host.stdin.write(b"campaign play onset\ngameover\ncampaign status\n")
+        host.stdin.write(b"save serpulo\ncampaign play onset\ngameover\ncampaign status\n")
         host.stdin.flush()
         wait_ready(host, log, "erekir-10 core=false captured=false captures=0 losses=1")
         host.stdin.write(b"campaign play onset\npause on\nwaves 7\ntime 3 s\ntime NaN\ncampaign status\n")
         host.stdin.flush()
         wait_ready(host, log, "erekir-10 core=true captured=false captures=0 losses=1 wave=7")
         wait_ready(host, log, "Wave countdown must be finite")
+        # Restore two independent timelines, including the planet-specific
+        # campaign ledger and the loss counters that existed at each save.
+        host.stdin.write(b"save erekir\nstop\nload serpulo\n")
+        host.stdin.flush()
+        wait_ready(host, log, f"Loaded runtime world from {save.with_name('world-serpulo.json')}")
+        earlier = json.loads(save.read_text())["campaign"]
+        if (earlier["active"] != "serpulo-170" or earlier["legacy_pads"]
+                or earlier["bases"]["erekir-10"]["losses"] != 0
+                or earlier["bases"]["serpulo-170"]["losses"] != 1):
+            raise AssertionError("named slot did not restore the earlier sector ledger")
+        host.stdin.write(b"load erekir\n")
+        host.stdin.flush()
+        wait_ready(host, log, f"Loaded runtime world from {save.with_name('world-erekir.json')}")
         host.stdin.write(b"exit\n")
         host.stdin.flush()
         wait_ready(host, log, "Shutdown complete")
@@ -147,7 +160,7 @@ def main():
             or progress["bases"]["erekir-10"]["losses"] != 1
             or not progress["bases"]["erekir-10"]["has_core"]):
         raise AssertionError("relaunch did not survive shutdown")
-    print(f"SMOKE_OK sector defeat, relaunch and export version={args.simulation_version}")
+    print(f"SMOKE_OK sector defeat, relaunch, cross-planet slots and export version={args.simulation_version}")
 
 
 if __name__ == "__main__":

@@ -99,6 +99,7 @@ fn base_path(save: &Path, id: &str, base: &Base) -> Result<PathBuf> {
     Ok(path)
 }
 
+#[cfg(test)]
 pub(crate) fn restart(save: &Path) -> Result<Option<(String, PathBuf)>> {
     let Some(header) = super::checkpoint::maps::header(save)? else {
         return Ok(None);

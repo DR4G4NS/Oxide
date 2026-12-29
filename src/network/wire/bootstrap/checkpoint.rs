@@ -219,28 +219,13 @@ fn restore(
 pub(crate) fn slot(store: &WorldStore, path: &Path, admin: &Administration) -> Result<()> {
     let _boundary = store.transition.lock();
     let old = store.load();
-    if !path.is_file() {
-        return Err(Error::new(ErrorKind::NotFound, "missing save slot"));
-    }
-    let loaded = load_tiles(path, Some((old.width, old.height)))?;
-    let name = old.game_state.map_name.read().clone();
-    if loaded.map_name.as_ref().is_some_and(|saved| saved != &name) {
-        return Err(Error::new(
-            ErrorKind::InvalidData,
-            "save slot belongs to a different map",
-        ));
-    }
-    // Managed slots own the exact MSAV generation, independent of the
-    // currently selected launch or any subsequent visit to the sector.
-    let template = if let Some((_, archive)) = super::campaign::restart(path)? {
-        let bytes = std::fs::read(archive)?;
-        crate::engine::world_stream::replace_map_from_msav(
-            crate::engine::world_stream::embedded_template(),
-            &bytes,
-        )?
-    } else {
-        maps::slot_template(&old, path, &name, loaded.map_start)?
-    };
+    let saved = crate::network::wire::persistence::decode_checkpoint(&std::fs::read(path)?)?;
+    let maps::SlotMap {
+        name,
+        template,
+        size,
+    } = maps::slot_map(&old, path, &saved)?;
+    let loaded = crate::network::wire::persistence::materialize_checkpoint(saved, size)?;
     let mode = loaded
         .map_start
         .map(|start| start.mode)
@@ -265,7 +250,7 @@ pub(crate) fn slot(store: &WorldStore, path: &Path, admin: &Administration) -> R
             .terrain_seed
             .map_or(Generation::Raw, Generation::Replay),
     )?;
-    if (candidate.width, candidate.height) != (old.width, old.height) {
+    if (candidate.width, candidate.height) != size {
         return Err(Error::new(
             ErrorKind::InvalidData,
             "save slot has different map dimensions",

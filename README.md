@@ -119,6 +119,8 @@ Use `reloadmaps` to rebuild the rotation. Bare `nextmap` advances it immediately
 
 With `--save-file world-delta.json`, the example slots are `world-delta-before.json` and `world-delta-before.msav`. JSON readers accept existing Oxide revisions 1–15 and write revision 15. Native exports use Mindustry Save13. **Back up the original map, checkpoint and `admin-data.json` before upgrading.** Use `--map-file` to start from a map and `load-msav` to resume a running match with its saved rules and clocks.
 
+A new JSON slot can restore a different map, including its dimensions and preset. `load` disconnects players after the replacement is saved. For older slots without an identified base, select the original map first.
+
 After a rotation, restart with the same `--save-file` and map catalog. Revision 15 records the preset, byte count and CRC32 of the base MSAV. Keep the original file for `--map-file`. A native resume or a hot switch to an external file stores its base next to the checkpoint in `match-bases/`. **Keep this directory with the JSON slots**, including older slots. Oxide leaves these copies in place. Older binaries ignore the new field and may require manual map selection.
 
 `stop` closes player connections and releases TCP and UDP. The next `host`, `nextmap` or restore tries to bind the same game port, including the one chosen for `--port 0`. If either protocol is busy, the world and the queued map stay unchanged.
@@ -309,6 +311,8 @@ Un servidor dedicado nuevo arranca con `shuffle all`. Los archivos de administra
 Usa `reloadmaps` para actualizar la rotación. `nextmap` sin argumentos cambia de mapa de inmediato. Los nombres de partida admiten hasta 64 letras ASCII, dígitos, guiones o guiones bajos. `saves` incluye ambos formatos junto al archivo de control configurado.
 
 Con `--save-file world-delta.json`, estos ejemplos crean `world-delta-antes.json` y `world-delta-antes.msav`. Oxide lee las revisiones JSON 1 a 15 y escribe la 15. La exportación nativa usa Save13. Usa `--map-file` para empezar desde el mapa y `load-msav` para recuperar una partida en marcha, con sus reglas y temporizadores.
+
+Una ranura JSON nueva puede recuperar otro mapa con sus dimensiones y modo. `load` desconecta a los jugadores después de guardar el cambio. Para ranuras antiguas sin base identificada, elige antes el mapa original.
 
 Después de una rotación, reinicia con el mismo `--save-file` y catálogo de mapas. La revisión 15 registra el modo, el número de bytes y el CRC32 del MSAV base. Conserva el archivo original para `--map-file`. Al reanudar un MSAV o cambiar en caliente a un archivo externo, Oxide guarda su base junto al JSON en `match-bases/`. **Conserva este directorio con las partidas JSON**, incluidas las antiguas. Oxide mantiene esas copias. Los binarios anteriores ignoran el nuevo campo y pueden necesitar que elijas el mapa manualmente.
 

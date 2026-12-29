@@ -278,7 +278,6 @@ fn infinite_effect(effect: i16, time: f32, statuses: &[crate::game::status::Acti
 }
 
 pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<LoadedWorld> {
-    let (map_width, map_height) = map_size.unwrap_or((MAP_WIDTH, MAP_HEIGHT));
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == ErrorKind::NotFound => {
@@ -323,8 +322,18 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         }
         Err(err) => return Err(err),
     };
-    let saved: PersistedWorldCompat =
-        serde_json::from_slice(&bytes).map_err(|err| Error::new(ErrorKind::InvalidData, err))?;
+    let saved = decode_checkpoint(&bytes)?;
+    materialize_checkpoint(saved, map_size.unwrap_or((MAP_WIDTH, MAP_HEIGHT)))
+}
+
+pub(super) fn decode_checkpoint(bytes: &[u8]) -> std::io::Result<PersistedWorldCompat> {
+    serde_json::from_slice(bytes).map_err(|err| Error::new(ErrorKind::InvalidData, err))
+}
+
+pub(super) fn materialize_checkpoint(
+    saved: PersistedWorldCompat,
+    (map_width, map_height): (i32, i32),
+) -> std::io::Result<LoadedWorld> {
     let (
         saved,
         core_items,
