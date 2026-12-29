@@ -3,7 +3,7 @@
 use super::{num, DynamicTile, LAccess, LObject, SensorValue, WorldView, NULL};
 use crate::game::{building, turrets};
 use crate::network::{
-    buildings::{driver::Driver, payload::Motion, projector::Projector},
+    buildings::{data::BuildingData, driver::Driver, payload::Motion, projector::Projector},
     economy,
 };
 
@@ -83,6 +83,10 @@ pub(super) fn efficiency(t: &DynamicTile) -> f32 {
     }
     match t.block {
         262 | 263 | 293 | 294 => crate::network::buildings::bridge::efficiency(t),
+        281 => match t.building_data.as_deref() {
+            Some(BuildingData::CargoLoader { efficiency }) => *efficiency,
+            _ => 0.,
+        },
         306 | 307 | 345..=348 => f32::from(t.modifiers.storage_efficiency[0]) / 255.,
         426..=428 => crate::network::buildings::landing::sample(t, 0.),
         198 | 209 => economy::disposal::sample(t).map_or(0., |s| s.1),

@@ -1224,6 +1224,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "target_dummy_projectiles_pass_through_pedestal_and_hit_configured_radius",
         ], "CheckDummies", f"OK dummies build={target.build} cases=12 ticks=8640 hits=480 flying=3923 "
             "records=1360 spawns=16 shots=204 contacts=110")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "cargo_production_and_unloading_share_the_processor_clock",
+        ], "CheckCargoTurns", f"OK cargo turns build={target.build} cases=12 steps=6480 "
+            "powered=4830 absent=6456 created=12 shipped=2400")
         fixture_probe(jar_path, tmp_path, "OXIDE_CARGO_FLIGHTS", [
             "cargo_routes_match_air_motion_transfers_and_backpressure",
         ], "CheckCargoFlights", f"OK cargo flights build={target.build} cases=16 ticks=23040 bodies=1280 "

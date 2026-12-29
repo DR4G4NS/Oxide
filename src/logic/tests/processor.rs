@@ -647,6 +647,7 @@ mod turns;
 mod cargo;
 mod container_route;
 mod drivers;
+mod freight;
 mod heat;
 mod pads;
 mod payload_lines;

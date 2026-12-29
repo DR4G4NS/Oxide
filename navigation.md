@@ -1645,6 +1645,12 @@ tower. It tracks a moving patient, power cuts, coolant use and recharge
 with an expiring slowdown over 3,840 updates. The building turn starts
 after the modifier clock advances.
 
+[CheckCargoTurns](tools/inspect/CheckCargoTurns.java) tracks Manifold
+production, loss of the tethered unit, nitrogen consumption and unloading
+over 6,480 updates. The loader reports efficiency while its construction
+timer remains private. The progress sensor returns null. Twelve layouts
+deliver 2,400 graphite into storage.
+
 The production smoke also accepts `OXIDE_SMOKE_MAP_FILE=/absolute/path/to/map.msav`.
 It places its finite-input production fixture in a separate trial save under
 `target/`, preserving the supplied map and existing player saves. The air cycle

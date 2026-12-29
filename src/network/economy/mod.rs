@@ -114,7 +114,7 @@ pub(crate) mod projectors;
 #[cfg(test)]
 pub(crate) use projectors::{simulate_menders, simulate_overdrives};
 pub(crate) mod doors;
-mod loader;
+pub(crate) mod loader;
 pub(crate) mod regen;
 mod repair;
 pub(crate) use doors::advance as simulate_auto_doors;
