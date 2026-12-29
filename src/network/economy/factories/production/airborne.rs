@@ -9,11 +9,65 @@ use crate::network::{
     units::{self, tether},
 };
 
+/// A dropped UnitBlock keeps its payload. Until a successful dump, the
+/// passenger and the body in Groups.unit refer to the same unit. Refresh
+/// from the active body before the building can move it again.
+pub(super) fn refresh_placed(w: &DynamicWorld, t: &DynamicTile) -> bool {
+    let Some(CarriedPayload::Unit(view)) = t.payload.as_deref() else {
+        return false;
+    };
+    if !view.live_output() {
+        return false;
+    }
+    let body = w
+        .enemies
+        .get(&view.id)
+        .filter(|u| u.team == view.team && u.unit_type == view.unit_type && u.health > 0.)
+        .map(|u| u.clone());
+    let Some(mut live) = w
+        .tiles
+        .get_mut(&t.position)
+        .filter(|v| v.identity() == t.identity())
+    else {
+        return true;
+    };
+    let Some(CarriedPayload::Unit(unit)) = live.payload.as_deref_mut() else {
+        return true;
+    };
+    if unit.id != view.id || !unit.live_output() {
+        return true;
+    }
+    if let Some(body) = body {
+        *unit = body;
+        unit.mark_live_output();
+        false
+    } else {
+        // A missing body must not be re-created from a passenger view.
+        live.payload = None;
+        live.stored_amount = 0;
+        true
+    }
+}
+
+pub(in crate::network::economy) fn announce_again(
+    w: &DynamicWorld,
+    out: &dyn FrameEmit,
+    unit: &EnemyUnit,
+) {
+    if !unit.move_output(w, true) {
+        return;
+    }
+    if let Ok(frame) = encode_unit_spawn_frame(w, unit) {
+        out.broadcast(frame);
+    }
+}
+
 #[derive(Default)]
 pub(in crate::network::economy) struct Pending(Vec<Effect>);
 
 enum Effect {
     Created(u8, i16),
+    Follow(Box<EnemyUnit>),
     Manifold(Box<EnemyUnit>),
     Output {
         body: Box<EnemyUnit>,
@@ -24,6 +78,10 @@ enum Effect {
 }
 
 impl Pending {
+    pub(in crate::network::economy) fn follow(&mut self, view: &EnemyUnit) {
+        self.0.push(Effect::Follow(Box::new(view.clone())));
+    }
+
     pub(in crate::network::economy) fn step(
         &mut self,
         w: &DynamicWorld,
@@ -149,6 +207,10 @@ impl Pending {
     pub(in crate::network::economy) fn commit(self, w: &DynamicWorld, out: &dyn FrameEmit) {
         for effect in self.0 {
             let (mut unit, progress, released, spawn) = match effect {
+                Effect::Follow(view) => {
+                    view.move_output(w, false);
+                    continue;
+                }
                 Effect::Manifold(body) => {
                     let id = body.id;
                     w.enemies.insert(id, *body);
@@ -167,15 +229,8 @@ impl Pending {
                     spawn,
                 } => (*body, progress, released, spawn),
             };
-            if released {
-                let Some(mut live) = w
-                    .enemies
-                    .get_mut(&unit.id)
-                    .filter(|v| v.team == unit.team && v.unit_type == unit.unit_type)
-                else {
-                    continue;
-                };
-                (live.x, live.y, live.rotation) = (unit.x, unit.y, unit.rotation);
+            if released && !unit.move_output(w, false) {
+                continue;
             }
             let point = (unit.x, unit.y);
             let cargo = CarriedPayload::Unit(unit);
@@ -189,12 +244,7 @@ impl Pending {
             unit = body;
             launch_unit_payload(w, &mut unit);
             if released {
-                if let Some(mut live) = w.enemies.get_mut(&unit.id) {
-                    (live.velocity_x, live.velocity_y) = (unit.velocity_x, unit.velocity_y);
-                }
-                if let Ok(frame) = encode_unit_spawn_frame(w, &unit) {
-                    out.broadcast(frame);
-                }
+                announce_again(w, out, &unit);
             } else {
                 let factory = DynamicTile {
                     position: EMPTY_TILE,

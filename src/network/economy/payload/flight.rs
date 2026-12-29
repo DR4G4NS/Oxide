@@ -112,6 +112,20 @@ fn prepare(
     hold.retain_mut(|payload| {
         match payload {
             CarriedPayload::Unit(p) => {
+                if p.live_output() {
+                    let Some(body) = w.enemies.get(&p.id).filter(|u| {
+                        u.team == p.team && u.unit_type == p.unit_type && u.health > 0.
+                    }) else {
+                        changed = true;
+                        return false;
+                    };
+                    p.clone_from(&body);
+                    p.mark_live_output();
+                    (p.x, p.y, p.rotation) = (x, y, rotation);
+                    work.follow(p);
+                    changed = true;
+                    return true;
+                }
                 changed |= (p.x, p.y, p.rotation) != (x, y, rotation);
                 (p.x, p.y, p.rotation) = (x, y, rotation);
             }

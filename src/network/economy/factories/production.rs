@@ -204,6 +204,9 @@ pub(crate) fn unit_production_turn(
     power: f32,
 ) -> bool {
     let key = t.position;
+    if airborne::refresh_placed(w, &t) {
+        return true;
+    }
     let cycle = Cycle::sample(w, &t, dt, power);
     let step = {
         let Some(mut live) = w

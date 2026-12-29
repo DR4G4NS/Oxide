@@ -97,7 +97,7 @@ pub(in crate::network::economy) fn detached(
         f32::from(live.enabled)
     };
     t.modifiers.carried = Some(CarriedConsumption {
-        released: false,
+        released: matches!(t.payload.as_deref(), Some(CarriedPayload::Unit(unit)) if unit.live_output()),
         power_ready: live
             .modifiers
             .power_ready

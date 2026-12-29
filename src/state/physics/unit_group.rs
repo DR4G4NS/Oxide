@@ -21,6 +21,15 @@ impl UnitGroup {
         true
     }
 
+    /// A passenger can still be in Groups.unit when dropped. A new ID
+    /// then replaces its existing slot without a second turn.
+    pub fn rekey(&mut self, old: i32, new: i32) {
+        if let Some(index) = self.slots.remove(&old) {
+            self.ids[index] = new;
+            self.slots.insert(new, index);
+        }
+    }
+
     pub fn remove(&mut self, id: i32) -> bool {
         let Some(index) = self.slots.remove(&id) else {
             return false;

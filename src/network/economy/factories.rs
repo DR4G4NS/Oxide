@@ -331,6 +331,11 @@ pub(crate) fn move_out_payload(
     let Some(snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
         return false;
     };
+    if let Some(CarriedPayload::Unit(unit)) = snapshot.payload.as_deref() {
+        if unit.live_output() {
+            unit.move_output(world, false);
+        }
+    }
     let (px, py) = unit_block_pay_vector(&snapshot);
     let (dx, dy) = (px - dest.0, py - dest.1);
     let distance = (dx * dx + dy * dy).sqrt();
@@ -632,8 +637,13 @@ fn release_held_unit(
     factory: &DynamicTile,
     mut unit: EnemyUnit,
 ) {
+    let released = unit.live_output();
     super::payload::launch_unit_payload(world, &mut unit);
-    insert_released_unit(world, out, factory, unit);
+    if released {
+        production::airborne::announce_again(world, out, &unit);
+    } else {
+        insert_released_unit(world, out, factory, unit);
+    }
     // Official UnitBlock.dumpPayload: Call.unitBlockSpawn(tile) after a
     // successful dump. TypeIO.writeTile is the packed i32 position.
     if let Ok(frame) = encode_unit_block_spawn_frame(factory.position) {

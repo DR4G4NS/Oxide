@@ -830,11 +830,40 @@ pub(crate) fn drop_passenger(
     }
 
     let previous = unit.id;
+    let live = unit.live_output();
+    if live {
+        // UnitPayload.dump adds a new passenger once. PayloadComp.dropUnit
+        // always gives it a fresh ID, even when the original is still added.
+        let (_, current) = world.enemies.remove_if(&previous, |_, u| {
+            u.team == unit.team && u.unit_type == unit.unit_type && u.health > 0.
+        })?;
+        unit = current;
+        unit.pack_activity(world, None);
+        world.clear_unit_runtime(previous);
+        if let Some((_, order)) = world.unit_orders.remove(&previous) {
+            unit.stored_order = Some(Box::new(order));
+        }
+    }
     unit.id = world.next_entity_id();
     unit.x = x;
     unit.y = y;
     unit.rotation = carrier.rotation;
-    unit.authority = default_unit_authority(world, &unit);
+    if live {
+        world.unit_group_order.lock().rekey(previous, unit.id);
+        world.strategy.synced.rekey_unit(previous, unit.id);
+        if let UnitAuthority::Player { player_id } = unit.authority {
+            for mut s in world.player_sessions.iter_mut() {
+                if s.id == player_id && s.controlled_unit == ControlledUnit::Standard(previous) {
+                    s.controlled_unit = ControlledUnit::Standard(unit.id);
+                }
+            }
+        }
+    } else {
+        unit.authority = default_unit_authority(world, &unit);
+    }
+    let restore_order = !live
+        || matches!(unit.authority, UnitAuthority::Command)
+        || unit.stored_order.is_some() && !matches!(unit.authority, UnitAuthority::Player { .. });
     let mut order = unit
         .stored_order
         .take()
@@ -845,7 +874,9 @@ pub(crate) fn drop_passenger(
     crate::network::combat::guidance::released(world, previous, &unit);
     crate::network::units::initial_legs(world, &unit, true);
     world.register_unit_group(unit.id);
-    world.unit_orders.insert(unit.id, order);
+    if restore_order {
+        world.unit_orders.insert(unit.id, order);
+    }
     let id = unit.id;
     world.enemies.insert(id, unit);
     // Keep the next passenger's offset in sync with the headless drop sound.

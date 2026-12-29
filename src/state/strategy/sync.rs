@@ -137,6 +137,14 @@ impl SyncGroup {
         }
     }
 
+    pub fn rekey_unit(&self, old: i32, new: i32) {
+        let sync = &mut self.0.lock().sync;
+        if let Some(i) = sync.positions.remove(&Member::Unit(old)) {
+            sync.actors[i] = Member::Unit(new);
+            sync.positions.insert(Member::Unit(new), i);
+        }
+    }
+
     pub fn add(&self, actor: Member) {
         self.append(actor, None);
     }

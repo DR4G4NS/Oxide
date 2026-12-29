@@ -241,6 +241,14 @@ fn releasable(world: &DynamicWorld, t: &DynamicTile) -> Option<EnemyUnit> {
 }
 
 fn discharge(world: &DynamicWorld, mut unit: EnemyUnit) -> Option<Vec<u8>> {
+    if unit.live_output() {
+        launch_unit_payload(world, &mut unit);
+        return if unit.move_output(world, true) {
+            encode_unit_spawn_frame(world, &unit).ok()
+        } else {
+            None
+        };
+    }
     let previous = unit.id;
     // Unloading preserves the passenger ID. A legacy save can contain
     // missing or reused IDs, which must never evict an active body.
@@ -447,6 +455,12 @@ impl Sweep<'_> {
         }
         let f = fraction(t.payload_progress / duration);
         lane.animate(&mut t, f, self.handoffs.contains(&id));
+        if let Some(CarriedPayload::Unit(view)) = t.payload.as_deref() {
+            if view.live_output() && !view.move_output(self.world, false) {
+                t.payload = None;
+                self.changed = true;
+            }
+        }
         let can_send = old >= 0 && lane.accepted != step;
         let active = t.enabled && t.payload.is_some();
         self.changed |= active || old != lane.step;

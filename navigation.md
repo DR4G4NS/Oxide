@@ -1918,6 +1918,17 @@ passengers. The restart test covers both formats before and after release.
 It checks that the native passenger waits while the cap is full and that
 JSON keeps the existing identity across a cap increase and a removal.
 
+[CheckFactoryResume](tools/inspect/CheckFactoryResume.java) loads a Dagger
+or Flare factory in an Oct before or after release. The carrier either
+keeps the factory or places it on tick four. Rust also restarts from JSON
+on tick five. All eight runs raise the cap on tick eight. Across 128 ticks,
+104 samples have a passenger and 68 share the active unit. An MSAV saved
+after release yields 28 samples with two active units once the cap allows
+the separate passenger to leave. Six further cases remove the building,
+feed a belt or transfer the unit to a carrier. Only a carrier drop assigns
+a new ID. Reproduce with
+`cargo test --locked --lib placing_a_carried_factory -- --test-threads=1`.
+
 [CheckContainerRoute](tools/inspect/CheckContainerRoute.java) follows eight
 containers through both sizes of payload driver, a loader and an unloader.
 Each line starts with 282 graphite in the container. The loader contributes

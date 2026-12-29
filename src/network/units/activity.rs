@@ -10,12 +10,16 @@ use crate::{
     state::weapons::Armament,
 };
 
-#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
 pub(crate) struct Activity {
     pub(crate) shooting: bool,
     pub(crate) mine: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     carried: Option<Box<Weapons>>,
+    /// Placing a factory that has already released its passenger keeps
+    /// a reference to the same body. The reference travels with the cargo.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    live_output: bool,
 }
 
 /// Pickup removes the passenger from Groups.unit without rebuilding its
@@ -32,7 +36,7 @@ impl Activity {
             Box::new(Self {
                 shooting,
                 mine,
-                carried: None,
+                ..Self::default()
             })
         })
     }
@@ -45,6 +49,33 @@ impl Activity {
 }
 
 impl EnemyUnit {
+    pub(crate) fn mark_live_output(&mut self) {
+        self.restored_activity.get_or_insert_default().live_output = true;
+    }
+
+    pub(crate) fn live_output(&self) -> bool {
+        self.restored_activity
+            .as_ref()
+            .is_some_and(|a| a.live_output)
+    }
+
+    /// A passenger view can move or launch the existing body. Never
+    /// register another entity or override its orders and weapon state.
+    pub(crate) fn move_output(&self, world: &DynamicWorld, launch: bool) -> bool {
+        let Some(mut live) = world
+            .enemies
+            .get_mut(&self.id)
+            .filter(|u| u.team == self.team && u.unit_type == self.unit_type && u.health > 0.)
+        else {
+            return false;
+        };
+        (live.x, live.y, live.rotation) = (self.x, self.y, self.rotation);
+        if launch {
+            (live.velocity_x, live.velocity_y) = (self.velocity_x, self.velocity_y);
+        }
+        true
+    }
+
     pub(crate) fn cancel_restored_mining(&mut self) {
         if let Some(a) = &mut self.restored_activity {
             a.mine = None;
@@ -60,6 +91,9 @@ impl EnemyUnit {
     }
 
     pub(crate) fn valid_activity(&self, passenger: bool) -> bool {
+        if self.live_output() && (!passenger || self.id <= 0) {
+            return false;
+        }
         self.restored_activity
             .as_ref()
             .and_then(|a| a.carried.as_ref())
@@ -108,6 +142,7 @@ impl EnemyUnit {
                 shooting,
                 mine,
                 carried,
+                live_output: false,
             })
         });
     }

@@ -1321,6 +1321,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "cargo_routes_match_air_motion_transfers_and_backpressure",
         ], "CheckCargoFlights", f"OK cargo flights build={target.build} cases=16 ticks=23040 bodies=1280 "
             "loads=81 drops=85 stale=17799 stored=2840")
+        fixture_probe(jar_path, tmp_path, "OXIDE_FACTORY_RESUME", [
+            "placing_a_carried_factory_tracks_the_output_across_native_reload_and_cap_changes",
+        ], "CheckFactoryResume", f"OK factory resume build={target.build} ticks=128 retained=104 "
+            "shared=68 spawns=24 doubles=28 exits=6 rekeys=2 blocked=1")
         fixture_probe(jar_path, tmp_path, "OXIDE_AIR_POWER_FIXTURES", [
             "carried_grids_isolate_charge_production_and_consumption_across_sync",
             "core_pickups_power_only_the_pilots_hold_and_keep_charge_after_landing",

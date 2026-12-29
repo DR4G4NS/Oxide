@@ -93,7 +93,10 @@ fn airborne_factory_keeps_one_output_across_checkpoints_cap_changes_and_placemen
         assert_eq!(product(&restart, id), released);
         assert_eq!(team_unit_count(&restart, 1, 15), 1);
         assert_eq!(restart.enemies.get(&released).unwrap().x, 168.);
-        assert!(cargo(&restart, id).tile.into_world_tile().payload.is_none());
+        let placed = cargo(&restart, id).tile.into_world_tile();
+        assert!(
+            matches!(placed.payload.as_deref(), Some(CarriedPayload::Unit(u)) if u.id == released && u.live_output())
+        );
         restart.enemies.remove(&released);
         restart.unregister_unit_group(released);
         for _ in 0..40 {
@@ -103,3 +106,4 @@ fn airborne_factory_keeps_one_output_across_checkpoints_cap_changes_and_placemen
         assert!(cargo(&restart, id).tile.payload.is_none());
     }
 }
+mod landing;

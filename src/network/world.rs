@@ -287,12 +287,10 @@ impl DynamicTile {
     /// World placement restores the live network as its source of power.
     pub(crate) fn into_world_tile(mut self) -> Self {
         if let Some(held) = self.modifiers.carried.take() {
-            // A unit already released in flight remains in the unit group.
-            // The view inside the factory must never become a second product.
             if held.released && matches!(self.block, 377..=383 | 386..=392) {
-                self.payload = None;
-                self.stored_amount = 0;
-                self.production_progress = 0.;
+                if let Some(CarriedPayload::Unit(unit)) = self.payload.as_deref_mut() {
+                    unit.mark_live_output();
+                }
             }
             self.modifiers.read_efficiency(self.block, held.efficiency);
             if crate::game::content::block_stats(self.block).unbuffered_consumer {
@@ -1072,10 +1070,21 @@ impl DynamicWorld {
     /// and reserve checkpoint IDs before any production can reuse them.
     pub(crate) fn restore_payload_ids(&self) {
         fn visit(
-            unit: &mut EnemyUnit,
+            cargo: &mut CarriedPayload,
             ids: &AtomicI32,
             group: &crate::state::strategy::sync::SyncGroup,
         ) {
+            let unit = match cargo {
+                CarriedPayload::Unit(unit) => unit,
+                CarriedPayload::Build(build) => {
+                    // A carrier or conveyor can hold a factory with another
+                    // embedded unit. Placement must not expose ID zero.
+                    if let Some(inner) = build.tile.payload.as_deref_mut() {
+                        visit(inner, ids, group);
+                    }
+                    return;
+                }
+            };
             if unit.id <= 0 {
                 unit.id = group.allocate(ids);
             }
@@ -1083,9 +1092,7 @@ impl DynamicWorld {
                 order.unit_id = unit.id;
             }
             for payload in &mut unit.payloads {
-                if let CarriedPayload::Unit(child) = payload {
-                    visit(child, ids, group);
-                }
+                visit(payload, ids, group);
             }
         }
         fn highest(unit: &EnemyUnit) -> i32 {
@@ -1101,7 +1108,7 @@ impl DynamicWorld {
                     // A gun with no current burst still keeps its identity.
                     // Reserve it before a different gun queues a delayed shot.
                     note_building_generation(build.tile.generation);
-                    0
+                    build.tile.payload.as_deref().map_or(0, highest_cargo_id)
                 }
             }
         }
@@ -1120,15 +1127,13 @@ impl DynamicWorld {
         self.next_enemy_id
             .fetch_max(live.max(held).saturating_add(1), Ordering::Relaxed);
         for mut tile in self.tiles.iter_mut() {
-            if let Some(CarriedPayload::Unit(unit)) = tile.payload.as_deref_mut() {
-                visit(unit, &self.next_enemy_id, &self.strategy.synced);
+            if let Some(cargo) = tile.payload.as_deref_mut() {
+                visit(cargo, &self.next_enemy_id, &self.strategy.synced);
             }
         }
         for mut unit in self.enemies.iter_mut() {
             for payload in &mut unit.payloads {
-                if let CarriedPayload::Unit(child) = payload {
-                    visit(child, &self.next_enemy_id, &self.strategy.synced);
-                }
+                visit(payload, &self.next_enemy_id, &self.strategy.synced);
             }
         }
     }
