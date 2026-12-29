@@ -509,10 +509,10 @@ reclaiming a derelict belt. 160.9 reduces it modulo four. Run
 `cargo test --locked --lib build_plan_directions -- --test-threads=1`.
 
 [CheckBuildingActions](tools/inspect/CheckBuildingActions.java) invokes
-the generated rotate and configure handlers 1,168 times. It checks the
-ownership gate before the rate limit, the 969 calls to the action filter,
-631 private corrections, 497 forwarded requests, and the current
-configuration for 56 block types. Cases include linked tiles, references
+the generated rotate and configure handlers 1,297 times. It checks the
+ownership gate before the rate limit, the 1,065 calls to the action filter,
+712 private corrections, 545 forwarded requests, and the current
+configuration for 57 block types. Cases include linked tiles, references
 to buildings, dead players, editor mode, repeated actions and a shared
 40-request window. For 14 unit blocks, the fixture sends all ten commands
 through the current content type and the legacy UnitCommand tag. The
@@ -879,6 +879,25 @@ compares 2,880 updates, 8,549 bullet absorptions, 1,105 pushes,
 539 kills (279 falling aircraft), 24 snapshots and four reloads.
 Run `cargo test --locked --lib base_shield -- --test-threads=1` for
 the trace, controller transitions and rejection of malformed saves.
+
+### Power node configuration
+
+[CheckNodeLinks](tools/inspect/CheckNodeLinks.java) checks 21,801 reach
+decisions across all five node types and all 129 powered blocks. It
+compares 80 live configurations, the link lists used for synchronization
+and 427 reverse links. An exact tangent falls outside the laser's reach.
+An integer toggles the specified packed position. A Point2 array clears
+the previous links before testing each new candidate against the available
+slots. The wire accepts up to 255 ordered toggles, including repeated
+points. A lone Point2 has no effect on a vanilla node. Older Oxide
+configurations with this encoding remain readable.
+
+The mixed survival clients load a full BeamLink with one peer. They
+replay the two existing endpoints before replacing the connection.
+They inspect all three power modules after more than 360 ticks and
+require the regular storage snapshot. The survival test uses the vanilla
+build speed rule at 0.25 to keep the active plan visible across multiple
+entity snapshots on a two-CPU host.
 
 ### Directional power links
 

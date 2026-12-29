@@ -1070,11 +1070,14 @@ public final class SmokeJoin1597 {
         static final int heater = 115 << 16 | 83, landing = 107 << 16 | 83;
         static final int gun = 145 << 16 | 100;
         static final int accelerator = 231 << 16 | 88;
+        static final int laser = 174 << 16 | 123, oldEnd = 198 << 16 | 123, newEnd = 222 << 16 | 123;
         int capacity, panelWidth;
+        boolean linkedLaser;
+        int laserReplay;
         static final int barrier = 164 << 16 | 100, scanner = 166 << 16 | 102;
         int percent, repaired, operating, active, stock, progress, production, salvage, shipped, poweredStations, shipyard, rebuilt;
         float radarHealth, wallHealth;
-        static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked, factory, upgrade, dryTank, bank, board, half, heater, landing, gun, barrier, scanner, accelerator};
+        static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked, factory, upgrade, dryTank, bank, board, half, heater, landing, gun, barrier, scanner, accelerator, laser, oldEnd, newEnd};
         int mirrored, energy, temperature, arrivals, landed;
         float charge;
         float filled;
@@ -1103,7 +1106,24 @@ public final class SmokeJoin1597 {
 
         RouterTrace(boolean requester) { this.requester = requester; }
 
+        void laserState(int pos, mindustry.gen.Building build, boolean replaced) {
+            int target = replaced ? newEnd : oldEnd;
+            int[] expected = pos == laser ? new int[]{target} : pos == target ? new int[]{laser} : new int[0];
+            if (build.block.id != 319 || !java.util.Arrays.equals(build.power.links.toArray(), expected))
+                throw new AssertionError("BeamLink at " + pos + " got " + build.power.links + " expected "
+                    + java.util.Arrays.toString(expected));
+        }
+
+        void laserChanged() {
+            for (int pos : new int[]{laser, oldEnd, newEnd}) laserState(pos, Vars.world.build(pos), true);
+            linkedLaser = true;
+            if (corrections == 1 && orderReplies == 1) correctedAt = elapsed;
+        }
+
         void predict(arc.net.Connection connection) {
+            for (int pos : new int[]{laser, oldEnd, newEnd}) laserState(pos, Vars.world.build(pos), false);
+            if (Vars.state.rules.buildSpeedMultiplier != 0.25f)
+                throw new AssertionError("mixed survival construction rate");
             if (Vars.state.rules.allowCoreUnloaders != requester)
                 throw new AssertionError("initial unloader permission");
             if (Vars.world.build(landing).items.any() || Vars.world.build(landing).liquids.currentAmount() != 0)
@@ -1163,6 +1183,23 @@ public final class SmokeJoin1597 {
         void correction(mindustry.gen.TileConfigCallPacket packet) {
             try {
                 packet.handled();
+                if (packet.build != null && (packet.build.pos() == laser || packet.build.pos() == oldEnd)) {
+                    int pos = packet.build.pos();
+                    if (laserReplay != 3) {
+                        int bit = pos == laser ? 1 : 2;
+                        if ((laserReplay & bit) != 0 || !(packet.value instanceof arc.math.geom.Point2[] links)
+                            || links.length != 1 || links[0].x != (pos == laser ? 24 : -24) || links[0].y != 0)
+                            throw new AssertionError("BeamLink join replay " + packet.value);
+                        packet.handleClient();
+                        laserState(pos, packet.build, false);
+                        laserReplay |= bit;
+                    } else {
+                        if (requester || linkedLaser || pos != laser) throw new AssertionError("unexpected BeamLink echo");
+                        packet.handleClient();
+                        laserChanged();
+                    }
+                    return;
+                }
                 if (packet.build != null && (packet.build.pos() == factory || packet.build.pos() == upgrade)) {
                     if (++orderReplies != 1 || packet.build.pos() != (requester ? upgrade : factory)
                             || packet.value != Vars.content.unitCommand(requester ? 7 : 4))
@@ -1170,7 +1207,7 @@ public final class SmokeJoin1597 {
                     packet.handleClient();
                     if (command(Vars.world.build(factory)) != 4 || command(Vars.world.build(upgrade)) != 7)
                         throw new AssertionError("unit command predictions did not converge");
-                    if (corrections == 1) correctedAt = elapsed;
+                    if (corrections == 1 && linkedLaser) correctedAt = elapsed;
                     return;
                 }
                 if (packet.build == null || packet.build.pos() != own && packet.build.pos() != foreign) return;
@@ -1180,7 +1217,7 @@ public final class SmokeJoin1597 {
                 packet.handleClient();
                 if (Vars.world.build(own).enabled || !Vars.world.build(foreign).enabled)
                     throw new AssertionError("switch predictions did not converge");
-                if (orderReplies == 1) correctedAt = elapsed;
+                if (orderReplies == 1 && linkedLaser) correctedAt = elapsed;
             } catch (Throwable error) {
                 failure = error;
                 done.countDown();
@@ -1193,6 +1230,15 @@ public final class SmokeJoin1597 {
             if (Float.isNaN(first)) first = packet.waveTime;
             elapsed = first - packet.waveTime;
             rate = Byte.toUnsignedInt(packet.tps);
+            // Join replays the existing graph at both ends. Act only after the two configs.
+            if (requester && laserReplay == 3 && !linkedLaser) {
+                var linkRequest = new mindustry.gen.TileConfigCallPacket();
+                linkRequest.build = Vars.world.build(laser);
+                linkRequest.value = new arc.math.geom.Point2[]{new arc.math.geom.Point2(48, 0)};
+                connection.sendTCP(linkRequest);
+                linkRequest.build.configured(null, linkRequest.value);
+                laserChanged();
+            }
             if (elapsed - correctedAt > 360 && (!switchChecked || sources != 7 || disposal != 7 || flow != completeFlow) && elapsed - requestedAt >= 60) {
                 requestedAt = elapsed;
                 if (!switchChecked) {
@@ -1241,6 +1287,11 @@ public final class SmokeJoin1597 {
                     var build = block.newBuilding().create(block, mindustry.game.Team.sharded);
                     build.readSync(arc.util.io.Reads.get(in), build.version());
                     int x = pos >> 16;
+                    if ((pos == laser || pos == oldEnd || pos == newEnd) && elapsed - correctedAt > 360) {
+                        laserState(pos, build, true);
+                        flow |= 1 << (pos == laser ? 19 : pos == oldEnd ? 20 : 21);
+                        continue;
+                    }
                     if (pos == accelerator && elapsed - correctedAt > 360) {
                         if (!(build instanceof mindustry.world.blocks.campaign.Accelerator.AcceleratorBuild pad)
                                 || pad.progress()!=1f || pad.items.total()!=25000)
@@ -1517,6 +1568,8 @@ public final class SmokeJoin1597 {
             System.out.println("SMOKE_OK mass driver client=" + Version.buildString() + " cargo=35/18"
                 + " senderSnapshots=" + sent + " receiverSnapshots=" + delivered + " ticks=" + elapsed);
             if (energy != Math.round(charge)) throw new AssertionError("battery " + charge + " meter " + energy);
+            System.out.println("SMOKE_OK beam link client=" + Version.buildString()
+                + " ends=3 ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK accelerator client=" + Version.buildString() + " capacity=" + capacity
                 + " ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK screens client=" + Version.buildString() + " width=" + panelWidth

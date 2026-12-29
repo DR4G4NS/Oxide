@@ -33,7 +33,10 @@ def main():
         # The Nucleus spans x=38..42. Both unloaders start with blocked
         # core access. Only the linked one touches the wall at (45,100)
         # that the second client will build after the rule is enabled.
-        world["rules_json"] = json.dumps(dict(waves=True, waveTimer=True, allowCoreUnloaders=False))
+        # Leave the six-copper plan active across several entity snapshots
+        # even when the host is also compiling clients on two cores.
+        world["rules_json"] = json.dumps(dict(waves=True, waveTimer=True,
+                                              buildSpeedMultiplier=0.25, allowCoreUnloaders=False))
         # The joining client can change its factory but must receive the
         # other team's prior command back for the predicted reconstructor.
         for x, block, team in [(104, 378, 1), (110, 380, 2)]:
@@ -483,6 +486,14 @@ end"""
         world["tiles"].append(dict(tile, position=outlet, block=289, occupied=[outlet],
                                    inventory=[], power_links=[], enabled=False, health=10.,
                                    config=[0]))
+        # The one-slot BeamLink starts full. Replace its only connection
+        # while both clients predict the change on their loaded grid.
+        laser, old, new = [(x << 16) | 123 for x in (174, 198, 222)]
+        for pos, links in [(laser, [old]), (old, [laser]), (new, [])]:
+            cells = [pos + (i << 16) + j for i in range(-1, 2) for j in range(-1, 2)]
+            world["tiles"].append(dict(tile, position=pos, block=319, occupied=cells,
+                                       inventory=[], power_links=links, enabled=True, health=100.,
+                                       config=[0]))
         # The east ray meets an insulated wall. The other three batteries
         # must remain in north, west, south scan order in the power module.
         for x, y, block in [(124, 122, 317), (130, 122, 306), (124, 128, 306),
@@ -524,6 +535,8 @@ end"""
                     raise RuntimeError(f"missing success marker for {build}")
                 if args.mode == "survival" and f"SMOKE_OK accelerator client={build} capacity=21000 " not in text:
                     raise RuntimeError(f"missing accelerator state for {build}")
+                if args.mode == "survival" and f"SMOKE_OK beam link client={build} ends=3 " not in text:
+                    raise RuntimeError(f"missing BeamLink replacement for {build}")
                 if args.mode == "survival" and f"SMOKE_OK screens client={build} width=52 " not in text:
                     raise RuntimeError(f"missing team screen width for {build}")
                 if args.mode == "survival" and f"SMOKE_OK rebuild client={build} checks=3 " not in text:
