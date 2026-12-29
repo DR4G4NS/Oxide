@@ -99,7 +99,11 @@ desktop digest or start a server for Build 158.
 
 ### Fresh map generation
 
-The `maps` shard compares raw load, join and save for 114 maps.
+The `maps` shard compares raw load, join and save for 114 maps. The gate
+passes the selected version to [load_msav_world_for](src/engine/msav_roundtrip.rs).
+The checkpoint reopens under the same simulation profile. Both JARs check
+the recorded profile before reading any result. The original
+`load_msav_world` API keeps its default of 160.9.
 The Rust tests use the tracked Archipelago and Frontier maps and a
 7×7 Save2 with a loaded Nucleus. The JAR gate also supplies Canyon
 (Save2), Fortress and Shattered (Save4) from each pinned archive.
@@ -180,8 +184,9 @@ then writes each payload with current IDs. The directional unloader uses
 the live item slot in 160.5 and the saved content name in 160.9. The
 probe also compares 864 packed
 conveyor loads per profile at the default one-tick read step. The full
-MSAV, resave and client stream check ten installations, including a
-filter nested inside two carriers, two resource modules, a memory cell
+MSAV, resave and client stream check eleven installations, including
+a directional unloader that selects lead on 160.5 and silicon on 160.9,
+a filter nested inside two carriers, two resource modules, a memory cell
 and a pad with a delivery in flight. Run the three Rust exporters with
 `cargo test --locked --lib engine::world_stream::plans -- --test-threads=1`.
 The comparison runs in the same JAR shard as CheckSavedPlans.

@@ -38,7 +38,10 @@ pub(crate) fn restarted(w: &DynamicWorld, name: &str, source: &[u8]) -> DynamicW
         state::{administration::Administration, game_state::GameState},
     };
     let path = checkpoint(w);
-    let state = GameState::new();
+    let state = GameState {
+        simulation_version: w.game_state.simulation_version,
+        ..GameState::new()
+    };
     let map = w.game_state.map_name.read().clone();
     state.start_hosting(map.clone(), *w.game_state.mode.read());
     let boot = startup(
@@ -51,6 +54,10 @@ pub(crate) fn restarted(w: &DynamicWorld, name: &str, source: &[u8]) -> DynamicW
     )
     .unwrap_or_else(|e| panic!("{name}: {e}"));
     fs::remove_file(&path).unwrap();
+    assert_eq!(
+        boot.game_state.simulation_version, w.game_state.simulation_version,
+        "profile on {name}"
+    );
     assert_eq!(w.enemies.len(), boot.enemies.len(), "units on {name}");
     for unit in w.enemies.iter() {
         let restored = boot.enemies.get(unit.key()).unwrap().clone();

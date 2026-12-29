@@ -87,6 +87,9 @@ final class CheckSavedBuildings {
         var turret=(ItemTurretBuild)w.build(38,91);
         var nested=cargo(cargo(w.build(62,91)));
         var landing=(LandingPadBuild)w.build(54,81);
+        var selected=mindustry.core.Version.buildString().equals("160.5") ? Items.lead : Items.silicon;
+        var unload=w.build(30,71).config();
+        if(unload != selected)throw new AssertionError(stage+" directional unloader "+unload+" vs "+selected);
         if(w.build(30,91).block!=Blocks.invertedSorter || w.build(30,91).config()!=Items.silicon ||
             ((ItemEntry)turret.ammo.peek()).item!=Items.graphite ||
             ((UnitFactoryBuild)w.build(46,91)).command!=UnitCommand.mineCommand ||
@@ -114,7 +117,7 @@ final class CheckSavedBuildings {
         Vars.logicVars.init();
         records(dir);
         readBelts(dir);
-        for(var file:new String[]{"mapped.msav","mapped-current.msav"}){
+        for(var file:new String[]{"mapped.msav","mapped-"+mindustry.core.Version.buildString()+".msav"}){
             CheckWorldSave.load(dir.resolve(file));
             verify(file);
         }

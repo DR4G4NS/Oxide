@@ -9,6 +9,7 @@ pub(crate) mod launch;
 pub(crate) mod resume;
 
 use super::world_stream::entity_content::EntityContent;
+use crate::compat_target::SimulationVersion;
 use crate::engine::save_io::{read_saved_unit, write_msav_complete, MsavWorld};
 use crate::engine::world_stream;
 use crate::network::simulation::{simulate_logic, simulate_logic_control_leases};
@@ -29,9 +30,22 @@ pub const CAMPAIGN_TICKS: u32 = 300;
 
 /// Host a compressed MSAV as a live world (map + buildings + units + puddles).
 pub fn load_msav_world(msav: &[u8], save_name: &str) -> std::io::Result<Arc<DynamicWorld>> {
+    load_msav_world_for(msav, save_name, SimulationVersion::default())
+}
+
+/// Choose the patch before resolving content IDs and reading building state.
+/// Both profiles identify themselves as build 160 in native saves.
+pub fn load_msav_world_for(
+    msav: &[u8],
+    save_name: &str,
+    simulation_version: SimulationVersion,
+) -> std::io::Result<Arc<DynamicWorld>> {
     let template = world_stream::replace_map_from_msav(world_stream::embedded_template(), msav)?;
     let world = crate::network::wire::bootstrap::prepare_round(
-        &GameState::new(),
+        &GameState {
+            simulation_version,
+            ..GameState::new()
+        },
         template,
         save_name.to_string(),
         std::env::temp_dir().join(format!("{save_name}.json")),

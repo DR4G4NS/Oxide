@@ -218,6 +218,8 @@ public final class CheckCatalog {
     public static void main(String[] args) throws Exception {
         Version.init();
         Path root = Path.of(args[0]);
+        String profile = Files.readString(root.resolve("catalog.profile"));
+        if (!profile.equals(Version.buildString())) throw new AssertionError("Rust profile " + profile + " for " + Version.buildString());
         CheckWorldSave.setup(root);
         Vars.netClient = new NetClient();
         Vars.mods = new mindustry.mod.Mods();
@@ -242,6 +244,6 @@ public final class CheckCatalog {
                 + " buildings=" + centers + " checkpoints=" + checkpoints + " diffs=" + differences);
         System.out.println("OK catalog build=" + Version.buildString() + " maps=" + maps + " tiles=" + cells
             + " buildings=" + centers + " groups=" + groups + " objectives=" + goals + " edges=" + edges
-            + " units=" + units + " items=" + amounts + " liquids=" + fluids + " checkpoints=" + checkpoints);
+            + " units=" + units + " items=" + amounts + " liquids=" + fluids + " checkpoints=" + checkpoints + " profile=" + profile);
     }
 }

@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    compat_target::SimulationVersion,
     engine::save_io::{apply_msav_building_tail, read_saved_payload},
     game::content::{block_health, block_stats},
     network::{
@@ -192,9 +193,12 @@ fn trace_record(bytes: &mut Vec<u8>, t: DynamicTile, ids: &EntityContent) {
     }
 }
 
-fn start(template: Vec<u8>) -> DynamicWorld {
+fn start(template: Vec<u8>, simulation_version: SimulationVersion) -> DynamicWorld {
     fresh_world_from_template(
-        &GameState::new(),
+        &GameState {
+            simulation_version,
+            ..GameState::new()
+        },
         template,
         "registry".into(),
         PathBuf::new(),
@@ -202,9 +206,9 @@ fn start(template: Vec<u8>) -> DynamicWorld {
     .unwrap()
 }
 
-fn world_records() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
-    let world = start(embedded_map_template().unwrap());
-    let positions = [264, 349, 378, 380, 400, 408, 409, 416, 428, 435];
+fn world_records() -> Vec<u8> {
+    let world = start(embedded_map_template().unwrap(), SimulationVersion::Current);
+    let positions = [264, 349, 378, 380, 400, 408, 409, 416, 428, 435, 278];
     for (i, block) in positions.into_iter().enumerate() {
         let p = ((30 + 8 * (i % 5) as i32) << 16) | (91 - 10 * (i / 5) as i32);
         let mut t = building(block);
@@ -219,16 +223,20 @@ fn world_records() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
         );
         world.tiles.insert(p, t);
     }
-    let original = orders::remap_header(&export_msav_world(&world).unwrap(), SWAPS);
-    let restored =
-        start(world_stream::replace_map_from_msav(embedded_template(), &original).unwrap());
+    orders::remap_header(&export_msav_world(&world).unwrap(), SWAPS)
+}
+
+fn verify_registry(source: &[u8], profile: SimulationVersion) -> (Vec<u8>, Vec<u8>) {
+    use crate::engine::msav_roundtrip::load_msav_world_for;
+    let restored = load_msav_world_for(source, "registry", profile).unwrap();
     let normalized = export_msav_world(&restored).unwrap();
     let join = player_world(&restored);
     for w in [
         restored,
-        start(world_stream::replace_map_from_msav(embedded_template(), &normalized).unwrap()),
-        start(join.clone()),
+        load_msav_world_for(&normalized, "canonical", profile).unwrap(),
+        std::sync::Arc::new(start(join.clone(), profile)),
     ] {
+        assert_eq!(w.game_state.simulation_version, profile);
         let get = |x, y| w.tiles.get(&((x << 16) | y)).unwrap().clone();
         assert_eq!(get(30, 91).block, 265);
         assert_eq!(get(30, 91).config, object(0, 9));
@@ -237,8 +245,17 @@ fn world_records() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
         assert_eq!(get(54, 91).factory_command, Some(4));
         assert_eq!(get(46, 81).config, object(6, 1));
         assert_eq!(get(54, 81).config, object(0, 9));
+        let item = match profile {
+            SimulationVersion::Current => 9,
+            SimulationVersion::Previous => 1,
+        };
+        assert_eq!(
+            get(30, 71).config,
+            object(0, item),
+            "{profile:?} directional unloader"
+        );
     }
-    (original, normalized, join)
+    (normalized, join)
 }
 
 #[test]
@@ -266,13 +283,22 @@ fn remap_building_records_and_recursive_cargo_before_sync() {
             .unwrap();
         }
     }
-    let (original, normalized, join) = world_records();
+    let original = world_records();
+    let out = std::env::var_os("OXIDE_SAVED_PLANS").map(PathBuf::from);
+    for profile in [Current, Previous] {
+        let (normalized, join) = verify_registry(&original, profile);
+        if let Some(dir) = &out {
+            fs::write(
+                dir.join(format!("mapped-{}.msav", profile.name())),
+                normalized,
+            )
+            .unwrap();
+            fs::write(dir.join(format!("mapped-{}.net", profile.name())), join).unwrap();
+        }
+    }
     let belts = read_steps();
-    if let Some(dir) = std::env::var_os("OXIDE_SAVED_PLANS") {
-        let dir = PathBuf::from(dir);
+    if let Some(dir) = out {
         fs::write(dir.join("mapped.msav"), original).unwrap();
-        fs::write(dir.join("mapped-current.msav"), normalized).unwrap();
-        fs::write(dir.join("mapped.net"), join).unwrap();
         for (name, trace) in belts {
             fs::write(dir.join(format!("belt-read-{name}.bin")), trace).unwrap();
         }

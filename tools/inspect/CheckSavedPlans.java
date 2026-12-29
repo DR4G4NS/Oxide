@@ -101,7 +101,7 @@ public final class CheckSavedPlans {
         Vars.net.setClientConnected();
         Vars.fogControl = new FogControl();
         Core.files = new arc.mock.MockFiles();
-        loadWorld(dir.resolve("mapped.net"));
+        loadWorld(dir.resolve("mapped-"+Version.buildString()+".net"));
         CheckSavedBuildings.verify("NetworkIO");
         System.out.println("OK saved buildings records="+CheckSavedBuildings.records+" worlds="+CheckSavedBuildings.worlds+" belts="+CheckSavedBuildings.belts);
         loadWorld(dir.resolve("plans.net"));

@@ -274,12 +274,20 @@ fn every_stock_map_can_resume_save_and_send_a_client_world() {
         return;
     };
     let root = std::path::Path::new(&dir);
+    let profile = std::env::var("OXIDE_CATALOG_PROFILE").expect("select the catalog JAR profile");
+    let version =
+        <crate::compat_target::SimulationVersion as clap::ValueEnum>::from_str(&profile, false)
+            .unwrap();
     let catalog = std::fs::read_to_string(root.join("catalog.txt")).unwrap();
     assert_eq!(catalog.lines().count(), 114);
     for (index, name) in catalog.lines().enumerate() {
         let raw = std::fs::read(root.join(format!("{index}.msav"))).unwrap();
-        let world = save::load_msav_world(&raw, "catalog")
+        let world = save::load_msav_world_for(&raw, "catalog", version)
             .unwrap_or_else(|error| panic!("load {name}: {error}"));
+        assert_eq!(
+            world.game_state.simulation_version, version,
+            "profile on {name}"
+        );
         let projection = crate::network::buildings::construction::project_world(&world)
             .unwrap_or_else(|error| panic!("project {name}: {error}"));
         std::fs::write(
@@ -303,6 +311,27 @@ fn every_stock_map_can_resume_save_and_send_a_client_world() {
                 crate::network::wire::persistence::tile_tests::reboot(&world, name, &raw);
             std::fs::write(root.join(format!("{index}.restored")), restored).unwrap();
         }
+    }
+    std::fs::write(root.join("catalog.profile"), version.name()).unwrap();
+}
+
+#[test]
+fn stock_map_profile_is_selected_before_load_and_preserved_by_json() {
+    use crate::compat_target::SimulationVersion::{Current, Previous};
+    let source = std::fs::read("third_party/mindustry-maps/groundZero.msav").unwrap();
+    assert_eq!(
+        save::load_msav_world(&source, "groundZero")
+            .unwrap()
+            .game_state
+            .simulation_version,
+        Current
+    );
+    for version in [Current, Previous] {
+        let world = save::load_msav_world_for(&source, "groundZero", version).unwrap();
+        assert_eq!(world.game_state.simulation_version, version);
+        let restored =
+            crate::network::wire::persistence::tile_tests::restarted(&world, "groundZero", &source);
+        assert_eq!(restored.game_state.simulation_version, version);
     }
 }
 

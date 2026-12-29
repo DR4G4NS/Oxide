@@ -78,6 +78,8 @@ def check_fixture(jar: Path, directory: Path, env_key: str, tests: list[str],
                   probe: str, marker: str, *, readback_key: str | None = None,
                   server: Path | None = None, build: str) -> None:
     env = dict(os.environ, CARGO_TERM_COLOR="never")
+    if probe == "CheckCatalog":
+        env["OXIDE_CATALOG_PROFILE"] = build
     if env_key == "OXIDE_BASE_FIXTURES":
         env["OXIDE_BASE_JAR"] = str(jar)
     if probe in {"CheckCampaign", "CheckNumbered", "CheckRecovery", "CheckMapRotation"}:
