@@ -198,7 +198,7 @@ fn simulate_ballistic_projectile(
                     slot.removing(world);
                     despawn(world, out, &projectile, to);
                     projectile.motion.unwrap().retire(world);
-                    world.projectiles.remove(&id);
+                    slot.remove(world);
                     return true;
                 }
                 if projectile.bullet_id == crate::network::buildings::puddles::FIRE_BALL_BULLET_ID {
@@ -211,7 +211,7 @@ fn simulate_ballistic_projectile(
                     },
                 ) {
                     projectile.motion.unwrap().retire(world);
-                    world.projectiles.remove(&id);
+                    slot.remove(world);
                     return true;
                 }
             } else {
@@ -257,6 +257,16 @@ fn simulate_ballistic_projectile(
             })
             .collect()
     };
+    // A surviving round has already advanced during the tile pass. An
+    // empty unit sweep leaves that exact record in place. New children
+    // still go through the inventory filter and lifetime checks.
+    if units
+        && hits.is_empty()
+        && projectile.remaining_ticks > 0.0
+        && crate::game::bullet_catalog::bullet_is_inventoried(projectile.bullet_id)
+    {
+        return false;
+    }
     (projectile.damage, projectile.splash_damage) = inventoried_hit(
         projectile.bullet_id,
         projectile.damage,
@@ -335,7 +345,7 @@ fn simulate_ballistic_projectile(
         if let Some(motion) = projectile.motion {
             motion.retire(world);
         }
-        world.projectiles.remove(&id);
+        slot.remove(world);
     } else {
         world.projectiles.insert(id, projectile);
     }
@@ -932,7 +942,7 @@ pub(crate) fn simulate_projectiles(
             if expired {
                 world_changed |=
                     super::secondary::at_endpoint(world, out, id, (impact_x, impact_y));
-                world.projectiles.remove(&id);
+                slot.remove(world);
             }
             continue;
         }
@@ -1088,7 +1098,7 @@ pub(crate) fn simulate_projectiles(
             .get(&id)
             .is_some_and(|p| p.damage_interval.is_some());
         if expired || (!persistent_beam && (dead || !world.enemies.contains_key(&target_id))) {
-            world.projectiles.remove(&id);
+            slot.remove(world);
         }
         if dead {
             kill_enemy(world, out, target_id);

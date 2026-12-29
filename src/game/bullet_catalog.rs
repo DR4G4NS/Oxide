@@ -3,10 +3,9 @@
 //! Unknown bullet ids must not silently degrade to plain direct damage. Rows
 //! classified `IMPLEMENTED` *or* `DEVIATION` count as inventoried.
 
-use std::collections::HashSet;
 use std::sync::OnceLock;
 
-static INVENTORIED: OnceLock<HashSet<i16>> = OnceLock::new();
+static BULLETS: &[BulletStats] = &include!(concat!(env!("OUT_DIR"), "/bullet_stats.rs"));
 
 /// Initialized BulletType properties, in network content order.
 #[derive(Clone, Copy, Debug)]
@@ -153,8 +152,7 @@ pub struct BulletStats {
 }
 
 pub fn bullet_stats(id: i16) -> Option<&'static BulletStats> {
-    static DATA: &[BulletStats] = &include!(concat!(env!("OUT_DIR"), "/bullet_stats.rs"));
-    DATA.get(usize::try_from(id).ok()?)
+    BULLETS.get(id as usize)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -214,27 +212,29 @@ pub fn bullet_collision(id: i16) -> BulletCollision {
         })
 }
 
-fn inventory() -> &'static HashSet<i16> {
-    INVENTORIED.get_or_init(|| {
-        let mut ids = HashSet::new();
+/// Direct indexing is safe for the two flight passes. Holes in the reviewed
+/// inventory and unknown IDs must remain inert even when stats are present.
+pub fn bullet_is_inventoried(bullet_id: i16) -> bool {
+    static REVIEWED: OnceLock<[bool; BULLETS.len()]> = OnceLock::new();
+    let reviewed = REVIEWED.get_or_init(|| {
+        let mut flags = [false; BULLETS.len()];
         for line in include_str!("bullet_inventory.tsv").lines() {
             if line.starts_with('#') || line.is_empty() {
                 continue;
             }
-            let Some(id_field) = line.split('\t').next() else {
-                continue;
-            };
-            if let Ok(id) = id_field.parse::<i16>() {
-                ids.insert(id);
+            let id = line
+                .split_once('\t')
+                .and_then(|(id, _)| id.parse::<usize>().ok());
+            if let Some(flag) = id.and_then(|i| flags.get_mut(i)) {
+                *flag = true;
             }
         }
-        ids
-    })
-}
-
-/// True when `bullet_id` appears in the inventory TSV (including DEVIATION).
-pub fn bullet_is_inventoried(bullet_id: i16) -> bool {
-    inventory().contains(&bullet_id)
+        flags
+    });
+    reviewed
+        .get(bullet_id as usize)
+        .copied()
+        .unwrap_or_default()
 }
 
 /// Direct/splash damage applied for an unmodeled id is zero (fail-closed).
@@ -249,6 +249,7 @@ pub fn inventoried_damage(bullet_id: i16, damage: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
 
     #[test]
     fn each_authoritative_type_has_exactly_one_reviewed_inventory_row() {
@@ -273,7 +274,9 @@ mod tests {
         for i in 0..=201 {
             assert_eq!(seen.contains(&i), !matches!(i, 0 | 5), "bullet {i}");
         }
-        assert_eq!(inventory(), &seen);
+        for id in i16::MIN..=i16::MAX {
+            assert_eq!(bullet_is_inventoried(id), seen.contains(&id), "bullet {id}");
+        }
         assert_eq!(inventoried_damage(0, 9.), 0.);
         assert_eq!(inventoried_damage(112, 60.), 60.);
     }
