@@ -8,6 +8,10 @@ use serde::{Deserialize, Serialize};
 pub struct CarriedConsumption {
     pub power_ready: bool,
     pub efficiency: [u8; 2],
+    /// A factory on the empty tile can still display its released unit.
+    /// Its payload record mirrors the body with that ID in the unit group.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub released: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]

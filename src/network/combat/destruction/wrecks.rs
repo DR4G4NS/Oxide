@@ -158,8 +158,9 @@ fn advance_wreck(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32, id: 
     w.unit.y += w.vy * dt;
     if !w.unit.payloads.is_empty() {
         let pose = (w.unit.x, w.unit.y, w.unit.rotation);
-        crate::network::economy::payload::flight::advance_hold(
+        crate::network::economy::payload::flight::update(
             world,
+            out,
             &mut w.unit.payloads,
             pose,
             dt,

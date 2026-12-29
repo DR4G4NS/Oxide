@@ -3,11 +3,18 @@
 use super::edit_hold;
 use crate::network::{
     combat::avatar,
+    economy::factories::production::airborne::Pending,
     economy::{crafting, generators, power::carried},
+    outbound::FrameEmit,
     world::{CarriedPayload, DynamicWorld, EnemyUnit},
 };
 
+#[cfg(test)]
 pub(crate) fn tick(w: &DynamicWorld, dt: f32) -> bool {
+    all(w, &crate::network::outbound::NOOP, dt)
+}
+
+pub(crate) fn all(w: &DynamicWorld, out: &dyn FrameEmit, dt: f32) -> bool {
     let mut changed = false;
     for id in w.updating_unit_ids() {
         let carrier = w
@@ -16,13 +23,13 @@ pub(crate) fn tick(w: &DynamicWorld, dt: f32) -> bool {
             .filter(|u| !u.payloads.is_empty() && u.health > 0.)
             .map(|u| u.clone());
         if let Some(u) = carrier {
-            changed |= apply(w, &u, dt);
+            changed |= apply(w, out, &u, dt);
         }
     }
-    changed | pilots(w, dt)
+    changed | pilots(w, out, dt)
 }
 
-pub(crate) fn pilots(w: &DynamicWorld, dt: f32) -> bool {
+pub(crate) fn pilots(w: &DynamicWorld, out: &dyn FrameEmit, dt: f32) -> bool {
     let mut changed = false;
     let mut pilots: Vec<_> = w
         .players
@@ -33,7 +40,7 @@ pub(crate) fn pilots(w: &DynamicWorld, dt: f32) -> bool {
     pilots.sort_unstable();
     for id in pilots {
         if let Some(u) = avatar::body(w, id) {
-            changed |= apply(w, &u, dt);
+            changed |= apply(w, out, &u, dt);
         }
     }
     changed
@@ -55,35 +62,70 @@ fn same(a: &CarriedPayload, b: &CarriedPayload) -> bool {
     }
 }
 
-pub(crate) fn apply(w: &DynamicWorld, u: &EnemyUnit, dt: f32) -> bool {
+pub(crate) fn apply(w: &DynamicWorld, out: &dyn FrameEmit, u: &EnemyUnit, dt: f32) -> bool {
     let mut next = u.payloads.clone();
-    if !step(w, u, &mut next, dt) {
+    let mut work = Pending::default();
+    if !step(w, &mut work, u, &mut next, dt) {
         return false;
     }
     // Power and production can query world state. Revalidate after those
     // reads, then publish the changes to this hold and profile together.
-    edit_hold(w, u, |live| {
+    let committed = edit_hold(w, u, |live| {
         if live.len() != u.payloads.len() || !live.iter().zip(&u.payloads).all(|(a, b)| same(a, b))
         {
             return false;
         }
         *live = next;
         true
-    })
+    });
+    if committed {
+        work.commit(w, out);
+    }
+    committed
 }
 
-fn step(w: &DynamicWorld, u: &EnemyUnit, hold: &mut Vec<CarriedPayload>, dt: f32) -> bool {
+fn step(
+    w: &DynamicWorld,
+    work: &mut Pending,
+    u: &EnemyUnit,
+    hold: &mut Vec<CarriedPayload>,
+    dt: f32,
+) -> bool {
     // VelComp runs before PayloadComp and the controller turns afterward.
     // Sample that pose without applying movement twice or boarding early.
     let (x, y) =
         crate::network::units::collision::slide(w, u, u.velocity_x * dt, u.velocity_y * dt);
-    advance_hold(w, hold, (x, y, u.rotation), dt)
+    prepare(w, work, hold, (x, y, u.rotation), dt)
+}
+
+#[cfg(test)]
+pub(crate) fn advance_hold(
+    w: &DynamicWorld,
+    hold: &mut Vec<CarriedPayload>,
+    pose: (f32, f32, f32),
+    dt: f32,
+) -> bool {
+    update(w, &crate::network::outbound::NOOP, hold, pose, dt)
 }
 
 /// The same PayloadComp follows a falling carrier. A wreck already has
 /// its position after velocity integration and needs no extra slide.
-pub(crate) fn advance_hold(
+pub(crate) fn update(
     w: &DynamicWorld,
+    out: &dyn FrameEmit,
+    hold: &mut Vec<CarriedPayload>,
+    pose: (f32, f32, f32),
+    dt: f32,
+) -> bool {
+    let mut work = Pending::default();
+    let changed = prepare(w, &mut work, hold, pose, dt);
+    work.commit(w, out);
+    changed
+}
+
+fn prepare(
+    w: &DynamicWorld,
+    work: &mut Pending,
     hold: &mut Vec<CarriedPayload>,
     (x, y, rotation): (f32, f32, f32),
     dt: f32,
@@ -100,7 +142,7 @@ pub(crate) fn advance_hold(
                 let t = &mut b.tile;
                 let before = t.modifiers;
                 t.modifiers.update(dt);
-                let Some(progress) = advance_build(w, t, dt, (x, y)) else {
+                let Some(progress) = advance_build(w, work, t, dt, (x, y)) else {
                     changed = true;
                     return false;
                 };
@@ -118,19 +160,24 @@ pub(crate) fn advance_hold(
 
 fn advance_build(
     w: &DynamicWorld,
+    work: &mut Pending,
     t: &mut crate::network::world::DynamicTile,
     dt: f32,
     center: (f32, f32),
 ) -> Option<bool> {
-    use crate::game::{building::CarriedConsumption, content::block_stats};
+    use crate::game::content::block_stats;
     let stats = block_stats(t.block);
     if !stats.has_power && !crafting::handles(t.block) {
         crate::network::buildings::payload_production::observe_tank(w, t);
         return Some(false);
     }
     t.modifiers.carried.get_or_insert_default();
-    let power_ready = carried::ready(w, t);
-    let (eff, optional, progress) = if crafting::handles(t.block) {
+    let machine = super::is_unit_payload_block(t.block);
+    let power_ready = carried::ready(w, t, dt);
+    let (eff, optional, progress) = if machine {
+        let (e, progress) = work.step(w, t, dt, center);
+        (e, e, progress)
+    } else if crafting::handles(t.block) {
         let (e, progress) = crafting::in_flight(w, t, dt);
         (e, e, progress)
     } else if matches!(t.block, 315 | 316) {
@@ -172,9 +219,8 @@ fn advance_build(
         (e, e, advanced)
     };
     let efficiency = [eff, optional].map(|e| (e.clamp(0., 1.) * 255.) as u8);
-    t.modifiers.carried = Some(CarriedConsumption {
-        power_ready,
-        efficiency,
-    });
+    let sample = t.modifiers.carried.get_or_insert_default();
+    sample.power_ready = power_ready;
+    sample.efficiency = efficiency;
     Some(progress)
 }

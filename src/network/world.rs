@@ -287,6 +287,13 @@ impl DynamicTile {
     /// World placement restores the live network as its source of power.
     pub(crate) fn into_world_tile(mut self) -> Self {
         if let Some(held) = self.modifiers.carried.take() {
+            // A unit already released in flight remains in the unit group.
+            // The view inside the factory must never become a second product.
+            if held.released && matches!(self.block, 377..=383 | 386..=392) {
+                self.payload = None;
+                self.stored_amount = 0;
+                self.production_progress = 0.;
+            }
             self.modifiers.read_efficiency(self.block, held.efficiency);
             if crate::game::content::block_stats(self.block).unbuffered_consumer {
                 self.modifiers.power_ready = Some(held.power_ready);

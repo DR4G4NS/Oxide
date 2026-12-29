@@ -157,7 +157,11 @@ pub(crate) fn move_in_at(tile: &mut DynamicTile, delta: f32, center: (f32, f32))
     has_arrived(tile)
 }
 
-fn apply_move_out_slide(tile: &mut DynamicTile, delta: f32) -> (f32, f32) {
+fn apply_move_out_slide(
+    tile: &mut DynamicTile,
+    delta: f32,
+    carrier: Option<(f32, f32)>,
+) -> (f32, f32) {
     let spec = payload_stats(tile.block).expect("payload output block");
     let dest = output_dest(tile);
     let dest_rot = f32::from(tile.rotation) * 90.0;
@@ -167,7 +171,7 @@ fn apply_move_out_slide(tile: &mut DynamicTile, delta: f32) -> (f32, f32) {
     let ticks = ((start.0 - dest.0).hypot(start.1 - dest.1) / spec.speed)
         .ceil()
         .max(1.0);
-    let before = if is_unit_payload_block(tile.block) {
+    let before = if carrier.is_none() && is_unit_payload_block(tile.block) {
         (delta.min(ticks) - 1.0).max(0.0)
     } else {
         0.
@@ -177,7 +181,11 @@ fn apply_move_out_slide(tile: &mut DynamicTile, delta: f32) -> (f32, f32) {
         set_pay_vector(tile, offset.0, offset.1);
         tile.payload_rotation = turn(tile.payload_rotation, dest_rot, spec.rotate_speed * before);
     }
-    place_held_unit(tile);
+    if let Some(center) = carrier {
+        place_held_at(tile, center);
+    } else {
+        place_held_unit(tile);
+    }
     tile.payload_rotation = turn(
         tile.payload_rotation,
         dest_rot,
@@ -309,7 +317,10 @@ pub(crate) fn move_out_payload(
             return false;
         }
         let point = unit_block_pay_vector(&tile);
-        (apply_move_out_slide(&mut tile, delta_ticks.max(0.0)), point)
+        (
+            apply_move_out_slide(&mut tile, delta_ticks.max(0.0), None),
+            point,
+        )
     } else {
         return false;
     };
@@ -577,9 +588,11 @@ fn factory_spawn_order(world: &DynamicWorld, factory: &DynamicTile, unit: &Enemy
         default_unit_command(unit.unit_type)
     };
     let mut order = fresh_command_order(unit.id, command);
-    if let Some(target) = world.building_commands.get(&factory.position) {
-        order.target_x = Some(target.target_x);
-        order.target_y = Some(target.target_y);
+    if factory.modifiers.carried.is_none() {
+        if let Some(target) = world.building_commands.get(&factory.position) {
+            order.target_x = Some(target.target_x);
+            order.target_y = Some(target.target_y);
+        }
     }
     order
 }
@@ -687,11 +700,15 @@ pub(crate) fn default_unit_command(unit_type: i16) -> u8 {
 /// Guards for a new production request. Types exempt from caps also
 /// bypass bans. The cap may be reduced below the live count.
 pub(crate) fn can_create_unit(world: &DynamicWorld, team: u8, unit_type: i16) -> bool {
+    has_room_for(world, team, unit_type, 0)
+}
+
+fn has_room_for(world: &DynamicWorld, team: u8, unit_type: i16, pending: usize) -> bool {
     if !crate::game::unit_types::unit_type_use_unit_cap(unit_type) {
         return true;
     }
     let cap = team_unit_cap(world, team);
-    team_unit_count(world, team, unit_type) < cap as usize
+    team_unit_count(world, team, unit_type) + pending < cap as usize
         && !world.wave_rules.read().unit_banned(unit_type)
 }
 

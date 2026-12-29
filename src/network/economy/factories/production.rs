@@ -2,6 +2,7 @@
 //! reconstructor's request is latched by updateTile, so the arrival and
 //! departure frames do not necessarily match the type on the platform.
 use super::*;
+pub(in crate::network::economy) mod airborne;
 use crate::network::{
     outbound::FrameEmit,
     wire::tile_config::{factory_plan_config, factory_plan_deselected},

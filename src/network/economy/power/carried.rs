@@ -4,7 +4,9 @@ use super::{power_role, Bank, Supply};
 use crate::game::{building::CarriedConsumption, content::block_stats};
 use crate::network::{
     buildings::base::{battery_status, generator_state, read_battery},
-    economy::{crafting, drilling, generators, is_pump},
+    economy::{
+        crafting, drilling, generators, is_pump, payload::is_unit_payload_block, unit_power_request,
+    },
     world::{CarriedPayload, DynamicTile, DynamicWorld},
 };
 
@@ -19,12 +21,15 @@ fn generated(tile: &DynamicTile) -> f32 {
     }
 }
 
-pub(in crate::network::economy) fn ready(w: &DynamicWorld, t: &DynamicTile) -> bool {
+pub(in crate::network::economy) fn ready(w: &DynamicWorld, t: &DynamicTile, dt: f32) -> bool {
     if w.wave_rules.read().team_rule(t.team).cheat {
         return true;
     }
     if !t.enabled {
         return false;
+    }
+    if is_unit_payload_block(t.block) {
+        return super::inputs_ready(w, t, dt);
     }
     if crafting::handles(t.block) {
         return crafting::supplied(t);
@@ -38,6 +43,9 @@ pub(in crate::network::economy) fn ready(w: &DynamicWorld, t: &DynamicTile) -> b
 }
 
 pub(in crate::network::economy) fn active(w: &DynamicWorld, t: &DynamicTile) -> bool {
+    if is_unit_payload_block(t.block) {
+        return unit_power_request(w, t);
+    }
     if t.block == 316 {
         // The carrier's graph runs before the next consumption update.
         // If the last fraction of coolant was used, this turn still draws
@@ -69,12 +77,16 @@ pub(in crate::network::economy) fn detached(
     } else if let Some(generator) = generators::Run::get(live) {
         generator.efficiency
     } else if stats.unbuffered_consumer {
-        live.power_stored
+        live.modifiers.base_efficiency.unwrap_or(live.power_stored)
     } else {
         f32::from(live.enabled)
     };
     t.modifiers.carried = Some(CarriedConsumption {
-        power_ready: live.modifiers.power_ready.unwrap_or_else(|| ready(w, live)),
+        released: false,
+        power_ready: live
+            .modifiers
+            .power_ready
+            .unwrap_or_else(|| ready(w, live, 1.)),
         efficiency: [(efficiency.clamp(0., 1.) * 255.) as u8; 2],
     });
 }

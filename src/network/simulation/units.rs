@@ -120,7 +120,7 @@ pub(super) fn allied_turn(
     };
     if snapshot.health > 0.
         && !snapshot.payloads.is_empty()
-        && crate::network::economy::payload::flight::apply(world, &snapshot, delta_ticks)
+        && crate::network::economy::payload::flight::apply(world, out, &snapshot, delta_ticks)
     {
         changed = true;
         let Some(body) = world.enemies.get(&allied_id) else {

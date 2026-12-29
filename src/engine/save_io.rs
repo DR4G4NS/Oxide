@@ -1930,6 +1930,7 @@ fn read_write_base<R: crate::network::codec::Reads>(
             tile.modifiers.carried = Some(crate::game::building::CarriedConsumption {
                 power_ready: false,
                 efficiency,
+                released: false,
             });
         }
     }

@@ -57,10 +57,10 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
         // Weather then applies impulses and statuses before Groups.unit.
         crate::network::economy::sample_environment(world);
         dirty |= super::environment::update(world, out, delta);
-        dirty |= crate::network::economy::payload::flight::pilots(world, delta);
+        dirty |= crate::network::economy::payload::flight::pilots(world, out, delta);
     } else {
         dirty |= simulate_all_unit_statuses(world, out, delta);
-        dirty |= crate::network::economy::payload::flight::tick(world, delta);
+        dirty |= crate::network::economy::payload::flight::all(world, out, delta);
         // Core ships can still finish a descent while editing.
         let work = super::waves::player_work(world, out, delta);
         let mut active = false;

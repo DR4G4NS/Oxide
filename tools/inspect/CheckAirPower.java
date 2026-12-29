@@ -151,6 +151,7 @@ public final class CheckAirPower {
         }
         if(errors!=0)throw new AssertionError("air power mismatches "+errors);
         CheckAirRecycling.check(Path.of(args[0]));
+        CheckAirProduction.check(Path.of(args[0]));
         System.out.println("OK air power build="+Version.buildString()+" layouts="+cases+" states="+levels+" bodies="+bodies+" charged="+charged+" discharged="+discharged);
     }
 }

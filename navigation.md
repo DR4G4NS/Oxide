@@ -1758,6 +1758,25 @@ while the carrier still distributes power. Refunds stay with the machine.
 Run `cargo test --locked --lib air_power:: -- --test-threads=1` and the
 `CheckAirPower` group of the JAR gate for both profiles.
 
+[CheckAirProduction](tools/inspect/CheckAirProduction.java) compares 30
+plans and upgrades from the 12 factories and reconstructors that fit in
+an Oct with a power source. It checks 9,600 ticks, 960 payload records,
+3,558 samples with a live product and 1,162 pairs of spawn packets.
+The factory has the empty tile while in flight. The JAR can send several
+pairs for one flying product. The unit group has a single body with the
+same identity. For a grounded product, the body blocks a repeat spawn
+even if the carrier moved since the preceding sample.
+
+Run `cargo test --locked --lib airborne_factory -- --test-threads=1` to
+resume a moving product from both MSAV and JSON. The optional JSON
+`carried.released` field also tracks a product which is already in the
+unit group. Placing its factory leaves that body in the group. Older
+records and native payloads lack a shared object reference. The JAR
+decodes 397 records that displayed an already active product as separate
+passengers. The restart test covers both formats before and after release.
+It checks that the native passenger waits while the cap is full and that
+JSON keeps the existing identity across a cap increase and a removal.
+
 [CheckContainerRoute](tools/inspect/CheckContainerRoute.java) follows eight
 containers through both sizes of payload driver, a loader and an unloader.
 Each line starts with 282 graphite in the container. The loader contributes
