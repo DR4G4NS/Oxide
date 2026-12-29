@@ -104,8 +104,9 @@ pub(crate) use factories::{
 #[cfg(test)]
 pub(crate) use factories::{simulate_factories, simulate_liquid_factories, simulate_separators};
 
-mod projectors;
-pub(crate) use projectors::{mender_spec, simulate_menders, simulate_overdrives};
+pub(crate) mod projectors;
+#[cfg(test)]
+pub(crate) use projectors::{simulate_menders, simulate_overdrives};
 pub(crate) mod doors;
 mod loader;
 pub(crate) mod regen;

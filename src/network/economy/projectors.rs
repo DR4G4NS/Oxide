@@ -15,9 +15,11 @@ use crate::network::{
     combat::heal_core_at,
     world::{team_core_snapshot, DynamicWorld},
 };
+#[cfg(test)]
 use std::collections::HashMap;
 
-pub(crate) fn mender_spec(block: i16) -> Option<&'static ProjectorStats> {
+#[cfg(test)]
+fn mender_spec(block: i16) -> Option<&'static ProjectorStats> {
     projector(block).filter(|s| s.mender)
 }
 
@@ -154,6 +156,25 @@ fn pulse(
     })
 }
 
+/// Run the pulse immediately, so subsequent buildings observe it in
+/// this frame and earlier buildings keep their completed update.
+pub(crate) fn advance(
+    world: &DynamicWorld,
+    key: i32,
+    spec: &ProjectorStats,
+    delta: f32,
+    power: f32,
+) {
+    if let Some(p) = pulse(world, key, spec, delta, power) {
+        if spec.mender {
+            p.mend(world);
+        } else {
+            p.boost(world, spec.reload + 1.);
+        }
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn simulate_menders(
     world: &DynamicWorld,
     delta: f32,
@@ -168,19 +189,18 @@ pub(crate) fn simulate_menders(
     keys.sort_unstable_by_key(|(key, _)| *key);
     let changed = !keys.is_empty();
     for (key, s) in keys {
-        if let Some(p) = pulse(
+        advance(
             world,
             key,
             s,
             delta,
             power.get(&key).copied().unwrap_or_default(),
-        ) {
-            p.mend(world);
-        }
+        );
     }
     changed
 }
 
+#[cfg(test)]
 pub(crate) fn simulate_overdrives(
     world: &DynamicWorld,
     delta: f32,
@@ -202,15 +222,13 @@ pub(crate) fn simulate_overdrives(
     }
     keys.sort_unstable_by_key(|(k, _)| *k);
     for (key, s) in keys {
-        if let Some(p) = pulse(
+        advance(
             world,
             key,
             s,
             delta,
             power.get(&key).copied().unwrap_or_default(),
-        ) {
-            p.boost(world, s.reload + 1.);
-        }
+        );
         changed = true;
     }
     changed

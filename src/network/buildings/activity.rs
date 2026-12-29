@@ -5,16 +5,17 @@ use crate::network::{
     world::{DynamicTile, DynamicWorld},
 };
 
+fn empty_belt(t: &DynamicTile) -> bool {
+    t.conveyor_items.is_empty()
+        && (t.stored_item < 0 || t.stored_amount <= 0)
+        && !t.inventory.iter().any(|&(_, n)| n > 0)
+}
+
 pub(crate) fn idle(t: &DynamicTile) -> Option<bool> {
     if is_plain_conveyor(t.block) {
         // An overdriven conveyor stays active even when empty. A disabled
         // conveyor still receives updateTile, unlike a disabled conduit.
-        Some(
-            (t.modifiers.time_scale - 1.).abs() < 0.000001
-                && t.conveyor_items.is_empty()
-                && (t.stored_item < 0 || t.stored_amount <= 0)
-                && !t.inventory.iter().any(|&(_, n)| n > 0),
-        )
+        Some((t.modifiers.time_scale - 1.).abs() < 0.000001 && empty_belt(t))
     } else if is_conduit(t.block) && t.enabled {
         Some(t.liquid_amount <= 0.0001)
     } else {
@@ -58,12 +59,24 @@ pub(crate) fn advance(
     include: impl Fn(i16) -> bool,
     update: impl FnMut(DynamicTile) -> bool,
 ) -> bool {
-    walk(w, delta, |_, _, block| include(block), update)
+    walk(
+        w,
+        delta,
+        Pass::Isolated,
+        |_, _, block| include(block),
+        update,
+    )
+}
+
+enum Pass {
+    Isolated,
+    Live,
 }
 
 fn walk(
     w: &DynamicWorld,
     delta: f32,
+    pass: Pass,
     include: impl Fn(i32, u64, i16) -> bool,
     mut update: impl FnMut(DynamicTile) -> bool,
 ) -> bool {
@@ -79,7 +92,10 @@ fn walk(
         .filter(|t| block_stats(t.block).update)
         .map(|t| {
             if let Some(inactive) = idle(&t) {
-                activity.insert(*t.key(), inactive);
+                // A pulse changes the speed of a sleeping belt but only
+                // an actual delivery or noSleep callback returns it to play.
+                let waiting = inactive || is_plain_conveyor(t.block) && empty_belt(&t);
+                activity.insert(*t.key(), waiting);
             }
             (*t.key(), (t.generation, t.block))
         })
@@ -111,16 +127,28 @@ fn walk(
             }
         };
         let run = include(pos, age, block);
-        if !run && original.is_some() && !activity.contains_key(&pos) {
+        if matches!(pass, Pass::Isolated)
+            && !run
+            && original.is_some()
+            && !activity.contains_key(&pos)
+        {
             continue;
         }
-        let Some(t) = w
+        let Some(mut t) = w
             .tiles
-            .get(&pos)
+            .get_mut(&pos)
             .filter(|t| t.generation == age && t.block == block)
         else {
             continue;
         };
+        // Building.update ages the modifier before consumption. Absent
+        // buildings (including sleeping conveyors) keep the full duration.
+        if matches!(pass, Pass::Live)
+            && (t.modifiers.time_scale != 1. || t.modifiers.remaining_ticks > 0.)
+        {
+            t.modifiers.update(delta);
+            changed = true;
+        }
         // Sleep only if the belt was empty on entry. Sending its last
         // item still counts as activity for that entire tick.
         let inactive =
@@ -142,6 +170,7 @@ fn has_turn(block: i16) -> bool {
     use crate::game::{building::FORCE, turrets::combat_turret};
     combat_turret(block)
         || block == FORCE.block
+        || crate::game::building::projector(block).is_some()
         || matches!(block, 255 | 256)
         || matches!(block, 426..=428)
         || heat::handles(block)
@@ -166,6 +195,7 @@ pub(crate) fn simulate_active_buildings(
     let changed = walk(
         world,
         delta,
+        Pass::Live,
         |pos, age, block| {
             programs.contains_key(&(pos, age))
                 || has_turn(block)
@@ -181,6 +211,15 @@ pub(crate) fn simulate_active_buildings(
             // block and recorded its input check in their own cycle.
             let updated = if !has_turn(tile.block) {
                 false
+            } else if let Some(spec) = crate::game::building::projector(tile.block) {
+                crate::network::economy::projectors::advance(
+                    world,
+                    tile.position,
+                    spec,
+                    delta,
+                    energy.unwrap_or(0.),
+                );
+                true
             } else if matches!(tile.block, 426..=428) {
                 pads.update(world, out, &tile, delta, energy.unwrap_or(0.))
             } else if heat::handles(tile.block) {

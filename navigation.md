@@ -123,6 +123,13 @@ OXIDE_EXHAUSTIVE_CHECKPOINTS=1 bash tools/compat_jar_gate.sh --shard maps --serv
 OXIDE_EXHAUSTIVE_CHECKPOINTS=1 bash tools/compat_jar_gate.sh --previous --shard maps --server-jar .cache/mindustry/server-160.5.jar
 ```
 
+[CheckProjectorTurns](tools/inspect/CheckProjectorTurns.java) changes
+the construction order of four pulse sources, a Duo, an idle belt and
+a world processor across 32 layouts and 7,680 frames. Both JARs check
+the processor's readings, health, speed, membership in the active group
+and the duration of each boost or slowdown. An empty belt can receive a
+boost while asleep. Its duration starts ticking when the belt wakes.
+
 [CheckProjectors](tools/inspect/CheckProjectors.java) starts with twenty
 damaged targets restored in Rust from revision 14 `base_building_health`
 lists. The JAR follows their health, speed and boost timers over 3,840

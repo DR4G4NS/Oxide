@@ -127,7 +127,6 @@ fn buildings_and_projectiles(
     power: &Power,
 ) -> bool {
     let mut dirty = false;
-    dirty |= simulate_overdrives(world, delta, power);
     dirty |= crate::network::economy::simulate_shield_walls(world, delta, power);
     crate::network::economy::liquids::refresh_spread_masks(world);
     // P1: authoritative puddles (evaporation/spread/reactions) —
@@ -152,7 +151,6 @@ fn buildings_and_projectiles(
     dirty |= simulate_mass_drivers(world, delta, power);
     dirty |= simulate_unit_factories(world, out, delta, power);
     dirty |= simulate_reconstructors(world, out, delta, power);
-    dirty |= simulate_menders(world, delta, power);
     dirty |= simulate_repair_and_cargo(world, out, delta, power);
     // Production samples the newly assigned formation after the drone update.
     dirty |= simulate_erekir_assemblers(world, out, delta, power);

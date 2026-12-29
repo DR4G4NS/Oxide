@@ -900,6 +900,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "mend_and_overdrive_heat_charge_and_targets_follow_960_power_and_booster_updates",
         ], "CheckProjectors", f"OK projectors build={target.build} ticks=3840 snapshots=52")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "projector_pulses_apply_at_their_own_turn_and_preserve_sleeping_belts",
+        ], "CheckProjectorTurns", f"OK projector turns build={target.build} cases=32 frames=7680 sleeping=3136 paused=560 accelerated=4404 repaired=5120")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "live_belt_queues_keep_lateral_positions_and_order_over_960_ticks",
         ], "CheckBelts", f"OK belts build={target.build} ticks=9360 snapshots=474 slots=28800")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
