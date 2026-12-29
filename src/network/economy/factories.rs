@@ -711,6 +711,7 @@ fn insert_released_unit(
     factory: &DynamicTile,
     mut unit: EnemyUnit,
 ) {
+    crate::network::combat::guidance::released(world, unit.id, &unit);
     // Old checkpoints kept the order separately. New payloads carry the
     // controller they received on creation, even after a rally edit.
     if let Some(mut order) = unit.stored_order.take() {
@@ -1109,6 +1110,7 @@ pub(crate) fn admit(
     if !can_enter(world, &t, &unit) {
         return false;
     }
+    let kind = unit.unit_type;
     unit.pack_activity(world, None);
     unit.authority = UnitAuthority::Command;
     unit.stored_order = Some(Box::new(UnitOrder {
@@ -1123,6 +1125,7 @@ pub(crate) fn admit(
         out.broadcast(frame);
     }
     world.enemies.remove(&id);
+    crate::network::combat::guidance::carried(world, kind, id, id, None);
     world.unregister_unit_group(id);
     crate::network::units::detach_unit_control(world, id);
     true

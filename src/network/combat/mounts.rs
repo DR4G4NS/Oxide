@@ -109,6 +109,7 @@ impl Round {
                     velocity: (unit.velocity_x, unit.velocity_y),
                     multiplier: super::effective_unit_damage_multiplier(unit),
                     shooter: unit.missile_shooter,
+                    intent: unit.missile_intent,
                     position: unit.missile_source_position,
                     generation: unit.missile_source_generation,
                 }),

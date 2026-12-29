@@ -237,6 +237,7 @@ impl Shot {
                 let mut body = world.enemies.get_mut(&id)?;
                 if let Some(m) = owner.missile {
                     body.missile_source_generation = m.generation;
+                    body.missile_intent = m.intent;
                 }
                 body.clone()
             };

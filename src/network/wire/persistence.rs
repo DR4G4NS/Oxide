@@ -1197,7 +1197,13 @@ pub(crate) fn sanitize_unit_payloads(
     ids: &mut HashSet<i32>,
     depth: u8,
 ) -> bool {
-    if !unit.valid_activity(depth > 0) {
+    if unit.missile_intent.is_some_and(|intent| {
+        unit.entity_class != 39
+            || unit.missile_shooter.is_some() == unit.missile_source_position.is_some()
+            || !intent.aim.0.is_finite()
+            || !intent.aim.1.is_finite()
+    }) || !unit.valid_activity(depth > 0)
+    {
         return false;
     }
     if depth >= 4 || unit.payloads.len() > crate::engine::save_io::MAX_CARRIED_PAYLOADS {

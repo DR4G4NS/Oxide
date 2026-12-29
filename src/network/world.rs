@@ -1647,6 +1647,8 @@ pub struct EnemyUnit {
     /// Launcher ownership, retained separately from missile control authority.
     #[serde(default)]
     pub missile_shooter: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) missile_intent: Option<MissileIntent>,
     #[serde(default)]
     pub navanax_emp_reload: [f32; 2],
     #[serde(default)]
@@ -1752,6 +1754,14 @@ pub(crate) struct PendingProjectile {
     pub(crate) pattern: [f32; 3],
 }
 
+/// Aim retained by MissileAI when its shooter leaves the active groups.
+/// A removed but living shooter still guides the missile.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug)]
+pub(crate) struct MissileIntent {
+    pub aim: (f32, f32),
+    pub alive: bool,
+}
+
 /// A death round can outlive its missile. Keep the missile's own velocity
 /// separate from the controller guiding secondary missiles.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug)]
@@ -1759,6 +1769,8 @@ pub(crate) struct MissileOwner {
     pub velocity: (f32, f32),
     pub multiplier: f32,
     pub shooter: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<MissileIntent>,
     pub position: Option<i32>,
     pub generation: Option<u64>,
 }

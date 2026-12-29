@@ -246,8 +246,10 @@ fn release(world: &DynamicWorld, out: &dyn FrameEmit, t: &DynamicTile) -> bool {
     else {
         return false;
     };
+    let previous = unit.id;
     unit.id = world.next_entity_id();
     launch_unit_payload(world, &mut unit);
+    crate::network::combat::guidance::released(world, previous, &unit);
     unit.authority = default_unit_authority(world, &unit);
     let mut order = unit
         .stored_order

@@ -358,6 +358,7 @@ fn retire_building(
         .retire(origin, tile.generation);
     super::router::proximity::changed(world, origin, tile.block, None);
     super::activity::neighbors(world, origin, tile.block, None);
+    crate::network::combat::guidance::retire(world, tile, remove_tile);
     world.weapon_aims.remove(&(true, origin));
     let cells = occupied_cells(origin, tile);
     let wall =
@@ -778,6 +779,7 @@ mod tests {
             missile_retarget: 0.0,
             missile_target: None,
             missile_shooter: None,
+            missile_intent: None,
             navanax_emp_reload: [0.0; 2],
             navanax_emp_side: [false; 2],
             navanax_lasers: Default::default(),

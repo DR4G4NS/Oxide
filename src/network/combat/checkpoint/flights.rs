@@ -33,7 +33,11 @@ pub(super) struct Flights {
 fn motion(m: &BulletMotion) -> bool {
     let valid_data = match m.data {
         BulletData::Driver(_) => false,
-        BulletData::Missile(owner) => point(owner.velocity) && owner.multiplier.is_finite(),
+        BulletData::Missile(owner) => {
+            point(owner.velocity)
+                && owner.multiplier.is_finite()
+                && owner.intent.is_none_or(|i| point(i.aim))
+        }
         BulletData::Empty => true,
     };
     valid_data

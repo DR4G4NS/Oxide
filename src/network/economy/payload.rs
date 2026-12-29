@@ -656,6 +656,7 @@ pub(crate) fn payload_used_of(payload: &CarriedPayload) -> f32 {
 /// entity ID leaves the active indexes until a drop allocates a new ID.
 fn take_passenger(world: &DynamicWorld, carrier_id: i32, target_id: i32) -> Option<Vec<u8>> {
     let (_, mut passenger) = world.enemies.remove(&target_id)?;
+    let kind = passenger.unit_type;
     let previous = passenger.restored_activity.clone();
     passenger.pack_activity(world, None);
     if let Some((_, command)) = world.unit_orders.remove(&target_id) {
@@ -671,6 +672,7 @@ fn take_passenger(world: &DynamicWorld, carrier_id: i32, target_id: i32) -> Opti
         world.enemies.insert(target_id, passenger);
         return None;
     }
+    crate::network::combat::guidance::carried(world, kind, target_id, target_id, None);
     world.unregister_unit_group(target_id);
     detach_unit_control(world, target_id);
     // The pickup event consumes one headless sound pitch draw.
@@ -821,6 +823,7 @@ pub(crate) fn drop_passenger(
         return None;
     }
 
+    let previous = unit.id;
     unit.id = world.next_entity_id();
     unit.x = x;
     unit.y = y;
@@ -833,6 +836,7 @@ pub(crate) fn drop_passenger(
         .unwrap_or_else(|| fresh_command_order(unit.id, default_unit_command(unit.unit_type)));
     order.unit_id = unit.id;
     unit.unpack_activity(world);
+    crate::network::combat::guidance::released(world, previous, &unit);
     crate::network::units::initial_legs(world, &unit, true);
     world.register_unit_group(unit.id);
     world.unit_orders.insert(unit.id, order);

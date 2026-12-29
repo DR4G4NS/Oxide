@@ -316,29 +316,7 @@ pub(crate) fn simulate_missile_units(
         let Some(spec) = crate::game::unit_types::unit_missile_spec(missile.unit_type) else {
             continue;
         };
-        let aim = if let Some(owner) = missile.missile_shooter {
-            world
-                .enemies
-                .get(&owner)
-                .filter(|u| u.health > 0.0)
-                .map(|u| u.clone())
-                .and_then(|u| current_unit_weapon_aim(world, &u))
-        } else if let Some(position) = missile.missile_source_position {
-            let alive = world.tiles.get(&position).is_some_and(|t| {
-                t.block != 0
-                    && t.health > 0.0
-                    && Some(t.generation) == missile.missile_source_generation
-            }) || (missile.missile_source_generation == Some(u64::MAX)
-                && world
-                    .base_buildings
-                    .get(&position)
-                    .is_some_and(|b| b.health > 0.0));
-            alive
-                .then(|| world.weapon_aims.get(&(true, position)).map(|a| *a))
-                .flatten()
-        } else {
-            None
-        };
+        let intent = super::guidance::intent(world, &missile);
         let unit_type = missile.unit_type;
         crate::network::units::integrate_unit_velocity_drag(
             &mut missile,
@@ -351,7 +329,11 @@ pub(crate) fn simulate_missile_units(
         crate::network::units::steering::visuals(world, &mut missile, None, delta);
         let elapsed = (spec.lifetime - missile.missile_time).max(0.0);
         if elapsed >= spec.homing_delay {
-            if let Some((x, y)) = aim {
+            if let Some(MissileIntent {
+                aim: (x, y),
+                alive: true,
+            }) = intent
+            {
                 let desired = crate::game::arc_angle(x - missile.x, y - missile.y);
                 crate::network::units::steering::look(&mut missile, desired, delta);
             }
@@ -374,7 +356,8 @@ pub(crate) fn simulate_missile_units(
         // Aiming at a belt makes it eligible at acquisition. Passing
         // over it between scans only detonates if it is the current lock.
         if missile.missile_retarget <= delta {
-            let aimed = aim.and_then(|(x, y)| {
+            let aimed = intent.and_then(|i| {
+                let (x, y) = i.aim;
                 let key = (super::world_to_tile(x) << 16) | (super::world_to_tile(y) as u16 as i32);
                 super::targeting::at_tile(world, key).map(|s| s.pos)
             });

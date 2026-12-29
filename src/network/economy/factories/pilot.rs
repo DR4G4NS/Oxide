@@ -49,6 +49,7 @@ pub(crate) fn embark(world: &DynamicWorld, p: &mut SessionPlayer, t: &DynamicTil
     let mut held = original;
     held.authority = authority;
     held.id = world.next_entity_id();
+    let passenger = held.id;
     if held.authority == UnitAuthority::Command {
         let command = p
             .last_command
@@ -80,6 +81,7 @@ pub(crate) fn embark(world: &DynamicWorld, p: &mut SessionPlayer, t: &DynamicTil
         }
     }
     drop(target);
+    crate::network::combat::guidance::carried(world, kind, id, passenger, Some(p));
     world.unregister_unit_group(id);
     detach_unit_control(world, id);
     if let Some(current) = world
