@@ -48,6 +48,7 @@ fn trace(output: &mut Vec<u8>, version: SimulationVersion, kind: i16, ship: i16)
         out: &NOOP,
     };
     ubind_insert_unit(&world, SHOOTER, 1, kind, 0.);
+    world.register_unit_group(SHOOTER);
     let mut pilot = test_session(91);
     pilot.unit_id = TARGET;
     pilot.controlled_unit = crate::network::world::ControlledUnit::Core;
@@ -74,6 +75,7 @@ fn trace(output: &mut Vec<u8>, version: SimulationVersion, kind: i16, ship: i16)
         }
         if step == 9 {
             ubind_insert_unit(&world, TARGET + 1, 2, 0, 0.);
+            world.register_unit_group(TARGET + 1);
         }
         if (9..12).contains(&step) {
             let mut target = world.enemies.get_mut(&(TARGET + 1)).unwrap();
@@ -82,6 +84,12 @@ fn trace(output: &mut Vec<u8>, version: SimulationVersion, kind: i16, ship: i16)
         }
         if step == 12 {
             world.enemies.remove(&(TARGET + 1));
+            world.unregister_unit_group(TARGET + 1);
+        }
+        // Interrupt a held command at both disappearance boundaries, with
+        // a live moving target, and before switching to a building.
+        if matches!(step, 6 | 10 | 12 | 14) {
+            crate::network::combat::checkpoint::replay::interrupt(&world);
         }
         let previous = view.unit_sensor(SHOOTER, LAccess::Shooting);
         sample(&view, output);

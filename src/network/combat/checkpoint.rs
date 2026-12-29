@@ -19,6 +19,7 @@ mod builders;
 mod callbacks;
 mod effects;
 mod flights;
+mod logic;
 #[cfg(test)]
 pub(crate) mod replay;
 
@@ -33,6 +34,8 @@ pub(crate) struct Saved {
     units: Vec<(i32, Armament)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     builders: Vec<builders::Builder>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    logic: Vec<logic::Control>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     rounds: Vec<ScheduledShot>,
 }
@@ -133,6 +136,7 @@ impl Saved {
             effects: effects::Effects::default(),
             units,
             builders: builders::capture(state, bodies),
+            logic: logic::capture(state, bodies),
             rounds,
         }
     }
@@ -158,6 +162,12 @@ impl Saved {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "invalid projectile checkpoint",
+            ));
+        }
+        if !logic::valid(&self.logic, bodies, &within) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid logic controller",
             ));
         }
         if !builders::valid(&self.builders, bodies, &within) {
@@ -211,6 +221,7 @@ impl Saved {
             extras.weapons.insert(id, armament);
         }
         builders::install(self.builders, state);
+        logic::install(self.logic, state);
         extras.rounds.lock().extend(self.rounds);
     }
 }

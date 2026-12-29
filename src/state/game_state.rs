@@ -193,14 +193,14 @@ pub(crate) struct LocatedTarget {
     pub building: Option<i32>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug)]
 pub(crate) struct LogicAim {
     pub unit: Option<i32>,
     pub target: Option<super::weapons::Target>,
     pub shoot: bool,
 }
 
-#[derive(Default, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone, Debug)]
 pub(crate) struct LogicControlState {
     /// LogicAI movement, mining, boost, and weapon targets are independent.
     /// The existing UnitOrder stores only the movement part of new commands.
@@ -213,11 +213,27 @@ pub(crate) struct LogicControlState {
     pub aim: Option<LogicAim>,
     pub shooting: bool,
     pub target_timer: f32,
+    // Cache keys contain a program instance ID and expire on recompilation.
+    #[serde(skip)]
     pub locates: HashMap<(u64, usize), Option<LocatedTarget>>,
+    #[serde(skip)]
     pub radars: HashMap<(u64, usize), Option<i32>>,
 }
 
 impl LogicControlState {
+    pub(crate) fn snapshot(&self) -> Self {
+        Self {
+            mine_tile: self.mine_tile,
+            last_plan: self.last_plan.clone(),
+            build_credit: self.build_credit,
+            boost: self.boost,
+            aim: self.aim,
+            shooting: self.shooting,
+            target_timer: self.target_timer,
+            ..Default::default()
+        }
+    }
+
     pub fn tick(&mut self, delta: f32) {
         if self.target_timer > 0.0 {
             self.target_timer -= delta;

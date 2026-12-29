@@ -78,6 +78,14 @@ the initialized pattern. Turret bursts, unit shots and laser arcs share
 a queue. A delayed barrel refers to the original building generation and
 an initialized ammo entry. Restoring the queue rebuilds each pending count.
 Player locks expire with the owning session.
+
+[Logic controllers](src/network/combat/checkpoint/logic.rs) retain the active
+mine tile, boost, firing target, last build plan and fractional progress for
+the remainder of the saved lease. A removed target leaves only a position
+and velocity. Item transfer cooldowns belong to the unit and survive
+`ucontrol unbind`. Query caches use program instance IDs and start empty.
+Native MSAV loads still initialize the controller from the unit record.
+
 The [projectile group](src/network/combat/checkpoint/flights.rs)
 keeps ordered slots, including references to the existing `driver_bolts`
 array, and a separate queue of rounds that have yet to fire. A release

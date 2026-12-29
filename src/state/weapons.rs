@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 /// Position and movement used to lead a shot. LogicAI can keep a target
 /// after that body has left the active groups.
-#[derive(Clone, Copy, Debug)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug)]
 pub(crate) struct Target {
     pub point: (f32, f32),
     pub velocity: (f32, f32),

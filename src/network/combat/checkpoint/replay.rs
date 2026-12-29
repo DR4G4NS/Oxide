@@ -49,6 +49,8 @@ pub(crate) fn interrupt(w: &DynamicWorld) {
     extras.rounds.lock().clear();
     extras.weapons.clear();
     extras.builders.clear();
+    extras.logic_controls.clear();
+    extras.logic_transfer_times.clear();
     {
         let mut queue = extras.destruction.lock();
         queue.effects.clear();
@@ -447,4 +449,98 @@ fn reject_invalid_effects(world: &DynamicWorld) {
         );
     }
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn restart_during_a_logic_lease_restores_orders_until_the_same_expiry_tick() {
+    use crate::{
+        logic::{compile, ExecutorState, WorldView},
+        network::{
+            simulation::{logic::simulate_logic_fire, simulate_logic_control_leases},
+            world::{DynamicTile, UnitAuthority},
+        },
+    };
+    let (mut base, _) = test_world();
+    base.floors.fill(33);
+    base.overlays[10 * 40 + 12] = 167;
+    let pos = (2 << 16) | 2;
+    base.tiles.insert(
+        pos,
+        DynamicTile {
+            position: pos,
+            team: 1,
+            block: 432,
+            health: 100.,
+            ..Default::default()
+        },
+    );
+    let id = spawn_unit_world(&base, 6, 1, 80., 80., 0.).unwrap();
+    let bytes = save_msav_world(&base).unwrap();
+    let original = load_msav_world(&bytes, "logic").unwrap();
+    let view = WorldView {
+        world: &original,
+        processor_pos: pos,
+        out: &NOOP,
+    };
+    for text in [
+        "move 12 11 0",
+        "mine 12 10 0",
+        "target 14 14 1",
+        "boost 1 0 0",
+    ] {
+        let program = compile(&format!("ucontrol {text} 0 0")).unwrap();
+        let mut state = ExecutorState::new(program, vec![]);
+        state.bound_unit = Some(id);
+        state.run_tick(Some(&view), 1);
+    }
+    *original.game_state.simulation_time.write() = 300.;
+    original
+        .game_state
+        .extras
+        .logic_transfer_times
+        .insert(id, 240.);
+    simulate_logic_control_leases(&original, 107.);
+    let body = original.enemies.get(&id).unwrap().clone();
+    assert!(matches!(body.authority, UnitAuthority::Logic { .. }));
+    simulate_logic_fire(&original, &NOOP, &body, 1.);
+    let other = restarted(&original, "logic", &bytes);
+    let read = |world: &DynamicWorld| {
+        let control = world
+            .game_state
+            .extras
+            .logic_controls
+            .get(&id)
+            .expect("active lease without controller");
+        assert!(control.boost);
+        assert_eq!(control.mine_tile, Some((12 << 16) | 10));
+        assert_eq!(control.aim.unwrap().target.unwrap().point, (112., 112.));
+        assert!(control.aim.unwrap().shoot);
+        assert!(!control.shooting);
+        assert_eq!(control.target_timer, 40.);
+        assert_eq!(
+            *world
+                .game_state
+                .extras
+                .logic_transfer_times
+                .get(&id)
+                .unwrap(),
+            240.
+        );
+        assert_eq!(world.unit_orders.get(&id).unwrap().target_x, Some(96.));
+    };
+    read(&original);
+    read(&other);
+    let continued = restarted(&other, "second logic", &bytes);
+    read(&continued);
+    for current in [original.as_ref(), &other, &continued] {
+        assert_eq!(current.enemies.get(&id).unwrap().authority, body.authority);
+        simulate_logic_control_leases(current, 493.);
+        assert!(current.game_state.extras.logic_controls.contains_key(&id));
+        simulate_logic_control_leases(current, 1.);
+        assert!(!current.game_state.extras.logic_controls.contains_key(&id));
+        assert!(!matches!(
+            current.enemies.get(&id).unwrap().authority,
+            UnitAuthority::Logic { .. }
+        ));
+    }
 }
