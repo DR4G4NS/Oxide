@@ -1403,9 +1403,13 @@ to sockets. It checks the original IDs on a cold load, attack targets,
 queued commands and memory references through a change of map and a JSON
 restart. The JAR loads both streams, adds the two pilots and their ships
 and looks up all 14 actors, including each command target.
-With fog enabled, `writeEntitySnapshotsTeam` produces 13 hidden lists
-containing 11,571 IDs across 14 group states. A local case with 7,000
-hidden units also checks splitting for the client's 25,000-byte limit.
+With fog enabled, `writeEntitySnapshotsTeam` produces 19 hidden lists
+containing 50,122 IDs across 20 group states. Populations of 6,000 and
+6,220 fit in a single datagram. A set of 8,190 distinct IDs with repeated
+byte sequences also fits after compression. Each JAR writes its own list
+and reads the Rust packet before and after unordered removals. The local
+7,000 and 8,191 cases check splitting when the wire or serializer limit
+would otherwise be exceeded.
 
 Use `cargo test --locked --lib periodic_sync -- --test-threads=1` to check
 expiry, fog isolation and population boundaries. A turret release in the

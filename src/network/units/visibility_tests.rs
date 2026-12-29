@@ -400,9 +400,19 @@ fn periodic_sync_hides_armies_in_group_order_and_respects_the_client_buffer() {
     use crate::network::{codec::MAX_PACKET_SIZE, wire::encode::frame_generated_packet};
     let mut trace = vec![];
     let mut changes = 0;
-    for count in [1, 198, 199, 200, 410, 1_024, 4_096, 7_000] {
+    for count in [
+        1, 198, 199, 200, 410, 1_024, 4_096, 6_000, 6_220, 7_000, 8_190, 8_191,
+    ] {
         let w = arena();
-        let id = |i| 200_000 - i * 7;
+        // All IDs are unique. Shifting the second range by a byte creates
+        // a compressible list near PacketSerializer's decoded limit.
+        let id = |i| {
+            if count == 8190 && i >= 4095 {
+                (200_000 - (i - 4095) * 7) << 8
+            } else {
+                200_000 - i * 7
+            }
+        };
         let mut wanted = Vec::new();
         for i in 0..count {
             scout(&w, id(i), 0, 2, 1040., 1040., false);
@@ -423,7 +433,14 @@ fn periodic_sync_hides_armies_in_group_order_and_respects_the_client_buffer() {
             }
             let batches = frames(&w, Some(1), Scope::All).unwrap();
             let mut observed = Vec::new();
-            let compare = count <= 4096;
+            let compare = count <= 6220 || count == 8190;
+            let one_packet = compare || count == 7000 && stage == 1;
+            let expected = if one_packet {
+                usize::from(!wanted.is_empty())
+            } else {
+                2
+            };
+            assert_eq!(batches.len(), expected, "{count}/{stage}");
             if compare {
                 trace.write_i(count).unwrap();
                 trace.write_b(stage).unwrap();
@@ -451,7 +468,7 @@ fn periodic_sync_hides_armies_in_group_order_and_respects_the_client_buffer() {
             assert_eq!(observed, wanted);
         }
     }
-    assert_eq!(changes, 14);
+    assert_eq!(changes, 20);
     if let Ok(dir) = std::env::var("OXIDE_FOG_FIXTURES") {
         std::fs::write(format!("{dir}/hidden-sync.bin"), trace).unwrap();
     }

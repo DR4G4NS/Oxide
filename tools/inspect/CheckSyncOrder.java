@@ -223,6 +223,10 @@ final class CheckSyncOrder {
             public void send(Object packet, Iterable<mindustry.net.NetConnection> connections, boolean reliable) {
                 if (reliable || !(packet instanceof HiddenSnapshotCallPacket p))
                     throw new AssertionError("unexpected team snapshot " + packet);
+                var nativeBytes = java.nio.ByteBuffer.allocate(41_000);
+                CheckReplication.codec.write(nativeBytes, p);
+                if (nativeBytes.position() > mindustry.net.ArcNetProvider.clientReadBufferSize)
+                    throw new AssertionError("oversized native fog packet " + nativeBytes.position());
                 expected.add(p.ids.toArray());
             }
         };
@@ -241,7 +245,8 @@ final class CheckSyncOrder {
                     actors.clear();
                     for (int i = 0; i < count; i++) {
                         var unit = UnitTypes.dagger.create(Team.crux);
-                        unit.id = 200_000 - i * 7;
+                        unit.id = count == 8190 && i >= 4095 ?
+                            (200_000 - (i - 4095) * 7) << 8 : 200_000 - i * 7;
                         unit.set(1040, 1040);
                         unit.add();
                         actors.add(unit);
@@ -268,7 +273,7 @@ final class CheckSyncOrder {
             }
         }
         Groups.clear();
-        if (steps != 14 || frames != 13) throw new AssertionError("missing populations");
+        if (steps != 20 || frames != 19) throw new AssertionError("missing populations");
         System.out.println("OK hidden groups=" + steps + " packets=" + frames + " ids=" + ids);
     }
 

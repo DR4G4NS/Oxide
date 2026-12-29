@@ -15,10 +15,9 @@ use crate::network::{
 use crate::state::strategy::sync::{Member, SyncGroup};
 use std::{collections::BTreeMap, io::Result};
 
-/// NetServer sends the entire IntSeq at once, even when it exceeds the
-/// visible snapshot threshold. Leave room for a worst-case LZ4 block
-/// when an exceptionally large list approaches ArcNet's input limit.
-const HIDDEN_IDS_PER_FRAME: usize = {
+/// Below this count every LZ4 result fits. Larger lists may still fit
+/// because the serializer and the receive buffer have different limits.
+const GUARANTEED_IDS: usize = {
     let cap = crate::network::codec::MAX_PAYLOAD_SIZE;
     let mut ids = cap / 4 - 1;
     while lz4_flex::block::get_maximum_output_size((ids + 1) * 4) > cap {
@@ -26,6 +25,17 @@ const HIDDEN_IDS_PER_FRAME: usize = {
     }
     ids
 };
+
+const SERIALIZABLE_IDS: usize = crate::network::codec::MAX_SERIALIZER_PAYLOAD / 4 - 1;
+
+fn hidden_payload(ids: &[i32]) -> Result<Vec<u8>> {
+    let mut payload = Vec::with_capacity((ids.len() + 1) * 4);
+    payload.write_i(ids.len() as i32)?;
+    for &id in ids {
+        payload.write_i(id)?;
+    }
+    Ok(payload)
+}
 
 #[derive(Clone, Copy)]
 pub(crate) enum Scope<'a> {
@@ -103,18 +113,24 @@ impl View {
         self.hidden.dedup();
         let limit = if let Some(order) = order {
             order.order(&mut self.hidden, |&id| Member::Unit(id));
-            HIDDEN_IDS_PER_FRAME
+            // NetServer sends the entire IntSeq in one call. Only pay
+            // for a trial compression when its size is near the boundary.
+            if (GUARANTEED_IDS + 1..=SERIALIZABLE_IDS).contains(&self.hidden.len()) {
+                let payload = hidden_payload(&self.hidden)?;
+                if crate::network::codec::compress_lz4(&payload).len()
+                    <= crate::network::codec::MAX_PAYLOAD_SIZE
+                {
+                    frames.push((HIDDEN_SNAPSHOT_PACKET_ID, payload));
+                    return Ok(());
+                }
+            }
+            GUARANTEED_IDS
         } else {
             // Retain the previous directed update size outside the periodic batch.
             super::outbound::MAX_SNAPSHOT_SIZE / 4 - 1
         };
         for ids in self.hidden.chunks(limit) {
-            let mut payload = Vec::with_capacity((ids.len() + 1) * 4);
-            payload.write_i(ids.len() as i32)?;
-            for &id in ids {
-                payload.write_i(id)?;
-            }
-            frames.push((HIDDEN_SNAPSHOT_PACKET_ID, payload));
+            frames.push((HIDDEN_SNAPSHOT_PACKET_ID, hidden_payload(ids)?));
         }
         Ok(())
     }

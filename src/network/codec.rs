@@ -200,7 +200,7 @@ pub const PACKET_HEADER_SIZE: usize = 4;
 pub const MAX_PAYLOAD_SIZE: usize = MAX_PACKET_SIZE - PACKET_HEADER_SIZE;
 /// PacketSerializer uses a separate 32 KiB scratch buffer. Its writer
 /// stores the position in a signed short before deciding to compress.
-const MAX_SERIALIZER_PAYLOAD: usize = i16::MAX as usize;
+pub(crate) const MAX_SERIALIZER_PAYLOAD: usize = i16::MAX as usize;
 /// `ArcNetProvider.PacketSerializer`: payloads shorter than this skip LZ4
 /// (`length < 36 || pack instanceof StreamChunk`).
 pub const PACKET_COMPRESS_MIN_BYTES: usize = 36;
