@@ -816,7 +816,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_SQUAD_FIXTURES", [
             "spatial_targets_after_demolitions_replacements_and_team_changes",
             "spatial_targets_keep_swapped_sites_in_json_and_rescan_native_tiles",
-        ], "CheckSiteOrder", f"OK site order build={target.build} layouts=432 edits=8208 native=1")
+        ], "CheckSiteOrder", f"OK site order build={target.build} layouts=432 edits=8208 turns=16416 native=1")
         fixture_probe(jar_path, tmp_path, "OXIDE_SQUAD_FIXTURES", [
             "equal_cost_targets_follow_team_and_quadrant_order_after_unit_removal",
         ], "CheckTargetOrder", f"OK target order build={target.build} cases=720 scans=1440 removals=720")

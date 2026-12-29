@@ -349,12 +349,11 @@ fn spatial_targets_keep_swapped_sites_in_json_and_rescan_native_tiles() {
     let w = store.load();
     let order = |w: &DynamicWorld| {
         let mut ids = Vec::new();
-        w.strategy
-            .target_sites
-            .read()
-            .as_ref()
-            .unwrap()
-            .visit(|team| team == 2, |p| ids.push(p));
+        w.strategy.target_sites.read().as_ref().unwrap().visit_rect(
+            [80., 80., 96., 96.],
+            |team| team == 2,
+            |p| ids.push(p),
+        );
         ids
     };
     let [a, b, c, d] = [(21, 16), (12, 19), (13, 12), (16, 21)].map(|(x, y)| (x << 16) | y);

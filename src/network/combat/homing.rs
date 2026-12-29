@@ -142,43 +142,40 @@ pub(super) fn aim(
     if best.0.is_some() || !p.collides_ground {
         return best.0.map(|v| v.2);
     }
-    view.visit_buildings_in_rect(
-        world,
-        bounds,
-        |side| (side != 0 || capture) && (side != p.team || p.heals),
-        |e| {
-            let b = e.value;
-            let stats = block_stats(b.block);
-            if p.collided.contains(&b.id())
-                || (if b.team == p.team {
-                    b.health >= b.max_health - 0.001
-                } else {
-                    !stats.targetable
-                })
+    let mut buildings = super::targeting::Choice::new();
+    let allow = |side| (side != 0 || capture) && (side != p.team || p.heals);
+    view.visit_buildings_in_rect(world, bounds, allow, |e| {
+        let b = e.value;
+        let stats = block_stats(b.block);
+        if p.collided.contains(&b.id())
+            || (if b.team == p.team {
+                b.health >= b.max_health - 0.001
+            } else {
+                !stats.targetable
+            })
+        {
+            return;
+        }
+        let distance = (e.x - x).hypot(e.y - y) - e.size * 0.5;
+        if distance >= range {
+            return;
+        }
+        if p.heals {
+            if limited
+                && crate::network::buildings::construction::sites::dark(
+                    world,
+                    &world.wave_rules.read(),
+                    b.pos,
+                )
             {
                 return;
             }
-            let distance = (e.x - x).hypot(e.y - y) - e.size * 0.5;
-            if distance >= range {
-                return;
-            }
-            if p.heals {
-                if limited
-                    && crate::network::buildings::construction::sites::dark(
-                        world,
-                        &world.wave_rules.read(),
-                        b.pos,
-                    )
-                {
-                    return;
-                }
-            } else if !crate::network::fog::discovered(world, p.team, b.pos, stats.size) {
-                return;
-            }
-            best.consider(stats.target_priority, distance, (e.x, e.y));
-        },
-    );
-    best.0.map(|v| v.2)
+        } else if !crate::network::fog::discovered(world, p.team, b.pos, stats.size) {
+            return;
+        }
+        buildings.offer(stats.target_priority, distance, b.pos, (e.x, e.y));
+    });
+    buildings.finish_buildings(world, view, bounds, allow)
 }
 
 #[cfg(test)]

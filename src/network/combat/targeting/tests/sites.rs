@@ -50,6 +50,25 @@ fn spatial_targets_after_demolitions_replacements_and_team_changes() {
                         data.write_s(block).unwrap();
                         data.write_b(team).unwrap();
                         data.write_i(target).unwrap();
+                        let mut projectile =
+                            crate::network::combat::tests::lightning_test_projectile(0, 67, 0.);
+                        projectile.aim_x = at.0;
+                        projectile.aim_y = at.1;
+                        projectile.homing_range = 48.;
+                        projectile.homing_power = 9.;
+                        let view = crate::network::combat::flight_index::FlightIndex::default();
+                        for repair in [false, true] {
+                            projectile.heals = repair;
+                            let (x, y) =
+                                crate::network::combat::homing::aim(&w, &view, &projectile, 1.)
+                                    .unwrap();
+                            assert_eq!(
+                                (x, y),
+                                (((target >> 16) * 8) as f32, ((target & 65535) * 8) as f32)
+                            );
+                            data.write_f(x).unwrap();
+                            data.write_f(y).unwrap();
+                        }
                         edits += 1;
                         target
                     };

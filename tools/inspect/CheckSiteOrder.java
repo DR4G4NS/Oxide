@@ -11,7 +11,7 @@ import mindustry.world.Tile;
 
 /** Drive BlockIndexer with placement, withdrawal, replacement and team changes. */
 public final class CheckSiteOrder {
-    private int cases, edits, errors;
+    private int cases, edits, errors, turns;
 
     private void trace(DataInputStream in) throws IOException {
         Groups.clear();
@@ -20,6 +20,15 @@ public final class CheckSiteOrder {
         Vars.indexer = new BlockIndexer();
         float x = in.readFloat(), y = in.readFloat();
         int steps = in.readUnsignedByte();
+        var bullet = mindustry.gen.Bullet.create();
+        bullet.type = mindustry.content.UnitTypes.gamma.weapons.first().bullet;
+        bullet.type.homingPower = 9f;
+        bullet.type.homingDelay = -1f;
+        bullet.type.homingRange = 48f;
+        bullet.team = Team.sharded;
+        bullet.set(13f, 31f);
+        bullet.aimX = x;
+        bullet.aimY = y;
         var live = new java.util.HashSet<Integer>();
         for(int step = 0; step < steps; step++){
             int pos = in.readInt(), block = in.readShort();
@@ -50,6 +59,18 @@ public final class CheckSiteOrder {
             if(rust != reference && ++errors <= 12){
                 System.err.println("layout=" + cases + " step=" + step + " Rust=" + rust + " JAR=" + reference);
             }
+            for(int i = 0; i < 2; i++){
+                bullet.type.healPercent = i == 0 ? 0f : 2f;
+                bullet.vel.set(-1f, -1f);
+                bullet.type.updateHoming(bullet);
+                float want = bullet.angleTo(in.readFloat(), in.readFloat());
+                float actual = bullet.rotation();
+                boolean mismatch = !Float.isFinite(actual) || arc.math.Angles.angleDist(want, actual) > 0.04f;
+                turns++;
+                if(mismatch && ++errors <= 12){
+                    System.err.println("layout=" + cases + " step=" + step + " repair=" + i + " Rust=" + want + " JAR=" + actual);
+                }
+            }
             edits++;
         }
         cases++;
@@ -72,9 +93,9 @@ public final class CheckSiteOrder {
         try(var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0], "site-order.bin"))))){
             while(in.available() != 0) test.trace(in);
         }
-        if(test.errors != 0 || test.cases != 432 || test.edits != 8208){
+        if(test.errors != 0 || test.cases != 432 || test.edits != 8208 || test.turns != 16416){
             throw new AssertionError(test.cases + " layouts " + test.edits + " edits " + test.errors + " differences");
         }
-        System.out.println("OK site order build=" + Version.buildString() + " layouts=" + test.cases + " edits=" + test.edits + " native=1");
+        System.out.println("OK site order build=" + Version.buildString() + " layouts=" + test.cases + " edits=" + test.edits + " turns=" + test.turns + " native=1");
     }
 }

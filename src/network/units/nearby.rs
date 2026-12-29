@@ -55,6 +55,13 @@ impl Region {
         }
     }
 
+    fn intersects(&self, other: Self) -> bool {
+        self.left < other.left + other.width
+            && self.left + self.width > other.left
+            && self.bottom < other.bottom + other.height
+            && self.bottom + self.height > other.bottom
+    }
+
     fn overlaps<T>(&self, entry: &Entry<T>) -> bool {
         let left = entry.x - entry.size * 0.5;
         let bottom = entry.y - entry.size * 0.5;
@@ -168,22 +175,17 @@ impl Index {
         visit: &mut impl FnMut(&Entry<T>),
     ) {
         let [left, bottom, width, height] = rect;
-        for child in &self.children {
-            let r = child.region;
-            if left < r.left + r.width
-                && left + width > r.left
-                && bottom < r.bottom + r.height
-                && bottom + height > r.bottom
-            {
-                child.visit_rect(units, rect, visit);
-            }
-        }
         let area = Region {
             left,
             bottom,
             width,
             height,
         };
+        for child in &self.children {
+            if area.intersects(child.region) {
+                child.visit_rect(units, rect, visit);
+            }
+        }
         for &i in &self.residents {
             if area.overlaps(&units[i]) {
                 visit(&units[i]);

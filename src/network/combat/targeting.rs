@@ -143,20 +143,20 @@ pub(super) fn locked(world: &DynamicWorld, team: u8, hit: ProjectileHit) -> Opti
 /// ClosestEnemy and turret scans stop at the first equally ranked
 /// candidate. Walk the spatial index only on a tie, after all map
 /// guards are released. Most searches need just the single winner.
-struct Choice<T> {
+pub(super) struct Choice<T> {
     leader: Option<(f32, f32, i32, T)>,
     equal: std::collections::BTreeMap<i32, T>,
 }
 
 impl<T: Copy> Choice<T> {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             leader: None,
             equal: Default::default(),
         }
     }
 
-    fn offer(&mut self, priority: f32, cost: f32, key: i32, entry: T) {
+    pub(super) fn offer(&mut self, priority: f32, cost: f32, key: i32, entry: T) {
         if let Some((old, score, first, candidate)) = self.leader {
             if priority == old && cost == score {
                 self.equal.insert(first, candidate);
@@ -169,6 +169,22 @@ impl<T: Copy> Choice<T> {
             self.equal.clear();
         }
         self.leader = Some((priority, cost, key, entry));
+    }
+
+    pub(super) fn finish_buildings(
+        self,
+        world: &DynamicWorld,
+        view: &super::flight_index::FlightIndex,
+        area: [f32; 4],
+        allow: impl Fn(u8) -> bool,
+    ) -> Option<T> {
+        self.finish(|visit| {
+            if let Some(sites) = world.strategy.target_sites.read().as_ref() {
+                sites.visit_rect(area, allow, visit);
+                return;
+            }
+            view.visit_buildings_in_rect(world, area, allow, |s| visit(s.value.pos));
+        })
     }
 
     fn finish(self, visit: impl FnOnce(&mut dyn FnMut(i32))) -> Option<T> {
@@ -358,19 +374,12 @@ pub(super) fn building_matching(
         }
     };
     visit_structures(world, consider);
-    best.finish(|visit| {
-        if let Some(sites) = world.strategy.target_sites.read().as_ref() {
-            sites.visit(|side| (side == team) == friend, visit);
-            return;
-        }
-        let area = [at.0 - range, at.1 - range, range * 2., range * 2.];
-        super::flight_index::FlightIndex::default().visit_buildings_in_rect(
-            world,
-            area,
-            |side| (side == team) == friend,
-            |s| visit(s.value.pos),
-        );
-    })
+    best.finish_buildings(
+        world,
+        &super::flight_index::FlightIndex::default(),
+        [at.0 - range, at.1 - range, range * 2., range * 2.],
+        |side| (side == team) == friend,
+    )
 }
 
 /// Visit every root building once, including static buildings and all cores.

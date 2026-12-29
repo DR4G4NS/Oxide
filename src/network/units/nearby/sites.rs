@@ -66,14 +66,19 @@ impl Bucket {
         }
     }
 
-    fn visit(&self, visit: &mut impl FnMut(i32)) {
+    fn visit_rect(&self, bounds: Region, area: Region, visit: &mut impl FnMut(i32)) {
         if let Some(children) = &self.branches {
-            for child in children.iter() {
-                child.visit(visit);
+            for (i, child) in children.iter().enumerate() {
+                let region = bounds.child(i);
+                if child.count > 0 && area.intersects(region) {
+                    child.visit_rect(region, area, visit);
+                }
             }
         }
         for site in &self.local {
-            visit(site.value);
+            if area.overlaps(site) {
+                visit(site.value);
+            }
         }
     }
 }
@@ -146,10 +151,22 @@ impl Buildings {
         }
     }
 
-    pub(crate) fn visit(&self, allow: impl Fn(u8) -> bool, mut visit: impl FnMut(i32)) {
+    pub(crate) fn visit_rect(
+        &self,
+        rect: [f32; 4],
+        allow: impl Fn(u8) -> bool,
+        mut visit: impl FnMut(i32),
+    ) {
+        let [left, bottom, width, height] = rect;
+        let area = Region {
+            left,
+            bottom,
+            width,
+            height,
+        };
         for (team, layer) in &self.teams {
             if allow(*team) {
-                layer.visit(&mut visit);
+                layer.visit_rect(self.bounds, area, &mut visit);
             }
         }
     }

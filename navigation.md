@@ -1415,7 +1415,10 @@ and the four-JAR gate.
 
 [CheckSiteOrder](tools/inspect/CheckSiteOrder.java) repeats building searches
 after 8,208 placements, removals, replacements and team changes in 432
-layouts. The [Rust fixture](src/network/combat/targeting/tests/sites.rs)
+layouts. The JAR runs `BulletType.updateHoming` for a damaging and a
+repairing projectile after each edit. The 16,416 headings check the
+winner without depending on the discarded target's old coordinates.
+The [Rust fixture](src/network/combat/targeting/tests/sites.rs)
 also saves and resumes every layout. A cold JSON restart and a slot retain
 the live winner. A native MSAV reload starts again in map scan order.
 Reproduce with `cargo test --locked --lib spatial_targets_ -- --test-threads=1`
