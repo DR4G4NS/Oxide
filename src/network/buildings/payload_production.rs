@@ -12,7 +12,7 @@ use crate::{
         economy::{
             carried_payload_requirements, decode_constructor_recipe, inventory_add,
             inventory_count, inventory_remove, inventory_total, move_in_at, move_out_payload,
-            payload_block_accepts, payload_fits_limit,
+            payload::flight::LineTurn, payload_block_accepts, payload_fits_limit,
         },
         outbound::FrameEmit,
         world::{BuildingIdentity, CarriedBuildPayload, CarriedPayload, DynamicTile, DynamicWorld},
@@ -66,19 +66,6 @@ pub(crate) fn recipe(
     inputs(block, cost)
         .all(|(id, amount)| inventory_count(&t.inventory, id) >= amount)
         .then_some((construction(t.block, block)?, cost))
-}
-
-/// Payload.update runs even on a stationary conveyor. Storage that
-/// normally has no Building.update pass samples both base efficiencies.
-pub(crate) fn update_storage_payload(world: &DynamicWorld, tile: &mut DynamicTile) {
-    if let Some(CarriedPayload::Build(b)) = tile.payload.as_deref_mut() {
-        if matches!(b.tile.block, 306 | 307 | 345..=348) {
-            sample_storage(&mut b.tile);
-            b.sync.clear();
-        } else {
-            observe_tank(world, &b.tile);
-        }
-    }
 }
 
 /// A carried liquid router updates on the empty tile. Its dump has no
@@ -438,7 +425,14 @@ pub(super) fn recycle(
     } else {
         0.
     };
-    if !recycle_step(world, &mut t, dt, active, center, Some(out)) {
+    // The arriving building runs until it moves to the separate work slot.
+    let inbound = t.payload.is_some() && Motion::get(&t).inbound;
+    let work = if inbound {
+        LineTurn::slider(world, out, &mut t, dt)
+    } else {
+        LineTurn::default()
+    };
+    if !recycle_step(world, &mut t, dt, active, center, Some(out)) && !inbound {
         return false;
     }
     if let Some(mut live) = world
@@ -452,6 +446,8 @@ pub(super) fn recycle(
         live.payload_progress = t.payload_progress;
         live.payload_accum = t.payload_accum;
         live.building_data = t.building_data;
+        drop(live);
+        work.commit(world, out);
         return true;
     }
     false
@@ -487,11 +483,6 @@ pub(crate) fn recycle_step(
         }
     }
     t.payload_rotation = turn(t.payload_rotation, 90., spec.rotate_speed * work);
-    // PayloadBlock updates the incoming build until the deconstructor
-    // moves it into its separate work slot.
-    if state.inbound {
-        update_storage_payload(world, t);
-    }
     if state.inbound || t.payload.is_none() {
         t.payload_progress = 0.;
         t.payload_accum.clear();

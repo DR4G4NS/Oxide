@@ -17,7 +17,7 @@ import mindustry.core.Version;
 final class CheckLineCargo {
     static final Map<String,Integer> errors=new TreeMap<>();
     static final Set<String> seen=new HashSet<>();
-    static int host,id,mode,tick,layouts,active,shots,records;
+    static int host,id,mode,tick,layouts,active,shots,records,updates;
     static DataInputStream in;
 
     static void diff(String key,Object rust,Object jar){
@@ -61,12 +61,24 @@ final class CheckLineCargo {
             }
         }
         if(id==183 || id==193)b.power.status=1;
-        cargo.set(outer.x,outer.y,0);
-        outer.handlePayload(outer,cargo);
+        boolean station=host==408 || host==409;
+        boolean feeding=host==404 || host==405 || host==417;
+        var source=outer;
+        if(feeding){
+            var from=Vars.world.tile(9,15);
+            from.setBlock(Blocks.router,Team.sharded,0);
+            source=from.build;
+        }
+        if(station && !outer.acceptPayload(outer,cargo)) throw new AssertionError("denied "+host+"/"+id);
+        if(host==408 && mode==1)outer.items.add(id==349?Items.copper:Items.coal,12);
+        cargo.set(source.x,outer.y,0);
+        outer.handlePayload(source,cargo);
         Time.time=0;
         Time.setInternalTime(0);
         Mathf.rand.setSeed(1111);
-        for(tick=1;tick<=144;tick++){
+        int duration=feeding?8:144;
+        for(tick=1;tick<=duration;tick++){
+            updates++;
             Time.delta=new float[]{1,.5f,1.5f,.75f,1.25f}[(tick-1)%5];
             Time.time+=Time.delta;
             Time.setInternalTime(Time.time);
@@ -93,7 +105,7 @@ final class CheckLineCargo {
                     check("reload",gun.reloadCounter);
                     int n=in.readInt();
                     if(n!=gun.totalShots)diff("shots",n,gun.totalShots);
-                    if(tick==144)shots+=gun.totalShots;
+                    if(tick==duration)shots+=gun.totalShots;
                 }
                 default->{
                     for(int i=0;i<=6;i++){
@@ -103,7 +115,14 @@ final class CheckLineCargo {
                     check("slag",b.liquids==null?0:b.liquids.get(Liquids.slag));
                 }
             }
-            if(tick==1 || tick%48==0){
+            if(station){
+                for(int i=0;i<=6;i++){
+                    int expected=in.readInt(), actual=outer.items.get(Vars.content.item(i));
+                    if(expected!=actual)diff("holder"+i,expected,actual);
+                }
+                check("tank",outer.liquids.get(Liquids.slag));
+            }
+            if(tick==1 || tick%48==0 || tick==duration){
                 var a=CheckIdleFlight.write(CheckIdleFlight.load(in.readNBytes(in.readInt())));
                 var c=CheckIdleFlight.write(CheckIdleFlight.load(CheckIdleFlight.write(cargo)));
                 int at=Arrays.mismatch(a,c);
@@ -121,10 +140,9 @@ final class CheckLineCargo {
             in=stream;
             while(stream.available()>0)trace();
         }
-        if(!errors.isEmpty())throw new AssertionError(errors);
-        if(layouts!=180 || active!=25902 || shots!=118 || records!=720)
-            throw new AssertionError("incomplete line coverage "+layouts+"/"+active+"/"+shots+"/"+records);
         System.out.println("OK line cargo build="+Version.buildString()+" layouts="+layouts+
-            " updates="+(layouts*144)+" active="+active+" shots="+shots+" records="+records);
+            " updates="+updates+" active="+active+" shots="+shots+" records="+records);
+        if(!errors.isEmpty() || layouts!=306 || updates!=31824 || active!=30904 || shots!=158 || records!=1044)
+            throw new AssertionError("line coverage "+errors);
     }
 }

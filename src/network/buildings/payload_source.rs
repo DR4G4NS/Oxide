@@ -10,7 +10,9 @@ use crate::{
         unit_types::unit_supports_env,
     },
     network::{
-        economy::{apply_move_in, create_unit_for_block, move_out_payload},
+        economy::{
+            apply_move_in, create_unit_for_block, move_out_payload, payload::flight::LineTurn,
+        },
         outbound::FrameEmit,
         world::{CarriedPayload, DynamicTile, DynamicWorld},
     },
@@ -96,6 +98,7 @@ pub(super) fn update(
     let key = t.identity();
     let delta = dt * t.modifiers.time_scale;
     let source = t.block == 416;
+    let mut work = LineTurn::default();
     if source {
         if !t.enabled {
             return false;
@@ -122,6 +125,7 @@ pub(super) fn update(
         if t.payload.is_none() {
             return false;
         }
+        work = LineTurn::slider(world, out, &mut t, dt);
         if apply_move_in(&mut t, delta) && t.enabled {
             t.payload = None;
         }
@@ -136,6 +140,7 @@ pub(super) fn update(
     } else {
         return false;
     }
+    work.commit(world, out);
     if send {
         move_out_payload(world, out, key.position, delta);
     }

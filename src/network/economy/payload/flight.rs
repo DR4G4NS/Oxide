@@ -138,6 +138,19 @@ fn prepare(
 pub(crate) struct LineTurn(Pending);
 
 impl LineTurn {
+    pub(crate) fn slider(
+        w: &DynamicWorld,
+        out: &dyn FrameEmit,
+        t: &mut DynamicTile,
+        dt: f32,
+    ) -> Self {
+        if !matches!(t.payload.as_deref(), Some(CarriedPayload::Build(_))) {
+            return Self::default();
+        }
+        let center = crate::network::buildings::payload::Motion::get(t).center(t);
+        Self::step(w, out, &mut t.payload, dt, center)
+    }
+
     pub(crate) fn step(
         w: &DynamicWorld,
         out: &dyn FrameEmit,
@@ -146,16 +159,27 @@ impl LineTurn {
         center: (f32, f32),
     ) -> Self {
         let mut work = Pending::default();
-        if let Some(CarriedPayload::Build(b)) = cargo.as_deref_mut() {
-            if advance_machine(w, out, &mut work, b, dt, center).is_none() {
-                *cargo = None;
-            }
-        }
+        advance_inner(w, out, &mut work, cargo, dt, center);
         Self(work)
     }
 
     pub(crate) fn commit(self, w: &DynamicWorld, out: &dyn FrameEmit) {
         self.0.commit(w, out)
+    }
+}
+
+fn advance_inner(
+    w: &DynamicWorld,
+    out: &dyn FrameEmit,
+    work: &mut Pending,
+    cargo: &mut Option<Box<CarriedPayload>>,
+    dt: f32,
+    center: (f32, f32),
+) {
+    if let Some(CarriedPayload::Build(b)) = cargo.as_deref_mut() {
+        if advance_machine(w, out, work, b, dt, center).is_none() {
+            *cargo = None;
+        }
     }
 }
 
@@ -279,15 +303,30 @@ fn advance_build(
         } else if t.block == 418 {
             crate::network::economy::update_heat_source(t, dt);
             true
+        } else if matches!(t.block, 404 | 405) {
+            let motion = crate::network::buildings::payload::Motion::get(t);
+            if motion.inbound {
+                let (dx, dy) = motion.cargo_offset.unwrap_or((motion.x, motion.y));
+                advance_inner(
+                    w,
+                    out,
+                    work,
+                    &mut t.payload,
+                    dt,
+                    (center.0 + dx, center.1 + dy),
+                );
+            }
+            crate::network::buildings::payload_production::recycle_step(w, t, dt, e, center, None)
         } else {
-            matches!(t.block, 404 | 405)
-                && crate::network::buildings::payload_production::recycle_step(
-                    w, t, dt, e, center, None,
-                )
+            false
         };
         (e, e, advanced)
     };
     let efficiency = [eff, optional].map(|e| (e.clamp(0., 1.) * 255.) as u8);
+    if matches!(t.block, 306 | 307 | 345..=348) {
+        // Passive storage keeps this sample after the hold is removed.
+        t.modifiers.storage_efficiency = efficiency;
+    }
     let sample = t.modifiers.carried.get_or_insert_default();
     sample.power_ready = power_ready;
     sample.efficiency = efficiency;

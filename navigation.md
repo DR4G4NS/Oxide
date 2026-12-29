@@ -1737,9 +1737,11 @@ JSON keeps that decision. Native saves retain the efficiency bytes and
 recompute eligibility when the machine updates.
 
 [CheckLineCargo](tools/inspect/CheckLineCargo.java) follows ten occupied
-machines through four conveyor types and two payload drivers. It compares
-25,920 updates, 118 shots and 720 cargo records with the outer building
-enabled or disabled and both values of `unitPayloadUpdate`. The held
+machines through four conveyor types, two payload drivers and both
+deconstructors. It also checks the loader and unloader with compatible
+machines and the approach into a payload void. It compares 31,824 updates,
+158 shots and 1,044 cargo records with the outer building enabled or
+disabled and both values of `unitPayloadUpdate`. The held
 building runs before the slide. It keeps its own power status and samples
 the position from the last slide. A conveyor runs its load even with unit
 payload updates disabled. `smoke_pilot.py --dock` reads three graphite

@@ -10,7 +10,7 @@ use crate::{
     network::{
         economy::{
             apply_move_in, inventory_add, inventory_count, inventory_remove, inventory_total,
-            move_out_payload, stored_liquid_amount,
+            move_out_payload, payload::flight::LineTurn, stored_liquid_amount,
         },
         outbound::FrameEmit,
         world::{CarriedPayload, DynamicTile, DynamicWorld},
@@ -272,7 +272,7 @@ pub(super) fn update(
         efficiency,
         power: supply,
     };
-    super::payload_production::update_storage_payload(world, &mut t);
+    let pending = LineTurn::slider(world, out, &mut t, dt);
     let leaving = should_export(&t);
     t.output_liquid_amount = 0.;
     if !leaving && apply_move_in(&mut t, delta) {
@@ -316,6 +316,8 @@ pub(super) fn update(
         live.stored_liquid = t.stored_liquid;
         live.liquid_amount = t.liquid_amount;
         state.store(&mut live);
+        drop(live);
+        pending.commit(world, out);
         changed = true;
     }
     if leaving {
