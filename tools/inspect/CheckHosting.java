@@ -22,7 +22,29 @@ public final class CheckHosting {
     static Object server;
     static Field pause;
     static int saves, restores, steps, opens;
-    static int logs,socketReplies;
+    static int logs,socketReplies,settings,startupPort;
+    static void settings(Path root) throws Exception {
+        try(var in=new DataInputStream(Files.newInputStream(root.resolve("settings.bin")))){
+            int count=in.readUnsignedByte();
+            eq("configuration count",count,Config.all.size);
+            for(int pass=0;pass<2;pass++){
+                java.util.Set<String> seen=new java.util.HashSet<>();
+                for(int i=0;i<count;i++){
+                    String key=in.readUTF(),command=in.readUTF(),expected=in.readUTF();
+                    Config setting=Config.all.find(c->c.name.equals(key));
+                    if(setting==null || !seen.add(key))throw new AssertionError("invalid setting "+key);
+                    if(commands!=null){
+                        Log.level=Log.LogLevel.err;
+                        commands.handleMessage(command);
+                        eq(command,expected,String.valueOf(setting.get()));
+                    }
+                    if(pass==1)eq("reset "+key,expected,String.valueOf(setting.defaultValue));
+                    settings++;
+                }
+            }
+            eq("end of settings",-1,in.read());
+        }
+    }
     static void localSocket() throws Exception {
         if(server==null)return;
         Config.logging.set(false);
@@ -143,6 +165,7 @@ public final class CheckHosting {
                 eq("end of startup",-1,input.read());
             }
         }
+        startupPort=Config.port.num();
         Log.level=Log.LogLevel.err;
         Config.autosaveSpacing.set(2);
         Time.time=0f;
@@ -241,7 +264,8 @@ public final class CheckHosting {
         eq("Oxide save",47,state.wave);
         journal(root);
         localSocket();
+        settings(root);
         System.out.println("OK hosting build="+Version.buildString()+" steps="+steps+" saves="+saves+
-            " restores="+restores+" wave="+state.wave+" serverCommands="+opens+" startupPort="+Config.port.num()+" logEntries="+logs+" replies="+socketReplies);
+            " restores="+restores+" wave="+state.wave+" serverCommands="+opens+" startupPort="+startupPort+" logEntries="+logs+" replies="+socketReplies+" settings="+settings);
     }
 }

@@ -492,10 +492,15 @@ impl ServerCommand {
                     key: Some((*key).to_string()),
                     value: None,
                 }),
-                [key, value @ ..] => Some(ServerCommand::Config {
-                    key: Some((*key).to_string()),
-                    value: Some(value.join(" ")),
-                }),
+                [key, ..] => {
+                    // Arc treats the value as a single variadic parameter.
+                    // Preserve spaces within announcements and startup lists.
+                    let tail = trimmed[parts[0].len()..].trim_start();
+                    Some(ServerCommand::Config {
+                        key: Some((*key).to_string()),
+                        value: Some(tail[key.len()..].trim_start().to_owned()),
+                    })
+                }
             },
             // `team <name...> <team>`: the team is the last argument, so names
             // with spaces work (runtime resolves names/uuid case-insensitively).

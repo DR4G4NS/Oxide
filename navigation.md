@@ -336,7 +336,15 @@ pause, retention and `loadautosave`. Their startup handler verifies
 setting and an edit to the next startup list. The desktop JARs provide Arc's
 interval and collection behavior and the official save reader.
 
-The same probe compares six console defaults in both JARs. On each
+The same probe compares all 34 `Administration.Config` names and reset
+values on both JARs. On the dedicated servers it exercises 34 assignments
+and 34 resets through the actual command handler. The updater stays off.
+The Rust test reloads both settings snapshots from disk. On a fresh
+installation Oxide retains its historical name, description and 50 ms
+interval. Explicit `config name default`, `config desc default` and
+`config snapshotInterval default` select Server, off and 200 ms respectively.
+
+It also compares six console defaults in both JARs. On each
 server JAR it submits two commands over an ephemeral loopback socket and
 compares the reply text without terminal colors. It checks ten writes, including UTF-8 byte counts, an open log exactly at
 the limit, a restart at equality and a limit change that reopens a lower

@@ -119,6 +119,14 @@ impl Administration {
         *self.limits.read()
     }
 
+    pub(crate) fn limits_default(key: &str) -> Option<String> {
+        Limits::default()
+            .entries()
+            .into_iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(key))
+            .map(|(_, value)| value)
+    }
+
     pub(crate) fn set_limit(&self, key: &str, value: &str) -> Result<(), &'static str> {
         let mut limits = self.limits.write();
         let number = || {

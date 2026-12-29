@@ -868,36 +868,62 @@ impl ConsoleHandler {
         }
     }
 
-    /// `config [key [value...]]`: runtime overrides for name, desc, build,
-    /// versionType and maxPlayers. Values live in Administration so the
-    /// discovery encoder and ConnectPacket validation can read them
-    /// (orchestrator integration, see console_impl.md).
+    fn config_entries(&self) -> impl Iterator<Item = (&'static str, String)> {
+        [
+            ("name", self.admin.server_name()),
+            ("desc", self.admin.server_description()),
+            ("build", self.admin.server_build().to_string()),
+            ("versionType", self.admin.server_version_type()),
+            ("maxPlayers", self.admin.get_player_limit().to_string()),
+            ("strict", self.admin.strict_connections().to_string()),
+            ("whitelist", self.admin.is_whitelist_enabled().to_string()),
+            ("enableVotekick", self.admin.votekick_enabled().to_string()),
+            (
+                "snapshotInterval",
+                self.admin.snapshot_interval().to_string(),
+            ),
+            (
+                "roundExtraTime",
+                (self.admin.round_wait_ticks() / 60).to_string(),
+            ),
+            ("autoUpdate", "false".to_owned()),
+        ]
+        .into_iter()
+        .chain(self.admin.limits().entries())
+        .chain(self.admin.hosting().entries())
+    }
+
     fn manage_config(&self, key: Option<&str>, value: Option<&str>) {
-        let show_all = || {
-            println!("All config values:");
-            println!("| name: {}", self.admin.server_name());
-            println!("| desc: {}", self.admin.server_description());
-            println!("| build: {}", self.admin.server_build());
-            println!("| versionType: {}", self.admin.server_version_type());
-            println!("| maxPlayers: {}", self.admin.get_player_limit());
-            println!("| strict: {}", self.admin.strict_connections());
-            println!("| whitelist: {}", self.admin.is_whitelist_enabled());
-            println!("| enableVotekick: {}", self.admin.votekick_enabled());
-            println!("| snapshotInterval: {}", self.admin.snapshot_interval());
-            println!("| roundExtraTime: {}", self.admin.round_wait_ticks() / 60);
-            for (key, value) in self
-                .admin
-                .limits()
-                .entries()
-                .into_iter()
-                .chain(self.admin.hosting().entries())
-            {
-                println!("| {key}: {value}");
-            }
-        };
         let Some(key) = key else {
-            show_all();
+            println!("All config values:");
+            for (name, value) in self.config_entries() {
+                println!("| {name}: {value}");
+            }
             return;
+        };
+        if key.eq_ignore_ascii_case("autoUpdate") {
+            if matches!(value, Some("true" | "on")) {
+                warn!("The bleeding-edge JAR updater is unavailable on Oxide.");
+            }
+            println!("'autoUpdate' is currently false.");
+            return;
+        }
+        // Explicit resets follow the official operator defaults. Preserve
+        // Oxide's original listing and 50 ms cadence on an unconfigured boot.
+        let normalized = key.to_ascii_lowercase();
+        let reset;
+        let value = if value == Some("default") {
+            reset = Administration::limits_default(&normalized);
+            match normalized.as_str() {
+                "name" | "servername" => Some("Server"),
+                "desc" | "description" => Some("off"),
+                "snapshotinterval" => Some("200"),
+                "roundextratime" => Some("12"),
+                "strict" | "enablevotekick" => Some("true"),
+                _ => reset.as_deref().or(value),
+            }
+        } else {
+            value
         };
         if let Some((name, current)) = self
             .admin
@@ -982,7 +1008,6 @@ impl ConsoleHandler {
             }
             return;
         }
-        let normalized = key.to_lowercase();
         let matches = |name: &str| normalized == name;
         let known = matches("name")
             || matches("servername")
@@ -1034,9 +1059,10 @@ impl ConsoleHandler {
             return;
         };
         if matches("name") || matches("servername") {
-            self.admin.set_server_name(value);
+            self.admin.set_server_name(&value.replace("\\n", "\n"));
         } else if matches("desc") || matches("description") {
-            self.admin.set_server_description(value);
+            self.admin
+                .set_server_description(&value.replace("\\n", "\n"));
         } else if matches("build") {
             match value.parse::<i32>() {
                 Ok(build) => self.admin.set_server_build(build),
@@ -1675,6 +1701,93 @@ mod tests {
         let reloaded = Administration::with_file(path.clone());
         assert!(!reloaded.is_admin("uuid-boss"));
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn dedicated_settings_match_assignments_resets_and_restart() {
+        use crate::network::codec::Writes;
+        let (handler, _rx) = harness("settings");
+        let mut data = Vec::new();
+        let cases = [
+            ("name", "Test  server"),
+            ("desc", r"First\nSecond"),
+            ("port", "7123"),
+            ("autoUpdate", "off"),
+            ("showConnectMessages", "false"),
+            ("enableVotekick", "off"),
+            ("startCommands", "config motd Hello,config port 6666"),
+            ("logging", "off"),
+            ("strict", "false"),
+            ("antiSpam", "false"),
+            ("interactRateWindow", "4"),
+            ("interactRateLimit", "35"),
+            ("interactRateKick", "75"),
+            ("messageRateLimit", "7"),
+            ("messageSpamKick", "9"),
+            ("packetSpamLimit", "400"),
+            ("uuidChangeLimit", "2"),
+            ("uuidChangeTimePeriod", "12"),
+            ("chatSpamLimit", "16"),
+            ("socketInput", "off"),
+            ("socketInputPort", "6857"),
+            ("socketInputAddress", "::1"),
+            ("allowCustomClients", "true"),
+            ("whitelist", "on"),
+            ("motd", r"Welcome\nBack"),
+            ("autosave", "on"),
+            ("autosaveAmount", "7"),
+            ("autosaveSpacing", "72"),
+            ("debug", "true"),
+            ("snapshotInterval", "104"),
+            ("autoPause", "on"),
+            ("roundExtraTime", "18"),
+            ("maxLogLength", "2345678"),
+            ("logCommands", "off"),
+        ];
+        let values = |handler: &ConsoleHandler| {
+            handler
+                .config_entries()
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        let before = values(&handler);
+        let path = handler.admin.file_path();
+        assert_eq!(before.len(), cases.len() + 3);
+        data.write_b(cases.len() as u8).unwrap();
+        for reset in [false, true] {
+            for (name, value) in cases {
+                let setting = if reset { "default" } else { value };
+                let command = format!("config {} {setting}", name.to_ascii_uppercase());
+                let parsed = ServerCommand::parse(&command).unwrap();
+                assert!(!handler.handle_command(parsed).await);
+                let after = values(&handler);
+                let expected = if reset {
+                    match name {
+                        "name" => "Server",
+                        "desc" => "off",
+                        "snapshotInterval" => "200",
+                        _ => &before[name],
+                    }
+                    .to_owned()
+                } else {
+                    match value {
+                        "on" => "true".to_owned(),
+                        "off" => "false".to_owned(),
+                        _ => value.replace("\\n", "\n"),
+                    }
+                };
+                assert_eq!(after[name], expected, "{command}");
+                data.write_utf(name).unwrap();
+                data.write_utf(&command).unwrap();
+                data.write_utf(&after[name]).unwrap();
+            }
+            let (mut again, _) = harness("settings-readback");
+            again.admin = Administration::with_file(path.clone());
+            assert_eq!(values(&again), values(&handler));
+        }
+        std::fs::remove_file(path).unwrap();
+        if let Some(dir) = std::env::var_os("OXIDE_HOSTING_FIXTURES") {
+            std::fs::write(std::path::Path::new(&dir).join("settings.bin"), data).unwrap();
+        }
     }
 
     #[tokio::test]
