@@ -45,58 +45,46 @@ fn occupied(world: &DynamicWorld, pos: i32, team: u8) -> bool {
     })
 }
 
-pub(crate) fn advance(world: &DynamicWorld, out: &dyn FrameEmit) -> bool {
-    let mut doors: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|t| !t.modifiers.editor_placed)
-        .filter(|t| t.block == AUTO_DOOR.block)
-        .map(|t| (t.generation, t.position))
-        .collect();
-    if doors.len() > 1 {
-        let group = world.game_state.extras.buildings.lock();
-        doors.sort_unstable_by_key(|&(g, k)| (group.slot(k, g).unwrap_or(usize::MAX), g, k));
-    }
+pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, tile: &DynamicTile) -> bool {
     let now = *world.game_state.simulation_time.read();
-    let mut changed = false;
-    for (generation, pos) in doors {
-        let team = {
-            let Some(mut t) = world
-                .tiles
-                .get_mut(&pos)
-                .filter(|t| t.block == AUTO_DOOR.block && t.generation == generation)
-            else {
-                continue;
-            };
-            // Interval.get uses the elapsed clock even when updates were
-            // disabled. A successful poll discards any excess time.
-            let last = t.production_progress;
-            if !t.enabled || (now >= last && now - last < AUTO_DOOR.period) {
-                continue;
-            }
-            t.production_progress = now;
-            t.team
-        };
-        let open = occupied(world, pos, team);
-        {
-            let Some(mut t) = world.tiles.get_mut(&pos).filter(|t| {
-                t.block == AUTO_DOOR.block && t.generation == generation && t.team == team
-            }) else {
-                continue;
-            };
-            if t.door_open == open {
-                continue;
-            }
-            t.door_open = open;
-        }
-        crate::network::buildings::placement::repack_door(world, pos, AUTO_DOOR.block, open);
-        world.navigation_revision.fetch_add(1, Ordering::Relaxed);
-        if let Ok(frame) = encode_auto_door_toggle_frame(pos, open) {
-            out.broadcast(frame);
-        }
-        changed = true;
+    let last = tile.production_progress;
+    // A disabled door keeps the previous poll time. The next successful
+    // scan resets it to the current time and discards the excess.
+    if !tile.enabled || (now >= last && now - last < AUTO_DOOR.period) {
+        return false;
     }
-    changed
+    let pos = tile.position;
+    let open = occupied(world, pos, tile.team);
+    {
+        let Some(mut live) = world
+            .tiles
+            .get_mut(&pos)
+            .filter(|t| t.identity() == tile.identity() && t.team == tile.team)
+        else {
+            return false;
+        };
+        live.production_progress = now;
+        if live.door_open == open {
+            return false;
+        }
+        live.door_open = open;
+    }
+    crate::network::buildings::placement::repack_door(world, pos, AUTO_DOOR.block, open);
+    world.navigation_revision.fetch_add(1, Ordering::Relaxed);
+    if let Ok(frame) = encode_auto_door_toggle_frame(pos, open) {
+        out.broadcast(frame);
+    }
+    true
+}
+
+#[cfg(test)]
+pub(crate) fn advance(world: &DynamicWorld, out: &dyn FrameEmit) -> bool {
+    crate::network::buildings::activity::advance(
+        world,
+        0.,
+        |block| block == AUTO_DOOR.block,
+        |tile| update(world, out, &tile),
+    )
 }
 
 #[cfg(test)]

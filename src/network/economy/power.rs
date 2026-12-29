@@ -16,6 +16,10 @@ use dashmap::DashMap;
 
 use super::*;
 mod batteries;
+mod diodes;
+#[cfg(test)]
+pub(crate) use diodes::apply_power_diode_transfers;
+pub(crate) use diodes::Diodes;
 pub(super) mod carried;
 mod graph;
 mod inputs;
@@ -378,25 +382,14 @@ pub(crate) fn compute_power_efficiency(
 }
 
 pub(crate) fn advance_grid(world: &DynamicWorld, delta_ticks: f32) -> HashMap<i32, f32> {
-    advance(world, delta_ticks, Sample::BeforeBuildings)
+    let efficiency = calculate(world, Some(delta_ticks.max(0.)), Sample::BeforeBuildings);
+    refresh_beam_power_links(world);
+    efficiency
 }
 
 #[cfg(test)]
 pub(crate) fn update_power_network(world: &DynamicWorld, delta_ticks: f32) -> HashMap<i32, f32> {
-    advance(world, delta_ticks, Sample::Immediate)
-}
-
-fn advance(
-    world: &DynamicWorld,
-    delta_ticks: f32,
-    sample: Sample,
-) -> std::collections::HashMap<i32, f32> {
-    let efficiency = calculate(world, Some(delta_ticks.max(0.0)), sample);
-    // P1: PowerDiode (305) — insulated block that transfers battery energy
-    // from its BACK PowerGraph component to its FRONT component when the
-    // back is more charged (PowerDiodeBuild.updateTile). The diode itself
-    // never joins the two networks (it has no PowerRole and power_connected
-    // only links power-role vertices).
+    let efficiency = calculate(world, Some(delta_ticks.max(0.)), Sample::Immediate);
     apply_power_diode_transfers(world);
     refresh_beam_power_links(world);
     efficiency
@@ -483,92 +476,6 @@ pub(crate) fn power_component_at(
         &components,
         components[index],
     ))
-}
-
-/// Official PowerDiodeBuild.updateTile (158.1): compare the complete power
-/// graphs touching the back/front ports, then use PowerGraph.transferPower on
-/// every enabled battery in those components. Only flows back -> front.
-pub(crate) fn apply_power_diode_transfers(world: &DynamicWorld) {
-    let mut diodes: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|t| !t.modifiers.editor_placed)
-        .filter(|tile| tile.block == 305 && tile.enabled)
-        .map(|tile| {
-            let back = offset_position(tile.position, tile.rotation.wrapping_add(2) % 4);
-            let front = offset_position(tile.position, tile.rotation);
-            (tile.generation, tile.position, back, front, tile.team)
-        })
-        .collect();
-    if diodes.is_empty() {
-        return;
-    }
-    diodes.sort_unstable();
-    let vertices = power_role_vertices(world);
-    let components = power_graph_components(world, &vertices);
-    let index_by_position: HashMap<i32, usize> = vertices
-        .iter()
-        .enumerate()
-        .map(|(index, (tile, _))| (tile.position, index))
-        .collect();
-
-    for (_, _, back, front, team) in diodes {
-        let Some(back_tile) = dynamic_at(world, back) else {
-            continue;
-        };
-        let Some(front_tile) = dynamic_at(world, front) else {
-            continue;
-        };
-        if back_tile.team != team || front_tile.team != team {
-            continue;
-        }
-        let Some(&back_index) = index_by_position.get(&back_tile.position) else {
-            continue;
-        };
-        let Some(&front_index) = index_by_position.get(&front_tile.position) else {
-            continue;
-        };
-        let back_component = components[back_index];
-        let front_component = components[front_index];
-        if back_component == front_component {
-            continue;
-        }
-        let bank = |id| {
-            Bank::collect(
-                world,
-                vertices
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, member)| (components[index] == id).then_some(member)),
-            )
-        };
-        let back_bank = bank(back_component);
-        let front_bank = bank(front_component);
-        let (back_capacity, back_stored) = (back_bank.capacity, back_bank.stored);
-        let (front_capacity, front_stored) = (front_bank.capacity, front_bank.stored);
-        if back_capacity <= 0.0 || front_capacity <= 0.0 {
-            continue;
-        }
-        // Official guard: only transfer when the back graph is MORE charged.
-        if back_stored / back_capacity <= front_stored / front_capacity {
-            continue;
-        }
-        let target_percentage = (front_stored + back_stored) / (front_capacity + back_capacity);
-        let amount = (target_percentage * front_capacity - front_stored) / 2.0;
-        let amount = amount.clamp(0., (front_capacity - front_stored).max(0.));
-        let mut meter = world.game_state.extras.power_meter.write();
-        *meter
-            .transfers
-            .entry((back_tile.position, back_tile.generation))
-            .or_default() -= amount;
-        *meter
-            .transfers
-            .entry((front_tile.position, front_tile.generation))
-            .or_default() += amount;
-        drop(meter);
-        back_bank.transfer(Some(world), -amount);
-        front_bank.transfer(Some(world), amount);
-    }
 }
 
 /// A consumer with missing inputs gets a hypothetical power level. It

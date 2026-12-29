@@ -184,6 +184,8 @@ enum Turn<'a> {
     Logic(&'a crate::network::simulation::logic::BuildingTurn),
     Projector(&'static crate::game::building::ProjectorStats),
     Sensor,
+    AutoDoor,
+    Diode,
     BuildTower,
     Regen,
     Shockwave,
@@ -222,6 +224,8 @@ impl Turn<'_> {
         }
         Some(match block {
             244 | 251 => Self::Sensor,
+            239 => Self::AutoDoor,
+            305 => Self::Diode,
             252 => Self::BuildTower,
             economy::REGEN_PROJECTOR_BLOCK => Self::Regen,
             economy::SHOCKWAVE_TOWER_BLOCK => Self::Shockwave,
@@ -271,6 +275,7 @@ pub(crate) fn simulate_active_buildings(
     let programs = logic::building_turns(world);
     let mut defend = combat::defense_driver(world, out, delta);
     let mut thermal = heat::Turns::default();
+    let mut diodes = economy::Diodes::default();
     let mut regen = economy::regen::Turns::default();
     let drivers = super::driver::Turns::begin(world, delta);
     let mut pads = super::landing::Turns::default();
@@ -303,6 +308,8 @@ pub(crate) fn simulate_active_buildings(
                     delta,
                     energy,
                 ),
+                Turn::AutoDoor => economy::doors::update(world, out, &tile),
+                Turn::Diode => diodes.update(world, &tile),
                 Turn::BuildTower => super::build_tower::tick(world, out, &tile, delta, energy),
                 Turn::Regen => {
                     regen.update(world, tile, delta, energy);

@@ -916,6 +916,11 @@ Run `cargo test --locked --lib power_trace:: -- --test-threads=1` to
 exercise these fixtures, shared batteries and diode transfers. The
 [JAR grid test](tools/inspect/CheckGrid.java) compares 11,520 ticks and
 480 snapshots of mixed supply, plus 5,760 ticks of chained diodes.
+[CheckUtilities](tools/inspect/CheckUtilities.java) compares a processor's
+view of two battery levels, door state and solidity across another 5,760
+ticks. Diodes and blast doors act at their own places in the building
+group. Each transfer re-reads the available charge in both networks.
+The grid's stored-power statistic still describes the earlier graph pass.
 
 ### Core deposits and statistics
 

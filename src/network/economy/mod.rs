@@ -117,6 +117,7 @@ pub(crate) mod doors;
 pub(crate) mod loader;
 pub(crate) mod regen;
 mod repair;
+#[cfg(test)]
 pub(crate) use doors::advance as simulate_auto_doors;
 pub(crate) mod stations;
 pub(crate) mod strategic;
@@ -138,17 +139,17 @@ pub(crate) use support::{
 };
 
 mod power;
-#[cfg(test)]
-pub(crate) use power::update_power_network;
+pub(crate) use power::Diodes;
 pub(crate) use power::{
-    active_cycle_item, advance_grid, apply_power_diode_transfers, beam_east_target, beam_node_spec,
-    beam_nodes_connected, beam_target, calculate_power_network, compute_power_efficiency,
-    continuous_liquid_efficiency, economy_is_power_node, effective_power_role,
-    generator_efficiency, item_explosiveness, output_item_fits, power_component_at,
-    power_connected, power_graph_components, power_role, power_role_vertices,
-    refresh_beam_power_links, sample_consumption, should_consume_power, snapshot_for_component,
-    stored_liquid_amount,
+    active_cycle_item, advance_grid, beam_east_target, beam_node_spec, beam_nodes_connected,
+    beam_target, calculate_power_network, compute_power_efficiency, continuous_liquid_efficiency,
+    economy_is_power_node, effective_power_role, generator_efficiency, item_explosiveness,
+    output_item_fits, power_component_at, power_connected, power_graph_components, power_role,
+    power_role_vertices, refresh_beam_power_links, sample_consumption, should_consume_power,
+    snapshot_for_component, stored_liquid_amount,
 };
+#[cfg(test)]
+pub(crate) use power::{apply_power_diode_transfers, update_power_network};
 
 pub(crate) mod heat;
 #[cfg(test)]

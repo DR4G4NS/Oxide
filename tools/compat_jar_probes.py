@@ -1110,6 +1110,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "elevation_gap_separates_turret_scan_from_radar_homing_beams_and_contacts",
         ], "CheckLift", f"OK flight masks build={target.build} heights=700 "
             "transitions=280 eligible=840 scans=480 checks=7180")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "door_and_diode_updates_are_visible_at_the_processor_slot",
+        ], "CheckUtilities", f"OK utilities build={target.build} layouts=12 steps=5760 open=2736 "
+            "levels=10560 locked=1368 off=972")
         fixture_probe(jar_path, tmp_path, "OXIDE_DOOR_FIXTURES", [
             "auto_door_toggles_follow_hitbox_edges_liftoff_and_elapsed_disabled_time",
         ], "CheckDoors", f"OK automatic doors build={target.build} cases=8 ticks=7680 "

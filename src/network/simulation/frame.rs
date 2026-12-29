@@ -92,9 +92,6 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
         crate::network::combat::finish_player_combat(world, out, delta, false)
     };
 
-    if !editing {
-        dirty |= simulate_auto_doors(world, out);
-    }
     // Share the construction lock with plan receipt and save capture
     // without holding it over movement, power or building updates.
     {
