@@ -644,6 +644,7 @@ fn processor_edits_keep_binding_indices_until_the_building_is_replaced() {
 mod edits;
 mod turns;
 
+mod assembly;
 mod cargo;
 mod container_route;
 mod drivers;

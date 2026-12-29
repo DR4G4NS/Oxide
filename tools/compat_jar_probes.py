@@ -1210,6 +1210,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_TETHER_FIXTURES", [
             "cargo_tether_consumption_and_spawn_records",
         ], "CheckTethers", f"OK tethers build={target.build} cases=10 ticks=12000 bodies=413 packets=17")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "assembly_consumption_tracks_module_arrivals_and_processor_order",
+        ], "CheckAssemblyTurns", f"OK assembly turns build={target.build} cases=36 steps=5184 "
+            "active=2673 waiting=144 stocked=4446 working=4419")
         fixture_probe(jar_path, tmp_path, "OXIDE_ASSEMBLY_CYCLE_FIXTURES", [
             "assembly_consumption_progress_changes_and_release_match_all_plans",
             "assembly_output_is_held_only_by_a_compatible_allied_receiver",

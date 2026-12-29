@@ -188,7 +188,7 @@ fn has_turn(block: i16) -> bool {
             244 | 251 | 253..=256 | 271 | 281 | 282 | 384 | 385 | 397
         )
         || crate::network::economy::is_unit_payload_block(block)
-        || matches!(block, 398..=409 | 416 | 417 | 426..=428)
+        || matches!(block, 393..=409 | 416 | 417 | 426..=428)
         || heat::handles(block)
         || generators::building_turn(block)
         || liquids::handles(block)
@@ -243,6 +243,21 @@ pub(crate) fn simulate_active_buildings(
                 crate::network::economy::unit_production_turn(
                     world,
                     out,
+                    tile,
+                    delta,
+                    energy.unwrap_or(0.),
+                )
+            } else if matches!(tile.block, 393..=395) {
+                crate::network::economy::assembly::tick(
+                    world,
+                    out,
+                    &tile,
+                    delta,
+                    energy.unwrap_or(0.),
+                )
+            } else if tile.block == 396 {
+                crate::network::economy::update_assembler_module(
+                    world,
                     tile,
                     delta,
                     energy.unwrap_or(0.),

@@ -159,11 +159,14 @@ mod erekir;
 pub(crate) use erekir::{
     assembler_for_module, assembler_plan, assembler_tier, beam_drill_facing, deliver_item_to,
     duct_accept_item, duct_speed, erekir_drill_spec, erekir_offset_by, is_erekir_conveyor_block,
-    is_erekir_duct_block, is_erekir_turret_block, module_tier, simulate_erekir_assemblers,
+    is_erekir_duct_block, is_erekir_turret_block, module_tier, update_assembler_module,
     wall_ore_drop,
 };
 #[cfg(test)]
-pub(crate) use erekir::{simulate_erekir_crafters, simulate_erekir_drills, simulate_erekir_ducts};
+pub(crate) use erekir::{
+    simulate_erekir_assemblers, simulate_erekir_crafters, simulate_erekir_drills,
+    simulate_erekir_ducts,
+};
 
 #[cfg(test)]
 mod tests;

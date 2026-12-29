@@ -142,8 +142,6 @@ fn buildings_and_projectiles(
         }
     }
     dirty |= simulate_tethers(world, out, delta, power);
-    // Production samples the newly assigned formation after the drone update.
-    dirty |= simulate_erekir_assemblers(world, out, delta, power);
     dirty |=
         crate::network::buildings::activity::simulate_active_buildings(world, out, delta, power);
     dirty |= crate::network::simulation::remaining::simulate_remaining(world, out, delta);

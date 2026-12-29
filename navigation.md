@@ -1653,6 +1653,11 @@ deliver 2,400 graphite into storage. Both real clients inspect a separate
 processor's record of five active stations in survival. It includes the
 Manifold loader, all three repair blocks and the shockwave tower.
 
+[CheckAssemblyTurns](tools/inspect/CheckAssemblyTurns.java) compares all
+six assembly plans. Each receives a final wall, directly or through a
+module. Six placement orders per plan cover consumption, processor reads,
+progress and the next random value across 5,184 updates.
+
 The production smoke also accepts `OXIDE_SMOKE_MAP_FILE=/absolute/path/to/map.msav`.
 It places its finite-input production fixture in a separate trial save under
 `target/`, preserving the supplied map and existing player saves. The air cycle

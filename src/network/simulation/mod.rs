@@ -55,7 +55,6 @@ use crate::network::economy::payload::{
 use crate::network::economy::power_role;
 use crate::network::economy::projectile_position;
 use crate::network::economy::simulate_auto_doors;
-use crate::network::economy::simulate_erekir_assemblers;
 use crate::network::economy::simulate_navanax_suppression;
 use crate::network::economy::simulate_shock_mines;
 use crate::network::economy::simulate_tethers;
