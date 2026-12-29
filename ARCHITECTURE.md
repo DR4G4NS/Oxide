@@ -175,6 +175,15 @@ The JSON reader retains all bits of the two double-precision values.
 
 [Dedicated server settings](src/state/administration/hosting.rs) persist in the administration file. Empty-room pause ownership and the native save timer belong to each running world. The simulation checks the timer before applying the pause. [Native rotation](src/network/wire/persistence/autosave.rs) captures a consistent MSAV at that boundary. One native job may wait for the shared writer, which checks the same generation as JSON before committing and only then retires old files in the dedicated directory. The original JSON autosave uses its independent wall clock. Restoring that slot preserves the managed campaign ledger.
 
+The [operator journal](src/console/journal.rs) shares tracing events and
+command replies with the [optional console](src/console/socket.rs). A
+dedicated thread owns the log file. Its queue holds 2,048 entries. Producers
+never wait on disk and the launcher reports overflow on shutdown. The
+socket uses its own 512-entry broadcast channel and a loopback-only
+listener. A new binding drops the previous session. Operator commands
+enter the same handler as standard input. File and socket settings reach
+these tasks through a watch channel separate from game state.
+
 [Team queues](src/engine/world_stream/plans.rs) use the save's temporary
 content table when restored. The raw codec retains the input bytes. A
 modern load clears each named team and takes the first plan per position.

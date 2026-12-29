@@ -336,6 +336,15 @@ pause, retention and `loadautosave`. Their startup handler verifies
 setting and an edit to the next startup list. The desktop JARs provide Arc's
 interval and collection behavior and the official save reader.
 
+The same probe compares six console defaults in both JARs. On each
+server JAR it submits two commands over an ephemeral loopback socket and
+compares the reply text without terminal colors. It checks ten writes, including UTF-8 byte counts, an open log exactly at
+the limit, a restart at equality and a limit change that reopens a lower
+number. Run `python3 tools/smoke/smoke_shutdown.py` for the live Oxide
+console. It changes address family during a connection, toggles file and
+debug output, disables the listener, reopens after standard input closes,
+then sends a wave immediately before `exit`.
+
 `config autoPause true` pauses a hosted game with no confirmed players.
 It is independent of team readiness in PvP. `config autosave true`
 enables [native rotation](src/network/wire/persistence/autosave.rs).

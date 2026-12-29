@@ -13,7 +13,22 @@ use std::io::IsTerminal;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tracing::{info, warn};
-use tracing_subscriber::FmtSubscriber;
+use tracing_subscriber::{
+    fmt::writer::{BoxMakeWriter, MakeWriterExt},
+    EnvFilter, FmtSubscriber,
+};
+
+fn log_filter(debug: bool) -> EnvFilter {
+    use tracing::level_filters::LevelFilter;
+    let default = if debug {
+        LevelFilter::DEBUG
+    } else {
+        LevelFilter::INFO
+    };
+    EnvFilter::builder()
+        .with_default_directive(default.into())
+        .from_env_lossy()
+}
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -28,23 +43,33 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let force_tui = config.tui;
     let tui_logs = use_tui.then(tui::LogBuffer::new);
 
-    let filter = || {
-        tracing_subscriber::EnvFilter::builder()
-            .with_default_directive(tracing::level_filters::LevelFilter::INFO.into())
-            .from_env_lossy()
+    let mut settings = admin.operator_settings();
+    let journal = oxide::console::journal::Journal::start(settings.clone(), "logs".into())?;
+    let mut debug = settings.borrow().debug;
+    let writer = match &tui_logs {
+        Some(logs) => BoxMakeWriter::new(logs.clone()),
+        None => BoxMakeWriter::new(std::io::stdout),
     };
-    if let Some(logs) = &tui_logs {
-        let subscriber = FmtSubscriber::builder()
-            .with_env_filter(filter())
-            .with_ansi(false)
-            .with_writer(logs.clone())
-            .finish();
-        tracing::subscriber::set_global_default(subscriber).expect("setting TUI subscriber failed");
-    } else {
-        let subscriber = FmtSubscriber::builder().with_env_filter(filter()).finish();
-        tracing::subscriber::set_global_default(subscriber)
-            .expect("setting default subscriber failed");
-    }
+    let subscriber = FmtSubscriber::builder()
+        .with_ansi(false)
+        .with_writer(writer.and(journal.mirror.clone()))
+        .with_env_filter(log_filter(debug))
+        .with_filter_reloading();
+    let filter = subscriber.reload_handle();
+    tracing::subscriber::set_global_default(subscriber.finish())?;
+    tokio::spawn(async move {
+        while settings.changed().await.is_ok() {
+            let new = settings.borrow_and_update().debug;
+            if new != debug {
+                debug = new;
+                if let Err(e) = filter.reload(log_filter(debug)) {
+                    warn!("Cannot update the diagnostic log level: {e}");
+                } else {
+                    tracing::debug!("Operator debug logging enabled");
+                }
+            }
+        }
+    });
 
     info!(
         "Starting Mindustry High-Performance Rust Server v{}",
@@ -160,7 +185,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tokio::select! {
         biased;
         result = shutdown_signal() => result?,
-        () = interactive => {}
+        () = interactive => {},
+        () = console.run_socket(&journal.mirror) => {}
     }
     console.shutdown().await?;
     Ok(())

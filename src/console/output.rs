@@ -14,6 +14,16 @@ fn sink_slot() -> &'static RwLock<Option<LineSink>> {
     SINK.get_or_init(|| RwLock::new(None))
 }
 
+fn mirror_slot() -> &'static RwLock<Option<LineSink>> {
+    static MIRROR: OnceLock<RwLock<Option<LineSink>>> = OnceLock::new();
+    MIRROR.get_or_init(|| RwLock::new(None))
+}
+
+/// Command replies also go to the operator journal, independent of the UI.
+pub(super) fn mirror_lines(sink: Option<LineSink>) {
+    *mirror_slot().write() = sink;
+}
+
 pub fn set_line_sink(sink: Option<LineSink>) {
     *sink_slot().write() = sink;
 }
@@ -21,6 +31,10 @@ pub fn set_line_sink(sink: Option<LineSink>) {
 pub fn write_line(line: String) {
     // Clone the Arc before invoking user code, so a sink can never be called
     // while the global routing lock is held.
+    let mirror = mirror_slot().read().clone();
+    if let Some(mirror) = mirror {
+        mirror(line.clone());
+    }
     let sink = sink_slot().read().clone();
     if let Some(sink) = sink {
         sink(line);

@@ -15,6 +15,14 @@ Keep the remaining case if a test covers only part of a divergence.
 
 ## Remaining vanilla behaviour and validation gaps
 
+### Dedicated server configuration
+
+The [operator socket](src/console/socket.rs) accepts only loopback addresses.
+The JAR also accepts non-local addresses for its unauthenticated console.
+A line may contain up to 65,536 bytes including its terminator. Oxide
+disconnects consumers that fall behind the bounded console output queue.
+The bleeding-edge JAR updater (`autoUpdate`) does not run in Oxide.
+
 ### Discovery requests on 160.5
 
 [CheckDiscovery](tools/inspect/CheckDiscovery.java) observes six replies

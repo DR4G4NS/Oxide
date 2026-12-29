@@ -22,6 +22,93 @@ public final class CheckHosting {
     static Object server;
     static Field pause;
     static int saves, restores, steps, opens;
+    static int logs,socketReplies;
+    static void localSocket() throws Exception {
+        if(server==null)return;
+        Config.logging.set(false);
+        Config.socketInputAddress.set("127.0.0.1");
+        Config.socketInputPort.set(0);
+        Log.level=Log.LogLevel.info;
+        Config.socketInput.set(true);
+        try{
+            java.net.ServerSocket endpoint=null;
+            for(int i=0;i<300;i++){
+                endpoint=(java.net.ServerSocket)CheckRegistry.field(server,"serverSocket");
+                if(endpoint!=null && endpoint.isBound())break;
+                Thread.sleep(10);
+            }
+            if(endpoint==null || !endpoint.isBound() || !endpoint.getInetAddress().isLoopbackAddress())
+                throw new AssertionError("missing local command endpoint");
+            try(var client=new java.net.Socket("127.0.0.1",endpoint.getLocalPort())){
+                client.setSoTimeout(5000);
+                client.getOutputStream().write("config name Screen only\r\nconfig name\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                var input=new BufferedReader(new InputStreamReader(client.getInputStream(),java.nio.charset.StandardCharsets.UTF_8));
+                for(String expected: new String[]{"name set to Screen only.","'name' is currently Screen only."}){
+                    String actual=input.readLine();
+                    if(actual==null)throw new EOFException("server command response");
+                    // Platform-dependent TTY highlighting is not part of the command text.
+                    eq("socket response",expected,actual.replaceAll("\\x1B\\[[0-9;]*m",""));
+                    socketReplies++;
+                }
+            }
+        }finally{
+            // Allow the peer EOF to reach the next accept before shutdown.
+            // Closing between readLine and accept races JDK socket cleanup.
+            var worker=(Thread)CheckRegistry.field(server,"socketThread");
+            if(worker!=null){
+                for(int i=0;i<100 && worker.isAlive();i++){
+                    if(java.util.Arrays.stream(worker.getStackTrace()).anyMatch(f->
+                            f.getClassName().equals("java.net.ServerSocket") && f.getMethodName().equals("accept")))break;
+                    Thread.sleep(5);
+                }
+            }
+            Config.socketInput.set(false);
+            if(worker!=null){
+                worker.join(2000);
+                eq("listener terminated",false,worker.isAlive());
+            }
+        }
+    }
+
+    static void journal(Path root) throws Exception {
+        try(var in=new DataInputStream(Files.newInputStream(root.resolve("journal.bin")))){
+            eq("logging",in.readBoolean(),Config.logging.defaultValue);
+            eq("byte limit",in.readInt(),Config.maxLogLength.defaultValue);
+            eq("debug",in.readBoolean(),Config.debug.defaultValue);
+            eq("socket default",in.readBoolean(),Config.socketInput.defaultValue);
+            eq("loopback",in.readUTF(),Config.socketInputAddress.defaultValue);
+            eq("command port",in.readInt(),Config.socketInputPort.defaultValue);
+            if(server==null)return;
+            var type=server.getClass();
+            var selected=type.getField("currentLogFile");
+            var folder=type.getField("logFolder");
+            var append=type.getMethod("logToFile",String.class);
+            var target=new Fi(Files.createTempDirectory(root,"operator-").toFile());
+            folder.setAccessible(true);
+            folder.set(server,target);
+            selected.set(server,null);
+            int steps=in.readUnsignedByte();
+            for(int i=0;i<steps;i++){
+                Config.maxLogLength.set(in.readInt());
+                var text=in.readUTF();
+                if(in.readBoolean())selected.set(server,null);
+                append.invoke(server,text);
+                eq("slot at "+i,in.readUTF(),((Fi)selected.get(server)).name());
+                logs++;
+            }
+            int count=in.readUnsignedByte();
+            eq("total files",count,target.list().length);
+            for(int i=0;i<count;i++){
+                String data=target.child("log-"+i+".txt").readString();
+                int cut=data.indexOf("[End of log file. Date: ");
+                eq("entries "+i,in.readUTF(),cut<0?data:data.substring(0,cut));
+                eq("footer "+i,in.readBoolean(),cut>=0);
+            }
+            eq("end of journal",-1,in.read());
+            Config.maxLogLength.set(Config.maxLogLength.defaultValue);
+        }
+    }
+
     static void init(Path root) throws Exception {
         var folder=Files.createTempDirectory(root,"hosting-");
         CheckRoundState.init(folder);
@@ -152,7 +239,9 @@ public final class CheckHosting {
         SaveIO.load(new Fi(root.resolve("autosaved.msav").toFile()));
         CheckCampaign.stopPathfinder();
         eq("Oxide save",47,state.wave);
+        journal(root);
+        localSocket();
         System.out.println("OK hosting build="+Version.buildString()+" steps="+steps+" saves="+saves+
-            " restores="+restores+" wave="+state.wave+" serverCommands="+opens+" startupPort="+Config.port.num());
+            " restores="+restores+" wave="+state.wave+" serverCommands="+opens+" startupPort="+Config.port.num()+" logEntries="+logs+" replies="+socketReplies);
     }
 }

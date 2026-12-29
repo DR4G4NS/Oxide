@@ -118,6 +118,10 @@ With `--save-file world-delta.json`, the example slots are `world-delta-before.j
 
 Native rotation is off by default. When enabled, the first active frame after loading can save immediately. Choose an exact file from `saves` with `load-msav auto/<filename>.msav`. Both official builds select the **oldest** modification time for `loadautosave`, with ties possible after rounding. Oxide preserves that choice and uses the older JSON slot `autosave1` for managed campaigns or when no native autosave exists. See the [recovery checks](navigation.md#administration-and-sessions).
 
+Local logs in `logs/log-N.txt` rotate at the first write after the active file exceeds `config maxLogLength` bytes (5 MiB by default). Use `config logging off` to stop file output and `config debug true` for more detail. Explicit `RUST_LOG` filters take priority.
+
+`config socketInput true` enables a single local TCP console on `localhost:6859`. Set `socketInputAddress` and `socketInputPort` before enabling it. **Any local process that connects gets full operator access without a password.** Only loopback addresses are allowed. Leave it off on shared hosts.
+
 Use `config whitelist true` to restrict admission to listed clients.
 `config allowCustomClients true` also accepts other version labels and the
 custom build number `-1`. It defaults to off. Clients still need to speak
@@ -289,6 +293,10 @@ Usa `reloadmaps` para actualizar la rotación. `nextmap` sin argumentos cambia d
 Con `--save-file world-delta.json`, estos ejemplos crean `world-delta-antes.json` y `world-delta-antes.msav`. Oxide lee las revisiones JSON 1 a 15 y escribe la 15. La exportación nativa usa Save13. Usa `--map-file` para empezar desde el mapa y `load-msav` para recuperar una partida en marcha, con sus reglas y temporizadores.
 
 La rotación nativa viene desactivada. Al activarla, la primera actualización tras la carga ya puede guardar. Para elegir un archivo de `saves`, usa `load-msav auto/<archivo>.msav`. En ambas versiones oficiales, `loadautosave` selecciona la fecha de modificación **más antigua**, con posibles empates por redondeo. Oxide conserva esa selección. En campañas gestionadas o si faltan guardados automáticos nativos, recurre al archivo JSON `autosave1`. Consulta las [pruebas de recuperación](navigation.md#administration-and-sessions).
+
+Los registros locales se guardan en `logs/log-N.txt`. El servidor cambia de archivo en la primera escritura después de superar `config maxLogLength` bytes (5 MiB por defecto). Usa `config logging off` para dejar de escribir archivos y `config debug true` para ver más detalles. Los filtros explícitos de `RUST_LOG` tienen prioridad.
+
+`config socketInput true` activa una consola TCP local para un operador en `localhost:6859`. Ajusta `socketInputAddress` y `socketInputPort` antes de activarla. **Cualquier proceso local que se conecte obtiene todos los permisos de consola sin contraseña.** Solo se admiten direcciones de bucle local. Mantén esta opción desactivada en equipos compartidos.
 
 Con `config whitelist true` solo entran los clientes de la lista blanca.
 `config allowCustomClients true` admite además otras etiquetas de versión

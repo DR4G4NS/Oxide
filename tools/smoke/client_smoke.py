@@ -17,10 +17,11 @@ from compatlib.release_jar import target_from_file, verify_current_jar
 
 
 @contextmanager
-def running(command, log, *, console=False):
+def running(command, log, *, console=False, env=None):
     with log.open("w") as output, subprocess.Popen(
         command,
         cwd=log.parent,
+        env=env,
         stdin=subprocess.PIPE if console else subprocess.DEVNULL,
         stdout=output,
         stderr=subprocess.STDOUT,
@@ -37,10 +38,10 @@ def running(command, log, *, console=False):
                     process.wait()
 
 
-def wait_ready(process, log, marker, *, timeout=25):
+def wait_ready(process, log, marker, *, timeout=25, occurrence=1):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if marker in log.read_text():
+        if log.read_text().count(marker) >= occurrence:
             return
         if process.poll() is not None:
             break

@@ -3,6 +3,7 @@
 use super::{write_atomic, PersistenceWorker, SavePermit, ScheduledSave, Snapshot};
 use crate::network::world::DynamicWorld;
 use crate::state::administration::hosting::Policy;
+use crate::state::timestamp::stamp;
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -19,43 +20,6 @@ pub(super) struct Archive {
 
 fn directory(base: &Path) -> PathBuf {
     base.with_extension("autosaves")
-}
-
-/// Use UTC for portable filenames. Bound the calendar to four digits.
-fn stamp(time: SystemTime) -> String {
-    let seconds = time
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-        .min(253_402_300_799);
-    let mut days = seconds / 86400;
-    let mut year = 1970 + 400 * (days / 146097);
-    days %= 146097;
-    let feb = loop {
-        let leap =
-            year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
-        let extra = u64::from(leap);
-        if days < 365 + extra {
-            break 28 + extra;
-        }
-        days -= 365 + extra;
-        year += 1;
-    };
-    let mut month = 1;
-    for length in [31, feb, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] {
-        if days < length {
-            break;
-        }
-        month += 1;
-        days -= length;
-    }
-    format!(
-        "{month:02}-{:02}-{year}_{:02}-{:02}-{:02}",
-        days + 1,
-        seconds / 3600 % 24,
-        seconds / 60 % 60,
-        seconds % 60
-    )
 }
 
 fn filename(map: &str, at: SystemTime) -> String {

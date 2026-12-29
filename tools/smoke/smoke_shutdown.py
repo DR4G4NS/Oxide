@@ -3,6 +3,8 @@
 import argparse
 import json
 import os
+import re
+import socket
 import signal
 import subprocess
 import tempfile
@@ -65,6 +67,75 @@ def rejected_write(binary, trial, port):
     print("SMOKE_OK shutdown write failure reported")
 
 
+def operator(binary, trial):
+    directory = trial / "operator"
+    directory.mkdir()
+    log = directory / "console.log"
+    command = [binary, "--no-tui", "--bind", "127.0.0.1", "--port", "0", "--start-paused"]
+    env = os.environ.copy()
+    env.pop("RUST_LOG", None)  # exercise config debug without a process override
+
+    def connect(address):
+        prefix = f"Local command socket listening on {address}:"
+        wait_ready(server, log, prefix)
+        port = int(re.findall(re.escape(prefix) + r"(\d+)", log.read_text())[-1])
+        return socket.create_connection((address.strip("[]"), port), timeout=8)
+
+    def read(client, expected):
+        data = b""
+        while expected not in data:
+            part = client.recv(16384)
+            if not part or len(data) > 512_000:
+                raise RuntimeError(f"missing {expected!r} in {data[-1000:]!r}")
+            data += part
+
+    def closed(client):
+        while client.recv(16384):
+            pass
+
+    with running(command, log, console=True, env=env) as server:
+        wait_ready(server, log, "Headless Console Ready")
+        if "Local command socket listening" in log.read_text():
+            raise RuntimeError("unexpected socket before enabling local input")
+        server.stdin.write(b"config socketInputPort 0\nconfig socketInput on\n")
+        server.stdin.flush()
+        with connect("127.0.0.1") as client:
+            client.sendall(b"config logging false\r\nconfig name Screen only\nconfig name\n")
+            read(client, b"'name' is currently Screen only.")
+            client.sendall(b"config logging true\nconfig debug on\n")
+            read(client, b"Operator debug logging enabled")
+            client.sendall(b"config debug false\nconfig maxLogLength 64\nstatus\n")
+            read(client, b"Wave: 1")
+            client.sendall(b"config maxLogLength default\nconfig socketInputAddress ::1\n")
+            closed(client)
+        with connect("[::1]") as client:
+            client.sendall(b"config socketInputAddress\n")
+            read(client, b"'socketInputAddress' is currently ::1.")
+            client.sendall(b"config socketInput off\n")
+            closed(client)
+        wait_ready(server, log, "socketInput set to false.")
+        server.stdin.write(b"config socketInput on\n")
+        server.stdin.flush()
+        server.stdin.close()
+        wait_ready(server, log, "Console input closed")
+        # Re-enabling with port zero selects a fresh ephemeral port.
+        wait_ready(server, log, "Local command socket listening on [::1]:", occurrence=2)
+        with connect("[::1]") as client:
+            client.sendall(b"runwave\nexit\n")
+            closed(client)
+        if server.wait(timeout=15) or "Shutdown complete" not in log.read_text():
+            raise RuntimeError(log.read_text()[-2400:])
+
+    files = list((directory / "logs").glob("log-*.txt"))
+    lines = "\n".join(path.read_text() for path in files)
+    if ("Screen only" in lines or "Shutdown complete" not in lines or
+            "[End of log file." not in lines or "Operator debug logging enabled" not in lines):
+        raise RuntimeError(f"incorrect console log selection across {len(files)} files")
+    if json.loads((directory / "world-delta.json").read_text())["wave"] != 2:
+        raise RuntimeError("operator wave lost before exit")
+    print(f"SMOKE_OK local console ipv4=true ipv6=true rebind=true wave=2 files={len(files)}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("port", type=int, nargs="?", default=6628)
@@ -77,6 +148,7 @@ def main():
     for wave, method in enumerate(methods, 1):
         exercise(binary, trial, args.port, method, wave)
     rejected_write(binary, trial, args.port)
+    operator(binary, trial)
 
 
 if __name__ == "__main__":

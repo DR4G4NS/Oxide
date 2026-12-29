@@ -4,6 +4,7 @@ pub(crate) mod display;
 mod history;
 pub(crate) mod hosting;
 use hosting::Hosting;
+pub use hosting::OperatorSettings;
 mod identity;
 use identity::Identities;
 pub(crate) use identity::{ClientKey, ClientLogin};
@@ -137,6 +138,7 @@ pub struct Administration {
     votekick_enabled: Arc<AtomicBool>,
     limits: Arc<RwLock<Limits>>,
     hosting: Arc<RwLock<Hosting>>,
+    operator: tokio::sync::watch::Sender<OperatorSettings>,
     address_windows: Arc<parking_lot::Mutex<AddressWindows>>,
     flood_ips: Arc<DashSet<String>>,
     last_messages: Arc<RwLock<HashMap<String, LastMessage>>>,
@@ -240,6 +242,7 @@ impl Administration {
             votekick_enabled: Arc::new(AtomicBool::new(true)),
             limits: Arc::default(),
             hosting: Arc::default(),
+            operator: tokio::sync::watch::channel(OperatorSettings::default()).0,
             address_windows: Arc::default(),
             flood_ips: Arc::default(),
             last_messages: Arc::default(),
@@ -1032,6 +1035,7 @@ impl Administration {
         self.votekick_enabled
             .store(data.votekick_enabled, Ordering::Relaxed);
         *self.limits.write() = data.limits;
+        self.operator.send_replace(data.hosting.operator.clone());
         *self.hosting.write() = data.hosting;
         {
             let mut identities = self.identities.write();

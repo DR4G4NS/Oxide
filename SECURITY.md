@@ -22,7 +22,9 @@ We will acknowledge the report and work on a fix before any public write-up.
 
 ## Administration
 
-Treat `admin-data.json` and save directories as private. Player history may include addresses, names and UUIDs. Omit them from public reports. Oxide stores a fingerprint of the server-specific client identifier for role and whitelist checks.
+Keep `config socketInput` disabled on shared machines. The optional TCP operator console accepts one unauthenticated connection at a time on loopback and can issue any console command. Do not forward its port. Limit write access to the working directory, including saved `startCommands`. Review them before restoring an administration file from another operator.
+
+Treat `admin-data.json`, `logs/` and save directories as private. Player history may include addresses, names and UUIDs. Omit them from public reports. Oxide stores a fingerprint of the server-specific client identifier for role and whitelist checks.
 
 Review UUID-only permissions when migrating a server. An entry granted before the first connection, including a legacy grant, is bound to the first admitted client's identifier. Verify the owner's identity before granting access and keep the server private during migration. Client-provided identifiers offer limited authentication. Use network access controls when identities matter.
 

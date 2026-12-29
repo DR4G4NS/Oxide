@@ -11,6 +11,8 @@ pub(crate) struct Hosting {
     pub motd: String,
     pub allow_custom_clients: bool,
     #[serde(flatten)]
+    pub operator: OperatorSettings,
+    #[serde(flatten)]
     pub policy: Policy,
 }
 
@@ -22,8 +24,54 @@ impl Default for Hosting {
             show_connect_messages: true,
             motd: "off".to_owned(),
             allow_custom_clients: false,
+            operator: OperatorSettings::default(),
             policy: Policy::default(),
         }
+    }
+}
+
+/// Mirrored separately so writes to the operator log never require a
+/// game or administration lock. Keep the socket off until explicitly enabled.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct OperatorSettings {
+    pub logging: bool,
+    pub debug: bool,
+    pub max_log_length: i32,
+    pub socket_input: bool,
+    pub socket_input_address: String,
+    pub socket_input_port: u16,
+}
+
+impl Default for OperatorSettings {
+    fn default() -> Self {
+        Self {
+            logging: true,
+            debug: false,
+            max_log_length: 5 * 1024 * 1024,
+            socket_input: false,
+            socket_input_address: "localhost".to_owned(),
+            socket_input_port: 6859,
+        }
+    }
+}
+
+impl OperatorSettings {
+    /// Vanilla sends all console messages and accepts arbitrary operator
+    /// commands without authentication. Never expose that channel on a LAN.
+    fn local_ip(address: &str) -> Option<std::net::IpAddr> {
+        if address.eq_ignore_ascii_case("localhost") {
+            return Some(std::net::Ipv4Addr::LOCALHOST.into());
+        }
+        address.parse().ok().filter(std::net::IpAddr::is_loopback)
+    }
+
+    pub(crate) fn endpoint(&self) -> Option<std::net::SocketAddr> {
+        if !self.socket_input {
+            return None;
+        }
+        Self::local_ip(&self.socket_input_address)
+            .map(|ip| std::net::SocketAddr::new(ip, self.socket_input_port))
     }
 }
 
@@ -84,8 +132,20 @@ impl Activity {
 }
 
 impl Hosting {
-    pub(crate) fn entries(&self) -> [(&'static str, String); 9] {
+    pub(crate) fn entries(&self) -> [(&'static str, String); 15] {
         [
+            ("logging", self.operator.logging.to_string()),
+            ("debug", self.operator.debug.to_string()),
+            ("maxLogLength", self.operator.max_log_length.to_string()),
+            ("socketInput", self.operator.socket_input.to_string()),
+            (
+                "socketInputAddress",
+                self.operator.socket_input_address.clone(),
+            ),
+            (
+                "socketInputPort",
+                self.operator.socket_input_port.to_string(),
+            ),
             ("port", self.port.to_string()),
             ("startCommands", self.start_commands.clone()),
             (
@@ -103,6 +163,10 @@ impl Hosting {
 }
 
 impl Administration {
+    pub fn operator_settings(&self) -> tokio::sync::watch::Receiver<OperatorSettings> {
+        self.operator.subscribe()
+    }
+
     pub(crate) fn hosting(&self) -> Hosting {
         self.hosting.read().clone()
     }
@@ -128,6 +192,47 @@ impl Administration {
             _ => value.parse::<i32>().map_err(|_| "expected an integer"),
         };
         let result = match key {
+            "logging" => {
+                options.operator.logging = boolean(defaults.operator.logging);
+                options.operator.logging.to_string()
+            }
+            "debug" => {
+                options.operator.debug = boolean(defaults.operator.debug);
+                options.operator.debug.to_string()
+            }
+            "maxLogLength" => {
+                let bytes = number(defaults.operator.max_log_length)?;
+                if bytes <= 0 {
+                    return Err("expected a positive byte limit");
+                }
+                options.operator.max_log_length = bytes;
+                bytes.to_string()
+            }
+            "socketInput" => {
+                options.operator.socket_input = boolean(defaults.operator.socket_input);
+                options.operator.socket_input.to_string()
+            }
+            "socketInputAddress" => {
+                let address = if value == "default" {
+                    &defaults.operator.socket_input_address
+                } else {
+                    value
+                };
+                OperatorSettings::local_ip(address)
+                    .ok_or("use localhost or a loopback IP address")?;
+                options.operator.socket_input_address = address.to_owned();
+                address.to_owned()
+            }
+            "socketInputPort" => {
+                options.operator.socket_input_port = if value == "default" {
+                    defaults.operator.socket_input_port
+                } else {
+                    value
+                        .parse()
+                        .map_err(|_| "expected a port from 0 to 65535")?
+                };
+                options.operator.socket_input_port.to_string()
+            }
             "port" => {
                 options.port = if value == "default" {
                     defaults.port
@@ -188,6 +293,13 @@ impl Administration {
             }
             _ => return Err("unknown setting"),
         };
+        self.operator.send_if_modified(|current| {
+            if current == &options.operator {
+                return false;
+            }
+            current.clone_from(&options.operator);
+            true
+        });
         drop(options);
         self.persist_quiet();
         Ok(result)
