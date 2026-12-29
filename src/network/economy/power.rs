@@ -274,6 +274,7 @@ pub(crate) fn sample_consumption(w: &DynamicWorld, t: &mut DynamicTile, dt: f32)
 fn current_request(world: &DynamicWorld, tile: &DynamicTile) -> bool {
     match tile.block {
         316 => tile.enabled,
+        377..=383 | 386..=392 => super::unit_power_request(world, tile),
         426 | 427 => crate::game::building::pad(tile.block)
             .is_some_and(|spec| tile.production_progress < spec.duration),
         193 | 194 => super::separation::wants_output(tile),

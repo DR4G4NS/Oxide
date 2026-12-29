@@ -184,6 +184,7 @@ fn has_turn(block: i16) -> bool {
         || block == FORCE.block
         || crate::game::building::projector(block).is_some()
         || matches!(block, 244 | 251 | 253 | 255 | 256 | 271)
+        || crate::network::economy::is_unit_payload_block(block)
         || matches!(block, 426..=428)
         || heat::handles(block)
         || generators::building_turn(block)
@@ -234,6 +235,14 @@ pub(crate) fn simulate_active_buildings(
                     energy.unwrap_or(0.),
                 );
                 true
+            } else if crate::network::economy::is_unit_payload_block(tile.block) {
+                crate::network::economy::unit_production_turn(
+                    world,
+                    out,
+                    tile,
+                    delta,
+                    energy.unwrap_or(0.),
+                )
             } else if tile.block == 271 {
                 super::driver::update(world, tile, delta, energy.unwrap_or(0.))
             } else if matches!(tile.block, 244 | 251) {

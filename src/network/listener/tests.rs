@@ -5767,6 +5767,13 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
             .stored_amount,
         1
     );
+    assert!(simulate_reconstructors(&world, &DashMap::new(), 1., &power));
+    {
+        let loaded = world.tiles.get(&reconstructor_position).unwrap();
+        assert!(loaded.modifiers.constructing);
+        assert_eq!(loaded.production_progress, 0.);
+        assert_eq!(loaded.modifiers.base_efficiency, Some(0.));
+    }
     assert!(simulate_reconstructors(
         &world,
         &DashMap::new(),

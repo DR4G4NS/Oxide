@@ -89,7 +89,6 @@ pub(crate) use liquids::{
 pub(crate) use liquids::{liquid_can_output, simulate_liquids, update_liquid_network};
 
 mod factories;
-pub(crate) use factories::team_unit_count;
 pub(crate) use factories::{
     accepts_upgrade, admit as admit_commanded_unit, apply_move_in, can_create_unit,
     choose_initial_plan, core_unit_modifier, create_unit_for_block, default_unit_command,
@@ -97,12 +96,19 @@ pub(crate) use factories::{
     encode_unit_entered_payload_frame, entry_destination, front_accepts_payload,
     initialize_received_unit_payload, is_core_ship_type, liquid_factory_recipe, move_out_payload,
     reconstructor_item_capacity, reconstructor_recipe, reconstructor_upgrade, separator_spec,
-    sharded_unit_cap, simulate_reconstructors, simulate_unit_factories,
-    simulate_unit_payload_entries, spawn_factory_unit, team_unit_cap, unit_allowed_in_payloads,
-    unit_block_consumption_ready, unit_factory_item_capacity, unit_factory_recipe,
+    sharded_unit_cap, simulate_unit_payload_entries, spawn_factory_unit, team_unit_cap,
+    unit_allowed_in_payloads, unit_block_consumption_ready, unit_factory_item_capacity,
+    unit_factory_recipe,
+};
+pub(crate) use factories::{
+    production::{unit_power_request, unit_production_turn},
+    team_unit_count,
 };
 #[cfg(test)]
-pub(crate) use factories::{simulate_factories, simulate_liquid_factories, simulate_separators};
+pub(crate) use factories::{
+    simulate_factories, simulate_liquid_factories, simulate_reconstructors, simulate_separators,
+    simulate_unit_factories,
+};
 
 pub(crate) mod projectors;
 #[cfg(test)]

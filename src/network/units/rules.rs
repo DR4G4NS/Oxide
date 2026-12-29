@@ -613,8 +613,7 @@ pub(crate) struct TeamRule {
     /// Official `TeamRule.rtsMinWeight` — RtsAI attack weight threshold.
     pub(crate) rts_min_weight: f32,
     /// Official `TeamRule.unitFactoryActivationDelay` (Rules.java:374).
-    /// P1-E1: **PARITY** — `simulate_unit_factories` /
-    /// `simulate_reconstructors` gate via `activate_unit_factories`.
+    /// Unit production samples this gate before each building consumes power.
     pub(crate) unit_factory_activation_delay: f32,
     pub(crate) unit_build_speed_multiplier: f32,
     pub(crate) unit_damage_multiplier: f32,

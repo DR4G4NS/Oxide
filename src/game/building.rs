@@ -23,6 +23,10 @@ pub struct BuildingModifiers {
     /// buildings start without a sample, even if fuel is already present.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub power_ready: Option<bool>,
+    /// The upgrade predicate sampled by the previous reconstructor turn.
+    /// Native saves restore the payload and recompute this on the next turn.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub constructing: bool,
     /// Last updateConsumption for buildings without a subclass-specific
     /// cycle. The power graph can change before the next building turn.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -44,6 +48,7 @@ impl Default for BuildingModifiers {
             disabled_by: None,
             editor_placed: false,
             power_ready: None,
+            constructing: false,
             base_efficiency: None,
             visible_flags: 0,
             storage_efficiency: [0; 2],
@@ -93,7 +98,7 @@ pub(crate) fn base_demand(block: i16) -> Option<BaseDemand> {
 
 impl BuildingModifiers {
     pub(crate) fn read_efficiency(&mut self, block: i16, efficiency: [u8; 2]) {
-        if base_demand(block).is_some() {
+        if base_demand(block).is_some() || matches!(block, 377..=383 | 386..=392) {
             self.base_efficiency = Some(f32::from(efficiency[0]) / 255.);
         }
         if matches!(block, 257 | 258 | 260 | 306 | 307 | 345..=348) {

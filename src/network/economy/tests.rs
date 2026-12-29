@@ -3337,6 +3337,7 @@ fn refabricator_upgrades_stell_into_locus_with_items_hydrogen() {
     power.insert(refab, 1.0);
     let connections = DashMap::new();
 
+    check_first_upgrade_turn(&world, refab);
     // One tick short: still assembling.
     simulate_reconstructors(&world, &connections, 1_799.0, &power);
     assert!(
@@ -7604,6 +7605,21 @@ fn unit_payload_gates_match_initialized_content_and_core_ship_types() {
     assert!(!is_core_ship_type(0));
 }
 
+// A new payload is discovered after the first consumption check. Count
+// the productive ticks separately in duration and multiplier assertions.
+fn check_first_upgrade_turn(world: &DynamicWorld, pos: i32) {
+    let initial = world.tiles.get(&pos).unwrap().clone();
+    assert!(!initial.modifiers.constructing);
+    let power = HashMap::from([(pos, 1.)]);
+    simulate_reconstructors(world, &crate::network::outbound::NOOP, 1., &power);
+    let t = world.tiles.get(&pos).unwrap();
+    assert!(t.modifiers.constructing);
+    assert_eq!(t.modifiers.base_efficiency, Some(0.));
+    assert_eq!(t.production_progress, initial.production_progress);
+    assert_eq!(t.inventory, initial.inventory);
+    assert_eq!(t.liquid_amount, initial.liquid_amount);
+}
+
 #[test]
 fn reconstructor_applies_unit_cost_multiplier_to_items() {
     let world = erekir_test_world();
@@ -7621,6 +7637,7 @@ fn reconstructor_applies_unit_cost_multiplier_to_items() {
     let connections = DashMap::new();
     let mut power = std::collections::HashMap::new();
     power.insert(pos, 1.0);
+    check_first_upgrade_turn(&world, pos);
     simulate_reconstructors(&world, &connections, 600.0, &power);
     let held = world.tiles.get(&pos).unwrap().clone();
     match held.payload.as_deref() {
@@ -7630,7 +7647,7 @@ fn reconstructor_applies_unit_cost_multiplier_to_items() {
         other => panic!("expected mace payload, got {other:?}"),
     }
     assert_eq!(inventory_count(&held.inventory, 9), 0);
-    assert_eq!(inventory_count(&held.inventory, 4), 0);
+    assert_eq!(inventory_count(&held.inventory, 3), 0);
     drop(held);
 
     world.enemies.clear();
@@ -7641,7 +7658,7 @@ fn reconstructor_applies_unit_cost_multiplier_to_items() {
         dagger,
     )));
     blocked.production_progress = 0.0;
-    blocked.inventory = vec![(9, 19), (4, 20)];
+    blocked.inventory = vec![(9, 19), (3, 20)];
     drop(blocked);
     simulate_reconstructors(&world, &connections, 600.0, &power);
     let blocked = world.tiles.get(&pos).unwrap();
@@ -7652,6 +7669,7 @@ fn reconstructor_applies_unit_cost_multiplier_to_items() {
         other => panic!("expected dagger payload, got {other:?}"),
     }
     assert_eq!(inventory_count(&blocked.inventory, 9), 19);
+    assert_eq!(inventory_count(&blocked.inventory, 3), 20);
 }
 
 #[test]
@@ -7671,6 +7689,7 @@ fn reconstructor_liquid_drain_ignores_unit_build_speed() {
     let connections = DashMap::new();
     let mut power = std::collections::HashMap::new();
     power.insert(pos, 1.0);
+    check_first_upgrade_turn(&world, pos);
     simulate_reconstructors(&world, &connections, 60.0, &power);
     let after = world.tiles.get(&pos).unwrap();
     assert!(
@@ -7711,6 +7730,7 @@ fn reconstructor_progress_applies_unit_build_speed_multiplier() {
     let mut power = std::collections::HashMap::new();
     power.insert(pos, 1.0);
 
+    check_first_upgrade_turn(&world, pos);
     simulate_reconstructors(&world, &connections, 100.0, &power);
     let baseline = world.tiles.get(&pos).unwrap().production_progress;
     assert!(
@@ -7728,6 +7748,7 @@ fn reconstructor_progress_applies_unit_build_speed_multiplier() {
         },
     );
     seed(&world);
+    check_first_upgrade_turn(&world, pos);
     simulate_reconstructors(&world, &connections, 100.0, &power);
     let scaled = world.tiles.get(&pos).unwrap().production_progress;
     assert!(
@@ -7764,6 +7785,9 @@ fn production_accepts_official_graphite_and_metaglass_across_snapshots() {
         }
         assert!(!accept_logistics_item_from(&world, pos, rejected, None, 0));
         let power = HashMap::from([(pos, 1.0)]);
+        if input_type >= 0 {
+            check_first_upgrade_turn(&world, pos);
+        }
         for tick in 1..=ticks {
             simulate_unit_factories(&world, &out, 1.0, &power);
             simulate_reconstructors(&world, &out, 1.0, &power);
@@ -7847,6 +7871,7 @@ fn reconstructor_progress_advances_at_unit_cap() {
     let connections = DashMap::new();
     let mut power = std::collections::HashMap::new();
     power.insert(pos, 1.0);
+    check_first_upgrade_turn(&world, pos);
     simulate_reconstructors(&world, &connections, 400.0, &power);
     let after = world.tiles.get(&pos).unwrap();
     assert!(
@@ -8148,6 +8173,7 @@ fn reconstructor_progress_and_payload_survive_block_snapshot_window() {
     let mut power = HashMap::new();
     power.insert(pos, 1.0);
 
+    check_first_upgrade_turn(&world, pos);
     for _ in 0..400 {
         simulate_reconstructors(&world, &connections, 1.0, &power);
     }

@@ -422,6 +422,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "assembler_received_unit_and_block_payloads_have_complete_in_transit_snapshots",
             "assembler_module_in_transit_snapshots_and_actual_json_checkpoint_keep_payloads",
         ], "CheckAssemblerSemantics", "ASSEMBLER_CLIENT_480_TICKS_SNAPSHOT_PASS")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "unit_blocks_report_work_and_consume_inputs_in_processor_order",
+        ], "CheckUnitProduction", f"OK unit production build={target.build} layouts=176 steps=2816 "
+           "working=1246 output=548 wet=920 saves=880")
         fixture_probe(jar_path, tmp_path, "OXIDE_RECONSTRUCTOR_FIXTURE_DIR", [
             "survival_conveyor_delivery_reconstructor_consumes_power_from_actual_payload",
             "reconstructor_supply_limits_inputs_and_liquids_across_480_ticks",

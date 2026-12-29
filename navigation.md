@@ -1612,6 +1612,16 @@ and closes both old sockets. The clients wait for the server to disconnect
 them and then rejoin to verify the saved tick, wave and full core stock.
 A damaged native or JSON slot must leave both sessions intact.
 
+[CheckUnitProduction](tools/inspect/CheckUnitProduction.java) covers all
+10 factory plans and 34 upgrades. A processor samples each machine before
+or after its turn with partial power, interruptions and two initial progress
+values. The 176 layouts check 2,816 ticks and 880 pairs of JSON and MSAV
+restores. [Unit production](src/network/economy/factories/production.rs)
+uses the previous turn's upgrade decision to request power. A new payload
+can move inward on arrival, then start consuming on the next update.
+JSON keeps that decision. Native saves retain the efficiency bytes and
+recompute eligibility when the machine updates.
+
 The production smoke also accepts `OXIDE_SMOKE_MAP_FILE=/absolute/path/to/map.msav`.
 It places its finite-input production fixture in a separate trial save under
 `target/`, preserving the supplied map and existing player saves. The air cycle
