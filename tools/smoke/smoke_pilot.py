@@ -80,6 +80,16 @@ def main():
         footprint = [(x << 16) | y for x in range(38, 43) for y in range(98, 103)]
         world["tiles"].append(dict(tower, **core, occupied=footprint))
         world.update(core_health=16000.0, core_team_order=[1], team_cores=[dict(core, max_health=16000.0)])
+        # A damaged friendly turret is in plasma range. The clients should
+        # observe an idle Oxynoe and the same HP after a full block sync.
+        near = (69 << 16) | 100
+        world["tiles"].append(dict(tower, position=near, occupied=[near], health=121.25))
+        template = json.loads((seeds / "smoke-unit-payload-world-1597.json").read_text())["enemies"][0]
+        world["enemies"] = [dict(template, id=3005700, unit_type=31, entity_class=20,
+                                  x=520., y=800., health=560., move_speed=.83, attack_damage=23.,
+                                  attack_reload_time=5., attack_range=57.2)]
+        world["terrain"] = dict(floors=[[(x << 16) | y, 22] for x in range(62, 69)
+                                        for y in range(97, 104)], overlays=[])
     if args.builder:
         source = (43 << 16) | 100
         tower.update(block=252, occupied=[(x << 16) | y for x in range(44, 47) for y in range(99, 102)],
@@ -238,6 +248,10 @@ stop"""
                                   rf"old=(-?\d+) new=(-?\d+) {ship} ticks=(\d+) blocks=(\d+) spawns={spawns}", text)
                     if not m or m[1] == m[2] or int(m[3]) <= 360 or int(m[4]) == 0:
                         raise RuntimeError(f"incomplete {action} trace for {build}")
+                    if args.dock:
+                        match = re.search(r"plasma=(\d+) hp=121\.25", text)
+                        if not match or int(match[1]) < 10:
+                            raise RuntimeError(f"incomplete Oxynoe trace for {build}")
                     evidence.add((m[1], m[2]))
                     print(text.strip(), flush=True)
                     continue

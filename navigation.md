@@ -725,6 +725,16 @@ and the exact expiry tick through two successive loads. Run
 and
 `cargo test --locked --lib targetp_tracks_core_ships -- --test-threads=1`.
 
+[CheckPlasmaOrders](tools/inspect/CheckPlasmaOrders.java) compares the
+movement controller and both plasma mounts of an Oxynoe. The 14 scenarios
+include a damaged friendly wall, stationary enemies on land and in the air,
+removal of the target, hold fire and disarm. An allied structure can intercept
+plasma and heal. Its damage alone never causes the ship to fire. The Rust
+library still exposes `simulate_allied_oxynoe_repair` for explicit requests.
+Run `cargo test --locked --lib oxynoe_ -- --test-threads=1`.
+The two clients in `smoke_pilot.py --dock` check the idle state through
+a periodic block snapshot of a turret with 121.25 health.
+
 ### Logic properties and live measurements
 
 [CheckLogicAccess](tools/inspect/CheckLogicAccess.java) sends all 77

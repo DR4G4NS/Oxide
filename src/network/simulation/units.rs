@@ -63,6 +63,9 @@ pub fn simulate_unit_collisions(world: &DynamicWorld) -> bool {
     crate::network::units::physics::begin(world)
 }
 
+/// Explicit repair request retained for callers of the library API.
+/// Vanilla CommandAI only acquires enemies on this hull. Its plasma
+/// can still heal an ally between the shooter and the selected target.
 pub fn simulate_allied_oxynoe_repair(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
@@ -162,16 +165,6 @@ pub fn simulate_allied_units(
             .get(&allied_id)
             .map(|o| o.command == 1 || (o.command == 0 && o.target_kind <= 2))
             .unwrap_or_else(|| default_unit_command(snapshot.unit_type) <= 1);
-        // Preserve Oxide's idle Oxynoe repair behaviour. An explicit
-        // destination or attack always owns the movement and weapon tick.
-        if combined_controller
-            && snapshot.unit_type == 31
-            && !crate::network::units::unit_has_active_rts_command(world, allied_id)
-            && simulate_allied_oxynoe_repair(world, out, &snapshot, delta_ticks)
-        {
-            changed = true;
-            return;
-        }
         if combined_controller {
             changed |=
                 crate::network::units::unit_orders::drive_order(world, out, &snapshot, delta_ticks);
@@ -205,10 +198,6 @@ pub fn simulate_allied_units(
         }
         if unit_logic_firing(world, allied_id) {
             simulate_logic_fire(world, out, &snapshot, delta_ticks);
-            changed = true;
-            return;
-        }
-        if simulate_allied_oxynoe_repair(world, out, &snapshot, delta_ticks) {
             changed = true;
             return;
         }

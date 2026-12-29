@@ -8309,8 +8309,16 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         .lock()
         .rand
         .set_seed(1111);
+    // Request plasma explicitly through the compatibility API. An idle
+    // move command would keep both weapons silent around this ally.
     for _ in 0..8 {
-        assert!(simulate_allied_units(&world, &connections, 1.0));
+        let source = world.enemies.get(&84).unwrap().clone();
+        assert!(simulate_allied_oxynoe_repair(
+            &world,
+            &connections,
+            &source,
+            1.0
+        ));
     }
     // Alternating plasma mounts fire once each during this window.
     assert_eq!(

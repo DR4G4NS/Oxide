@@ -113,6 +113,7 @@ public final class CheckRepairOrders {
             for(int kind=21;kind<=23;kind++)for(int mode=0;mode<5;mode++)run(in,kind,mode);
             if(in.read()!=-1)throw new AssertionError("trailing repair orders");
         }
+        CheckPlasmaOrders.run(args[0]);
         System.out.println("OK repairs build="+Version.buildString()+" ticks="+ticks+" triggers="+triggers+" launches="+launches);
     }
 }

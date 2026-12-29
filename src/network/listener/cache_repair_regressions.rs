@@ -17,7 +17,23 @@ fn open_world(width: i32, height: i32) -> DynamicWorld {
 }
 
 fn repair_world(team: u8, hold_fire: bool, disarmed: bool) -> (DynamicWorld, i32, i32) {
-    let world = open_world(20, 20);
+    let mut world = open_world(20, 20);
+    world.floors.fill(22);
+    *world.game_state.simulation_time.write() = 1_000.;
+    // The ship acquires the hostile wall. Plasma crossing its own damaged
+    // wall heals it without changing the owner or team of the shot.
+    let enemy = (12 << 16) | 10;
+    world.tiles.insert(
+        enemy,
+        DynamicTile {
+            position: enemy,
+            block: 216,
+            team: 2,
+            health: 320.,
+            occupied: vec![enemy],
+            ..Default::default()
+        },
+    );
     *world.game_state.mode.write() = GameMode::Pvp;
     world.wave_rules.write().pvp = true;
     world
