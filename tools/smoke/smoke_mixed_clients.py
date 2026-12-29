@@ -108,6 +108,9 @@ getblock building plant 125 83
 control enabled source 1 0 0 0
 getblock building dock 107 83
 setprop @water dock 1500
+getblock building barrel 195 100
+getblock building receiver 211 100
+setprop @copper barrel 75
 getblock building gun 145 100
 sensor speed gun @timescale
 op mul percent speed 100
@@ -134,6 +137,11 @@ op add total produced moved
 op add total total sampled
 op add total total empty
 setprop @plastanium store total
+sensor stock receiver @copper
+sensor reload barrel @progress
+op mul ready reload 100
+setprop @beryllium store stock
+setprop @oxide store ready
 sensor landed dock @copper
 setprop @titanium store landed
 sensor heat plant @heat
@@ -145,7 +153,7 @@ setprop @silicon store rounded
 sensor joules bank @powerNetStored
 op add energy joules 0.5
 setprop @graphite store energy
-jump 27 always 0 0"""
+jump 30 always 0 0"""
         # A non-campaign landing pad can receive a shipment without a
         # sector queue. Keep the batch isolated so reads see all 100 items.
         pos = (107 << 16) | 83
@@ -213,14 +221,15 @@ jump 27 always 0 0"""
                                    config=processor_config(monitor), inventory=[], power_links=[], health=10.0))
         # Both clients predict this shot. Only the receiving driver can
         # own the two stacks after the first ordinary six-second sync.
-        for x in (80, 100):
+        # The second pair starts empty until both clients have joined.
+        for x, dx in [(80, 20), (100, 0), (195, 16), (211, 0)]:
             pos = (x << 16) | 100
             power = (x << 16) | 96
             cells = [((x + i) << 16) | (100 + j) for i in range(-1, 2) for j in range(-1, 2)]
             world["tiles"].append(dict(tile, position=pos, block=271, occupied=cells,
                                        inventory=[[0, 35], [1, 18]] if x == 80 else [],
                                        power_links=[power], enabled=True, health=300.0,
-                                       config=list(struct.pack(">Bii", 7, 20, 0)) if x == 80 else [0]))
+                                       config=list(struct.pack(">Bii", 7, dx, 0)) if dx else [0]))
             world["tiles"].append(dict(tile, position=power, block=410, occupied=[power],
                                        inventory=[], power_links=[pos], enabled=True,
                                        health=10.0, config=[0]))
@@ -324,6 +333,8 @@ jump 27 always 0 0"""
                         or f"SMOKE_OK mixed client={build} " not in text
                         or f"place=true idle=true break=true mode={args.mode} firingBuilder=true chat=true predictedShot=true duplicateCalls=0" not in text):
                     raise RuntimeError(f"missing success marker for {build}")
+                if args.mode == "survival" and f"SMOKE_OK barrel client={build} stock=75 progress=100 " not in text:
+                    raise RuntimeError(f"missing second driver shipment for {build}")
                 if args.mode == "survival" and f"SMOKE_OK active client={build} checks=4 " not in text:
                     raise RuntimeError(f"missing active efficiency readings for {build}")
                 if args.mode == "survival" and f"SMOKE_OK support client={build} efficiency=2 " not in text:
