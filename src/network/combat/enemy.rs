@@ -204,7 +204,6 @@ pub(crate) struct ControlCosts {
     pub flows: parking_lot::Mutex<crate::network::units::unit_orders::flow::Fields>,
     pub terrain: Vec<u32>,
     pub dangerous: Vec<bool>,
-    pub water: Vec<bool>,
 }
 
 pub(crate) fn build_control_costs(
@@ -219,7 +218,6 @@ pub(crate) fn build_control_costs(
             .map(|i| path_cell_cost(world, &cells, i, class, team, true))
             .collect(),
         dangerous: cells.iter().map(|c| c.dangerous).collect(),
-        water: cells.iter().map(|c| !c.ground && !c.solid).collect(),
     }
 }
 

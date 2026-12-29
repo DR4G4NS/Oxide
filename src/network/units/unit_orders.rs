@@ -1,8 +1,6 @@
 //! Unit-orders domain. The listener adapter re-exports these through
 //! crate::network::listener::*.
 
-use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -16,11 +14,10 @@ use crate::network::world::*;
 use dashmap::DashMap;
 
 use crate::network::buildings::construction::dynamic_at;
-use crate::network::combat::enemy::{base_building_at, control_costs, navigation_index};
+use crate::network::combat::enemy::{base_building_at, navigation_index};
 use crate::network::combat::unit_combat::{
     effective_unit_build_speed, invalidate_navigation_for_block,
 };
-use crate::network::units::mining::choose_navigation_step;
 use crate::network::wire::{
     broadcast_placement_power_configs, encode_block_snapshot, nearest_opposing_unit,
 };
@@ -130,171 +127,6 @@ fn segment_touches_tile(start: (f32, f32), end: (f32, f32), tile: (i32, i32), ra
         }
     }
     true
-}
-
-/// Immediate direct destination or the next waypoint for a commanded unit.
-pub(crate) fn ordered_unit_path(
-    world: &DynamicWorld,
-    unit: &EnemyUnit,
-    target_x: f32,
-    target_y: f32,
-) -> PathfindResult {
-    const IMPASSABLE: u32 = u32::MAX / 4;
-    let flying = unit.elevation >= 0.09;
-    if flying {
-        return PathfindResult {
-            should_move: true,
-            dest_x: target_x,
-            dest_y: target_y,
-            next: None,
-            unreachable: false,
-        };
-    }
-    let class = NavigationClass::for_control(unit.unit_type);
-    let start_x = crate::network::combat::enemy::world_to_tile_in_map(unit.x, world.width);
-    let start_y = crate::network::combat::enemy::world_to_tile_in_map(unit.y, world.height);
-    let goal_x = world_to_tile(target_x);
-    let goal_y = world_to_tile(target_y);
-    let Some(start) = navigation_index(world, start_x, start_y) else {
-        return PathfindResult {
-            should_move: false,
-            dest_x: target_x,
-            dest_y: target_y,
-            next: None,
-            unreachable: true,
-        };
-    };
-    let Some(goal) = navigation_index(world, goal_x, goal_y) else {
-        return PathfindResult {
-            should_move: false,
-            dest_x: target_x,
-            dest_y: target_y,
-            next: None,
-            unreachable: true,
-        };
-    };
-    let grid = control_costs(world, class, unit.team);
-    if start == goal
-        || control_clear_line(
-            world,
-            &grid.terrain,
-            (unit.x, unit.y),
-            (target_x, target_y),
-            unit_hit_size(unit.unit_type),
-        )
-    {
-        return PathfindResult {
-            should_move: true,
-            dest_x: target_x,
-            dest_y: target_y,
-            next: None,
-            unreachable: false,
-        };
-    }
-    // Entering a payload block must reach its footprint, not an isolated
-    // center surrounded by the block's own solid tiles. Only the destination
-    // payload acceptor is traversable for this command. Other obstacles remain.
-    let payload_destination = world
-        .unit_orders
-        .get(&unit.id)
-        .is_some_and(|order| order.command == 5)
-        .then(|| dynamic_at(world, (goal_x << 16) | (goal_y as u16 as i32)))
-        .flatten()
-        .filter(|tile| entry_destination(tile, unit))
-        .map(|tile| {
-            let mut positions = tile.occupied.clone();
-            positions.push(tile.position);
-            positions
-        });
-    let avoids_hazards = crate::game::unit_types::unit_stats(unit.unit_type)
-        .is_some_and(|stats| stats.can_drown)
-        && !grid.dangerous[start];
-    let passable_cost = |index: usize, x: i32, y: i32| {
-        let position = (x << 16) | (y as u16 as i32);
-        if payload_destination
-            .as_ref()
-            .is_some_and(|cells| cells.contains(&position))
-        {
-            return 1;
-        }
-        if index != start
-            && (grid.terrain[index] >= 7000
-                || (class == NavigationClass::Naval && !grid.water[index])
-                || (avoids_hazards && grid.dangerous[index]))
-        {
-            return IMPASSABLE;
-        }
-        grid.terrain[index].min(6999)
-    };
-    // Keep an inaccessible target as the search origin (e.g. an attack on
-    // a wall), but never enter its tile unless the command can pass it.
-    let goal_passable = passable_cost(goal, goal_x, goal_y) < IMPASSABLE;
-
-    let total = (world.width * world.height).max(0) as usize;
-    let mut costs = vec![IMPASSABLE; total];
-    let mut pending = BinaryHeap::new();
-    let heuristic = |x: i32, y: i32| (x - start_x).unsigned_abs() + (y - start_y).unsigned_abs();
-    costs[goal] = 0;
-    pending.push((Reverse(heuristic(goal_x, goal_y)), Reverse(0u32), goal));
-    while let Some((_, Reverse(cost), index)) = pending.pop() {
-        if cost != costs[index] {
-            continue;
-        }
-        if index == start {
-            break;
-        }
-        let x = index as i32 % world.width;
-        let y = index as i32 / world.width;
-        for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-            let nx = x + dx;
-            let ny = y + dy;
-            let Some(next) = navigation_index(world, nx, ny) else {
-                continue;
-            };
-            let step = passable_cost(next, nx, ny);
-            if step >= IMPASSABLE {
-                continue;
-            }
-            let candidate = cost.saturating_add(step).min(IMPASSABLE);
-            if candidate < costs[next] {
-                costs[next] = candidate;
-                let priority = candidate.saturating_add(heuristic(nx, ny));
-                pending.push((Reverse(priority), Reverse(candidate), next));
-            }
-        }
-    }
-    if costs[start] >= IMPASSABLE {
-        return PathfindResult {
-            should_move: false,
-            dest_x: target_x,
-            dest_y: target_y,
-            next: None,
-            unreachable: true,
-        };
-    }
-    if !goal_passable {
-        costs[goal] = IMPASSABLE;
-    }
-    let Some(next) = choose_navigation_step(&costs, world.width, world.height, start) else {
-        return PathfindResult {
-            should_move: false,
-            dest_x: target_x,
-            dest_y: target_y,
-            next: None,
-            unreachable: true,
-        };
-    };
-    let next_x = next as i32 % world.width;
-    let next_y = next as i32 / world.width;
-    let dest_x = next_x as f32 * 8.0;
-    let dest_y = next_y as f32 * 8.0;
-    PathfindResult {
-        should_move: true,
-        dest_x,
-        dest_y,
-        next: Some((next_x, next_y)),
-        unreachable: false,
-    }
 }
 
 pub(crate) fn unit_mining(world: &DynamicWorld, id: i32) -> bool {

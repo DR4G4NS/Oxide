@@ -97,3 +97,99 @@ fn repeated_retargets_around_a_barrier_follow_the_profile_path_cache() {
         }
     }
 }
+
+#[test]
+fn fresh_order_after_each_door_change_uses_the_updated_channel_and_shoreline() {
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        let mut data = Vec::new();
+        for kind in [0, 4, 25, 30, 33, 45] {
+            for goal in [80., 104.] {
+                for block in [228, 229] {
+                    for open in [false, true] {
+                        door_trace(&mut data, version, kind, goal, block, open);
+                    }
+                }
+            }
+        }
+        if let Some(dir) = std::env::var_os("OXIDE_BUILDING_FIXTURES") {
+            std::fs::write(
+                std::path::Path::new(&dir).join(format!("channel-{}.bin", version.name())),
+                data,
+            )
+            .unwrap();
+        }
+    }
+}
+
+fn door_trace(
+    data: &mut Vec<u8>,
+    version: SimulationVersion,
+    kind: i16,
+    goal_y: f32,
+    block: i16,
+    initially_open: bool,
+) {
+    use crate::network::{outbound::NOOP, wire::tile_config::control_door};
+    let channel = unit_stats(kind).unwrap().water_move;
+    let mut world = authority_world();
+    world.game_state.simulation_version = version;
+    world.floors.fill(33);
+    if channel {
+        world.floors[404..421].fill(21);
+    }
+    let pos = (12 << 16) | 10;
+    world.tiles.insert(
+        pos,
+        DynamicTile {
+            position: pos,
+            occupied: crate::network::buildings::construction::block_footprint(&world, pos, block)
+                .unwrap(),
+            block,
+            team: 1,
+            door_open: initially_open,
+            enabled: true,
+            ..Default::default()
+        },
+    );
+    crate::network::buildings::construction::index_world(&mut world);
+    let mut u = unit(kind);
+    u.x = 48.;
+    u.y = 80.;
+    let goal = (120., goal_y);
+    data.write_s(kind).unwrap();
+    data.write_f(goal_y).unwrap();
+    data.write_s(block).unwrap();
+    data.write_bool(initially_open).unwrap();
+    for stage in 0..3 {
+        *world.game_state.simulation_time.write() = 1000. + stage as f32 * 100.;
+        let open = initially_open ^ (stage == 1);
+        if stage != 0 {
+            let tile = world.tiles.get(&pos).unwrap().clone();
+            assert!(control_door(&world, &NOOP, &tile, open));
+        }
+        data.write_bool(world.tiles.get(&pos).unwrap().door_open)
+            .unwrap();
+        for tick in 1..=8 {
+            world
+                .game_state
+                .world_ticks
+                .store(40 * stage + tick, Ordering::Relaxed);
+            let path = flow::request(&world, &u, goal, goal);
+            if kind == 0 && goal_y == 80. && open && tick == 1 {
+                // Opening an existing door leaves the cost of its
+                // neighbours elevated. A fresh open door does not.
+                assert_eq!(path.should_move, stage == 0);
+            }
+            data.write_bool(path.should_move).unwrap();
+            data.write_bool(path.unreachable).unwrap();
+            data.write_f(path.dest_x).unwrap();
+            data.write_f(path.dest_y).unwrap();
+            data.write_i(path.next.map_or(-1, |(x, y)| (x << 16) | y))
+                .unwrap();
+            if kind == 25 && open && tick == 2 {
+                let can_cross = version == SimulationVersion::Current;
+                assert_eq!(path.dest_x, if can_cross { 120. } else { 88. });
+            }
+        }
+    }
+}

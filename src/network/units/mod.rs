@@ -18,9 +18,9 @@ pub(crate) mod unit_orders;
 pub(crate) use unit_orders::{
     advance_unit_order, apply_ordered_unit_movement, boost_should_land_near_target,
     builder_unit_hit_size, order_target_building_exists, ordered_opposing_building,
-    ordered_unit_path, prune_invalid_queued_targets, unit_build_range, unit_build_speed,
-    unit_construction_work, unit_has_place_plan, unit_has_stance, unit_logic_firing, unit_mining,
-    unit_plan_world, unit_within_build_range, BUILDER_RANGE,
+    prune_invalid_queued_targets, unit_build_range, unit_build_speed, unit_construction_work,
+    unit_has_place_plan, unit_has_stance, unit_logic_firing, unit_mining, unit_plan_world,
+    unit_within_build_range, BUILDER_RANGE,
 };
 #[cfg(test)]
 mod attack_tests;
@@ -2911,7 +2911,7 @@ mod p2b1_unit_ai_breadth_tests {
     }
 
     #[test]
-    fn ordered_unit_path_returns_pathfind_result_fields() {
+    fn airborne_order_moves_directly_without_creating_a_field() {
         let world = authority_tests::authority_world();
         let unit = EnemyUnit {
             id: 1,
@@ -2923,10 +2923,13 @@ mod p2b1_unit_ai_breadth_tests {
             health: 100.0,
             ..Default::default()
         };
-        let result = ordered_unit_path(&world, &unit, 200.0, 200.0);
-        assert!(result.should_move);
-        assert!(!result.unreachable);
-        assert!(result.next.is_none());
+        let goal = (200., 200.);
+        let order = fresh_command_order(unit.id, 0);
+        let (destination, moving, arrive, unreachable) =
+            unit_orders::waypoint::route(&world, &unit, &order, goal, goal, true);
+        assert_eq!(destination, goal);
+        assert!(moving && arrive && !unreachable);
+        assert!(world.game_state.extras.path_requests.is_empty());
     }
 }
 

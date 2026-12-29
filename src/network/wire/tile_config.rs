@@ -568,6 +568,8 @@ fn apply_manual_door_config(world: &DynamicWorld, origin: i32, config: &[u8]) ->
             live.door_open = open;
             live.config.clear();
             live.config.extend_from_slice(config);
+            drop(live);
+            crate::network::buildings::placement::repack_door(world, position, block, open);
             changed = true;
         }
     }

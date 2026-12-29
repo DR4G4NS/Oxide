@@ -10131,8 +10131,12 @@ fn c04_logic_pathfind_skirts_the_wall() {
         },
     );
     let start = world.enemies.get(&5).unwrap().clone();
-    let path = crate::network::units::ordered_unit_path(&world, &start, 16.0 * 8.0, 10.0 * 8.0);
-    assert!(path.should_move);
+    let goal = (16.0 * 8.0, 10.0 * 8.0);
+    use crate::network::units::unit_orders::flow::request;
+    let pending = request(&world, &start, goal, goal);
+    assert!(!pending.should_move && !pending.unreachable);
+    let path = request(&world, &start, goal, goal);
+    assert!(path.should_move && !path.unreachable);
     assert!(
         (path.dest_x - 12.0 * 8.0).abs() > 4.0 || (path.dest_y - 10.0 * 8.0).abs() > 4.0,
         "pathfind must not step into the wall tile"
@@ -11165,7 +11169,7 @@ fn pathfinder_trace(version: crate::compat_target::SimulationVersion) {
 
 #[test]
 fn ordered_navigation_tracks_door_revisions_and_respects_the_shoreline() {
-    use crate::network::units::ordered_unit_path;
+    use crate::network::units::unit_orders::flow::request;
     let mut world = erekir_test_world();
     world.floors.fill(33);
     for x in 4..=20 {
@@ -11179,20 +11183,38 @@ fn ordered_navigation_tracks_door_revisions_and_respects_the_shoreline() {
     let mut tile = erekir_tile(door, 228, 0);
     tile.door_open = false;
     world.tiles.insert(door, tile);
-    assert!(ordered_unit_path(&world, &unit, 120.0, 80.0).unreachable);
+    let goal = (120., 80.);
+    assert!(!request(&world, &unit, goal, goal).should_move);
+    let stop = request(&world, &unit, goal, goal);
+    assert!(stop.should_move && !stop.unreachable);
+    assert_eq!((stop.dest_x, stop.dest_y), (88., 80.));
+    assert_eq!(stop.next, Some((11, 11)));
     world.tiles.get_mut(&door).unwrap().door_open = true;
     crate::network::combat::invalidate_navigation_for_block(&world, 228);
-    let reachable = ordered_unit_path(&world, &unit, 120.0, 80.0);
-    assert!(reachable.should_move);
-    assert_eq!(reachable.dest_y, 80.0);
-    assert!(ordered_unit_path(&world, &unit, 120.0, 104.0).unreachable);
-    assert!(ordered_unit_path(&world, &unit, -8.0, 80.0).unreachable);
+    // Keep the last waypoint until a tile boundary, even after an edit.
+    unit.x = 56.;
+    let reachable = request(&world, &unit, goal, goal);
+    assert!(reachable.should_move && !reachable.unreachable);
+    assert_eq!((reachable.dest_x, reachable.dest_y), goal);
+    let land = (120., 104.);
+    world
+        .game_state
+        .world_ticks
+        .store(40, std::sync::atomic::Ordering::Relaxed);
+    assert!(!request(&world, &unit, land, land).should_move);
+    let shore = request(&world, &unit, land, land);
+    assert!(shore.should_move && !shore.unreachable);
+    assert_eq!((shore.dest_x, shore.dest_y), goal);
+    let outside = (-8., 80.);
+    assert!(request(&world, &unit, outside, outside).unreachable);
 
+    unit.id += 1;
     unit.unit_type = 0;
     unit.y = 32.0;
-    let direct = ordered_unit_path(&world, &unit, 154.0, 33.0);
+    let target = (154., 33.);
+    let direct = request(&world, &unit, target, target);
     assert!(direct.should_move && direct.next.is_none());
-    assert_eq!((direct.dest_x, direct.dest_y), (154.0, 33.0));
+    assert_eq!((direct.dest_x, direct.dest_y), target);
 }
 
 #[test]

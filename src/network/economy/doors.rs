@@ -89,6 +89,7 @@ pub(crate) fn advance(world: &DynamicWorld, out: &dyn FrameEmit) -> bool {
             }
             t.door_open = open;
         }
+        crate::network::buildings::placement::repack_door(world, pos, AUTO_DOOR.block, open);
         world.navigation_revision.fetch_add(1, Ordering::Relaxed);
         if let Ok(frame) = encode_auto_door_toggle_frame(pos, open) {
             out.broadcast(frame);

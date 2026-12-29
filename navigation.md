@@ -284,6 +284,15 @@ boundary. The 160.5 JAR looks up the moving target during the cooldown
 and can wait if that field has expired. The desktop and dedicated JARs
 allow 6,048 moves on 160.9 and 4,608 on 160.5.
 
+[CheckDoorPaths](tools/inspect/CheckDoorPaths.java) replays 48 crossings
+with six units and two door sizes. It checks movement, the waypoint,
+the next blocked cell and reachability 1,152 times across 96 toggles.
+The test lets the previous command expire before each new order.
+Opening a door repacks its footprint. Its neighbours retain the wall
+penalty, which can delay a fresh order by a tick. On a narrow channel
+the 160.5 naval route stops before the open door. On 160.9 the same
+route reaches the other side.
+
 [CheckOrderFlow](tools/inspect/CheckOrderFlow.java) follows 393 routes over
 280,620 ticks through the command and logic controllers. Run
 `cargo test --locked --lib terrain_tests -- --test-threads=1` to exercise
