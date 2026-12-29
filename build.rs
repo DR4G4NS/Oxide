@@ -3,6 +3,7 @@ use std::{env, fmt::Write, fs, path::PathBuf};
 
 fn main() {
     generate_stats("unit", "UnitStats");
+    generate_stats("unit_movement", "UnitMovement");
     generate_stats("environment", "EnvironmentStats");
     generate_stats("block", "BlockStats");
     generate_stats("block_placement", "BlockPlacement");
@@ -35,17 +36,18 @@ fn main() {
 
 fn generate_stats(name: &str, ty: &str) {
     let table = match name {
-        "block_placement" | "block_pathing" => format!("src/game/{name}.tsv"),
+        "block_placement" | "block_pathing" | "unit_movement" => format!("src/game/{name}.tsv"),
         _ => format!("src/game/{name}_stats.tsv"),
     };
     println!("cargo:rerun-if-changed={table}");
     let data = fs::read_to_string(table).expect("read content stats");
     let mut lines = data.lines();
     let header = lines.next().expect("content stats header");
-    // These two files use the original exporter's human-readable headers.
+    // These files use the original exporter's human-readable headers.
     let keys: Vec<_> = match name {
         "block_placement" => "size group replaceable always_replace rotate quick_rotate privileged any_replace family kind synthetic allow_repair instant_build breakable overlap can_pick_up can_create_payload",
         "block_pathing" => "synthetic fills_tile force_dark is_static",
+        "unit_movement" => "hit_size physics allow_leg_step leg_physics_layer flying naval",
         _ => header.strip_prefix("# id").expect("content stats keys"),
     }.split_whitespace().collect();
     let mut rows = String::from("[\n");

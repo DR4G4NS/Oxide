@@ -14,7 +14,6 @@ pub(crate) struct ColorStats {
 pub(crate) static COLORS: &[ColorStats] = &include!(concat!(env!("OUT_DIR"), "/color_stats.rs"));
 
 static BLOCK_REQUIREMENTS: OnceLock<HashMap<i16, Vec<(usize, i32)>>> = OnceLock::new();
-static BLOCK_SIZES: OnceLock<HashMap<i16, u8>> = OnceLock::new();
 static BLOCK_BUILD_TIMES: OnceLock<HashMap<i16, f32>> = OnceLock::new();
 static BLOCK_BEAM_RANGES: OnceLock<HashMap<i16, i32>> = OnceLock::new();
 static BLOCK_COMBAT: OnceLock<HashMap<i16, (f32, f32)>> = OnceLock::new();
@@ -23,7 +22,8 @@ static BLOCK_PATHING: &[BlockPathing] =
     &include!(concat!(env!("OUT_DIR"), "/block_pathing_stats.rs"));
 static BLOCK_PLACEMENT: &[BlockPlacement] =
     &include!(concat!(env!("OUT_DIR"), "/block_placement_stats.rs"));
-static UNIT_MOVEMENT: OnceLock<HashMap<i16, UnitMovement>> = OnceLock::new();
+static UNIT_MOVEMENT: [UnitMovement; super::unit_types::UNIT_COUNT] =
+    include!(concat!(env!("OUT_DIR"), "/unit_movement_stats.rs"));
 type UnitRequirement = (i16, i32);
 type UnitRecipe = (f32, Vec<UnitRequirement>);
 static UNIT_REQUIREMENTS: OnceLock<HashMap<i16, UnitRecipe>> = OnceLock::new();
@@ -514,36 +514,10 @@ pub fn unit_weapons(unit: i16) -> &'static [UnitWeapon] {
 }
 
 pub fn unit_movement(unit: i16) -> UnitMovement {
-    *UNIT_MOVEMENT
-        .get_or_init(|| {
-            include_str!("unit_movement.tsv")
-                .lines()
-                .filter(|line| !line.starts_with('#') && !line.is_empty())
-                .map(|line| {
-                    let mut fields = line.split('\t');
-                    let id = fields.next().unwrap().parse().unwrap();
-                    let hit_size = fields.next().unwrap().parse().unwrap();
-                    let physics = fields.next().unwrap().parse().unwrap();
-                    let allow_leg_step = fields.next().unwrap().parse().unwrap();
-                    let leg_physics_layer = fields.next().unwrap().parse().unwrap();
-                    let flying = fields.next().unwrap().parse().unwrap();
-                    let naval = fields.next().unwrap().parse().unwrap();
-                    (
-                        id,
-                        UnitMovement {
-                            hit_size,
-                            physics,
-                            allow_leg_step,
-                            leg_physics_layer,
-                            flying,
-                            naval,
-                        },
-                    )
-                })
-                .collect()
-        })
-        .get(&unit)
-        .unwrap_or(&UnitMovement::default())
+    UNIT_MOVEMENT
+        .get(unit as usize)
+        .copied()
+        .unwrap_or_default()
 }
 
 /// Official `Floor.status` / `statusDuration` for environment floors.
@@ -649,19 +623,7 @@ pub fn is_player_buildable(block: i16, sandbox: bool) -> bool {
 }
 
 pub fn block_size(block: i16) -> u8 {
-    *BLOCK_SIZES
-        .get_or_init(|| {
-            include_str!("block_sizes.tsv")
-                .lines()
-                .filter(|line| !line.starts_with('#') && !line.is_empty())
-                .map(|line| {
-                    let (block, size) = line.split_once('\t').unwrap();
-                    (block.parse().unwrap(), size.parse().unwrap())
-                })
-                .collect()
-        })
-        .get(&block)
-        .unwrap_or(&1)
+    BLOCK_STATS.get(block as usize).map_or(1, |b| b.size)
 }
 
 pub fn block_build_time(block: i16) -> f32 {
@@ -1004,6 +966,37 @@ pub fn block_under_bullets(id: i16) -> bool {
         .and_then(|id| flags.get(id))
         .copied()
         .unwrap_or(false)
+}
+
+#[test]
+fn indexed_movement_and_footprints_match_all_exported_ids() {
+    let rows = include_str!("unit_movement.tsv").lines().skip(1);
+    assert_eq!(rows.clone().count(), UNIT_MOVEMENT.len());
+    for row in rows {
+        let mut f = row.split('\t');
+        let m = unit_movement(f.next().unwrap().parse().unwrap());
+        assert_eq!(m.hit_size, f.next().unwrap().parse::<f32>().unwrap());
+        for value in [
+            m.physics,
+            m.allow_leg_step,
+            m.leg_physics_layer,
+            m.flying,
+            m.naval,
+        ] {
+            assert_eq!(value, f.next().unwrap().parse::<bool>().unwrap());
+        }
+        assert_eq!(f.next(), None);
+    }
+    let sizes = include_str!("block_sizes.tsv").lines().skip(1);
+    assert_eq!(sizes.clone().count(), BLOCK_STATS.len());
+    for row in sizes {
+        let (id, size) = row.split_once('\t').unwrap();
+        assert_eq!(block_size(id.parse().unwrap()), size.parse::<u8>().unwrap());
+    }
+    for invalid in [-1, i16::MAX] {
+        assert_eq!(unit_movement(invalid).hit_size, 0.);
+        assert_eq!(block_size(invalid), 1);
+    }
 }
 
 #[cfg(test)]
