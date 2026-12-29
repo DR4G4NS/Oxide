@@ -6,7 +6,7 @@ use crate::{
         codec::{Reads, Writes},
         economy::{
             effective_power_role, initialize_received_unit_payload, offset_position_by,
-            simulate_liquids,
+            update_liquid_network,
         },
         outbound::NOOP,
         simulation::simulate_payload_loaders,
@@ -95,7 +95,7 @@ fn sample(data: &mut Vec<u8>, loader: i16, id: i16, mode: i32, outlet: Option<i1
                 base::set_liquid(&mut sink, liquid, amount);
             }
             // The world first updates pipes and then processes payloads.
-            simulate_liquids(&world, &NOOP, dt, &power);
+            update_liquid_network(&world, &NOOP, dt, &power);
         }
         simulate_payload_loaders(&world, &NOOP, dt, &power);
         let t = world.tiles.get(&AT).unwrap().clone();
@@ -216,7 +216,7 @@ fn a_payload_unloader_with_only_residual_liquid_retries_without_spurious_updates
     let mut router = erekir_tile(pos, 289, 0);
     router.occupied = vec![pos];
     world.tiles.insert(pos, router);
-    assert!(!simulate_liquids(&world, &NOOP, 1., &power));
+    assert!(!update_liquid_network(&world, &NOOP, 1., &power));
     assert!(step());
     assert_eq!(world.tiles.get(&AT).unwrap().liquid_amount, 6.);
     assert_eq!(world.tiles.get(&pos).unwrap().liquid_amount, 6.);

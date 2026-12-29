@@ -72,7 +72,6 @@ use crate::network::economy::spec::{
     angle_near, generator_fuel, inventory_add, inventory_count, inventory_remove, inventory_total,
     move_toward_angle, offset_position, storage_capacity, valid_mass_driver_link,
 };
-use crate::network::economy::update_liquid_network;
 use crate::network::economy::update_power_network;
 use crate::network::outbound::broadcast;
 use crate::network::protocol::*;

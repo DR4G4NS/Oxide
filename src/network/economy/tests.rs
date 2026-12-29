@@ -4577,10 +4577,7 @@ fn conduit_moves_liquid_forward_by_pressure_and_rejects_front_fill() {
     // moves liquid FORWARD only (Conduit.java:144-151) with the pressure
     // flow of BuildingComp.moveLiquid (BuildingComp.java:944-958), and
     // acceptLiquid rejects liquid pushed into the conduit's front
-    // (Conduit.java:129-133). A4 cadence: updateTile runs EVERY step
-    // (`timer(timerFlow, 1)` is an arc Interval in TICKS:
-    // `Time.time - times[id] >= 1`), so a single tick fires one discrete
-    // moveLiquidForward step.
+    // (Conduit.java:129-133). The one-tick flow timer is ready at t=1.
     let world = erekir_test_world();
     let conduit = (10 << 16) | 10; // conduit (286), rotation 0 -> east
     let front_tank = (11 << 16) | 10; // liquid-container (289)
@@ -4634,8 +4631,7 @@ fn conduit_moves_liquid_forward_by_pressure_and_rejects_front_fill() {
 
 #[test]
 fn conduit_leak_policy_matches_regular_plated_and_reinforced_blocks() {
-    // A4: updateTile fires EVERY step (`timer(timerFlow, 1)` is an arc
-    // Interval in TICKS), so each step applies the official
+    // Each full-tick step below applies the official
     // `leakAmount = currentAmount / 1.5` when the front tile is open floor
     // (BuildingComp.moveLiquidForward): contents decay geometrically,
     // x1/3 per step.

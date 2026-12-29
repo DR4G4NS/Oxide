@@ -176,7 +176,8 @@ edit alone leaves it unchanged. JSON also saves the observed types.
 
 [Building activity](src/network/buildings/activity.rs) walks the live group
 once for item sources, drills, crafters without heat inputs, separators,
-belts, ducts, stack conveyors, processors, active deconstruction sites
+belts, ducts, stack conveyors, pumps, liquid outlets, incinerators,
+processors, active deconstruction sites
 and defenses. [Logic programs](src/network/simulation/logic/processors.rs)
 load before the first turn so that one processor can access another. A
 processor spends its prior instruction budget and accrues the next one
@@ -453,6 +454,7 @@ Until subclass-typed state exists:
 | Stack conveyor 259/279 | `stack_state` / `stack_link` / `stack_cooldown` / `building_data` | Live dock role, source position, remaining reeling time and the plastanium output cursor. The package lives in `conveyor_items`. The role is derived from adjacent belts. |
 | Cargo loader 281 | `stored_amount` | Tethered manifold ID, or −1 while waiting |
 | Incinerators 198, 209 | `building_data` | Sampled consumption and heat. JSON preserves the ramp, while native saves omit the transient temperature. |
+| Conduits 286–288 and 296 | `production_progress` | Simulation clock at the last pressure step. JSON retains this interval. MSAV starts the timer at zero. |
 | Liquid routers, containers and tanks 289–291 and 299–301 | `building_data` | Reuses the ordered perimeter origins of `Router` for pressure equalization. Item cursors remain empty. The liquid quantities live in the usual liquid module. |
 | Cargo unload point 282 | `config` / `stored_item` / `ammo_units` | Item selection, legacy item ID and stale flag |
 | Conveyor | `conveyor_items` | FIFO `(item, progress)` with front at index 0. `BuildingData::Belt` stores lateral offsets and admission state. Its transient `clog_heat` controls the impulse on grounded units and resets on load. |

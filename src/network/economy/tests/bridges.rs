@@ -6,7 +6,7 @@ use crate::{
         codec::{read_tcp_packet, Writes},
         economy::{
             accept_liquid_from, accept_logistics_item_from, inventory_remove, inventory_total,
-            offset_position, simulate_liquids, simulate_logistics, valid_bridge_link,
+            offset_position, simulate_logistics, update_liquid_network, valid_bridge_link,
         },
         outbound::NOOP,
         wire::encode_block_snapshot,
@@ -129,7 +129,7 @@ fn bridge_endpoints_match_buffer_power_warmup_link_changes_and_save_reloads() {
             } else {
                 let accepted = accept_liquid_from(&world, Some(feed), a, liquid, 5.25);
                 data.write_f(accepted).unwrap();
-                simulate_liquids(&world, &NOOP, 1., &power);
+                update_liquid_network(&world, &NOOP, 1., &power);
             }
             for pos in [a, b] {
                 trace(&mut data, &world, pos, tick, &power);

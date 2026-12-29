@@ -327,264 +327,272 @@ pub(crate) fn simulate_liquids(
     delta_ticks: f32,
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
+    // Isolated tests omit the world scheduler. Oracles that supply
+    // their own absolute time call update_liquid_network directly.
+    world.game_state.simulation_time.advance(delta_ticks);
     update_liquid_network(world, out, delta_ticks, power)
 }
 
+#[cfg(test)]
 pub(crate) fn update_liquid_network(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
     delta_ticks: f32,
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
-    let mut keys: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|t| !t.modifiers.editor_placed)
-        .filter(|tile| liquid_capacity(tile.block).is_some())
-        .map(|tile| *tile.key())
-        .collect();
-    keys.sort_unstable();
+    let changed = crate::network::buildings::activity::advance(world, delta_ticks, handles, |t| {
+        let energy = power.get(&t.position).copied();
+        advance(world, out, t, delta_ticks, energy)
+    });
+    refresh_spread_masks(world);
+    changed
+}
+
+pub(crate) fn refresh_spread_masks(world: &DynamicWorld) {
+    world
+        .puddles
+        .refresh_spread_masks(|position, liquid| puddle_spread_passable(world, position, liquid));
+}
+
+pub(crate) fn handles(block: i16) -> bool {
+    matches!(block, 198 | 209) || liquid_can_output(block, -1)
+}
+
+/// Arc's Interval stores the last successful timer sample. A slow frame
+/// still allows only one pressure step. Sub-tick frames can skip a step.
+pub(crate) fn flow_due(t: &DynamicTile, now: f32) -> bool {
+    now < t.production_progress || now - t.production_progress >= 1.
+}
+
+pub(crate) fn advance(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    mut snapshot: DynamicTile,
+    delta_ticks: f32,
+    power: Option<f32>,
+) -> bool {
+    let key = snapshot.position;
+    if matches!(snapshot.block, 198 | 209) {
+        return super::disposal::update(world, &snapshot, delta_ticks, power.unwrap_or(0.));
+    }
     let mut changed = false;
-    for key in &keys {
-        let Some(snapshot) = world.tiles.get(key).map(|tile| tile.clone()) else {
-            continue;
+    let pump = is_pump(snapshot.block);
+    if pump {
+        changed |= super::pumps::run(world, &snapshot, delta_ticks, power.unwrap_or(1.));
+        let Some(t) = world
+            .tiles
+            .get(&key)
+            .filter(|t| t.identity() == snapshot.identity())
+        else {
+            return changed;
         };
-        if matches!(snapshot.block, 198 | 209) {
-            changed |= super::disposal::update(
-                world,
-                &snapshot,
-                delta_ticks,
-                power.get(key).copied().unwrap_or(0.),
-            );
-        } else if is_pump(snapshot.block) {
-            changed |= super::pumps::run(
-                world,
-                &snapshot,
-                delta_ticks,
-                power.get(key).copied().unwrap_or(1.),
-            );
+        snapshot = t.clone();
+    }
+    if snapshot.block == 298 {
+        crate::network::buildings::duct::update_link(world, &snapshot);
+    }
+    let bridge = matches!(snapshot.block, 293 | 294);
+    if bridge {
+        changed |= crate::network::buildings::bridge::advance(
+            world,
+            snapshot,
+            delta_ticks,
+            power.unwrap_or(0.),
+        );
+        let Some(updated) = world.tiles.get(&key).map(|t| t.clone()) else {
+            return changed;
+        };
+        snapshot = updated;
+        if !crate::network::buildings::bridge::can_flow(&snapshot, None) {
+            return changed;
         }
     }
-    for key in keys {
-        let Some(mut snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
-            continue;
-        };
-        if !liquid_can_output(snapshot.block, snapshot.stored_liquid) {
-            continue;
-        }
-        if snapshot.block == 298 {
-            crate::network::buildings::duct::update_link(world, &snapshot);
-        }
-        let bridge = matches!(snapshot.block, 293 | 294);
-        if bridge {
-            changed |= crate::network::buildings::bridge::advance(
-                world,
-                snapshot,
-                delta_ticks,
-                power.get(&key).copied().unwrap_or(0.),
-            );
-            let Some(updated) = world.tiles.get(&key).map(|t| t.clone()) else {
-                continue;
-            };
-            snapshot = updated;
-            if !crate::network::buildings::bridge::can_flow(&snapshot, None) {
-                continue;
-            }
-        }
-        let pump = is_pump(snapshot.block);
-        let stats = crate::game::content::block_stats(snapshot.block);
-        if !snapshot.enabled && stats.no_update_disabled {
-            continue;
-        }
-        let is_liquid_source = snapshot.block == 414;
-        let (source_liquid, source_amount) = if is_liquid_source {
-            let Some(liquid) =
-                crate::network::buildings::config::selected_liquid(&snapshot.config).flatten()
-            else {
-                if let Some(mut live) = world
-                    .tiles
-                    .get_mut(&key)
-                    .filter(|t| t.identity() == snapshot.identity())
-                {
-                    changed |= live.stored_liquid != -1 || !live.liquid_inventory.is_empty();
-                    live.stored_liquid = -1;
-                    live.liquid_amount = 0.;
-                    live.liquid_inventory.clear();
-                }
-                continue;
-            };
-            (liquid, stats.liquid_capacity)
-        } else if pump {
-            super::pumps::current(world, &snapshot)
-        } else {
-            (snapshot.stored_liquid, snapshot.liquid_amount)
-        };
-        let conduit = is_conduit(snapshot.block);
-        // Official cadence (A4, supersedes the A3 1 Hz reading):
-        // Conduit$ConduitBuild.updateTile runs `moveLiquidForward` on every
-        // update while `liquids.currentAmount() > 0.0001f &&
-        // timer(timerFlow, 1)` (Conduit.java:249-255). Building.timer
-        // delegates to arc.util.Interval, whose check compares game TICKS
-        // (`Time.time - times[id] >= time`, Arc/arc-core Interval.java), so
-        // interval 1 passes on EVERY update step regardless of delta size.
-        // The flow itself has NO delta scaling: each simulate_liquids call
-        // applies ONE discrete pressure step (+ leak), exactly like one
-        // official updateTile call on a laggy frame with delta > 1.
-        if source_amount <= if bridge { 0. } else { 0.0001 } {
-            continue;
-        }
-        let bridge_range = if snapshot.block == 293 || snapshot.block == 298 {
-            // reinforced-bridge-conduit range = 4 (Blocks.java:2434).
-            Some(4)
-        } else if snapshot.block == 294 {
-            Some(12)
-        } else {
-            None
-        };
-        let bridge_link = bridge_range.and_then(|range| valid_bridge_link(world, &snapshot, range));
-        let directional_liquid_bridge = snapshot.block == 298;
-        let pressure_flow = conduit || directional_liquid_bridge || bridge_link.is_some();
-        let targets: Vec<i32> = if let Some(link) = bridge_link {
-            vec![link]
-        } else if pressure_flow {
-            vec![offset_position(snapshot.position, snapshot.rotation)]
-        } else {
-            // Proximity covers the complete perimeter, merging linked
-            // cells that address the same neighbouring building.
-            crate::network::buildings::router::neighbors(world, &snapshot)
-                .into_iter()
-                .map(|(p, _)| p)
-                .collect()
-        };
-        let capacity = stats.liquid_capacity;
-        if source_amount > 0.0001 && !pressure_flow {
-            crate::network::simulation::campaign::produced(
-                world,
-                snapshot.team,
-                4,
-                source_liquid,
-                1,
-            );
-        }
-        let mut reacted = false;
-        let mut remaining_transfer = source_amount;
-        for target in targets {
-            if bridge && !crate::network::buildings::bridge::can_flow(&snapshot, Some(target)) {
-                continue;
-            }
-            if remaining_transfer <= 0. {
-                break;
-            }
-            let dest = resolve_liquid_destination(world, key, target, source_liquid);
-            if snapshot.occupied.contains(&dest) {
-                continue;
-            }
-            let Some(next) = dynamic_at(world, dest).filter(|t| t.team == snapshot.team) else {
-                continue;
-            };
-            let Some(dest_cap) = liquid_capacity(next.block).filter(|&cap| cap > 0.) else {
-                continue;
-            };
-            let dest_amount = same_liquid_amount(&next, source_liquid);
-            let offered = if pressure_flow {
-                let fraction = remaining_transfer / capacity * stats.liquid_pressure;
-                let other = dest_amount / dest_cap;
-                ((fraction - other).clamp(0., 1.) * capacity).min(remaining_transfer)
-            } else {
-                dump_liquid_offer(
-                    remaining_transfer,
-                    capacity,
-                    dest_amount,
-                    dest_cap,
-                    if bridge { 1. } else { 2. },
-                )
-            }
-            .min(dest_cap - dest_amount);
-            let accepted = if offered > 0. {
-                accept_liquid_from(world, Some(key), dest, source_liquid, offered)
-            } else {
-                0.
-            };
-            if accepted <= 0. && pressure_flow {
-                reacted = reactions::blocked(world, out, &snapshot, &next, delta_ticks);
-                changed |= reacted;
-                break;
-            }
-            if accepted > 0.0 {
-                remaining_transfer -= accepted;
-                if is_liquid_source {
-                    changed = true;
-                    continue;
-                }
-                if let Some(mut source) = world.tiles.get_mut(&key) {
-                    if bridge {
-                        crate::network::buildings::bridge::mark_flow(&mut source, accepted);
-                    }
-                    crate::network::buildings::base::set_liquid(
-                        &mut source,
-                        source_liquid,
-                        remaining_transfer.max(0.),
-                    );
-                }
-                changed = true;
-            }
-        }
-        if is_liquid_source {
-            // A snapshot request can arrive while the server is routing
-            // the liquid. Publish only the final balance and preserve any
-            // previous selection still stored in the module.
+    let stats = crate::game::content::block_stats(snapshot.block);
+    if !snapshot.enabled && stats.no_update_disabled {
+        return changed;
+    }
+    let is_liquid_source = snapshot.block == 414;
+    let (source_liquid, source_amount) = if is_liquid_source {
+        let Some(liquid) =
+            crate::network::buildings::config::selected_liquid(&snapshot.config).flatten()
+        else {
             if let Some(mut live) = world
                 .tiles
                 .get_mut(&key)
                 .filter(|t| t.identity() == snapshot.identity())
             {
-                changed |=
-                    live.stored_liquid != source_liquid || live.liquid_amount != remaining_transfer;
+                changed |= live.stored_liquid != -1 || !live.liquid_inventory.is_empty();
+                live.stored_liquid = -1;
+                live.liquid_amount = 0.;
+                live.liquid_inventory.clear();
+            }
+            return changed;
+        };
+        (liquid, stats.liquid_capacity)
+    } else if pump {
+        super::pumps::current(world, &snapshot)
+    } else {
+        (snapshot.stored_liquid, snapshot.liquid_amount)
+    };
+    let conduit = is_conduit(snapshot.block);
+    if source_amount <= if bridge { 0. } else { 0.0001 } {
+        return changed;
+    }
+
+    if conduit {
+        let now = *world.game_state.simulation_time.read();
+        if !flow_due(&snapshot, now) {
+            return changed;
+        }
+        let Some(mut live) = world
+            .tiles
+            .get_mut(&key)
+            .filter(|t| t.identity() == snapshot.identity())
+        else {
+            return changed;
+        };
+        live.production_progress = now;
+        changed = true;
+    }
+    let bridge_range = if snapshot.block == 293 || snapshot.block == 298 {
+        // reinforced-bridge-conduit range = 4 (Blocks.java:2434).
+        Some(4)
+    } else if snapshot.block == 294 {
+        Some(12)
+    } else {
+        None
+    };
+    let bridge_link = bridge_range.and_then(|range| valid_bridge_link(world, &snapshot, range));
+    let directional_liquid_bridge = snapshot.block == 298;
+    let pressure_flow = conduit || directional_liquid_bridge || bridge_link.is_some();
+    let targets: Vec<i32> = if let Some(link) = bridge_link {
+        vec![link]
+    } else if pressure_flow {
+        vec![offset_position(snapshot.position, snapshot.rotation)]
+    } else {
+        // Proximity covers the complete perimeter, merging linked
+        // cells that address the same neighbouring building.
+        crate::network::buildings::router::neighbors(world, &snapshot)
+            .into_iter()
+            .map(|(p, _)| p)
+            .collect()
+    };
+    let capacity = stats.liquid_capacity;
+    if source_amount > 0.0001 && !pressure_flow {
+        crate::network::simulation::campaign::produced(world, snapshot.team, 4, source_liquid, 1);
+    }
+    let mut reacted = false;
+    let mut remaining_transfer = source_amount;
+    for target in targets {
+        if bridge && !crate::network::buildings::bridge::can_flow(&snapshot, Some(target)) {
+            continue;
+        }
+        if remaining_transfer <= 0. {
+            break;
+        }
+        let dest = resolve_liquid_destination(world, key, target, source_liquid);
+        if snapshot.occupied.contains(&dest) {
+            continue;
+        }
+        let Some(next) = dynamic_at(world, dest).filter(|t| t.team == snapshot.team) else {
+            continue;
+        };
+        let Some(dest_cap) = liquid_capacity(next.block).filter(|&cap| cap > 0.) else {
+            continue;
+        };
+        let dest_amount = same_liquid_amount(&next, source_liquid);
+        let offered = if pressure_flow {
+            let fraction = remaining_transfer / capacity * stats.liquid_pressure;
+            let other = dest_amount / dest_cap;
+            ((fraction - other).clamp(0., 1.) * capacity).min(remaining_transfer)
+        } else {
+            dump_liquid_offer(
+                remaining_transfer,
+                capacity,
+                dest_amount,
+                dest_cap,
+                if bridge { 1. } else { 2. },
+            )
+        }
+        .min(dest_cap - dest_amount);
+        let accepted = if offered > 0. {
+            accept_liquid_from(world, Some(key), dest, source_liquid, offered)
+        } else {
+            0.
+        };
+        if accepted <= 0. && pressure_flow {
+            reacted = reactions::blocked(world, out, &snapshot, &next, delta_ticks);
+            changed |= reacted;
+            break;
+        }
+        if accepted > 0.0 {
+            remaining_transfer -= accepted;
+            if is_liquid_source {
+                changed = true;
+                continue;
+            }
+            if let Some(mut source) = world.tiles.get_mut(&key) {
+                if bridge {
+                    crate::network::buildings::bridge::mark_flow(&mut source, accepted);
+                }
                 crate::network::buildings::base::set_liquid(
-                    &mut live,
+                    &mut source,
                     source_liquid,
-                    remaining_transfer,
+                    remaining_transfer.max(0.),
                 );
             }
+            changed = true;
         }
-        if conduit && snapshot.block != 288 && !reacted {
-            // Conduit.moveLiquidForward(leaks=true): when its front is an
-            // in-map, non-solid tile without a liquid building, 2/3 of the
-            // current contents becomes a puddle. PlatedConduit (288) is the
-            // ArmoredConduit whose constructor sets leaks=false; reinforced
-            // conduit (296) explicitly opts back into leaks=true.
-            let front = offset_position(snapshot.position, snapshot.rotation);
-            let empty_dynamic = dynamic_at(world, front).is_none_or(|tile| tile.block == 0);
-            let empty_base = base_block_at(world, front) == Some(0);
-            if empty_dynamic && empty_base {
-                if let Some(mut source) = world.tiles.get_mut(&key) {
-                    let leaked = source.liquid_amount.max(0.0) / 1.5;
-                    if leaked > 0.0001 {
-                        let liquid = source.stored_liquid;
-                        let remaining = (source.liquid_amount - leaked).max(0.);
-                        crate::network::buildings::base::set_liquid(&mut source, liquid, remaining);
-                        drop(source);
-                        // P1: the leaked liquid becomes an authoritative
-                        // puddle on the front tile (official
-                        // Conduit.moveLiquidForward -> Puddles.deposit).
-                        if liquid >= 0 {
-                            crate::network::buildings::spills::deposit(
-                                world, out, front, key, liquid, leaked,
-                            );
-                        }
-                        changed = true;
+    }
+    if is_liquid_source {
+        // A snapshot request can arrive while the server is routing
+        // the liquid. Publish only the final balance and preserve any
+        // previous selection still stored in the module.
+        if let Some(mut live) = world
+            .tiles
+            .get_mut(&key)
+            .filter(|t| t.identity() == snapshot.identity())
+        {
+            changed |=
+                live.stored_liquid != source_liquid || live.liquid_amount != remaining_transfer;
+            crate::network::buildings::base::set_liquid(
+                &mut live,
+                source_liquid,
+                remaining_transfer,
+            );
+        }
+    }
+    if conduit && snapshot.block != 288 && !reacted {
+        // Conduit.moveLiquidForward(leaks=true): when its front is an
+        // in-map, non-solid tile without a liquid building, 2/3 of the
+        // current contents becomes a puddle. PlatedConduit (288) is the
+        // ArmoredConduit whose constructor sets leaks=false; reinforced
+        // conduit (296) explicitly opts back into leaks=true.
+        let front = offset_position(snapshot.position, snapshot.rotation);
+        let empty_dynamic = dynamic_at(world, front).is_none_or(|tile| tile.block == 0);
+        let empty_base = base_block_at(world, front) == Some(0);
+        if empty_dynamic && empty_base {
+            if let Some(mut source) = world.tiles.get_mut(&key) {
+                let leaked = source.liquid_amount.max(0.0) / 1.5;
+                if leaked > 0.0001 {
+                    let liquid = source.stored_liquid;
+                    let remaining = (source.liquid_amount - leaked).max(0.);
+                    crate::network::buildings::base::set_liquid(&mut source, liquid, remaining);
+                    drop(source);
+                    // P1: the leaked liquid becomes an authoritative
+                    // puddle on the front tile (official
+                    // Conduit.moveLiquidForward -> Puddles.deposit).
+                    if liquid >= 0 {
+                        crate::network::buildings::spills::deposit(
+                            world, out, front, key, liquid, leaked,
+                        );
                     }
+                    changed = true;
                 }
             }
         }
     }
-    // B9: refresh the puddle spread passability masks with the live block
-    // lookup. `PuddleSystem::tick` consumes them in the same world-loop
-    // step (official PuddleComp.update reads `other.block()` live, JAR
-    // offsets 195-239).
-    world
-        .puddles
-        .refresh_spread_masks(|position, liquid| puddle_spread_passable(world, position, liquid));
+
     changed
 }
 

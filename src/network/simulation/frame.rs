@@ -133,7 +133,7 @@ fn buildings_and_projectiles(
     let mut dirty = false;
     dirty |= simulate_overdrives(world, delta, power);
     dirty |= crate::network::economy::simulate_shield_walls(world, delta, power);
-    dirty |= update_liquid_network(world, out, delta, power);
+    crate::network::economy::liquids::refresh_spread_masks(world);
     // P1: authoritative puddles (evaporation/spread/reactions) —
     // classId 13 writeSync is emitted separately; this tick is the
     // amount/spread pass. P1-14 then applies status/fire.

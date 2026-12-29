@@ -88,6 +88,7 @@ fn trace(data: &mut Vec<u8>, block: i16, layout: u8) {
             drop(source);
             fill(&mut w.tiles.get_mut(&sink).unwrap(), receive, other);
         }
+        *w.game_state.simulation_time.write() = f32::from(step + 1) * 4.;
         update_liquid_network(&w, &NOOP, dt, &HashMap::new());
         let pending: HashMap<_, _> = crate::network::buildings::health::take_updates(&w)
             .into_iter()
@@ -152,6 +153,7 @@ fn lethal_contact_retires_both_buildings_and_pending_health() {
         t.health = 1.;
         set_liquid(&mut t, liquid, 18.);
     }
+    *w.game_state.simulation_time.write() = 1.;
     assert!(update_liquid_network(&w, &NOOP, 1., &HashMap::new()));
     assert!(crate::network::buildings::health::take_updates(&w).is_empty());
     assert!(!w.strategy.health.has_changes());

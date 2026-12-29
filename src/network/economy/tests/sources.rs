@@ -4,7 +4,7 @@ use crate::engine::save_io::write_msav_building_chunk_for_version;
 use crate::network::{
     buildings::sandbox::SandboxSystem,
     codec::Writes,
-    economy::{accept_logistics_item_from, simulate_liquids, simulate_overdrives},
+    economy::{accept_logistics_item_from, simulate_overdrives, update_liquid_network},
     outbound::NOOP,
     simulation::campaign,
 };
@@ -75,7 +75,7 @@ fn configured_sources_keep_transient_stocks_and_production_while_voids_close() {
                 accepted
             });
             simulate_overdrives(&w, dt, &HashMap::new());
-            simulate_liquids(&w, &NOOP, dt, &HashMap::new());
+            update_liquid_network(&w, &NOOP, dt, &HashMap::new());
             for p in [ITEM, WATER] {
                 let start = bytes.len();
                 record(&mut bytes, &w, p, tick);

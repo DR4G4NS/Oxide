@@ -468,6 +468,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "pumping_tracks_fuel_terrain_power_capacity_and_item_clock_across_snapshots",
         ], "CheckPumps", f"OK pumps build={target.build} cases=60 ticks=32400 snapshots=360")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "conduit_lines_follow_live_building_turns_fractional_time_and_wakes",
+        ], "CheckLiquidTurns", f"OK liquid turns build={target.build} layouts=24 steps=11520 asleep=1668 wakes=120 wet=8260 snapshots=96")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "all_liquid_modules_check_inlet_filter_capacity_and_residual_stock",
             "liquid_tanks_dump_across_every_edge_with_order_and_junctions",
         ], "CheckLiquidRouting", f"OK liquid routing build={target.build} inputs=4708 layouts=60 ticks=28800 snapshots=240")

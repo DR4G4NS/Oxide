@@ -1,7 +1,7 @@
 //! Empty conveyors and conduits leave Groups.build after a second. The
 //! building remains present in the tile map and can still accept input.
 use crate::network::{
-    economy::{is_conduit, is_plain_conveyor},
+    economy::{is_conduit, is_plain_conveyor, liquids},
     world::{DynamicTile, DynamicWorld},
 };
 
@@ -70,6 +70,7 @@ fn walk(
     use crate::game::content::block_stats;
     use std::collections::HashMap;
     let group = &w.game_state.extras.buildings;
+    let now = *w.game_state.simulation_time.read();
     let mut activity = HashMap::new();
     let live: HashMap<_, _> = w
         .tiles
@@ -122,7 +123,8 @@ fn walk(
         };
         // Sleep only if the belt was empty on entry. Sending its last
         // item still counts as activity for that entire tick.
-        let inactive = idle(&t);
+        let inactive =
+            idle(&t).map(|empty| empty || is_conduit(block) && !liquids::flow_due(&t, now));
         let tile = run.then(|| t.clone());
         drop(t);
         if !group.lock().observe(index, pos, age, inactive, delta) {
@@ -155,6 +157,7 @@ pub(crate) fn simulate_active_buildings(
                 || combat_turret(block)
                 || block == FORCE.block
                 || matches!(block, 255 | 256)
+                || liquids::handles(block)
                 || Update::for_block(block).is_some()
         },
         |tile| {
@@ -162,7 +165,9 @@ pub(crate) fn simulate_active_buildings(
                 return turn.run(world, out, delta);
             }
             let energy = power.get(&tile.position).copied();
-            if let Some(update) = Update::for_block(tile.block) {
+            if liquids::handles(tile.block) {
+                liquids::advance(world, out, tile, delta, energy)
+            } else if let Some(update) = Update::for_block(tile.block) {
                 update.advance(world, tile, delta, energy)
             } else {
                 defend(tile, energy.unwrap_or(0.))

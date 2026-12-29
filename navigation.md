@@ -928,6 +928,14 @@ before the one-second average can consume them.
 
 ### Liquid routing and capacity
 
+[CheckLiquidTurns](tools/inspect/CheckLiquidTurns.java) compares four
+conduit types in three placement orders with full and fractional ticks.
+Each 480-step trace includes a disabled middle segment, draining the tank
+and restarting the source. The JAR checks the five volumes and group
+slots on every update and reads 96 snapshots across 24 traces. Reproduce
+with `cargo test --locked --lib economy::tests::tanks -- --test-threads=1`
+and the four-JAR gate.
+
 [CheckLiquidRouting](tools/inspect/CheckLiquidRouting.java) checks the 107
 liquid modules with all 11 liquids, including a disabled receiver and the
 two sides of the residual-stock threshold. Six routers, containers and tanks
