@@ -116,7 +116,7 @@ pub(crate) fn integrate_world_velocity(
         bound_chassis(world, unit, delta_ticks);
     }
     crate::network::combat::abilities::after_motion(world, out, unit);
-    super::spawn::repel(world, unit, delta_ticks, false);
+    super::repel_from_spawns(world, unit, delta_ticks, false);
     super::terrain::sample_chassis(world, out, unit, delta_ticks);
     crate::network::buildings::conveyor::push(world, unit, delta_ticks);
     if unit.elevation < 0.09
@@ -162,7 +162,7 @@ pub(crate) fn bound_controlled(world: &DynamicWorld, session: &mut SessionPlayer
     if limited && crate::game::unit_types::unit_stats(kind).is_some_and(|s| s.bounded) {
         bound_chassis(world, unit, dt);
     }
-    super::spawn::repel(world, unit, dt, true);
+    super::repel_from_spawns(world, unit, dt, true);
     if before == (unit.x, unit.y) && velocity == (unit.velocity_x, unit.velocity_y) {
         return false;
     }

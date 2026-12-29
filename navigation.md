@@ -1285,9 +1285,15 @@ The [mixed client test](tools/smoke/smoke_mixed_clients.py) checks that
 both clients can fire the official weapon using the builder's decoded
 mount data and that neither receives a duplicate creation call.
 
-[CheckWreckCombat](tools/inspect/CheckWreckCombat.java) also replaces
+[CheckWreckCombat](tools/inspect/CheckWreckCombat.java) compares 128 pursuits
+for 12,288 ticks. The last 32 test one or two active drop zones with
+loaded Quads from opposing teams. An aircraft on the wave team ignores
+the impulse even while falling. Both sides record 224 impacts, 32 pairs
+on the same tick, 1,352 updates with both aircraft falling and 49,416
+projectile observations. The comparison includes the live group order,
+shields, targets, damage, payload detonation and removal. Rust also restores
 the projectile group, aiming data, timer pool and weapon state from
-JSON at steps 5, 18, 48 and 84 of each simultaneous pursuit scenario.
+JSON at steps 5, 18, 48 and 84 of each pursuit.
 `cargo test --locked --lib combat::checkpoint -- --test-threads=1`
 includes the full startup path with both an active volley and cargo in flight.
 The same suite restarts five times around wall damage, a spill and team

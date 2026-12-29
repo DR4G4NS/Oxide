@@ -37,7 +37,7 @@ public final class CheckWreckCombat {
         var rules=Vars.state.rules;
         rules.pvp=true;
         rules.unitCap=1000;
-        rules.waves=false;
+        rules.waves=layout>=96;
         rules.unitPayloadsExplode=in.readBoolean();
         rules.damageExplosions=in.readBoolean();
         rules.unitCrashDamageMultiplier=1f;
@@ -45,6 +45,16 @@ public final class CheckWreckCombat {
         Vars.controlPath=new ControlPathfinder();
         for(int y=0;y<40;y++)for(int x=0;x<40;x++)Vars.world.tiles.set(x,y,new Tile(x,y,33,0,0));
         Vars.emptyTile=Vars.world.tile(0,0);
+        if(rules.waves){
+            rules.waveTeam=Team.get((layout&4)==0?3:5);
+            rules.dropZoneRadius=18;
+            rules.spawns=arc.struct.Seq.with(new mindustry.game.SpawnGroup(Vars.content.unit(0)));
+            int column=(layout&8)==0?16:25;
+            Vars.world.tile(column,20).setOverlay(mindustry.content.Blocks.spawn);
+            if((layout&2)!=0)Vars.world.tile(column+2,21).setOverlay(mindustry.content.Blocks.spawn);
+            Vars.spawner.reset();
+            if(!Vars.state.hasSpawns())throw new AssertionError("missing spawns");
+        }
         impacts.clear();
         boolean delayed=in.readBoolean();
         var planes=new Unit[in.readUnsignedByte()];
@@ -187,11 +197,19 @@ public final class CheckWreckCombat {
         for(var plane:planes)if(plane.isAdded() || Groups.unit.getByID(plane.id)!=null)
             throw new AssertionError("plane still present");
     }
+    static void zones(Path dir)throws Exception{
+        var file=dir.resolve("duel-zones-"+Version.buildString()+".bin");
+        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))){
+            for(layout=96;layout<128;layout++)run(in);
+            if(in.read()!=-1)throw new AssertionError("trailing spawn combat");
+        }
+    }
     public static void main(String[] args)throws Exception{
         Version.init();
         mindustry.graphics.CacheLayer.init();
         CheckPathfinder.init(40,40);
         Vars.collisions=new EntityCollisions();
+        Vars.spawner=new WaveSpawner();
         Vars.unitPhysics=new mindustry.async.PhysicsProcess();
         Core.audio=new arc.mock.MockAudio();
         Core.camera=new arc.graphics.Camera();
@@ -204,6 +222,7 @@ public final class CheckWreckCombat {
             if(in.read()!=-1)throw new AssertionError("trailing data");
         }
 
+        zones(Path.of(args[0]));
         if(!errors.isEmpty())throw new AssertionError(errors.size()+" divergent properties");
         System.out.println("OK wreck combat build="+Version.buildString()+" ticks="+ticks+" falling="+falling+
             " moving="+moving+" hurt="+hurt+" locks="+locks+" triggers="+triggers+" fired="+rounds+" projectiles="+projectiles

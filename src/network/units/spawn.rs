@@ -13,7 +13,7 @@ use super::*;
 /// Each active spawn pushes hittable non-wave units after their move.
 /// This runs even between waves. For remote ships VelComp also updates
 /// the reported position, so a later marker sees the first displacement.
-pub(super) fn repel(world: &DynamicWorld, u: &mut EnemyUnit, dt: f32, remote: bool) {
+pub(crate) fn repel_from_spawns(world: &DynamicWorld, u: &mut EnemyUnit, dt: f32, remote: bool) {
     let (team, radius, needs_core) = {
         let rules = world.wave_rules.read();
         if !rules.waves_enabled || rules.wave_team == u.team {

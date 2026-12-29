@@ -68,6 +68,30 @@ fn autonomous_pursuit_under_falling_cargo_retains_movement_and_weapon_targets() 
     }
 }
 
+#[test]
+fn falling_carriers_cross_active_drop_zones_before_impact() {
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        let mut data = Vec::new();
+        let mut counts = [0usize; 8];
+        for layout in 96..128 {
+            scenario(&mut data, version, layout, &mut counts);
+        }
+        assert_eq!(
+            counts,
+            [3072, 792, 9128, 3386, 18432, 18432, 672, 14224],
+            "{}",
+            version.name()
+        );
+        if let Some(dir) = std::env::var_os("OXIDE_DUEL_FIXTURES") {
+            std::fs::write(
+                std::path::Path::new(&dir).join(format!("duel-zones-{}.bin", version.name())),
+                data,
+            )
+            .unwrap();
+        }
+    }
+}
+
 fn scenario(
     data: &mut Vec<u8>,
     version: SimulationVersion,
@@ -89,7 +113,19 @@ fn scenario(
     {
         let mut r = w.wave_rules.write();
         r.pvp = true;
-        r.waves_enabled = false;
+        r.waves_enabled = layout >= 96;
+        if r.waves_enabled {
+            // Keep either one or both falling units inside the initial
+            // impulse. A wave-team carrier ignores every marker.
+            r.wave_team = if layout & 4 == 0 { 3 } else { 5 };
+            r.drop_zone_radius = 18.;
+            let column = if layout & 8 == 0 { 16 } else { 25 };
+            let mut markers = w.enemy_spawns.write();
+            markers.push((column, 20));
+            if layout & 2 != 0 {
+                markers.push((column + 2, 21));
+            }
+        }
         r.unit_payload_explode = explode;
         r.damage_explosions = damage;
         r.unit_crash_damage_multiplier = 1.;
@@ -97,7 +133,7 @@ fn scenario(
     data.write_bool(explode).unwrap();
     data.write_bool(damage).unwrap();
     let mut planes = Vec::new();
-    let delayed = layout >= 64;
+    let delayed = (64..96).contains(&layout) || layout >= 112;
     let pair = layout >= 32;
     let simultaneous = pair && !delayed && layout & 16 == 0;
     data.write_bool(delayed).unwrap();
