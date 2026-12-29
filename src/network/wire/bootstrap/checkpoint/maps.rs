@@ -125,6 +125,33 @@ pub(super) fn on_startup(
     Ok(*state.mode.read())
 }
 
+fn archive_base(path: &Path, bytes: &[u8], pending: &mut campaign::PendingArchives) -> Result<u64> {
+    let id = rand::random();
+    pending.write_new(local_path(path, id), bytes)?;
+    Ok(id)
+}
+
+/// A slot can outlive a file passed once at startup. Keep its original
+/// bytes available even when the operator edits or removes that file.
+pub(crate) fn retain_explicit_file(world: &DynamicWorld, bytes: &[u8]) -> Result<()> {
+    let mut base = world.game_state.extras.map_base.lock();
+    let Some(MapBase::Msav { archive, .. }) = *base else {
+        // A managed sector has its own generation in campaign-sectors.
+        return Ok(());
+    };
+    let save = world.save_path();
+    if let Some(id) = archive {
+        if fs::read(local_path(save, id)).is_ok_and(|stored| stored == bytes) {
+            return Ok(());
+        }
+    }
+    let mut pending = campaign::PendingArchives::default();
+    let id = archive_base(save, bytes, &mut pending)?;
+    *base = Some(MapBase::of(Some(bytes), Some(id)));
+    pending.commit();
+    Ok(())
+}
+
 pub(in crate::network::wire::bootstrap) fn bind_round(
     world: &DynamicWorld,
     source: &HostMapSource,
@@ -147,9 +174,7 @@ pub(in crate::network::wire::bootstrap) fn bind_round(
             let archive = if registered {
                 None
             } else {
-                let id = rand::random::<u64>();
-                pending.write_new(local_path(world.save_path(), id), bytes)?;
-                Some(id)
+                Some(archive_base(world.save_path(), bytes, pending)?)
             };
             MapBase::of(Some(bytes), archive)
         }

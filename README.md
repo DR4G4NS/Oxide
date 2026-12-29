@@ -121,7 +121,7 @@ With `--save-file world-delta.json`, the example slots are `world-delta-before.j
 
 A new JSON slot can restore a different map, including its dimensions and preset. `load` disconnects players after the replacement is saved. For older slots without an identified base, select the original map first.
 
-After a rotation, restart with the same `--save-file` and map catalog. Revision 15 records the preset, byte count and CRC32 of the base MSAV. Keep the original file for `--map-file`. A native resume or a hot switch to an external file stores its base next to the checkpoint in `match-bases/`. **Keep this directory with the JSON slots**, including older slots. Oxide leaves these copies in place. Older binaries ignore the new field and may require manual map selection.
+After a rotation, restart with the same `--save-file` and map catalog. Revision 15 records the preset, byte count and CRC32 of the base MSAV. Starting with `--map-file`, resuming a native save or switching to an external file stores the map base next to the checkpoint in `match-bases/`. Omit `--map-file` on subsequent starts so Oxide can select the saved map. If you pass a file again, its contents must match the checkpoint. **Keep this directory with the JSON slots**, including older slots. Oxide leaves these copies in place. Older binaries ignore the new field and may require manual map selection.
 
 `stop` closes player connections and releases TCP and UDP. The next `host`, `nextmap` or restore binds the configured port. An explicit `--port` keeps the same endpoint, including the one chosen for `--port 0`. If either protocol is busy, the world and the queued map stay unchanged.
 
@@ -314,7 +314,7 @@ Con `--save-file world-delta.json`, estos ejemplos crean `world-delta-antes.json
 
 Una ranura JSON nueva puede recuperar otro mapa con sus dimensiones y modo. `load` desconecta a los jugadores después de guardar el cambio. Para ranuras antiguas sin base identificada, elige antes el mapa original.
 
-Después de una rotación, reinicia con el mismo `--save-file` y catálogo de mapas. La revisión 15 registra el modo, el número de bytes y el CRC32 del MSAV base. Conserva el archivo original para `--map-file`. Al reanudar un MSAV o cambiar en caliente a un archivo externo, Oxide guarda su base junto al JSON en `match-bases/`. **Conserva este directorio con las partidas JSON**, incluidas las antiguas. Oxide mantiene esas copias. Los binarios anteriores ignoran el nuevo campo y pueden necesitar que elijas el mapa manualmente.
+Después de una rotación, reinicia con el mismo `--save-file` y catálogo de mapas. La revisión 15 registra el modo, el número de bytes y el CRC32 del MSAV base. Al arrancar con `--map-file`, reanudar un MSAV o cambiar en caliente a un archivo externo, Oxide guarda el mapa base junto al JSON en `match-bases/`. En los reinicios, omite `--map-file` para que Oxide elija el mapa guardado. Si vuelves a indicar un archivo, su contenido debe coincidir con la partida. **Conserva este directorio con las partidas JSON**, incluidas las antiguas. Oxide mantiene esas copias. Los binarios anteriores ignoran el nuevo campo y pueden necesitar que elijas el mapa manualmente.
 
 `stop` cierra las conexiones y libera TCP y UDP. El próximo `host`, `nextmap` o comando de carga intenta abrir el puerto configurado. Si indicaste `--port`, se mantiene ese puerto, incluido el asignado con `--port 0`. Si uno de los dos protocolos está ocupado, se conservan la partida y el siguiente mapa de la cola.
 

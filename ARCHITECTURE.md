@@ -276,9 +276,12 @@ two worlds that use the historical `maze` key. The console, game-over timer
 and startup share the [catalog](src/engine/map_catalog.rs). A checkpoint
 can select only an exact catalog key or an opaque archive number. An
 explicit operator path comes from the CLI. The byte count and CRC32 detect
-changed inputs. A native load and an external hot host use immutable local
-files in `match-bases/` with the same commit and cleanup mechanism as
-sector generations. Archived sectors have their own identity and exclude
+changed inputs. Native loads, external hot hosts and explicit startup maps
+use immutable local files in `match-bases/`. A map swap commits its base
+with the new checkpoint. Startup retains the verified file before accepting
+connections. Supplying it again reuses an identical copy or creates a new
+generation if the previous copy went missing or changed.
+Archived sectors have their own identity and exclude
 `map_start`. A named load decodes one JSON document, selects that
 document's base and uses its dimensions to validate the tile, entity and
 fog records. Older slots without a recorded base continue to use the

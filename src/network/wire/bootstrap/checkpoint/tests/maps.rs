@@ -99,6 +99,50 @@ fn a_checkpoint_cannot_supply_a_map_path_and_unpublished_bases_are_removed() {
 }
 
 #[test]
+fn an_explicit_map_pins_one_base_and_can_recover_without_overwriting_older_slots() {
+    let dir = directory();
+    let save = dir.join("world.json");
+    let source = source("[]");
+    let world = boot(&save, &source);
+    let base = || world.game_state.extras.map_base.lock().unwrap();
+    assert_eq!(base(), MapBase::of(Some(&source), None));
+    retain_explicit_file(&world, &source).unwrap();
+    let original = base();
+    let MapBase::Msav {
+        archive: Some(id), ..
+    } = original
+    else {
+        panic!("no archive for startup file");
+    };
+    retain_explicit_file(&world, &source).unwrap();
+    assert_eq!(base(), original);
+    let archives = dir.join("match-bases");
+    assert_eq!(fs::read_dir(&archives).unwrap().count(), 1);
+    let damaged = archives.join(format!("{id:016x}.msav"));
+    fs::write(&damaged, b"incomplete").unwrap();
+    retain_explicit_file(&world, &source).unwrap();
+    assert_ne!(base(), original);
+    assert_eq!(fs::read(&damaged).unwrap(), b"incomplete");
+    fs::write(
+        &save,
+        serde_json::json!({
+            "map_name":"springs",
+            "map_start":{"base":base(),"mode":"survival"}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        initial_map(&GameState::new(), &save, None)
+            .unwrap()
+            .unwrap()
+            .1,
+        source
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn multiplayer_titles_survive_native_saves_and_the_next_network_world() {
     use crate::{
         compat_target::SimulationVersion,

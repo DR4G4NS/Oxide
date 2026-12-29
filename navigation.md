@@ -435,9 +435,11 @@ four shuffle settings and every previous map, the 22,840 draws yield 1,200
 sets of possible results. Bare `host` preserves a queued override. Old
 admin files with no shuffle setting keep sequential rotation. Run
 `python3 tools/smoke/smoke_rotation.py` for the live title, UDP response,
-failed host, queue and checkpoint checks on both profiles. Without the
-archive, explicit paths, the embedded world and the old local directories
-still work. A custom file can shadow a built-in filename in Oxide.
+failed host, queue and checkpoint checks on both profiles. The test also
+starts with an external `--map-file`, replaces that file, hosts Maze, loads
+a slot from the first map and restarts from JSON alone. It checks that two
+explicit starts share one copy in `match-bases/`. Without the JAR, explicit
+paths, the embedded world and the old local directories still work. A custom file can shadow a built-in filename in Oxide.
 
 The same smoke test holds a pending TCP registration through `stop`,
 requires a typed ServerClose and EOF, then checks TCP refusal and UDP

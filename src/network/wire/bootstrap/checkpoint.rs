@@ -21,7 +21,7 @@ use std::{
 use tracing::info;
 
 pub(super) mod maps;
-pub(crate) use maps::initial_map;
+pub(crate) use maps::{initial_map, retain_explicit_file};
 
 pub(crate) fn startup(
     state: &GameState,

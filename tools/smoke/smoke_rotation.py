@@ -119,6 +119,41 @@ def pvp_transition(binary, trial, jar, build):
             raise RuntimeError(log.read_text()[-800:])
 
 
+def external_map(binary, trial, jar, build):
+    """Resume a startup file after changing maps and removing the operator copy."""
+    custom = trial / "expedition.msav"
+    slot = trial / "world-away.json"
+    save = trial / "world.json"
+    original = (ROOT / "third_party/mindustry-maps/groundZero.msav").read_bytes()
+    custom.write_bytes(original)
+    args = [binary, "--no-tui", "--bind", "127.0.0.1", "--port", "0", "--start-paused",
+            "--campaign-jar", jar, "--simulation-version", build, "--save-file", save]
+    for attempt in range(3):
+        log = trial / f"external-{attempt}.log"
+        command = args + (["--map-file", custom] if attempt < 2 else [])
+        with running(command, log, console=True) as server:
+            wait_ready(server, log, "Headless Console Ready")
+            port = int(re.search(r"listening on 127\.0\.0\.1:(\d+)", log.read_text())[1])
+            if listing(port) != "Ground Zero":
+                raise AssertionError("startup file lost its editor title")
+            if attempt == 1:
+                custom.write_bytes(b"replaced")
+                server.stdin.write(b"save away\nhost maze sandbox\nload away\nsaves\n")
+                server.stdin.flush()
+                wait_ready(server, log, "Save slots:")
+                if f"Loaded runtime world from {slot}" not in log.read_text() or listing(port) != "Ground Zero":
+                    raise AssertionError(f"external slot failed after rotation in {log}")
+            server.stdin.write(b"exit\n")
+            server.stdin.flush()
+            if server.wait(timeout=20):
+                raise RuntimeError(log.read_text()[-800:])
+        if json.loads(save.read_text())["map_name"] != "expedition":
+            raise AssertionError("lost the startup map key")
+    archive, = (trial / "match-bases").glob("*.msav")
+    if archive.read_bytes() != original:
+        raise AssertionError("wrong base for the startup file")
+
+
 def exercise(binary, trial, jar, build):
     local = trial / "maps/local"
     local.mkdir(parents=True)
@@ -211,8 +246,11 @@ def exercise(binary, trial, jar, build):
             or save.read_bytes() != original):
         raise RuntimeError("damaged match base did not protect the last valid save")
     pvp_transition(binary, trial, jar, build)
+    external = trial / "external"
+    external.mkdir()
+    external_map(binary, external, jar, build)
     print(f"SMOKE_OK rotation build={build} defaults=18 custom=1 swaps=5 listings=10 "
-          "stop=2 occupied=2 reopened=2 slots=2 restarts=3 corrupt=1 pvpResume=1 manualPause=1", flush=True)
+          "stop=2 occupied=2 reopened=2 slots=2 restarts=3 corrupt=1 pvpResume=1 manualPause=1 external=1", flush=True)
 
 
 def main():

@@ -372,7 +372,9 @@ impl NetworkListener {
             source_save.as_deref(),
             &self.admin,
         )?;
-        drop(source_save);
+        if let (Some(_), Some(bytes)) = (&self.map_path, source_save) {
+            crate::network::wire::bootstrap::checkpoint::retain_explicit_file(&world, &bytes)?;
+        }
         let control_receiver = self.control_receiver.lock().take().ok_or_else(|| {
             Error::new(ErrorKind::AlreadyExists, "network listener already started")
         })?;
