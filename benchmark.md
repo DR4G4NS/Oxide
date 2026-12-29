@@ -139,6 +139,17 @@ python3 tools/bench/report.py target/scalescurrent target/scalesprevious > targe
 python3 tools/bench/report.py target/longcurrent target/longprevious > target/long-results.csv
 ```
 
+[table.py](tools/bench/table.py) renders a Markdown table from a single
+scenario. Each row is the arithmetic mean of the per-trial measurements,
+including the individual p95s, except for the maximum gap, which covers
+all trials. The tool rejects mismatched pairs or repetitions, different
+binaries and changes in the recorded terrain or ordered work sites.
+Older CSV files contain only the prepared map digest.
+
+```bash
+python3 tools/bench/table.py target/scale-results.csv
+```
+
 ## Measuring movement
 
 [BenchFlight](tools/bench/BenchFlight.java) reads each player's unit

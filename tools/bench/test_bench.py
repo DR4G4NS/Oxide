@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 from bench import distribution, fixed_map, parse_clients, resources
 from report import rows
+from table import table
 
 
 TERRAIN = "ab" * 32
@@ -130,6 +131,32 @@ class BenchTest(unittest.TestCase):
         raw = DATA.replace("80 20", "80 0").replace("4 4 300000", "0 0 300000").replace("SITES", "IDLE")
         raw = raw.replace("WEAPONS true", "WEAPONS false")
         self.assertEqual(parse_clients(raw, idle, 2)["places"], 0)
+
+    def test_tables_check_pairing_and_average_trial_percentiles_but_keep_longest_gap(self):
+        data = parse_clients(DATA, BUILD, 2)
+        data.update(resources([(0, 5, 16.), (8, 9, 24.)]))
+        data.update(players=2, profile="160.9")
+        pair = [dict(data, server=s, case=s) for s in ("oxide", "java")]
+        options = dict(vars(BUILD), players=[2], trials=2, warmup=10, interval=50)
+        runs = list(rows(dict(options=options, revision="rev", binary_sha256="sha", map_sha256="map",
+                              runs=pair + pair[::-1])))
+        runs[-1].update(cpu_pct=10, rtt_p95_ms=7.0, max_state_gap_ms=200)
+        output = table([{key: str(value) for key, value in run.items()} for run in runs])
+        self.assertIn("Oxide | 30.00 | 20.00 | 59.50 | 6.00 |", output)
+        self.assertTrue(output.splitlines()[2].endswith(" 900.00 |"))
+        legacy = [dict(row) for row in runs]
+        for row in legacy:
+            for key in ("original_sha256", "loaded_sha256", "core", "wall", "sites_sha256"):
+                del row[key]
+        self.assertEqual(output, table(legacy))
+        for change in (dict(trial=1), dict(interval_ms=200), dict(loaded_sha256="other"),
+                       dict(sites_sha256="other"), dict(server="unpaired"), dict(tps_mean="nan"),
+                       dict(rtt_p95_ms=-1), dict(binary_sha256="other")):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                table(runs[:-1] + [dict(runs[-1], **change)])
+        for incomplete in ([], runs[:-1], runs[1:3], runs[2:]):
+            with self.assertRaises(ValueError):
+                table(incomplete)
 
     def test_export_preserves_details_and_rejects_incomplete_pairs(self):
         stats = parse_clients(DATA, BUILD, 2)
