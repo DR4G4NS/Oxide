@@ -1736,6 +1736,14 @@ can move inward on arrival, then start consuming on the next update.
 JSON keeps that decision. Native saves retain the efficiency bytes and
 recompute eligibility when the machine updates.
 
+[CheckLineCargo](tools/inspect/CheckLineCargo.java) follows ten occupied
+machines through four conveyor types and two payload drivers. It compares
+25,920 updates, 118 shots and 720 cargo records with the outer building
+enabled or disabled and both values of `unitPayloadUpdate`. The held
+building runs before the slide. It keeps its own power status and samples
+the position from the last slide. A conveyor runs its load even with unit
+payload updates disabled.
+
 [CheckPayloadTurns](tools/inspect/CheckPayloadTurns.java) exercises all six
 placement orders of each source or constructor, conveyor or router and
 receiver. A processor reads progress and payload count over 12,960 ticks.

@@ -1040,6 +1040,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "both_payload_drivers_track_queues_charge_alignment_and_recoil",
         ], "CheckPayloadDrivers", f"OK payload drivers build={target.build} ticks=8640 bodies=28800 delivered=33")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "building_holders_update_live_cargo_on_the_empty_tile_without_a_unit_rule",
+        ], "CheckLineCargo", f"OK line cargo build={target.build} layouts=180 updates=25920 "
+            "active=25902 shots=118 records=720")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "payload_lines_visit_their_sources_conveyors_and_work_slots_in_live_order",
         ], "CheckPayloadTurns", f"OK payload turns build={target.build} layouts=72 steps=12960 send=9132 moving=7248 receive=2762 working=540")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [

@@ -6,7 +6,7 @@ use crate::network::{
     economy::factories::production::airborne::Pending,
     economy::{crafting, drilling, generators, is_pump, power::carried, pumps, separation},
     outbound::FrameEmit,
-    world::{CarriedPayload, DynamicWorld, EnemyUnit},
+    world::{CarriedBuildPayload, CarriedPayload, DynamicTile, DynamicWorld, EnemyUnit},
 };
 
 #[cfg(test)]
@@ -116,16 +116,12 @@ fn prepare(
                 (p.x, p.y, p.rotation) = (x, y, rotation);
             }
             CarriedPayload::Build(b) if update => {
-                let t = &mut b.tile;
-                let before = t.modifiers;
-                t.modifiers.update(dt);
-                let Some(progress) = advance_build(w, out, work, t, dt, (x, y)) else {
-                    changed = true;
-                    return false;
-                };
-                if progress || before != t.modifiers {
-                    b.sync.clear();
-                    changed = true;
+                match advance_machine(w, out, work, b, dt, (x, y)) {
+                    Some(progress) => changed |= progress,
+                    None => {
+                        changed = true;
+                        return false;
+                    }
                 }
             }
             _ => {}
@@ -135,11 +131,58 @@ fn prepare(
     changed
 }
 
+/// A payload on a line has neither a unit's power graph nor its update
+/// rule. Run the machine on a detached copy before moving its holder.
+/// Defer spawns until that holder has accepted the result.
+#[derive(Default)]
+pub(crate) struct LineTurn(Pending);
+
+impl LineTurn {
+    pub(crate) fn step(
+        w: &DynamicWorld,
+        out: &dyn FrameEmit,
+        cargo: &mut Option<Box<CarriedPayload>>,
+        dt: f32,
+        center: (f32, f32),
+    ) -> Self {
+        let mut work = Pending::default();
+        if let Some(CarriedPayload::Build(b)) = cargo.as_deref_mut() {
+            if advance_machine(w, out, &mut work, b, dt, center).is_none() {
+                *cargo = None;
+            }
+        }
+        Self(work)
+    }
+
+    pub(crate) fn commit(self, w: &DynamicWorld, out: &dyn FrameEmit) {
+        self.0.commit(w, out)
+    }
+}
+
+fn advance_machine(
+    w: &DynamicWorld,
+    out: &dyn FrameEmit,
+    work: &mut Pending,
+    b: &mut CarriedBuildPayload,
+    dt: f32,
+    center: (f32, f32),
+) -> Option<bool> {
+    let t = &mut b.tile;
+    let before = t.modifiers;
+    t.modifiers.update(dt);
+    let progress = advance_build(w, out, work, t, dt, center)?;
+    let changed = progress || before != t.modifiers;
+    if changed {
+        b.sync.clear();
+    }
+    Some(changed)
+}
+
 fn advance_build(
     w: &DynamicWorld,
     out: &dyn FrameEmit,
     work: &mut Pending,
-    t: &mut crate::network::world::DynamicTile,
+    t: &mut DynamicTile,
     dt: f32,
     center: (f32, f32),
 ) -> Option<bool> {

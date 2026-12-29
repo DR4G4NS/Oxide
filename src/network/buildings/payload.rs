@@ -56,6 +56,10 @@ pub struct Motion {
     pub(crate) sample: Option<f32>,
     pub(crate) x: f32,
     pub(crate) y: f32,
+    /// The building was positioned before the last slide. The vector
+    /// already points to the next update by the time its guns can fire.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) cargo_offset: Option<(f32, f32)>,
     pub(crate) inbound: bool,
     pub(crate) launcher: Option<Launcher>,
     pub(crate) command: Option<(f32, f32)>,
@@ -78,6 +82,9 @@ impl Motion {
             && self.sample.is_none_or(|v| (0.0..=1.).contains(&v))
             && self.x.abs() <= 128.
             && self.y.abs() <= 128.
+            && self
+                .cargo_offset
+                .is_none_or(|(x, y)| x.abs() <= 128. && y.abs() <= 128.)
             && (!self.inbound || matches!(block, 404 | 405))
             && self
                 .command
@@ -93,6 +100,12 @@ impl Motion {
                     && s.delay.is_finite()
                     && s.queue.len() <= 4096
             })
+    }
+
+    pub(crate) fn center(&self, tile: &DynamicTile) -> (f32, f32) {
+        let (x, y) = crate::network::economy::building_center(tile.position, tile.block);
+        let (dx, dy) = self.cargo_offset.unwrap_or((self.x, self.y));
+        (x + dx, y + dy)
     }
 
     pub(crate) fn get(tile: &DynamicTile) -> Self {

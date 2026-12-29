@@ -132,6 +132,10 @@ fn place_held_at(tile: &mut DynamicTile, (x, y): (f32, f32)) {
             unit.mech_base_rotation.get_or_insert(unit.rotation);
         }
         unit.rotation = tile.payload_rotation;
+    } else if matches!(tile.block, 402..=409 | 416 | 417) && tile.payload.is_some() {
+        let mut motion = Motion::get(tile);
+        motion.cargo_offset = Some((dx, dy));
+        motion.store(tile);
     }
 }
 

@@ -14,7 +14,7 @@ use crate::{
     network::{
         economy::{
             apply_move_in, building_center, configured_link, move_out_payload,
-            valid_payload_mass_driver_link,
+            payload::flight::LineTurn, valid_payload_mass_driver_link,
         },
         outbound::FrameEmit,
         world::{CarriedPayload, DynamicTile, DynamicWorld},
@@ -81,9 +81,10 @@ impl Launcher {
                     other.length = s.translation;
                     other.loaded = true;
                     other.delay = s.delay;
+                    let (dx, dy) = offset_degrees(other.angle, other.length);
+                    data.cargo_offset = Some((dx, dy));
                     if let Some(CarriedPayload::Unit(u)) = target.payload.as_deref_mut() {
                         let (x, y) = building_center(link, t.block);
-                        let (dx, dy) = offset_degrees(other.angle, other.length);
                         u.x = x + dx;
                         u.y = y + dy;
                         u.rotation = self.angle;
@@ -225,8 +226,10 @@ pub(super) fn update(
 ) -> bool {
     let mut changed = false;
     let pos = t.position;
-    super::payload_production::update_storage_payload(world, &mut t);
-    let mut state = Motion::get(&t).launcher.unwrap_or_default();
+    let before = Motion::get(&t);
+    let center = before.center(&t);
+    let mut state = before.launcher.unwrap_or_default();
+    let work = LineTurn::step(world, out, &mut t.payload, dt, center);
     let output = state.tick(world, &mut t, dt, energy);
     let mut motion = Motion::get(&t);
     motion.launcher = Some(state);
@@ -244,6 +247,8 @@ pub(super) fn update(
         live.payload_rotation = t.payload_rotation;
         live.payload = t.payload;
         motion.store(&mut live);
+        drop(live);
+        work.commit(world, out);
     }
     if output {
         changed |= move_out_payload(world, out, pos, delta);

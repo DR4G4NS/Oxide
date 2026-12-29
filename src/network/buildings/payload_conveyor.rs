@@ -14,8 +14,8 @@ use crate::{
             building_center, can_create_unit, default_unit_command, front_accepts_payload,
             initialize_received_unit_payload,
             payload::{
-                launch_unit_payload, offset_position_by, payload_dump_world_clear,
-                payload_fits_limit, push_output,
+                flight::LineTurn, launch_unit_payload, offset_position_by,
+                payload_dump_world_clear, payload_fits_limit, push_output,
             },
         },
         outbound::FrameEmit,
@@ -351,7 +351,43 @@ impl Sweep<'_> {
             .map(|b| b.clone())
     }
 
+    fn advance_cargo(&mut self, id: BuildingIdentity) {
+        let Some((mut next, center, cargo, block, team)) = self
+            .world
+            .tiles
+            .get(&id.position)
+            .filter(|t| t.identity() == id && conveyor(t.block))
+            .and_then(|t| {
+                let CarriedPayload::Build(b) = t.payload.as_deref()? else {
+                    return None;
+                };
+                Some((
+                    t.payload.clone(),
+                    Lane::get(&t).position(&t),
+                    b.tile.identity(),
+                    b.tile.block,
+                    b.tile.team,
+                ))
+            })
+        else {
+            return;
+        };
+        let work = LineTurn::step(self.world, self.out, &mut next, self.delta, center);
+        let Some(mut live) = self.world.tiles.get_mut(&id.position).filter(|t| {
+            t.identity() == id
+                && matches!(t.payload.as_deref(),Some(CarriedPayload::Build(b))
+                if b.tile.identity()==cargo && b.tile.block==block && b.tile.team==team)
+        }) else {
+            return;
+        };
+        live.payload = next;
+        drop(live);
+        self.changed = true;
+        work.commit(self.world, self.out);
+    }
+
     fn tick(&mut self, id: BuildingIdentity) {
+        self.advance_cargo(id);
         let Some(mut t) = self
             .world
             .tiles
@@ -360,7 +396,6 @@ impl Sweep<'_> {
         else {
             return;
         };
-        super::payload_production::update_storage_payload(self.world, &mut t);
         let mut lane = Lane::get(&t);
         let duration = payload(t.block).unwrap().move_time;
         let step = (self.now / duration) as i32;
