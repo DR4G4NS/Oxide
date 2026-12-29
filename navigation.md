@@ -820,6 +820,17 @@ liquids and teams. `@config` on unit assemblers returns the selected unit
 in 160.9 and null in 160.5. Initial readings alone do not cover every
 consumer or production phase.
 
+* [CheckBlockTurns](tools/inspect/CheckBlockTurns.java) inventories all
+  447 blocks. The 229 active types have 84 distinct owners of `updateTile`.
+  Twelve inherit the empty implementation in `Building`. They still have
+  demand, storage or logic interfaces. The [dispatch audit](src/network/buildings/activity/audit.rs)
+  compares those roles and the 37 `noUpdateDisabled` flags. It does not
+  establish behavioural parity for every combination of modules.
+  [Site turns](src/logic/tests/efficiency/turns.rs) cover all 16 sizes for
+  512 updates with alternating enablement and 256 native reads after JSON
+  restores. A placeholder for air drops out of the update group after its
+  first sample and retains that value on the tile.
+  Run `cargo test --locked --lib block_turns_ -- --test-threads=1`.
 * [CheckActiveEfficiency](tools/inspect/CheckActiveEfficiency.java)
   samples `@efficiency` through `LExecutor.SenseI` after eight updates
   for each of 213 permanent building types with an update loop. A battery
@@ -843,6 +854,13 @@ consumer or production phase.
   480 ticks each. Headless drawing leaves the print buffer intact. A flush
   still increments the display operation count, including at capacity.
   Each live display is compared with a block snapshot on tick 360.
+* [CheckDisplayTurns](tools/inspect/CheckDisplayTurns.java) removes and
+  reinstalls a bridge between two columns of panels. The world processor
+  observes width, height and operation counts across 5,376 updates in 28
+  placement orders and team layouts. Run
+  `cargo test --locked --lib linked_screens_refresh -- --test-threads=1`.
+  The mixed survival clients check the width of two allied panels next
+  to an enemy panel in a periodic vault snapshot after more than 360 ticks.
 
 Run `cargo test --locked --lib logic:: -- --test-threads=1` and
 `cargo test --locked --lib power_trace -- --test-threads=1`, followed by

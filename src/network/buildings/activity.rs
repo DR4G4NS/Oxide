@@ -5,6 +5,9 @@ use crate::network::{
     world::{DynamicTile, DynamicWorld},
 };
 
+#[cfg(test)]
+mod audit;
+
 fn empty_belt(t: &DynamicTile) -> bool {
     t.conveyor_items.is_empty()
         && (t.stored_item < 0 || t.stored_amount <= 0)
@@ -165,10 +168,16 @@ fn walk<T>(
         // item still counts as activity for that entire tick.
         let inactive =
             idle(&t).map(|empty| empty || is_conduit(block) && !liquids::flow_due(&t, now));
+        let empty_site = matches!(pass, Pass::Live(_))
+            && super::construction::is_construct_block(block)
+            && t.stored_amount == 0;
         let tile = turn.map(|turn| (turn, t.clone()));
         drop(t);
         if !group.lock().observe(index, pos, age, inactive, delta) {
             continue;
+        }
+        if empty_site {
+            group.lock().suspend(pos, age);
         }
         if let Some((turn, tile)) = tile {
             changed |= update(turn, tile);

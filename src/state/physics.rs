@@ -158,6 +158,16 @@ impl BuildingGroup {
         Some((index, position, age))
     }
 
+    /// Leave the update group without removing the building from its tile.
+    /// Only transports can wake through an incoming transfer. An empty
+    /// construction site remains out of the group until replacement.
+    pub fn suspend(&mut self, pos: i32, generation: u64) {
+        if self.slot(pos, generation).is_some() {
+            self.retire(pos, generation);
+            self.sleeping.insert(pos, generation);
+        }
+    }
+
     /// Visiting a receiver before its sender can start a sleep even
     /// when the receiver rejoins the group during the same update.
     pub fn observe(
@@ -176,8 +186,7 @@ impl BuildingGroup {
                 let clock = self.idle.entry(pos).or_default();
                 *clock += delta;
                 if *clock >= 60. {
-                    self.retire(pos, generation);
-                    self.sleeping.insert(pos, generation);
+                    self.suspend(pos, generation);
                 }
             }
             Some(false) => {

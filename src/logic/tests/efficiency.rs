@@ -12,6 +12,8 @@ use crate::{
     },
 };
 
+mod turns;
+
 fn place(world: &DynamicWorld, position: i32, block: i16, generation: u64) {
     let occupied = block_footprint(world, position, block).unwrap();
     for &cell in &occupied {

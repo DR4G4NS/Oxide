@@ -175,10 +175,12 @@ index accumulates exposed types at load and on block changes. A floor
 edit alone leaves it unchanged. JSON also saves the observed types.
 
 [Building activity](src/network/buildings/activity.rs) walks the live group
-once for item sources, drills, crafters without heat inputs, separators,
-belts, ducts, stack conveyors, pumps, liquid outlets, incinerators,
-processors, active deconstruction sites
-and defenses. [Logic programs](src/network/simulation/logic/processors.rs)
+once for production, energy, heat, transport, payloads, defense, processors
+and construction sites. Each slot samples consumption before calling its
+controller. An empty construction site leaves this group on its first
+update. Its tile and last efficiency sample are still available to logic
+and saves. [The dispatch audit](src/network/buildings/activity/audit.rs)
+accounts for all 447 blocks in both profiles. [Logic programs](src/network/simulation/logic/processors.rs)
 load before the first turn so that one processor can access another. A
 processor spends its prior instruction budget and accrues the next one
 once per building update, even with a variable delta. [Item updates](src/network/economy/active.rs)
@@ -190,6 +192,13 @@ back one step. New instances registered during the pass can run immediately.
 To prevent a nonterminating sequence of world edits, Oxide allows up to
 one extra visit per map cell beyond the initial group size. No tile guard
 or group lock crosses an update callback.
+
+[Tileable displays](src/network/buildings/logic_io/display.rs) link
+four-way neighbours from the same team on a pending panel's turn. A
+removal schedules each adjacent panel. Until the next link operation,
+logic sees the old dimensions and writes to the prior root's queue.
+Each panel retains its own queue across a split. Display layouts, drawing
+commands and operation counters are transient.
 
 [Plan previews](src/network/wire/previews.rs) follow the wall clock while
 paused. The server commits an incoming group on the first sync at least

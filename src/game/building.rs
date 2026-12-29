@@ -67,8 +67,9 @@ pub(crate) enum BaseDemand {
 pub(crate) fn base_demand(block: i16) -> Option<BaseDemand> {
     use BaseDemand::*;
     Some(match block {
-        // Conductors, doors, unpowered transport, cores and utility blocks.
-        206..=208
+        // Construction sites, conductors, doors, unpowered transport, cores and utility blocks.
+        5..=20
+        | 206..=208
         | 239
         | 257..=261
         | 266
