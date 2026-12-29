@@ -633,6 +633,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckResourceEvents", f"OK resource events build={target.build} cases=132 samples=396 packets=60 worlds=99")
         fixture_probe(jar_path, tmp_path, "OXIDE_STATUS_FIXTURES", [
             "every_pair_of_status_effects_updates_shields_health_and_multipliers_in_order",
+            "floor_effects_follow_the_actual_tile_at_the_end_of_velocity",
         ], "CheckStatusTicks", f"OK status ticks build={target.build} units=6 pairs=484 frames=130680")
         fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
             "scepter_flight_hits_and_lightning_follow_the_entity_collision_phase",

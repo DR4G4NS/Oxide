@@ -77,6 +77,7 @@ public final class CheckStatusTicks {
             if (data.read()!=-1 || frames!=130680) throw new AssertionError("invalid status fixture length");
         }
         if (!differences.isEmpty()) throw new AssertionError("differing updates "+differences);
+        CheckFloorTurns.run(args[0]);
         System.out.println("OK status ticks build="+Version.buildString()+" units=6 pairs=484 frames="+frames);
     }
 }

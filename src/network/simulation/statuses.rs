@@ -6,7 +6,7 @@ use crate::network::{
     outbound::FrameEmit,
     units::{
         activity, controller::unit_is_player_controlled, detach_unit_control, terrain,
-        tick_unit_statuses_with_floor,
+        tick_after_motion, tick_unit_statuses_with_floor,
     },
     world::DynamicWorld,
 };
@@ -45,7 +45,11 @@ impl<'a> StatusTicks<'a> {
             // Avatars have a separate StatusContainer.
             return true;
         };
-        self.changed |= tick_unit_statuses_with_floor(&mut unit, world, dt);
+        self.changed |= if live {
+            tick_after_motion(&mut unit, world, dt)
+        } else {
+            tick_unit_statuses_with_floor(&mut unit, world, dt)
+        };
         if unit.health <= 0. {
             drop(unit);
             kill_enemy(world, out, id);
