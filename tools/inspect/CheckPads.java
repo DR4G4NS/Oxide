@@ -40,6 +40,7 @@ public final class CheckPads {
            c.acceptItem(port,Vars.content.item(1)))throw new AssertionError("filter");
         for(int tick=1;tick<=4320;tick++){
             CheckDucts.clock(in);
+            TraceTargets.advance(tick);
             CheckDucts.block(port,c,!in.readBoolean());
             for(var t:pads){
                 t.enabled=in.readBoolean();
@@ -79,7 +80,10 @@ public final class CheckPads {
             if(sent>=0 && sent<20)deliveries++;
             if(in.readShort()!=sent)throw new AssertionError("output at "+tick);
             for(var t:pads){
-                if(t!=c)CheckTerrain.equal(t.block+" progress at "+tick,in.readFloat(),(float)t.sense(LAccess.progress));
+                if(t!=c){
+                    CheckTerrain.equal(t.block+" progress at "+tick,in.readFloat(),(float)t.sense(LAccess.progress));
+                    TraceTargets.sample(in,t,t.block+" tick="+tick);
+                }
                 CheckDucts.check(in,t,tick);
             }
             ticks++;
@@ -94,6 +98,7 @@ public final class CheckPads {
             run(in);
             if(in.read()!=-1)throw new AssertionError("trailing pad data");
         }
+        TraceTargets.report(17280,16845);
         System.out.println("OK transit pads build="+Version.buildString()+" ticks="+ticks+" bodies="+(ticks*3)+" launches="+launches+" arrivals="+calls+" delivered="+deliveries);
     }
 }

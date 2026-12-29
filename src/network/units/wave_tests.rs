@@ -6,7 +6,7 @@ use crate::{
         unit_types::{unit_stats, WaveAI, UNIT_COUNT},
     },
     network::{
-        buildings::construction::block_footprint,
+        buildings::{construction::block_footprint, data::BuildingData},
         codec::Writes,
         combat::{aim::command::wave, mounts},
         outbound::NOOP,
@@ -217,6 +217,12 @@ fn compare(version: SimulationVersion, strategic: bool) {
             for (x, y, block, team) in buildings {
                 let pos = (x << 16) | y;
                 place(&world, pos, block, team);
+                // CheckWaveAI initializes building efficiency to one
+                // before advancing the controller in an otherwise static map.
+                if block == 426 {
+                    world.tiles.get_mut(&pos).unwrap().building_data =
+                        Some(Box::new(BuildingData::LaunchEfficiency(1.)));
+                }
                 if strategic && matches!(block, 325 | 345 | 384 | 426) {
                     world.tiles.get_mut(&pos).unwrap().enabled = false;
                 }

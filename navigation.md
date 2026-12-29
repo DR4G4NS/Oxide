@@ -1134,7 +1134,9 @@ together over 23,040 building updates. [TraceTargets](tools/inspect/TraceTargets
 checks the same decision at every production sensor read for drills,
 crafters, generators and reactors. Of 201,738 samples per JAR, 184,965
 qualify as targets. Stored items, saturated outputs and a 30-tick cycle
-for partially supplied consumers all influence the result.
+for partially supplied consumers all influence the result. [CheckPads](tools/inspect/CheckPads.java)
+adds 17,280 checks of both launch pads. An empty, unpowered pad drops
+out of contention unless it has finished charging or logic has disabled it.
 
 The same state backs `@shooting`, `@shootX` and `@shootY`, in tile units.
 A weapon can track a moving target even while the chassis retains its

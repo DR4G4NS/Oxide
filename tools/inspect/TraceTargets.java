@@ -19,7 +19,8 @@ final class TraceTargets {
         boolean rust=in.readBoolean();
         var flags=b.block.flags;
         if(!b.block.targetable || !(flags.contains(BlockFlag.factory) || flags.contains(BlockFlag.drill) ||
-            flags.contains(BlockFlag.generator) || flags.contains(BlockFlag.reactor)))return;
+            flags.contains(BlockFlag.generator) || flags.contains(BlockFlag.reactor) ||
+            flags.contains(BlockFlag.launchPad)))return;
         boolean jar=(b.items!=null && b.items.any()) || b.status()!=BlockStatus.noInput;
         visits++;
         if(jar)eligible++;

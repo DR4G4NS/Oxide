@@ -67,6 +67,7 @@ fn run(data: &mut Vec<u8>, fractional: bool) {
             1.
         };
         let blocked = tick % 308 >= 211;
+        *world.game_state.simulation_time.write() += dt;
         data.write_f(dt).unwrap();
         data.write_bool(blocked).unwrap();
         {
@@ -169,6 +170,8 @@ fn run(data: &mut Vec<u8>, fractional: bool) {
                 assert!(matches!(diff, 0 | 100));
                 exports[i] += diff / 100;
                 data.write_f(landing::progress(&t)).unwrap();
+                data.write_bool(super::super::strategic::active(&world, &t))
+                    .unwrap();
             }
             record(data, &world, p, tick);
             if tick % 127 == 0 {
@@ -216,6 +219,28 @@ fn launch_pads_and_landing_pads_run_independent_supply_and_cooldown_cycles() {
     }
     if let Some(dir) = std::env::var_os("OXIDE_BUILDING_FIXTURES") {
         std::fs::write(std::path::PathBuf::from(dir).join("pads.bin"), data).unwrap();
+    }
+}
+
+#[test]
+fn partially_powered_pads_expose_half_a_cycle_unless_charged_disabled_or_holding_stock() {
+    use crate::network::{buildings::data::BuildingData, economy::strategic::active};
+    let world = erekir_test_world();
+    for block in [426, 427] {
+        let mut pad = erekir_tile(A, block, 0);
+        pad.building_data = Some(Box::new(BuildingData::LaunchEfficiency(0.5)));
+        for time in [0., 14.75, 15., 29.75, 30., 45.] {
+            *world.game_state.simulation_time.write() = time;
+            assert_eq!(active(&world, &pad), time % 30. < 15.);
+        }
+        pad.inventory.push((0, 1));
+        assert!(active(&world, &pad));
+        pad.inventory.clear();
+        pad.enabled = false;
+        assert!(active(&world, &pad));
+        pad.enabled = true;
+        pad.production_progress = crate::game::building::pad(block).unwrap().duration;
+        assert!(active(&world, &pad));
     }
 }
 

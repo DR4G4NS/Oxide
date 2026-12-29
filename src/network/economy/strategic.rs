@@ -21,6 +21,16 @@ pub(crate) fn active(world: &DynamicWorld, t: &DynamicTile) -> bool {
     // interval of the last sampled consumption cycle disqualifies it.
     let phase = (world.game_state.simulation_time.tick() / 30.).fract();
     let supplied = |efficiency: f32| f64::from(efficiency) > phase;
+    if matches!(t.block, 426 | 427) {
+        // A fully charged pad stops drawing power until the next launch.
+        // It remains a target while waiting for the rest of its cargo.
+        return crate::game::building::pad(t.block)
+            .is_some_and(|s| t.production_progress >= s.duration)
+            || supplied(crate::network::buildings::landing::sample(
+                t,
+                t.power_stored,
+            ));
+    }
     if drilling::handles(t.block) {
         return drilling::Cycle::get(t).is_some_and(|c| supplied(c.efficiency))
             || !drilling::wants_output(world, t);
