@@ -34,7 +34,11 @@ def main():
                  inventory=[], power_links=[], config=[0], enabled=True)
     world.update(tiles=[tower], version=15, wave_time=10000)
     if args.environment:
-        world["rules_json"] = json.dumps(dict(env=1, canGameOver=False, waves=True, waveTimer=True))
+        # Only the Oct is inside this zone. Its own team is distinct from
+        # the wave team, so both pilots should see its descent turn north.
+        world["rules_json"] = json.dumps(dict(env=1, canGameOver=False, waves=True, waveTimer=True,
+                                              waveTeam=5, dropZoneRadius=18))
+        world["terrain"] = dict(floors=[], overlays=[[(102 << 16) | 99, 1]])
         # Pause at startup so both world streams contain the same interrupted
         # descent. Check an Oct passenger whose force field is recharging.
         template = json.loads((seeds / "smoke-unit-payload-world-1597.json").read_text())["enemies"][0]
@@ -217,9 +221,9 @@ stop"""
                 if args.environment:
                     m = re.search(rf"SMOKE_OK environment client={re.escape(build)} old=(\[-?\d+, -?\d+\]) "
                                   r"new=(\[-?\d+, -?\d+\]) waiting=(\d+) ticks=(\d+) blocks=(\d+) "
-                                  r"landings=3005205,3005207 descent=(\d+),(\d+) steered=(\d+)", text)
+                                  r"landings=3005205,3005207 descent=(\d+),(\d+) steered=(\d+) repelled=(\d+)", text)
                     if (not m or m[1] == m[2] or int(m[3]) < 10 or int(m[4]) <= 360 or not int(m[5])
-                            or min(int(m[6]), int(m[7]), int(m[8])) < 2):
+                            or min(int(m[6]), int(m[7]), int(m[8]), int(m[9])) < 2):
                         raise RuntimeError(f"incomplete environment trace for {build}")
                     evidence.add((m[1], m[2]))
                     print(text.strip(), flush=True)

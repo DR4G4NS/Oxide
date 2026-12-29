@@ -56,7 +56,7 @@ final class SmokePilot {
         static final int flare=3005205, oct=3005207;
         final int[] descent={0,0};
         final float[] lowest={2f,2f};
-        int landed, steered;
+        int landed, steered, repelled;
         float leftmost=Float.POSITIVE_INFINITY;
         boolean loaded, ordered;
 
@@ -82,11 +82,14 @@ final class SmokePilot {
             if(unit.elevation<lowest[index]){
                 if(loaded)descent[index]++;
                 if(index==0 && unit.vel.x<-.5f && unit.x<660f)steered++;
+                if(index==1 && unit.vel.y>.4f && unit.y>808f)repelled++;
                 lowest[index]=unit.elevation;
             }
         }
 
         void world(){
+            if(Vars.world.tile(102,99).overlay()!=Blocks.spawn || Vars.state.rules.waveTeam.id!=5 ||
+               Vars.state.rules.dropZoneRadius!=18f)throw new AssertionError("missing drop zone");
             inspect(Groups.unit.getByID(flare),0);
             inspect(Groups.unit.getByID(oct),1);
             loaded=true;
@@ -679,9 +682,9 @@ final class SmokePilot {
             }else until("flight order",()->env.ordered);
             System.out.println("FALL_INITIAL");
             until("impact and two core avatars",()->env.initial>=5);
-            if(env.descent[0]<2 || env.descent[1]<2 || env.steered<2)
+            if(env.descent[0]<2 || env.descent[1]<2 || env.steered<2 || env.repelled<2)
                 throw new AssertionError("missing flight updates "+java.util.Arrays.toString(env.descent)
-                    +" steered="+env.steered+" minX="+env.leftmost+" elevation="+java.util.Arrays.toString(env.lowest));
+                    +" steered="+env.steered+" repelled="+env.repelled+" minX="+env.leftmost+" elevation="+java.util.Arrays.toString(env.lowest));
             System.out.println("ENV_INITIAL "+env.before);
             until("both removed across a normal block sync",()->env.removed.equals(env.before)
                 && env.waiting>=10 && elapsed>361 && blocks>0);
@@ -691,7 +694,7 @@ final class SmokePilot {
             if(problem!=null||!client.isConnected())throw new AssertionError("environment change failed",problem);
             System.out.println("SMOKE_OK environment client="+Version.buildString()+" old="+env.before+
                 " new="+env.after+" waiting="+env.waiting+" ticks="+(int)elapsed+" blocks="+blocks+
-                " landings="+Environment.flare+","+Environment.oct+" descent="+env.descent[0]+","+env.descent[1]+" steered="+env.steered);
+                " landings="+Environment.flare+","+Environment.oct+" descent="+env.descent[0]+","+env.descent[1]+" steered="+env.steered+" repelled="+env.repelled);
             return;
         }
         until("first ship",()->started);
