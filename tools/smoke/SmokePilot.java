@@ -212,6 +212,8 @@ final class SmokePilot {
     private float activeAt=-1;
     private int multiPacket,product;
     private boolean mobileRepair,mobileDamage,lateGun;
+    private static final int[] TIED = {(215<<16)|230, (210<<16)|225, (205<<16)|230, (210<<16)|235};
+    private int siteEdits, siteHits;
     private int pressMask;
     private static final int PASSENGER=3005740;
     private float releasedAt=-1;
@@ -259,7 +261,7 @@ final class SmokePilot {
         if(problem!=null||!done.getAsBoolean())throw new AssertionError(me+" awaiting "+stage+
             " last="+last+" claimed="+claimed+" removed="+removed+" rebuilt="+rebuilt+
             " waiting="+waiting+" spawns="+spawns+" replacement="+replacement+
-            " pickup="+readyToFire+"/"+liveAmmo+"/"+lateBelts+" airborne="+mobileRepair+"/"+mobileDamage+"/"+lateGun+" exit="+releasePacket+"/"+releasedAt+"/"+latePassenger+" presses="+pressMask+" cargo="+lateScrap+"/"+lateProduct+"/"+lateBatch+
+            " pickup="+readyToFire+"/"+liveAmmo+"/"+lateBelts+" tie="+siteEdits+"/"+siteHits+" airborne="+mobileRepair+"/"+mobileDamage+"/"+lateGun+" exit="+releasePacket+"/"+releasedAt+"/"+latePassenger+" presses="+pressMask+" cargo="+lateScrap+"/"+lateProduct+"/"+lateBatch+
             " samples="+rainSamples+"/"+flameSamples+"/"+fireHits+"/"+armedMining+" last="+guardState,problem);
     }
     synchronized boolean lifecycle(Object packet) {
@@ -331,11 +333,40 @@ final class SmokePilot {
             notifyAll();
             return true;
         }
+        if(dock && packet instanceof SetTileCallPacket edit){
+            try{
+                edit.handled();
+                if(edit.tile!=null){
+                    for(int i=0;i<TIED.length;i++){
+                        if(edit.tile.pos()!=TIED[i])continue;
+                        boolean remove=siteEdits==4;
+                        if((remove ? 0 : siteEdits)!=i ||
+                            (remove ? edit.block!=Blocks.air : edit.block!=Blocks.copperWall || edit.team.id!=5))
+                            throw new AssertionError("tie edit "+siteEdits+" at "+i);
+                        edit.handleClient();
+                        siteEdits++;
+                    }
+                }
+            }catch(Throwable e){problem=e;}
+            notifyAll();
+            return true;
+        }
         if(dock && packet instanceof BuildHealthUpdateCallPacket health){
             try{
                 health.handled();
                 for(int i=0;i<health.buildings.size;i+=2){
                     int pos=health.buildings.get(i);
+                    if(pos==TIED[1] || pos==TIED[2])
+                        throw new AssertionError("Duo hit the wrong wall "+pos);
+                    if(pos==TIED[3]){
+                        float hp=Float.intBitsToFloat(health.buildings.get(i+1));
+                        health.handleClient();
+                        var target=Vars.world.build(pos);
+                        if(siteEdits!=5 || target==null || target.block!=Blocks.copperWall ||
+                            target.health!=hp || hp<=0 || hp>=target.maxHealth)
+                            throw new AssertionError("tie damage "+hp+" after "+siteEdits+" edits");
+                        siteHits++;
+                    }
                     if(pos!=((128<<16)|100))continue;
                     float hp=Float.intBitsToFloat(health.buildings.get(i+1));
                     // The Lancer deals 140 damage with a 0.25 building multiplier.
@@ -1004,14 +1035,14 @@ final class SmokePilot {
             until("docked across a normal sync",()->elapsed>361 && blocks>0 && post>10 &&
                 observedIdle && plasmaBlocks>0 && plasmaSamples>=10 && armedMining>=10 &&
                 lateBelts && liveAmmo<20 && blocks>priorBlocks &&
-                mobileRepair && mobileDamage && lateGun && pressMask==15 && releasePacket && latePassenger && blocks>releaseBlocks &&
+                siteHits>0 && mobileRepair && mobileDamage && lateGun && pressMask==15 && releasePacket && latePassenger && blocks>releaseBlocks &&
                 lateBatch && multiPacket>0 && lateProduct && lateScrap && lateRain && lateFire && lateDamage && rainSamples>=10 && flameSamples>=10 && fireHits>=10);
             meet("checked");
             if(!client.isConnected()||spawns!=0||waiting!=0||problem!=null)
                 throw new AssertionError("unexpected launch while docking",problem);
             System.out.println("SMOKE_OK dock client="+Version.buildString()+" owner="+pilot+
                 " old="+original+" new="+replacement+" incite ticks="+(int)elapsed+" blocks="+blocks+" spawns="+spawns+
-                " plasma="+plasmaSamples+" hp=121.25 miningFire="+armedMining+
+                " tieHits="+siteHits+" plasma="+plasmaSamples+" hp=121.25 miningFire="+armedMining+
                 " rain="+rainSamples+" flames="+flameSamples+" hits="+fireHits+" copper=6 splitFrames="+multiPacket+
                 " belt=2 stack=4 ammo="+liveAmmo+" active="+(int)(elapsed-activeAt)+" snapshots="+(blocks-priorBlocks)+
                 " passenger="+PASSENGER+" visible="+(int)(elapsed-releasedAt)+

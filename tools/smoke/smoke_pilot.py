@@ -154,12 +154,27 @@ def main():
         release = b"""getblock building repair 131 120
 sensor hp repair @health
 jump 0 lessThanEq hp 100
+setblock block @copper-wall 215 230 @blue 0
+setblock block @copper-wall 210 225 @blue 0
+setblock block @copper-wall 205 230 @blue 0
+setblock block @copper-wall 210 235 @blue 0
+setblock block @air 215 230 @derelict 0
 setblock block @air 85 110 @derelict 0
 stop"""
         config = zlib.compress(struct.pack(">Bi", 1, len(release)) + release + bytes(4))
         control = (88 << 16) | 110
         world["tiles"].append(dict(tower, block=443, position=control, occupied=[control], health=10.,
                                    config=list(struct.pack(">Bi",14,len(config))+config)))
+
+        # The four walls use a separate team with no other buildings.
+        # Removing the eastern wall moves the northern one into its slot.
+        # The first gun lock must select it over the two other tied walls.
+        sentinel = (210 << 16) | 230
+        world["tiles"].append(dict(tower, position=sentinel, occupied=[sentinel],
+                                   turret=dict(rotation=90., last_length=0., magazine=[[0, 20]])))
+        for y in range(231, 235):
+            lane = (210 << 16) | y
+            world["tiles"].append(dict(tower, position=lane, occupied=[lane], block=0, team=0, health=0.))
 
         # This loaded Duo was placed in the editor. It cannot fire until
         # the Incite takes it along and the operator unfreezes the holds.

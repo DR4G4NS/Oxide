@@ -1419,7 +1419,9 @@ layouts. The [Rust fixture](src/network/combat/targeting/tests/sites.rs)
 also saves and resumes every layout. A cold JSON restart and a slot retain
 the live winner. A native MSAV reload starts again in map scan order.
 Reproduce with `cargo test --locked --lib spatial_targets_ -- --test-threads=1`
-and the four-JAR gate.
+and the four-JAR gate. The `--dock` client smoke removes the eastern
+wall of a four-way tie. Both clients read the five edits, then verify
+that only the northern wall loses health across a periodic block update.
 
 [CheckCoreChoices](tools/inspect/CheckCoreChoices.java) makes 5,440
 queries across eight layouts with equidistant targets. Ground units
