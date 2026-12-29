@@ -158,6 +158,7 @@ fn allied_multi_mount_timers_match_official_volleys() {
         ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
+        restored_activity: None,
         stored_order: None,
     };
     let mut antumbra = make(1, ANTUMBRA, ANTUMBRA.health);
@@ -1579,6 +1580,7 @@ fn export_desktop_158_post_join_fixtures() {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         };
         if unit_type == 22 {
@@ -1629,6 +1631,7 @@ fn export_desktop_158_post_join_fixtures() {
                 ability_runtime: None,
                 ability_data: Vec::new(),
                 drown_progress: 0.0,
+                restored_activity: None,
                 stored_order: None,
             }));
             let wall_position = (42 << 16) | 100;
@@ -3263,6 +3266,7 @@ fn dynamic_tiles_survive_a_save_and_load_cycle() {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         },
     );
@@ -5581,6 +5585,7 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         },
     );
@@ -6910,6 +6915,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
+        restored_activity: None,
         stored_order: None,
     };
     let core_x = SPAWN_X as f32 * 8.0;
@@ -8789,6 +8795,7 @@ fn navanax_suppression_blocks_allied_healing() {
         ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
+        restored_activity: None,
         stored_order: None,
     };
     let suppressible = |position: i32, block: i16, team: u8, health: f32| {
@@ -9194,6 +9201,7 @@ fn ground_enemies_damage_and_remove_route_buildings() {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         },
     );
@@ -9621,6 +9629,7 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         },
     );
@@ -10094,6 +10103,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         },
     );
@@ -10529,6 +10539,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         },
     );
@@ -10628,6 +10639,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         },
     );
@@ -11067,6 +11079,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         },
     );
@@ -11979,6 +11992,7 @@ fn legacy_weapons_make_enemy(id: i32, spec: EnemySpec, x: f32, y: f32, health: f
         ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
+        restored_activity: None,
         stored_order: None,
     }
 }
@@ -13210,6 +13224,7 @@ fn unit_control_requires_friendly_alive_ai_unit_and_possession_rule() {
         ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
+        restored_activity: None,
         stored_order: None,
     };
     world.enemies.insert(ally.id, ally);
@@ -15417,6 +15432,7 @@ fn legacy_units_allied_volleys_match_official_tables() {
         ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
+        restored_activity: None,
         stored_order: None,
     };
     let count = |fire: &[AlliedWeaponFire], bullet_id: i16| {
@@ -15648,6 +15664,7 @@ fn legacy_heal_bolts_repair_allied_buildings_and_quad_splash_heals_allies() {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         },
     );

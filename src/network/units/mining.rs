@@ -25,12 +25,29 @@ pub(crate) fn active_mine_tile(
     enemy: &EnemyUnit,
     controlling_player: Option<&crate::network::world::SessionPlayer>,
 ) -> Option<i32> {
+    // A cold save exposes the recorded tile before the first validation.
+    // A later controller tile always supersedes the previous one.
+    let target = match controlling_player {
+        Some(player) => player.mining_position,
+        None => match controller_tile(world, enemy) {
+            Some(pos) => Some(pos),
+            None => return enemy.restored_activity.and_then(|a| a.tile(world)),
+        },
+    };
+    target.filter(|&position| {
+        let Some(stats) = crate::game::unit_types::unit_stats(enemy.unit_type) else {
+            return false;
+        };
+        let x = (position >> 16) as f32 * 8.0;
+        let y = position as i16 as f32 * 8.0;
+        crate::game::within(x, y, enemy.x, enemy.y, stats.mine_range)
+            && crate::network::units::mining::unit_mine_result(world, stats, position).is_some()
+    })
+}
+
+pub(super) fn controller_tile(world: &DynamicWorld, enemy: &EnemyUnit) -> Option<i32> {
     use crate::network::world::UnitAuthority;
-    // Never scan for new ore during replication. Only show a beam for
-    // the live controller's validated target, inside the unit's range.
-    if let Some(player) = controlling_player {
-        player.mining_position
-    } else if matches!(enemy.authority, UnitAuthority::Logic { .. }) {
+    if matches!(enemy.authority, UnitAuthority::Logic { .. }) {
         logic_mine_tile(world, enemy.id)
     } else {
         world
@@ -46,15 +63,6 @@ pub(crate) fn active_mine_tile(
                     .and_then(|target| target.mine_tile)
             })
     }
-    .filter(|&position| {
-        let Some(stats) = crate::game::unit_types::unit_stats(enemy.unit_type) else {
-            return false;
-        };
-        let x = (position >> 16) as f32 * 8.0;
-        let y = position as i16 as f32 * 8.0;
-        crate::game::within(x, y, enemy.x, enemy.y, stats.mine_range)
-            && crate::network::units::mining::unit_mine_result(world, stats, position).is_some()
-    })
 }
 
 /// Older checkpoints encoded a mining order in the movement slot.

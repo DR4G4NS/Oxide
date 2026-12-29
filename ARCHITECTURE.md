@@ -217,6 +217,14 @@ marked `spawnedByCore` without a player despawns on update. The six ship
 types also occur without this flag. JSON keeps player profiles separate
 from the unit group and accepts older units without an origin flag.
 
+[Restored unit activity](src/network/units/activity.rs) holds the native
+trigger and mining tile between the read and the next controller update.
+A cold entity rebuilds its weapon mounts. A trigger by itself therefore
+cannot arm those mounts. The unit component validates the inherited
+mining tile on update and yields to new controller orders. A paused
+checkpoint keeps the recorded activity in the optional JSON field
+`restored_activity`.
+
 [Rule metadata](src/network/units/rules/metadata.rs) validates client display
 settings, mission text, tags and research hints through the same assignments
 for operator edits and persisted rules. Research hints are independent of

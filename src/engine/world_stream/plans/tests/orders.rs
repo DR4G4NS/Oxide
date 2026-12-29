@@ -31,6 +31,7 @@ fn controller(tag: u8, command: u8, stances: &[u8], ids: &EntityContent, out: &m
         team: 1,
         unit_type: 22,
         authority: snapshot.authority,
+        restored_activity: None,
         stored_order: snapshot.order.map(Box::new),
         ..Default::default()
     };

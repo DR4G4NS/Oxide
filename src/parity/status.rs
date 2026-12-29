@@ -106,6 +106,7 @@ pub(super) fn compare_status_fixture(fixture: &Value) -> Result<(), String> {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         }
     }

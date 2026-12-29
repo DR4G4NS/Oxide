@@ -48,6 +48,11 @@ pub(crate) fn firing(
     if let Some(c) = world.game_state.extras.logic_controls.get(&u.id) {
         return c.shooting;
     }
+    if u.restored_activity
+        .is_some_and(|activity| activity.shooting)
+    {
+        return true;
+    }
     world
         .game_state
         .extras

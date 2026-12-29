@@ -269,6 +269,7 @@ pub(crate) fn clear_transient_logic_orders(world: &DynamicWorld, unit_id: i32) {
 /// same LogicAI object and does not empty the queue.
 pub(crate) fn clear_builder_plans(world: &DynamicWorld, unit_id: i32) {
     if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
+        unit.cancel_restored_mining();
         unit.build_plans.clear();
     }
 }

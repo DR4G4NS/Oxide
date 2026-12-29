@@ -1250,6 +1250,9 @@ fn write_unit_record(
     let attacking = world
         .map(|world| super::visibility::firing(world, unit, controller))
         .unwrap_or_else(|| {
+            if let Some(activity) = unit.restored_activity {
+                return activity.shooting;
+            }
             unit.attack_damage > 0.0
                 && (unit.x - aim_x).hypot(unit.y - aim_y) > 0.001
                 && (unit.x - aim_x).hypot(unit.y - aim_y) <= unit.attack_range
@@ -1258,14 +1261,19 @@ fn write_unit_record(
     if unit.entity_class == 39 {
         output.write_f(timed_kill_lifetime)?; // TimedKillUnit.lifetime
     }
-    output.write_i(mining_position.unwrap_or(-1))?;
+    let mine = if world.is_none() {
+        mining_position.or_else(|| unit.restored_activity.and_then(|activity| activity.mine))
+    } else {
+        mining_position
+    };
+    output.write_i(mine.unwrap_or(-1))?;
     write_unit_mounts(
         output,
         world,
         unit.id,
         unit.unit_type,
         (aim_x, aim_y),
-        attacking,
+        attacking && (controller.is_some() || unit.restored_activity.is_none()),
     )?;
     if matches!(unit.entity_class, 5 | 23 | 26 | 36) {
         output.write_i(i32::try_from(unit.payloads.len()).unwrap_or(i32::MAX))?;

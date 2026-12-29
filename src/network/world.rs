@@ -1604,6 +1604,9 @@ pub struct EnemyUnit {
     /// retain the last item type. The legacy empty list implies copper.
     #[serde(default)]
     pub items: Vec<(i16, i32)>,
+    /// Native trigger and beam until a controller takes over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) restored_activity: Option<crate::network::units::activity::Activity>,
     /// Mining progress accumulator (ucontrol mine).
     #[serde(default)]
     pub mine_progress: f32,

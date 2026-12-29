@@ -170,6 +170,7 @@ fn writes_a_sample_msav_for_official_reader() {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         },
         crate::network::world::EnemyUnit {
@@ -219,6 +220,7 @@ fn writes_a_sample_msav_for_official_reader() {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         },
     ];
@@ -627,6 +629,7 @@ fn entities_region_contains_unit_chunks_only() {
         ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
+        restored_activity: None,
         stored_order: None,
     };
     let units = vec![make_unit(7001, 3), make_unit(7002, 4)];
@@ -1365,6 +1368,7 @@ fn sample_unit(
         ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
+        restored_activity: None,
         stored_order: None,
     }
 }

@@ -1,3 +1,4 @@
+mod activity;
 mod duplicates;
 mod movement;
 use super::*;

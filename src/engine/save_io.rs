@@ -1148,16 +1148,22 @@ pub(crate) fn write_unit_entity_body(
             crate::network::units::controller::controlling_session_for_unit(w, unit.id)
         })
     });
-    let shooting = runtime
-        .is_some_and(|w| crate::network::wire::visibility::firing(w, unit, controller.as_ref()));
+    let shooting = runtime.map_or_else(
+        || {
+            unit.restored_activity
+                .is_some_and(|activity| activity.shooting)
+        },
+        |w| crate::network::wire::visibility::firing(w, unit, controller.as_ref()),
+    );
     out.write_bool(shooting)?;
     let lifetime = crate::game::unit_types::unit_missile_lifetime(unit.unit_type).unwrap_or(102.0);
     if class_id == 39 {
         out.write_f(lifetime)?;
     }
-    let mine = runtime.and_then(|w| {
-        crate::network::units::mining::active_mine_tile(w, unit, controller.as_ref())
-    });
+    let mine = runtime.map_or_else(
+        || unit.restored_activity.and_then(|activity| activity.mine),
+        |w| crate::network::units::mining::active_mine_tile(w, unit, controller.as_ref()),
+    );
     out.write_i(mine.unwrap_or(-1))?;
     crate::network::wire::encode::write_unit_mounts(
         &mut out,
@@ -1169,7 +1175,7 @@ pub(crate) fn write_unit_entity_body(
                 .weapon_aim
                 .unwrap_or((session.mouse_x, session.mouse_y))
         }),
-        shooting,
+        shooting && (controller.is_some() || unit.restored_activity.is_none()),
     )?;
     if matches!(class_id, 5 | 23 | 26 | 36) {
         out.write_i(i32::try_from(unit.payloads.len()).unwrap_or(i32::MAX))?;
@@ -2029,16 +2035,19 @@ pub(crate) fn read_saved_unit<R: crate::network::codec::Reads + std::io::Seek>(
         0.
     };
     let health = input.read_f()?;
-    let _shooting = input.read_bool()?;
+    let shooting = input.read_bool()?;
     let lifetime = if class_id == 39 { input.read_f()? } else { 0.0 };
     let mine_from = match class_id {
         2 | 3 | 4 | 20 | 21 | 23 | 24 => 3,
         26 => 2,
         _ => 0,
     };
-    if revision >= mine_from {
-        input.read_i()?;
-    }
+    let mine = if revision >= mine_from {
+        let pos = input.read_i()?;
+        (pos != -1).then_some(pos)
+    } else {
+        None
+    };
     let mounts = input.read_b()? as usize;
     for _ in 0..mounts {
         let _ = input.read_b()?;
@@ -2178,6 +2187,7 @@ pub(crate) fn read_saved_unit<R: crate::network::codec::Reads + std::io::Seek>(
         } else {
             Vec::new()
         },
+        restored_activity: crate::network::units::activity::Activity::new(shooting, mine),
         mine_progress: 0.0,
         attack_reload: 0.0,
         secondary_attack_reload: 0.0,

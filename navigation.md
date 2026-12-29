@@ -1249,6 +1249,17 @@ first five distinct IDs and append three reassigned bodies in encounter
 order. The JAR reopens the recovered save and Rust checks the JAR's output.
 Use `cargo test --locked --lib duplicate_native_ids -- --test-threads=1`.
 
+[CheckResumedActivity](tools/inspect/CheckResumedActivity.java) also asks
+the JAR to save and reload those 65 types with a trigger and a selected
+lead deposit, first in range and then 35 tiles away. Rust checks native
+and periodic bytes both immediately on load and after an intervening JSON
+restart. The selected tile and trigger survive the read. The 298 mounts
+start with no target or trigger. After one unit update eight mining beams
+remain. The [test](src/engine/msav_roundtrip/resume/tests/activity.rs)
+compares the timer, target, firing state and mining sensor with each JAR.
+Run `cargo test --locked --lib saved_triggers -- --test-threads=1` for
+the local restart case and the JAR gate for both directions.
+
 [CheckUnitLimits](tools/inspect/CheckUnitLimits.java) loads 1,692 units in
 12 native saves. It compares team caps, the order of 828 cap removals,
 the surviving IDs, destruction counts and reliable packet bytes. Nine

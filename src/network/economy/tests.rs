@@ -749,6 +749,7 @@ fn base_map_turrets_fire_at_enemies_in_range() {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         },
     );
@@ -1310,6 +1311,7 @@ fn diffuse_fires_fifteen_projectiles_for_one_three_ammo_volley() {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         },
     );
@@ -1780,6 +1782,7 @@ fn ground_unit_on_tile(
         ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
+        restored_activity: None,
         stored_order: None,
     }
 }

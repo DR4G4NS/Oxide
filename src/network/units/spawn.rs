@@ -264,6 +264,7 @@ fn body(
                 stats.initial_abilities(crate::network::combat::unit_health_rule(world, team))
             }),
         drown_progress: 0.0,
+        restored_activity: None,
         stored_order: None,
     };
     unit.authority = default_unit_authority(world, &unit);

@@ -72,6 +72,7 @@ public final class CheckUnitResume {
         verify(dir,"motion-restored.msav",true);
         duplicates(dir,"duplicates.msav",true);
         duplicates(dir,"duplicates-restored.msav",false);
+        CheckResumedActivity.verify(dir);
         System.out.println("OK unit resume build="+Version.buildString()+" bodies=65 steps="+steps+" collisions=3 reads=16");
     }
 }

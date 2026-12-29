@@ -170,6 +170,7 @@ fn payload_mega(id: i32, x: f32, y: f32) -> EnemyUnit {
         ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
+        restored_activity: None,
         stored_order: None,
     }
 }

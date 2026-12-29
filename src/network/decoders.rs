@@ -806,6 +806,7 @@ fn reset_command_work(world: &DynamicWorld, unit_id: i32, change_controller: boo
         target.mine_tile = None;
     }
     if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
+        unit.cancel_restored_mining();
         unit.build_plans.clear();
     }
 }

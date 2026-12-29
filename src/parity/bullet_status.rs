@@ -321,6 +321,7 @@ fn compare_bullet_status_timing_fixture(fixture: &Value) -> Result<(), String> {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         }
     };
