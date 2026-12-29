@@ -123,27 +123,29 @@ pub(crate) fn sample_motion(world: &DynamicWorld, dt: f32) {
     }
     let mut steps = Vec::new();
     let mut samples = world.game_state.extras.unit_motion.lock();
-    let prior = std::mem::take(&mut *samples);
-    samples.reserve(now.len());
+    // Keep the allocation and update each body through one lookup.
+    // An ID missing for even one sample must start at rest on reuse.
     for (id, (x, y)) in now {
-        let old = prior.get(&id);
-        let last = old.map_or((x, y), |s| s.position);
-        let walked = old.is_some_and(|s| s.walked);
-        let delta = (x - last.0, y - last.1);
-        if walked {
-            steps.push((id, delta));
-        }
-        samples.insert(
-            id,
-            crate::state::game_state::MotionSample {
+        let sample = samples
+            .entry(id)
+            .or_insert_with(|| crate::state::game_state::MotionSample {
                 position: (x, y),
-                delta,
-                walked: false,
-                previous_walk: walked,
-                splash_distance: old.map_or(0., |s| s.splash_distance),
-                splash_sampled: false,
-            },
-        );
+                ..Default::default()
+            });
+        sample.delta = (x - sample.position.0, y - sample.position.1);
+        sample.position = (x, y);
+        sample.previous_walk = std::mem::take(&mut sample.walked);
+        if sample.previous_walk {
+            steps.push((id, sample.delta));
+        }
+        sample.splash_sampled = false;
+        sample.sampled = true;
+    }
+    samples.retain(|_, s| std::mem::take(&mut s.sampled));
+    // Retain scans the allocated buckets. Avoid paying for the largest
+    // wave of the match on every subsequent tick after it is defeated.
+    if samples.capacity() > (samples.len() * 4).max(256) {
+        samples.shrink_to_fit();
     }
     drop(samples);
     for (id, delta) in steps {
@@ -202,4 +204,47 @@ fn contact_samples_expire_between_moves_and_distinguish_cells_four_tiles_apart()
             }
         }
     }
+}
+
+#[test]
+fn samples_retire_missing_ids_without_resetting_surviving_steps() {
+    let w = super::authority_tests::authority_world();
+    let add = |id, x| {
+        w.enemies.insert(
+            id,
+            EnemyUnit {
+                id,
+                x,
+                y: 40.,
+                ..Default::default()
+            },
+        );
+    };
+    add(1, 40.);
+    add(2, 60.);
+    sample_motion(&w, 1.);
+    {
+        let mut motion = w.game_state.extras.unit_motion.lock();
+        motion.reserve(8192);
+        let one = motion.get_mut(&1).unwrap();
+        one.splash_distance = 3.;
+        one.splash_sampled = true;
+        one.walked = true;
+    }
+    w.enemies.remove(&2);
+    w.enemies.get_mut(&1).unwrap().x += 4.;
+    sample_motion(&w, 1.);
+    assert_eq!(displacement(&w, 1), (4., 0.));
+    {
+        let motion = w.game_state.extras.unit_motion.lock();
+        assert_eq!(motion.len(), 1);
+        assert!(motion.capacity() <= 256);
+        let one = &motion[&1];
+        assert_eq!(one.splash_distance, 3.);
+        assert!(one.previous_walk && !one.walked && !one.splash_sampled);
+    }
+    add(2, 120.);
+    sample_motion(&w, 1.);
+    assert_eq!(displacement(&w, 2), (0., 0.));
+    assert!(!w.game_state.extras.unit_motion.lock()[&1].previous_walk);
 }

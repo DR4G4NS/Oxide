@@ -82,8 +82,10 @@ pub(crate) struct PathRequest {
     pub waypoint: Option<usize>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct MotionSample {
+    /// Set only during the current sample pass, cleared while retiring stale IDs.
+    pub sampled: bool,
     pub position: (f32, f32),
     pub delta: (f32, f32),
     pub walked: bool,

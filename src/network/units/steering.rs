@@ -208,11 +208,7 @@ pub(crate) fn walked(world: &DynamicWorld, u: &EnemyUnit) {
         .entry(u.id)
         .or_insert(crate::state::game_state::MotionSample {
             position: (u.x, u.y),
-            delta: (0., 0.),
-            walked: false,
-            previous_walk: false,
-            splash_distance: 0.,
-            splash_sampled: false,
+            ..Default::default()
         })
         .walked = true;
 }
