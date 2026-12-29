@@ -19,9 +19,9 @@ pub(crate) mod unit_orders;
 pub(crate) use unit_orders::{
     advance_unit_order, apply_ordered_unit_movement, boost_should_land_near_target,
     builder_unit_hit_size, order_target_building_exists, ordered_opposing_building,
-    prune_invalid_queued_targets, unit_build_range, unit_build_speed, unit_construction_work,
-    unit_has_place_plan, unit_has_stance, unit_logic_firing, unit_mining, unit_plan_world,
-    unit_within_build_range, BUILDER_RANGE,
+    unit_build_range, unit_build_speed, unit_construction_work, unit_has_place_plan,
+    unit_has_stance, unit_logic_firing, unit_mining, unit_plan_world, unit_within_build_range,
+    BUILDER_RANGE,
 };
 #[cfg(test)]
 mod attack_tests;
@@ -1147,6 +1147,35 @@ mod command_queue_tests {
         let queue = order_of(&world, id).queue;
         assert_eq!(queue.len(), 1);
         assert_eq!(queue[0].kind, 0);
+    }
+
+    #[test]
+    fn pruning_an_order_preserves_targets_appended_after_the_sample() {
+        let world = authority_world();
+        let id = 3_001_009;
+        let u = unit(id, ACTOR, UnitAuthority::Command);
+        let mut order = default_order(id);
+        order.queue.push(UnitOrderTarget {
+            kind: 2,
+            id: 3_001_099,
+            x: 40.,
+            y: 50.,
+        });
+        order.queue.push(position(144., 88.));
+        world.unit_orders.insert(id, order);
+        let mut sampled = unit_orders::current_order(&world, &u);
+        world
+            .unit_orders
+            .get_mut(&id)
+            .unwrap()
+            .queue
+            .push(position(96., 104.));
+        unit_orders::prune_invalid_queued_targets(&world, &mut sampled);
+        let live = order_of(&world, id);
+        assert_eq!(sampled.queue.len(), 1);
+        assert_eq!(sampled.queue[0].x, 144.);
+        assert_eq!(live.queue.len(), 2);
+        assert_eq!((live.queue[0].x, live.queue[1].x), (144., 96.));
     }
 
     /// Test 9 — a queued building target whose building was destroyed is

@@ -135,9 +135,8 @@ pub(super) fn allied_turn(
     if !logic && !unit_uses_command_ai(Some(world), &snapshot) {
         return changed;
     }
-    let ramming = unit_has_stance(world, allied_id, 4);
-    let boosting = unit_has_stance(world, allied_id, 5) && snapshot.elevation > 0.0;
     if logic {
+        let ramming = unit_has_stance(world, allied_id, 4);
         let now = *world.game_state.simulation_time.read();
         if crate::network::units::update_logic_controller(
             world,
@@ -170,11 +169,9 @@ pub(super) fn allied_turn(
         changed |= unit_logic_firing(world, allied_id);
         return changed;
     }
-    let controller = world
-        .unit_orders
-        .get(&allied_id)
-        .map(|o| o.command)
-        .unwrap_or_else(|| default_unit_command(snapshot.unit_type));
+    use crate::network::units::unit_orders;
+    let mut order = unit_orders::current_order(world, &snapshot);
+    let controller = order.command;
     if controller == 4 && crate::game::unit_types::unit_type_allows_command(snapshot.unit_type, 4) {
         changed |= miner::update(world, out, snapshot, delta_ticks);
         return changed;
@@ -185,33 +182,13 @@ pub(super) fn allied_turn(
     }
     // Steering, target selection and mounting share a single view
     // of the unit before aiming. Integrate each chassis only once.
-    let combined_controller = world
-        .unit_orders
-        .get(&allied_id)
-        .map(|o| o.command == 1 || (matches!(o.command, 0 | 5..=9) && o.target_kind <= 2))
-        .unwrap_or_else(|| default_unit_command(snapshot.unit_type) <= 1);
-    if combined_controller {
-        changed |=
-            crate::network::units::unit_orders::drive_order(world, out, &snapshot, delta_ticks);
-        return changed;
+    if unit_orders::drives_chassis(&order) {
+        return changed | unit_orders::drive_current(world, out, snapshot, order, delta_ticks);
     }
-    let ordered_movement =
-        crate::network::units::unit_orders::drive_order(world, out, &snapshot, delta_ticks);
-    if ordered_movement {
-        changed = true;
-        if let Some(current) = world.enemies.get(&allied_id) {
-            snapshot = current.clone();
-        } else {
-            // The controller can transfer this unit into a payload building.
-            return changed;
-        }
-    }
-    let command = world
-        .unit_orders
-        .get(&allied_id)
-        .map(|order| order.command)
-        .unwrap_or_else(|| default_unit_command(snapshot.unit_type));
-    let hold_fire = unit_has_stance(world, allied_id, 1);
+    unit_orders::prune_invalid_queued_targets(world, &mut order);
+    let command = order.command;
+    let hold_fire = order.stances & (1 << 1) != 0;
+    let boosting = order.stances & (1 << 5) != 0 && snapshot.elevation > 0.;
     if unit_mining(world, allied_id) && !matches!(command, 0 | 5) {
         simulate_logic_mining(world, &snapshot, delta_ticks);
         changed = true;
@@ -223,14 +200,13 @@ pub(super) fn allied_turn(
     }
     let mut target = None;
     if !matches!(command, 1..=4) {
-        if let Some((pos, x, y)) = ordered_opposing_building(world, &snapshot) {
+        let building = (order.target_kind == 1)
+            .then(|| ordered_opposing_building(world, &snapshot, order.target_id))
+            .flatten();
+        if let Some((pos, x, y)) = building {
             target = Some(aim::Target::building(world, pos, x, y));
         } else {
-            let ordered = world
-                .unit_orders
-                .get(&allied_id)
-                .filter(|order| order.target_kind == 2)
-                .map(|order| order.target_id);
+            let ordered = (order.target_kind == 2).then_some(order.target_id);
             target = ordered
                 .and_then(|id| {
                     world

@@ -183,28 +183,44 @@ pub(crate) fn drive_order(
     snapshot: &EnemyUnit,
     delta_ticks: f32,
 ) -> bool {
-    // CommandAI.updateUnit's invalidation sweep (CommandAI.java:136-139)
-    // runs every update, before anything consumes a target: queued Healthc
-    // entries (buildings, units) that are no longer valid leave the queue.
-    prune_invalid_queued_targets(world, snapshot.id);
-    let order = world
+    let order = current_order(world, snapshot);
+    drive_current(world, out, snapshot.clone(), order, delta_ticks)
+}
+
+/// Read the whole turn under one short guard. A later queue edit must
+/// not require scanning the world while a unit_orders shard is locked.
+pub(crate) fn current_order(world: &DynamicWorld, snapshot: &EnemyUnit) -> UnitOrder {
+    world
         .unit_orders
         .get(&snapshot.id)
         .map(|o| o.clone())
         .unwrap_or_else(|| {
             fresh_command_order(snapshot.id, default_unit_command(snapshot.unit_type))
-        });
+        })
+}
+
+pub(crate) fn drives_chassis(order: &UnitOrder) -> bool {
+    order.command == 1 || (matches!(order.command, 0 | 5..=9) && order.target_kind <= 2)
+}
+
+pub(crate) fn drive_current(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    snapshot: EnemyUnit,
+    mut order: UnitOrder,
+    delta_ticks: f32,
+) -> bool {
+    prune_invalid_queued_targets(world, &mut order);
     if order.command == 1 {
         return crate::network::combat::aim::command::support::repair(
             world,
             out,
-            snapshot,
+            &snapshot,
             &order,
             delta_ticks,
         );
     }
-    matches!(order.command, 0 | 5..=9)
-        && order.target_kind <= 2
+    drives_chassis(&order)
         && crate::network::combat::aim::command::drive(world, out, snapshot, order, delta_ticks)
 }
 
@@ -216,13 +232,8 @@ pub(crate) fn order_target_building_exists(world: &DynamicWorld, position: i32) 
 pub(crate) fn ordered_opposing_building(
     world: &DynamicWorld,
     unit: &EnemyUnit,
+    position: i32,
 ) -> Option<(i32, f32, f32)> {
-    let order = world.unit_orders.get(&unit.id)?;
-    if order.target_kind != 1 {
-        return None;
-    }
-    let position = order.target_id;
-    drop(order);
     if let Some(tile) = dynamic_at(world, position) {
         return (tile.block != 0 && tile.team != unit.team).then_some((
             tile.position,
@@ -295,20 +306,14 @@ pub(crate) fn advance_unit_order(world: &DynamicWorld, unit_id: i32) {
 /// Lazily called from [`apply_ordered_unit_movement`] — the Rust
 /// counterpart of the CommandAI update tick.
 ///
-/// Guard discipline (project rule): the validity decision touches
-/// `world.tiles`/`world.enemies`, so it runs WITHOUT any `unit_orders`
-/// guard. Pass 1 copies the queue out under a short read guard, pass 2
-/// decides which entries died, pass 3 re-acquires a short write guard and
-/// removes exactly those entries — concurrent queue appends survive.
-pub(crate) fn prune_invalid_queued_targets(world: &DynamicWorld, unit_id: i32) {
-    // Pass 1: short-lived read guard, copy the queue out.
-    let queue = world
-        .unit_orders
-        .get(&unit_id)
-        .map(|order| order.queue.clone())
-        .unwrap_or_default();
-    // Pass 2: no guards held — inspect tiles and enemies.
-    let invalid: Vec<(u8, i32)> = queue
+/// Check the copied queue without holding a guard. Prune only the
+/// invalid targets from the live queue so unrelated appends survive.
+pub(crate) fn prune_invalid_queued_targets(world: &DynamicWorld, sampled: &mut UnitOrder) {
+    if sampled.queue.is_empty() {
+        return;
+    }
+    let invalid: Vec<(u8, i32)> = sampled
+        .queue
         .iter()
         .filter_map(|target| match target.kind {
             1 => (!order_target_building_exists(world, target.id)).then_some((1, target.id)),
@@ -325,11 +330,10 @@ pub(crate) fn prune_invalid_queued_targets(world: &DynamicWorld, unit_id: i32) {
     if invalid.is_empty() {
         return;
     }
-    // Pass 3: short-lived write guard; remove only the entries found dead.
-    if let Some(mut order) = world.unit_orders.get_mut(&unit_id) {
-        order
-            .queue
-            .retain(|target| !invalid.contains(&(target.kind, target.id)));
+    let valid = |target: &UnitOrderTarget| !invalid.contains(&(target.kind, target.id));
+    sampled.queue.retain(valid);
+    if let Some(mut order) = world.unit_orders.get_mut(&sampled.unit_id) {
+        order.queue.retain(valid);
     }
 }
 
@@ -341,15 +345,22 @@ pub(crate) fn unit_has_stance(world: &DynamicWorld, unit_id: i32, stance: u8) ->
 }
 
 pub(crate) fn boost_should_land_near_target(world: &DynamicWorld, unit: &EnemyUnit) -> bool {
-    if let Some(order) = world.unit_orders.get(&unit.id) {
-        let target = match order.target_kind {
-            // dashmap-guard: allow DM900 reason="ordered_opposing_building does not mutate unit_orders while this shared order guard is live"
-            1 => ordered_opposing_building(world, unit).map(|(_, x, y)| (x, y)),
+    let order = world.unit_orders.get(&unit.id).map(|o| {
+        (
+            o.target_kind,
+            o.target_id,
+            o.stances,
+            o.target_x.zip(o.target_y),
+        )
+    });
+    if let Some((kind, id, stances, point)) = order {
+        let target = match kind {
+            1 => ordered_opposing_building(world, unit, id).map(|(_, x, y)| (x, y)),
             2 => world
                 .enemies
-                .get(&order.target_id)
+                .get(&id)
                 .and_then(|target| (target.team != unit.team).then_some((target.x, target.y))),
-            _ if order.stances & (1_u32 << 3) != 0 => order.target_x.zip(order.target_y),
+            _ if stances & (1_u32 << 3) != 0 => point,
             _ => None,
         };
         if let Some((x, y)) = target {

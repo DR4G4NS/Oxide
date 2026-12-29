@@ -392,11 +392,11 @@ fn pursue(world: &DynamicWorld, u: &EnemyUnit, order: &mut UnitOrder, lock: Opti
 pub(crate) fn drive(
     world: &DynamicWorld,
     out: &dyn FrameEmit,
-    snapshot: &EnemyUnit,
+    mut snapshot: EnemyUnit,
     order: UnitOrder,
     dt: f32,
 ) -> bool {
-    steer(world, out, &mut snapshot.clone(), order, dt, false)
+    steer(world, out, &mut snapshot, order, dt, false)
 }
 
 /// Falling bodies have already moved, applied drag and updated their
