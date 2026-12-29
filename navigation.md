@@ -860,7 +860,14 @@ The last step checks the stock after leaving the sector. Run
 [CheckMinerFlight](tools/inspect/CheckMinerFlight.java) follows eight
 autonomous miners to a near and a distant deposit for 46,080 ticks. The
 92,160 counter readings distinguish the 2,775 extracted items from the
-2,390 that reach the core before the traces end.
+2,390 that reach the core before the traces end. Rust reopens its
+controller state 48 times in these traces, including the first pending
+pickup of each flight. [CheckArmedMiners](tools/inspect/CheckArmedMiners.java)
+runs another 16 routes and 5,760 updates with a moving enemy. The two
+profiles match the JAR's 3,044 firing ticks and 224 complete sync records.
+MinerAI can fire while mining even with the hold-fire stance on CommandAI.
+Run `cargo test --locked --lib miner_ -- --test-threads=1`.
+
 [CheckProperties](tools/inspect/CheckProperties.java) checks another 22,176
 changes to the sector balance through processor writes.
 [CheckLogicControl](tools/inspect/CheckLogicControl.java) repeats 648

@@ -15,20 +15,25 @@ import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 public final class CheckMinerFlight {
     static int deliveries, produced, deposits, counters;
 
-    static void trace(DataInputStream in) throws Exception{
-        int kind=in.readShort(),ore=in.readInt();
+    static CoreBuild arena(int size, int ore){
         Vars.state=new GameState();
         Vars.state.rules.unitCap=60;
-        Vars.world.resize(96,96).fill();
+        Vars.world.resize(size,size).fill();
         Vars.world.beginMapLoad();
-        for(int y=0;y<96;y++)for(int x=0;x<96;x++)Vars.world.tiles.set(x,y,new Tile(x,y,33,(x<<16|y)==ore?168:0,0));
+        for(int y=0;y<size;y++)for(int x=0;x<size;x++)Vars.world.tiles.set(x,y,new Tile(x,y,33,(x<<16|y)==ore?168:0,0));
         Vars.world.tile(20,20).setBlock(Blocks.coreShard, Team.sharded, 0);
         var core=(CoreBuild)Vars.world.build(20,20);
         Vars.state.teams.registerCore(core);
         Events.fire(new EventType.WorldLoadEvent());
-        Groups.resize(-250,-250,1268,1268);
+        Groups.resize(-250,-250,500+size*8,500+size*8);
         core.items.clear();
         core.storageCapacity=core.block.itemCapacity;
+        return core;
+    }
+
+    static void trace(DataInputStream in) throws Exception{
+        int kind=in.readShort(),ore=in.readInt();
+        var core=arena(96,ore);
         var item=Vars.content.item(1);
         var sector = mindustry.content.Planets.serpulo.sectors.get(170);
         var deltas = new CheckCampaign.Deltas(sector);
@@ -74,6 +79,7 @@ public final class CheckMinerFlight {
             for(int i=0;i<16;i++)trace(in);
             if(in.read()!=-1)throw new AssertionError("trailing mining state");
         }
+        CheckArmedMiners.run(args[0]);
         System.out.println("OK miner flight build="+Version.buildString()+" ticks=46080 delivered="+deliveries
             +" counters="+counters+" extracted="+produced+" deposited="+deposits);
     }

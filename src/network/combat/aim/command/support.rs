@@ -221,15 +221,15 @@ impl Defense {
         u: &EnemyUnit,
         now: f32,
         dt: f32,
-        prebuild: bool,
+        automatic: bool,
     ) -> Self {
         let mut view = u.clone();
         // Repair-only builders still acquire a main target. Only aiming
-        // and firing depend on BuilderAI.shouldShoot. PrebuildAI uses
-        // the default predicate even when a plan is queued.
+        // and firing depend on BuilderAI.shouldShoot. PrebuildAI and
+        // MinerAI inherit the default predicate even with a queued plan.
         let stats = unit_stats(u.unit_type).filter(|s| s.mounts != 0);
         let can_fire =
-            prebuild || (view.build_plans.is_empty() && stats.is_some_and(|s| s.can_attack));
+            automatic || (view.build_plans.is_empty() && stats.is_some_and(|s| s.can_attack));
         (view.velocity_x, view.velocity_y) = velocity(world, u.id, dt);
         let search = Search {
             world,

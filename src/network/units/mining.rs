@@ -333,7 +333,7 @@ pub(crate) fn nearest_mineable_ore(
 
 /// State of MinerAI, separate from the weapon mount timers and the unit's
 /// own mine timer. Tile (0,0) is valid, so absence uses Option.
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(crate) struct MiningTarget {
     pub(crate) item: Option<i16>,
     pub(crate) ore: Option<i32>,
@@ -375,7 +375,7 @@ pub(crate) fn nearest_mining_core(
 
 /// Fx.itemTransfer.lifetime. InputHandler.transferItemToUnit schedules the
 /// actual addition with Time.run, even in headless mode.
-const MINED_ITEM_DELAY: f32 = 12.0;
+pub(crate) const MINED_ITEM_DELAY: f32 = 12.0;
 
 pub(crate) fn advance_mining_transfers(world: &DynamicWorld, delta: f32) -> bool {
     let mut due = Vec::new();

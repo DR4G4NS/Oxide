@@ -85,7 +85,8 @@ pub(in crate::network::units) fn write_pose(
         return;
     }
     let mut bytes = Vec::new();
-    crate::network::wire::encode::write_unit_sync(&mut bytes, Some(world), u, 0., 0., None, None)
+    let mine = crate::network::units::mining::active_mine_tile(world, u, None);
+    crate::network::wire::encode::write_unit_sync(&mut bytes, Some(world), u, 0., 0., mine, None)
         .unwrap();
     data.write_s(i16::try_from(bytes.len()).unwrap()).unwrap();
     data.extend_from_slice(&bytes);

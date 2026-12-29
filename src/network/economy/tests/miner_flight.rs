@@ -35,6 +35,7 @@ fn travel(data: &mut Vec<u8>, kind: i16, near: bool) -> i32 {
     let mut trips = 0;
     let mut dug = 0;
     let mut time = 1000.;
+    let mut interrupted = 0;
     for tick in 1..=2880 {
         let dt = if near {
             [0.5f32, 1.25, 1.75, 1., 1.][tick % 5]
@@ -44,6 +45,20 @@ fn travel(data: &mut Vec<u8>, kind: i16, near: bool) -> i32 {
         time += dt;
         *world.game_state.simulation_time.write() = time;
         data.write_f(dt).unwrap();
+        // Resume with a beam selected, a delayed item still in flight
+        // and a partially elapsed retarget timer. The JAR never stops.
+        if matches!(tick, 3 | 2701)
+            || (interrupted == 1
+                && !world
+                    .game_state
+                    .extras
+                    .pending_mined_items
+                    .lock()
+                    .is_empty())
+        {
+            crate::network::combat::checkpoint::replay::interrupt(&world);
+            interrupted += 1;
+        }
         advance_mining_transfers(&world, dt);
         simulate_support_units(&world, &NOOP, dt);
         simulate_unit_elevation(&world, dt);
@@ -76,6 +91,7 @@ fn travel(data: &mut Vec<u8>, kind: i16, near: bool) -> i32 {
         delivered = stock;
     }
     eprintln!("miner {kind} near {near} dug {dug} trips {trips} items {delivered}");
+    assert_eq!(interrupted, 3);
     assert!(dug > 200 && trips > 0 && delivered > 0);
     delivered
 }

@@ -95,9 +95,6 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
         dirty |= simulate_constructions(world, out, delta);
         dirty |= simulate_breaks(world, out, delta);
     }
-    if !editing {
-        dirty |= simulate_support_units(world, out, delta);
-    }
     dirty |= simulate_unit_elevation(world, delta);
     campaign::discoveries(world, out);
     *world.strategy.frame_hostiles.lock() = None;

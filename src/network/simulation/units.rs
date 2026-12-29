@@ -154,6 +154,12 @@ pub fn simulate_allied_units(
             .get(&allied_id)
             .map(|o| o.command)
             .unwrap_or_else(|| default_unit_command(snapshot.unit_type));
+        if controller == 4
+            && crate::game::unit_types::unit_type_allows_command(snapshot.unit_type, 4)
+        {
+            changed |= miner::update(world, out, snapshot, delta_ticks);
+            return;
+        }
         if matches!(controller, 2 | 3) && effective_unit_build_speed(&snapshot).is_some() {
             changed |= builder::update(world, out, &snapshot, controller, delta_ticks);
             return;

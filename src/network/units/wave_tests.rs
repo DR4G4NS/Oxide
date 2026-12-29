@@ -537,4 +537,5 @@ fn wave_controller_replacement_discards_escort_but_keeps_gun_state() {
 
 pub(super) mod focus;
 mod formation;
+mod miners;
 mod naval;

@@ -20,6 +20,7 @@ mod callbacks;
 mod effects;
 mod flights;
 mod logic;
+mod mining;
 #[cfg(test)]
 pub(crate) mod replay;
 mod transport;
@@ -39,6 +40,8 @@ pub(crate) struct Saved {
     logic: Vec<logic::Control>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     transport: Vec<transport::Pending>,
+    #[serde(default, skip_serializing_if = "mining::Mining::empty")]
+    mining: mining::Mining,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     rounds: Vec<ScheduledShot>,
 }
@@ -137,6 +140,7 @@ impl Saved {
             random,
             flights: None,
             transport: Vec::new(),
+            mining: mining::Mining::default(),
             effects: effects::Effects::default(),
             units,
             builders: builders::capture(state, bodies),
@@ -151,6 +155,7 @@ impl Saved {
         self.flights = Some(flights);
         self.effects = effects::Effects::capture(world);
         self.transport = transport::capture(world);
+        self.mining = mining::Mining::capture(world);
         deliveries
     }
 
@@ -168,6 +173,12 @@ impl Saved {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "invalid projectile checkpoint",
+            ));
+        }
+        if !self.mining.valid(bodies, orders, &within) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid mining checkpoint",
             ));
         }
         if !transport::valid(&self.transport, bodies, orders, tiles) {
@@ -205,6 +216,7 @@ impl Saved {
         }
         std::mem::take(&mut self.effects).restore(&mut world.game_state.extras.destruction.lock());
         callbacks::install(&self.rounds, world);
+        std::mem::take(&mut self.mining).install(world);
         self.restore(&world.game_state);
     }
 

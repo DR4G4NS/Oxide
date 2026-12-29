@@ -1186,6 +1186,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckInputs", f"OK inputs build={target.build} cases=30 ticks=14400 accepted=8880 equal=270 ignored=720 shots=550 during=102 quiet=130 finished=30 playerSensors=230400 near=300 headlessPings=30")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "miner_flight_to_distant_and_nearby_ore_matches_entire_pickup_and_return_cycles",
+            "miner_weapons_track_an_approaching_enemy_without_interrupting_work",
         ], "CheckMinerFlight", f"OK miner flight build={target.build} ticks=46080 delivered=2390 counters=92160 extracted=2775 deposited=2390")
         fixture_probe(jar_path, tmp_path, "OXIDE_PLAYER_ORE_FIXTURES", [
             "player_mining_keeps_unit_timers_and_delayed_cargo_across_handoffs",

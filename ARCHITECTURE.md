@@ -92,6 +92,11 @@ at a looping stop. The checkpoint excludes replaced receivers and checks
 unit type, order and building generation before installing these records.
 Older saves use the controller's initial selection.
 
+[Mining](src/network/combat/checkpoint/mining.rs) preserves the selected ore,
+beam, return trip and two search timers. Items in flight retain their
+delivery order and remaining time when a hull changes orders. A delivery
+bound to a departing player's core avatar expires with that session.
+
 The [projectile group](src/network/combat/checkpoint/flights.rs)
 keeps ordered slots, including references to the existing `driver_bolts`
 array, and a separate queue of rounds that have yet to fire. A release
