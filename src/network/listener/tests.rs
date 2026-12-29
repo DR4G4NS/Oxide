@@ -6109,7 +6109,8 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
         world.tiles.insert(position, tile);
     }
     let mut carried = world.enemies.get(&3_000_001).unwrap().clone();
-    carried.id = 3_000_030;
+    let passenger_id = 3_000_030;
+    carried.id = passenger_id;
     carried.unit_type = DAGGER.unit_type;
     carried.entity_class = DAGGER.entity_class;
     carried.team = 1;
@@ -6137,7 +6138,10 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     assert!(world.tiles.get(&conveyor_a).unwrap().payload.is_none());
     assert!(world.tiles.get(&conveyor_b).unwrap().payload.is_none());
     assert!(world.tiles.get(&conveyor_c).unwrap().payload.is_none());
-    let dumped = world.enemies.get(&next_id).unwrap();
+    // A conveyor discharge retains the passenger ID through all three holders.
+    assert_eq!(world.next_enemy_id.load(Ordering::Relaxed), next_id);
+    let dumped = world.enemies.get(&passenger_id).unwrap();
+    assert_eq!(dumped.id, passenger_id);
     assert_eq!(dumped.unit_type, DAGGER.unit_type);
     assert_eq!(dumped.team, 1);
     let mut driver_payload = dumped.clone();
