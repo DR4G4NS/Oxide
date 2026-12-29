@@ -293,6 +293,13 @@ penalty, which can delay a fresh order by a tick. On a narrow channel
 the 160.5 naval route stops before the open door. On 160.9 the same
 route reaches the other side.
 
+[CheckAreaPaths](tools/inspect/CheckAreaPaths.java) sets an inclusive map
+rectangle and compares 720 requests along 144 routes. The destination must
+be inside for all teams. The long line check and the search for entrances
+between regions also restrict player teams to the rectangle. Short collision
+sweeps use physical terrain. The test compares AI, PvP and player teams,
+including approaches from outside the rectangle and a blocked crossing.
+
 [CheckOrderFlow](tools/inspect/CheckOrderFlow.java) follows 393 routes over
 280,620 ticks through the command and logic controllers. Run
 `cargo test --locked --lib terrain_tests -- --test-threads=1` to exercise

@@ -42,9 +42,15 @@ pub(crate) fn control_clear_line(
     from: (f32, f32),
     to: (f32, f32),
     size: f32,
+    start_in_area: bool,
 ) -> bool {
-    let near = (from.0 - to.0).hypot(from.1 - to.1) < 20.0;
-    control_ray(world, terrain, from, to, size, near)
+    let dx = from.0 - to.0;
+    let dy = from.1 - to.1;
+    let near = dx * dx + dy * dy < 20.0 * 20.0;
+    // For the long ray, both endpoints being inside the same rectangle
+    // implies that every visited cell is inside. A short collision sweep
+    // uses the physical terrain even when the unit is outside the area.
+    (near || start_in_area) && control_ray(world, terrain, from, to, size, near)
 }
 
 fn control_ray(

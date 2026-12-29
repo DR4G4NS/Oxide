@@ -25,6 +25,19 @@ const INF: u32 = u32::MAX / 4;
 type Point = (f32, f32);
 type Cell = (i32, i32);
 
+#[derive(Clone, Copy)]
+struct Bounds {
+    left: i32,
+    bottom: i32,
+    right: i32,
+    top: i32,
+}
+impl Bounds {
+    fn contains(self, (x, y): Cell) -> bool {
+        x >= self.left && x <= self.right && y >= self.bottom && y <= self.top
+    }
+}
+
 fn xy(w: &DynamicWorld, i: usize) -> Cell {
     (i as i32 % w.width, i as i32 / w.width)
 }
@@ -152,10 +165,13 @@ impl Fields {
             .and_then(|i| self.cache.remove(i));
         let mut field = hit.unwrap_or_else(|| Field::new(q.target));
         if initial || field.regions.is_empty() {
-            let Some(areas) =
-                self.graph
-                    .corridor(w, &q.grid.terrain, xy(w, q.start), xy(w, q.target))
-            else {
+            let Some(areas) = self.graph.corridor(
+                w,
+                &q.grid.terrain,
+                q.limits,
+                xy(w, q.start),
+                xy(w, q.target),
+            ) else {
                 if !field.regions.is_empty() {
                     self.cache.push_front(field)
                 }
@@ -183,6 +199,7 @@ struct Query<'a> {
     world: &'a DynamicWorld,
     unit: &'a EnemyUnit,
     grid: &'a ControlCosts,
+    limits: Option<Bounds>,
     target: usize,
     actual: usize,
     start: usize,
@@ -294,17 +311,19 @@ pub(crate) fn request(
     let Some(start) = navigation_index(world, a.0, a.1) else {
         return result(None, None, false);
     };
-    {
+    let limits = {
         let r = world.wave_rules.read();
-        if r.limit_map_area
-            && (b.0 < r.limit_x
-                || b.1 < r.limit_y
-                || b.0 > r.limit_x.saturating_add(r.limit_width)
-                || b.1 > r.limit_y.saturating_add(r.limit_height))
-        {
+        let bounds = r.limit_map_area.then(|| Bounds {
+            left: r.limit_x,
+            bottom: r.limit_y,
+            right: r.limit_x.saturating_add(r.limit_width),
+            top: r.limit_y.saturating_add(r.limit_height),
+        });
+        if bounds.is_some_and(|v| !v.contains(b)) {
             return result(None, None, true);
         }
-    }
+        bounds.filter(|_| !r.is_ai_team(u.team))
+    };
     let tick = world.game_state.world_ticks.load(Ordering::Relaxed);
     let now = *world.game_state.simulation_time.read();
     let revision = world.navigation_revision.load(Ordering::Relaxed);
@@ -325,6 +344,7 @@ pub(crate) fn request(
                     from,
                     destination,
                     unit_hit_size(u.unit_type),
+                    limits.is_none_or(|v| v.contains(a)),
                 )
             },
             |p| p.direct,
@@ -358,6 +378,7 @@ pub(crate) fn request(
                         world,
                         unit: u,
                         grid: &grid,
+                        limits,
                         target,
                         actual,
                         start,
@@ -409,6 +430,7 @@ pub(crate) fn request(
             world,
             unit: u,
             grid: &grid,
+            limits,
             target,
             actual,
             start,

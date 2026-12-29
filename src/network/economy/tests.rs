@@ -11151,6 +11151,7 @@ fn pathfinder_trace(version: crate::compat_target::SimulationVersion) {
                             start,
                             destination,
                             hit_size,
+                            true,
                         ))
                         .unwrap();
                     }

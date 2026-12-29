@@ -73,7 +73,7 @@ public final class CheckDoorPaths {
         unit.remove();
         layouts++;
     }
-    public static void main(String[] args)throws Exception{
+    static void init()throws Exception{
         Version.init();
         CheckPathfinder.init(40,40);
         Vars.collisions=new mindustry.entities.EntityCollisions();
@@ -83,6 +83,9 @@ public final class CheckDoorPaths {
         Core.graphics=new arc.mock.MockGraphics();
         Vars.state.rules.unitCap=1000;
         Groups.resize(-250,-250,820,820);
+    }
+    public static void main(String[] args)throws Exception{
+        init();
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"channel-"+Version.buildString()+".bin"))))){
             while(in.available()>0)trace(in);
         }

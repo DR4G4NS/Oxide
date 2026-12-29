@@ -1053,4 +1053,5 @@ fn impossible_tiles_kill_grounded_units_or_force_a_boost() {
     assert_eq!(totals, [57, 20, 38]);
 }
 
+mod bounds;
 mod redirect;
