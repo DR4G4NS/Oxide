@@ -8,7 +8,8 @@ import mindustry.Vars;
 import mindustry.core.*;
 import mindustry.game.*;
 import mindustry.io.*;
-import mindustry.io.versions.Save3;
+import mindustry.io.versions.*;
+import mindustry.gen.Groups;
 import mindustry.net.NetworkIO;
 
 /** Compare plans after the official reader has resolved content, positions and duplicate teams. */
@@ -73,7 +74,16 @@ public final class CheckSavedPlans {
                 int version = input.readUnsignedByte();
                 writer.readContentHeader(input);
                 try {
-                    if (version == 3) new Save3().readEntities(input, null);
+                    if (version >= 1 && version <= 3) {
+                        int before=Groups.all.size();
+                        SaveVersion reader=switch(version){
+                            case 1 -> new Save1();
+                            case 2 -> new Save2();
+                            default -> new Save3();
+                        };
+                        reader.readEntities(input, null);
+                        if(Groups.all.size()!=before)throw new AssertionError("created obsolete v"+version+" entities");
+                    }
                     else if (version == 11) writer.readTeamBlocks(input);
                     else throw new AssertionError("version "+version);
                 } finally {

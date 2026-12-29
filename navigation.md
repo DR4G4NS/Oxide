@@ -132,9 +132,12 @@ The Rust test checks 16 `BlockSnapshot` payloads at 360-tick intervals.
 Run `cargo test --locked --lib map_records:: -- --test-threads=1`.
 
 [CheckSavedPlans](tools/inspect/CheckSavedPlans.java) compares the ten
-tables from `SaveVersion.writeContentHeader` byte for byte. Four inputs
-exercise V3 raw integers, repeated teams and positions, mixed TypeIO
-objects, modified UTF-8 and reordered content. Each JAR observes 15,843
+tables from `SaveVersion.writeContentHeader` byte for byte. Six inputs
+exercise Save1 through Save3 entity groups, raw integers in Save3,
+repeated teams and positions, mixed TypeIO objects, modified UTF-8 and
+reordered content. The legacy readers skip five obsolete chunks per
+file (including unsigned lengths of 32,768 and 65,535) without creating
+actors. Rust rejects both truncated chunks and trailing region bytes. Each JAR observes 15,843
 plans including 4,097 read back from each of a complete MSAV and a
 personalized world stream. The Rust test first reopens a JSON checkpoint.
 Use `cargo test --locked --lib restored_team_plans -- --test-threads=1`

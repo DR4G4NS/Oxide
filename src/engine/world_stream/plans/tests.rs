@@ -103,6 +103,18 @@ fn modern(n: i16, sorter: i16) -> Vec<u8> {
     plans.encode().unwrap()
 }
 
+fn obsolete_groups() -> Vec<u8> {
+    let mut bytes = vec![3];
+    for lengths in [&[0_u16, 31][..], &[], &[1, 32768, u16::MAX]] {
+        bytes.write_i(lengths.len() as i32).unwrap();
+        for &n in lengths {
+            bytes.extend(n.to_be_bytes());
+            bytes.extend((0..n).map(|i| i as u8));
+        }
+    }
+    bytes
+}
+
 fn legacy() -> Vec<u8> {
     let mut raw = vec![];
     raw.write_i(2).unwrap();
@@ -116,7 +128,7 @@ fn legacy() -> Vec<u8> {
             raw.write_i(100 - i).unwrap();
         }
     }
-    raw.push(0); // no obsolete entity groups
+    raw.extend(obsolete_groups());
     raw
 }
 
@@ -146,20 +158,28 @@ fn restored_team_plans_keep_large_queues_and_resolve_the_source_registry() {
     let sorter = crate::game::block_names::block_id_from_name("sorter").unwrap();
     let old_sorter = NAMES[1].len() as i16 - sorter;
     let mut trace = Vec::new();
-    trace.write_i(4).unwrap();
+    trace.write_i(6).unwrap();
     let mut live = TeamBlocks::default();
     for (version, mapping, raw) in [
         (11, &header, modern(1000, sorter)),
         (11, &reversed, modern(1001, old_sorter)),
         (11, &reversed, modern(4097, old_sorter)),
+        (1, &header, obsolete_groups()),
+        (2, &header, obsolete_groups()),
         (3, &reversed, legacy()),
     ] {
         trace.push(version);
         trace.extend(mapping);
         trace.extend(&raw);
         let ids = EntityContent::read(mapping).unwrap();
-        let decoded = if version == 3 {
-            world_stream::extract_legacy_entities(&raw, 3).unwrap()
+        let decoded = if version <= 3 {
+            let v = i32::from(version);
+            let complete = world_stream::extract_legacy_entities(&raw, v).unwrap();
+            assert!(world_stream::extract_legacy_entities(&raw[..raw.len() - 1], v).is_err());
+            let mut extra = raw;
+            extra.push(0);
+            assert!(world_stream::extract_legacy_entities(&extra, v).is_err());
+            complete
         } else {
             raw
         };
@@ -169,7 +189,10 @@ fn restored_team_plans_keep_large_queues_and_resolve_the_source_registry() {
         let mut result = restore(&decoded, &ids, version == 3).unwrap();
         trace.extend(result.encode().unwrap());
         let team = &result.teams[0].plans;
-        if version == 3 {
+        if version < 3 {
+            assert!(team.is_empty());
+            assert_eq!(result.teams.len(), 1);
+        } else if version == 3 {
             assert_eq!(team.len(), 1503);
             assert_eq!(team[0], team[1501]);
         } else {

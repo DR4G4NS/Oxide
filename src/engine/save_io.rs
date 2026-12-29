@@ -158,6 +158,10 @@ impl SaveIO {
 
     fn skip_region<R: Read>(reader: &mut R) -> std::io::Result<()> {
         let len = Self::checked_length(reader.read_i32::<BigEndian>()?, "region")?;
+        Self::skip_bytes(reader, len)
+    }
+
+    fn skip_bytes<R: Read>(reader: &mut R, len: usize) -> Result<(), Error> {
         let mut limited = reader.take(len as u64);
         let copied = std::io::copy(&mut limited, &mut std::io::sink())?;
         if copied != len as u64 {
@@ -515,10 +519,9 @@ pub struct LegacyPlan {
     pub config: i32,
 }
 
-/// Result of parsing a v1-v3 MSAV save.  The map region is fully decoded;
-/// legacy building chunks and world entities are preserved as opaque bytes
-/// (their subclass payloads are not modeled by the port), and every
-/// preserved-but-unsupported payload is listed in `warnings`.
+/// A v1-v3 MSAV map retains raw building chunks and the optional v3 plans.
+/// Both vanilla profiles skip the obsolete world entities in these versions.
+/// The result records their count and warns when the file contains groups.
 #[derive(Debug, Clone)]
 pub struct LegacySaveInfo {
     pub version: i32,
@@ -535,10 +538,8 @@ pub struct LegacySaveInfo {
 }
 
 impl SaveIO {
-    /// Reads a v1-v3 (legacy) MSAV save end to end: meta region, map region
-    /// (legacy block format) and a best-effort entities region.  Building
-    /// chunk payloads and world entities are preserved raw — the port does
-    /// not decode their block-specific modules or subclass tails.
+    /// Reads legacy metadata, map data and team plans. Validate the full
+    /// entities region before returning, including chunks skipped by vanilla.
     pub fn read_legacy_save<R: Read>(reader: R) -> Result<LegacySaveInfo, Error> {
         let mut zlib = ZlibDecoder::new(reader);
 
@@ -598,7 +599,7 @@ impl SaveIO {
         }
         if groups > 0 {
             warnings.push(format!(
-                "unsupported legacy entity data: {skipped} world-entity chunks in {groups} group(s) preserved raw"
+                "unsupported legacy entity data: {skipped} world-entity chunks in {groups} group(s) skipped as in vanilla"
             ));
         }
 
@@ -644,10 +645,9 @@ impl SaveIO {
         Ok(plans)
     }
 
-    /// `readLegacyEntities` (Save1/Save2/Save3): u8 group count, per group an
-    /// i32 amount and that many u16-prefixed entity chunks, which are skipped
-    /// (their subclass payloads are not modeled).  Returns (groups, skipped).
-    fn read_legacy_entity_groups<R: Read>(reader: &mut R) -> Result<(u8, usize), Error> {
+    /// LegacySaveVersion skips every unsigned-short chunk. Both inspection
+    /// and live import must consume those bytes before trusting the plans.
+    pub(super) fn read_legacy_entity_groups<R: Read>(reader: &mut R) -> Result<(u8, usize), Error> {
         let groups = reader.read_u8()?;
         let mut skipped = 0usize;
         for _ in 0..groups {
@@ -660,8 +660,7 @@ impl SaveIO {
             }
             for _ in 0..amount {
                 let chunk_len = reader.read_u16::<BigEndian>()? as usize;
-                let mut chunk = vec![0u8; chunk_len];
-                reader.read_exact(&mut chunk)?;
+                Self::skip_bytes(reader, chunk_len)?;
                 skipped += 1;
             }
         }

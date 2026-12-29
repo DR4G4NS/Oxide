@@ -933,6 +933,20 @@ fn legacy_entity_chunks_are_skipped_with_explicit_warnings() {
     assert_eq!(save.skipped_entity_chunks, 2);
     assert_eq!(save.warnings.len(), 1);
     assert!(save.warnings[0].contains("unsupported legacy entity data"));
+    assert!(save.warnings[0].contains("skipped"));
+    let mut groups = legacy_entities_with_groups();
+    groups.pop();
+    for version in 1..=3 {
+        let mut tail = if version == 3 {
+            0i32.to_be_bytes().to_vec()
+        } else {
+            Vec::new()
+        };
+        tail.extend(&groups);
+        let truncated = legacy_msav_fixture(version, &legacy_map_fixture(), &tail);
+        let err = SaveIO::read_legacy_save(&truncated[..]).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::UnexpectedEof);
+    }
     // Save2 shares the exact entities layout.
     let bytes2 = legacy_msav_fixture(2, &legacy_map_fixture(), &legacy_entities_with_groups());
     let save2 = SaveIO::read_legacy_save(&bytes2[..]).unwrap();

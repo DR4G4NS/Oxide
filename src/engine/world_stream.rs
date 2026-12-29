@@ -1675,13 +1675,8 @@ fn upgrade_short_map_chunks(map: &[u8]) -> std::io::Result<Vec<u8>> {
     Ok(output)
 }
 
-/// Extracts the team-blocks section of a v1-v3 entities region.  Save1/Save2
-/// have no plans table at all (the region is `readLegacyEntities` only), so
-/// the empty official team table is synthesized; Save3 carries a raw-i32
-/// plans table (no TypeIO wrapper) followed by the legacy entity groups.
-/// The opaque entity chunks are validated and skipped.
-/// LegacySaveVersion.readLegacyEntities skips every length-delimited
-/// entity. Validate the full table before accepting the surrounding plans.
+/// Save1 and Save2 have no plans table. Save3 places plans with raw
+/// integer configurations before the same obsolete entity groups.
 fn extract_legacy_entities(entities: &[u8], version: i32) -> std::io::Result<Vec<u8>> {
     let mut cursor = Cursor::new(entities);
     let mut plans_bytes = Vec::new();
@@ -1723,22 +1718,7 @@ fn extract_legacy_entities(entities: &[u8], version: i32) -> std::io::Result<Vec
         }
         plans_bytes = crate::engine::typeio::TeamBlocks { teams }.encode()?;
     }
-    // readLegacyEntities tail: u8 group count, per group an i32 amount, then
-    // that many u16-prefixed opaque entity chunks.
-    let groups = cursor.read_u8()?;
-    for _ in 0..groups {
-        let amount = cursor.read_i32::<BigEndian>()?;
-        if !(0..=1_000_000).contains(&amount) {
-            return Err(Error::new(
-                ErrorKind::InvalidData,
-                "invalid legacy entity group size",
-            ));
-        }
-        for _ in 0..amount {
-            let length = usize::from(cursor.read_u16::<BigEndian>()?);
-            advance(&mut cursor, length, entities.len())?;
-        }
-    }
+    super::save_io::SaveIO::read_legacy_entity_groups(&mut cursor)?;
     if cursor.position() != entities.len() as u64 {
         return Err(Error::new(
             ErrorKind::InvalidData,
