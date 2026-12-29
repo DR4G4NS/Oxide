@@ -170,6 +170,9 @@ fn advance_build(
     } else if let Some(spec) = crate::game::turrets::turret(t.block) {
         let (e, optional) = crate::network::combat::carried_turret(w, out, t, spec, dt, center);
         (e, optional, true)
+    } else if let Some(spec) = crate::game::turrets::support(t.block) {
+        let (e, optional) = crate::network::combat::carried_defense(w, out, t, spec, dt, center);
+        (e, optional, true)
     } else if let Some(spec) = crate::game::building::projector(t.block) {
         let (e, optional) = crate::network::economy::projectors::in_flight(w, t, spec, dt, center);
         (e, optional, true)

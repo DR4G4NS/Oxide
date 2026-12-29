@@ -1773,6 +1773,15 @@ trace resumes 12 interrupted bursts through the JSON combat record.
 Run `cargo test --locked --lib turrets::tests::flight -- --test-threads=1`
 for these trials and a pickup and drop with two identical turrets.
 
+[CheckAirSupport](tools/inspect/CheckAirSupport.java) carries 12 types of
+support buildings and launch pads on a Disrupt. Its lack of an allied
+healing pulse or a bullet shield isolates the equipment from the carrier.
+The 36 layouts compare 17,280 steps. A damaged Duo gains health or
+overdrive, a Dagger receives repairs, Parallax pulls a Flare and Segment
+intercepts incoming rounds. The comparison also tracks force field
+buildup and checks the origin of each launch. Pausing payload updates
+and disabling the building are separate cases.
+
 [CheckAirProduction](tools/inspect/CheckAirProduction.java) compares 30
 plans and upgrades from the 12 factories and reconstructors that fit in
 an Oct with a power source. It checks 9,600 ticks, 960 payload records,

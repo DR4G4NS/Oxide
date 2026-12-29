@@ -1,3 +1,4 @@
+mod flight;
 use super::{simulate_turrets, tests::save};
 use crate::game::turrets::SUPPORT;
 use crate::network::{

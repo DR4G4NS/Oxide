@@ -5,6 +5,7 @@ use crate::network::world::*;
 mod airborne;
 pub(crate) use airborne::move_barrels;
 mod defense;
+pub(crate) use defense::carried_defense;
 mod driver;
 pub(crate) use driver::carried_turret;
 pub(crate) fn projectile_direct_heal_percent(bullet_id: i16) -> Option<f32> {

@@ -930,6 +930,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "scathe_live_ammunition_tracks_guidance_impact_fragments_and_reloads",
         ], "CheckScathe", f"OK Scathe build={target.build} cases=9 ticks=19800 launches=24 missiles=9438 splits=5239 bullets={8123 if target.build == '160.9' else 8334} bodies=225")
         fixture_probe(jar_path, tmp_path, "OXIDE_TURRET_FIXTURES", [
+            "carried_support_and_launchers_use_their_live_position_and_grid",
+        ], "CheckAirSupport", f"OK air support build={target.build} cases=36 steps=17280 "
+            "activity=[1787, 2236, 4281, 1407, 877, 1311, 2270]")
+        fixture_probe(jar_path, tmp_path, "OXIDE_TURRET_FIXTURES", [
             "tractor_and_point_defense_track_turns_hits_and_power_over_two_sync_periods",
         ], "CheckSupportTurrets", f"OK support turrets build={target.build} ticks=1440 snapshots=18")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
