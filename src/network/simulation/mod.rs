@@ -567,7 +567,9 @@ pub fn spawn_world_simulation(
             }
             // The headless server schedules a real-time timer. A manual
             // pause or a low TPS limit cannot stall map rotation.
-            if world.game_state.game_over.load(Ordering::Acquire) {
+            if world.game_state.is_hosting.load(Ordering::Acquire)
+                && world.game_state.game_over.load(Ordering::Acquire)
+            {
                 let round = world.game_state.host_map_events.load(Ordering::Acquire);
                 let now = std::time::Instant::now();
                 if rotation

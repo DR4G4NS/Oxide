@@ -65,6 +65,33 @@ pub(crate) use replay::{framework_ping, framework_ping_reply, packet_id_label};
 
 use crate::network::buildings::construction::{dynamic_at, effective_building_team, project_world};
 
+/// The runtime holds the transition lock. An accepted socket is visible
+/// here even if it has not yet sent its identity. Its task owns the final
+/// kick, socket closure and registration lease. Retire the in-world bodies
+/// now so an immediate host cannot take them to the next round.
+pub(crate) fn stop_hosting(
+    world: &DynamicWorld,
+    connections: &DashMap<i32, PendingConnection>,
+    admin: &Administration,
+) -> usize {
+    world.game_state.stop_hosting();
+    for connection in connections.iter() {
+        connection.disconnect(KickReason::ServerClose);
+    }
+    let sessions: Vec<_> = world
+        .player_sessions
+        .iter()
+        .map(|entry| (entry.id, *entry.key()))
+        .collect();
+    let count = sessions.len();
+    for (player, unit) in sessions {
+        release_player(world, connections, admin, player, unit);
+    }
+    world.strategy.joining.lock().clear();
+    admin.clear_connections();
+    count
+}
+
 /// A socket can finish after its replacement has already joined. Only the
 /// task that removed the matching session may release control or notify peers.
 pub(crate) fn release_player(
@@ -542,6 +569,9 @@ pub async fn handle_tcp(
             }
             continue;
         };
+        if close.borrow().is_some() {
+            continue;
+        }
         match packet {
             Ok(Packet::MissingIdentity) => {
                 drop(turn);
@@ -656,6 +686,9 @@ pub async fn handle_tcp(
                         "world retired during login",
                     ));
                 };
+                if close.borrow().is_some() {
+                    continue;
+                }
                 let is_admin_player = active.is_admin();
                 login = Some(active);
                 info!(

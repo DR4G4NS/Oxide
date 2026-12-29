@@ -264,6 +264,10 @@ pub fn spawn_runtime_commands(
                         Err(e) => warn!("Campaign command failed: {}", e),
                     }
                 }
+                RuntimeCommand::Stop(reply) => {
+                    let count = crate::network::session::stop_hosting(&world, &connections, &admin);
+                    let _ = reply.send(count);
+                }
                 RuntimeCommand::Shutdown(reply) => {
                     *store.shutdown.lock() = Some(reply);
                     break;

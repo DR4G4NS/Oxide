@@ -72,8 +72,9 @@ mod tests {
             let admin = Administration::with_file(
                 Path::new("target").join(format!("local-endpoint-{}.json", rand::random::<u64>())),
             );
-            let listener =
-                NetworkListener::new(0, GameState::new(), admin).with_bind_address(addr.ip());
+            let state = GameState::new();
+            state.start_hosting("maze".into(), crate::state::game_state::GameMode::Survival);
+            let listener = NetworkListener::new(0, state, admin).with_bind_address(addr.ip());
             listener.spawn_udp(
                 Arc::new(udp),
                 Default::default(),

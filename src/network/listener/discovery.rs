@@ -67,7 +67,9 @@ async fn serve_lan_discovery(
                 continue;
             }
         };
-        if !quota.lock().allow(source.ip(), Instant::now()) {
+        if !state.is_hosting.load(Ordering::Acquire)
+            || !quota.lock().allow(source.ip(), Instant::now())
+        {
             continue;
         }
         let reply = lan_data(&ServerInfo::from(&admin), &state, &admin, port);
@@ -252,12 +254,24 @@ mod tests {
         listener.spawn_udp(game, Default::default(), quota.clone(), Default::default());
         let lan_task = tokio::spawn(serve_lan_discovery(
             lan,
-            state,
+            state.clone(),
             admin,
             multiplayer.port(),
             quota,
         ));
         let mut buf = [0u8; 1024];
+        state.stop_hosting();
+        let quiet = UdpSocket::bind(local).await.unwrap();
+        for destination in [multiplayer, endpoint.into()] {
+            quiet.send_to(&[254, 1], destination).await.unwrap();
+        }
+        assert!(
+            tokio::time::timeout(Duration::from_millis(150), quiet.recv_from(&mut buf))
+                .await
+                .is_err()
+        );
+        // A stopped listener must not spend the next round's discovery quota.
+        state.start_hosting("maze".into(), GameMode::Survival);
         for step in 0..6 {
             let client = UdpSocket::bind(local).await.unwrap();
             let destination = if step % 2 == 0 {

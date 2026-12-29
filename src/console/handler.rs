@@ -225,7 +225,7 @@ impl ConsoleHandler {
                 self.network.send(RuntimeCommand::HostMap { map, mode });
             }
             ServerCommand::Stop => {
-                self.stop_all();
+                self.stop_all().await;
             }
             ServerCommand::Exit => return true,
             ServerCommand::Maps(filter) => {
@@ -1138,25 +1138,16 @@ impl ConsoleHandler {
         println!("{} set to {}.", key, value);
     }
 
-    /// `stop`: disconnect every connected player (KickCallPacket) and stop
-    /// hosting. The official `stop` does `net.closeServer()` + menu state.
-    fn stop_all(&self) {
-        let names: Vec<String> = self
-            .admin
-            .connected_players_list()
-            .iter()
-            .map(|player| player.name.clone())
-            .collect();
-        for name in &names {
-            self.network.send(RuntimeCommand::Kick {
-                target: name.clone(),
-                reason: KickReason::ServerClose,
-            });
+    async fn stop_all(&self) {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.network.send(RuntimeCommand::Stop(tx));
+        match rx.await {
+            Ok(count) => {
+                info!("Stopped server; disconnected {} player(s).", count);
+                println!("Stopped server; disconnected {} player(s).", count);
+            }
+            Err(_) => warn!("Network runtime is not available"),
         }
-        self.admin.clear_connections();
-        self.state.stop_hosting();
-        info!("Stopped server; disconnected {} player(s).", names.len());
-        println!("Stopped server; disconnected {} player(s).", names.len());
     }
 
     /// The dashboard, line console and process signals all finish here.
@@ -1704,25 +1695,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stop_disconnects_all_players_and_stops_hosting() {
+    async fn stop_waits_for_the_runtime_before_reporting_completion() {
         let (handler, mut rx) = harness("stop");
-        register(&handler.admin, "u1", "Alpha", "10.0.0.1");
-        register(&handler.admin, "u2", "Beta", "10.0.0.2");
-
-        handler.handle_command(ServerCommand::Stop).await;
-
-        assert!(!handler.state.is_hosting.load(Ordering::SeqCst));
-        assert!(handler.admin.connected_players_list().is_empty());
-        let mut kicks = Vec::new();
-        while let Ok(RuntimeCommand::Kick {
-            target,
-            reason: KickReason::ServerClose,
-        }) = rx.try_recv()
-        {
-            kicks.push(target);
-        }
-        kicks.sort();
-        assert_eq!(kicks, vec!["Alpha".to_string(), "Beta".to_string()]);
+        let task = handler.handle_command(ServerCommand::Stop);
+        tokio::pin!(task);
+        let reply = tokio::select! {
+            _ = &mut task => panic!("stop returned without a reply"),
+            command = rx.recv() => {
+                let Some(RuntimeCommand::Stop(reply)) = command else {panic!("missing runtime stop")};
+                reply
+            }
+        };
+        reply.send(2).unwrap();
+        assert!(!task.await);
+        assert!(rx.try_recv().is_err());
     }
 
     #[tokio::test]

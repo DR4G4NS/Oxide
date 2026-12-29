@@ -1984,6 +1984,8 @@ impl PendingConnection {
 pub enum RuntimeCommand {
     /// Finish all prior operator commands before the last simulation snapshot.
     Shutdown(ShutdownReply),
+    /// Stop accepting clients and retire confirmed and pending sessions.
+    Stop(tokio::sync::oneshot::Sender<usize>),
     /// Read the active world's slot directory after earlier saves finish.
     ListSaves(tokio::sync::oneshot::Sender<std::io::Result<Vec<String>>>),
     Save(String),

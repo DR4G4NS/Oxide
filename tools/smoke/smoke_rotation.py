@@ -23,6 +23,36 @@ def listing(port):
     return data[offset + 1:end].decode()
 
 
+def register(address):
+    client = socket.create_connection(address, timeout=3)
+    frame = client.recv(8, socket.MSG_WAITALL)
+    if len(frame) != 8 or frame[:4] != bytes([0, 6, 254, 4]):
+        client.close()
+        raise RuntimeError(f"missing ArcNet RegisterTCP {frame.hex()}")
+    return client
+
+
+def stopped(address, send):
+    with register(address) as pending:
+        send("stop", "Stopped server")
+        expected = bytes([0, 5, 66, 0, 1, 0, 10])
+        frame = pending.recv(7, socket.MSG_WAITALL)
+        if frame != expected or pending.recv(1):
+            raise RuntimeError(f"pending socket did not receive ServerClose and EOF {frame.hex()}")
+    with socket.create_connection(address, timeout=3) as late:
+        if late.recv(1):
+            raise RuntimeError("stopped server sent RegisterTCP")
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+        udp.connect(address)
+        udp.settimeout(0.4)
+        udp.send(bytes([254, 1]))
+        try:
+            udp.recv(500)
+        except TimeoutError:
+            return
+        raise RuntimeError("stopped server answered discovery")
+
+
 def exercise(binary, trial, jar, build):
     local = trial / "maps/local"
     local.mkdir(parents=True)
@@ -56,8 +86,12 @@ def exercise(binary, trial, jar, build):
         send("host Canyon", "Could not host map 'Canyon'")
         check("moltenLake", "Molten Lake")
         send("nextmap [blue]DEBRIS FIELD[]", "Queued next map: debrisField")
+        address = ("127.0.0.1", port)
+        stopped(address, send)
         send("shuffle custom\nhost", "Hot map swap complete: 'local/choice' [Survival]")
         check("local/choice", "Ground Zero")
+        with register(address):
+            pass
         send("nextmap", "Hot map swap complete: 'debrisField' [Survival]")
         check("debrisField", "Debris Field")
         send("shuffle none\nhost", "No survival map available")
@@ -67,7 +101,7 @@ def exercise(binary, trial, jar, build):
         server.stdin.flush()
         if server.wait(timeout=20):
             raise RuntimeError(log.read_text()[-800:])
-    print(f"SMOKE_OK rotation build={build} defaults=18 custom=1 swaps=4 listings=5", flush=True)
+    print(f"SMOKE_OK rotation build={build} defaults=18 custom=1 swaps=4 listings=5 stop=1 reopened=1", flush=True)
 
 
 def main():

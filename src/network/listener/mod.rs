@@ -467,6 +467,9 @@ impl NetworkListener {
                     }
                 };
 
+                if !state.is_hosting.load(Ordering::Acquire) {
+                    continue;
+                }
                 if len >= 2 && buf[0] as i8 == FRAMEWORK_MESSAGE_ID {
                     match buf[1] {
                         DISCOVER_HOST => {
@@ -559,10 +562,13 @@ impl NetworkListener {
 
                 // A map import reserves all existing leases. New ones pick
                 // slots against the published map after that same boundary.
-                let lease = {
-                    let _boundary = store.transition.lock();
-                    store.registrations.reserve(&store.load())
-                };
+                let boundary = store.transition.lock();
+                let current = store.load();
+                if !current.game_state.is_hosting.load(Ordering::Acquire) {
+                    continue;
+                }
+                let lease = store.registrations.reserve(&current);
+                drop(current);
                 let Some(lease) = lease else {
                     warn!(
                         "Rejected {} because no free player or avatar slot remained",
@@ -594,6 +600,8 @@ impl NetworkListener {
                         outbound_queued: Arc::new(AtomicU64::new(0)),
                     },
                 );
+                // Stop sees either this new connection or no lease at all.
+                drop(boundary);
                 let task_connections = connections.clone();
                 let task_admin = admin.clone();
                 let teardown_admin = admin.clone();

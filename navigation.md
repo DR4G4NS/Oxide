@@ -426,6 +426,12 @@ failed host, queue and checkpoint checks on both profiles. Without the
 archive, explicit paths, the embedded world and the old local directories
 still work. A custom file can shadow a built-in filename in Oxide.
 
+The same smoke test holds a pending TCP registration through `stop`,
+requires a typed ServerClose and EOF, checks a new socket and a UDP query
+receive no registration or listing, then reopens the game on the same
+port. Oxide keeps its local sockets bound for the next host. The official
+process asks ArcNet to release them. A port handoff requires `exit`.
+
 [CheckHosting](tools/inspect/CheckHosting.java) checks 18 updates of the
 dedicated server clock, eight due saves, file selection under distinct
 and tied modification times, and a live MSAV recorded at wave 47. The
