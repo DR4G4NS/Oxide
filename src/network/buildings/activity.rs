@@ -1,7 +1,7 @@
 //! Empty conveyors and conduits leave Groups.build after a second. The
 //! building remains present in the tile map and can still accept input.
 use crate::network::{
-    economy::{is_conduit, is_plain_conveyor, liquids},
+    economy::{generators, is_conduit, is_plain_conveyor, liquids, sample_consumption},
     world::{DynamicTile, DynamicWorld},
 };
 
@@ -137,6 +137,17 @@ fn walk(
     changed
 }
 
+/// Blocks with an updateTile driver in the shared pass.
+fn has_turn(block: i16) -> bool {
+    use crate::game::{building::FORCE, turrets::combat_turret};
+    combat_turret(block)
+        || block == FORCE.block
+        || matches!(block, 255 | 256)
+        || generators::building_turn(block)
+        || liquids::handles(block)
+        || crate::network::economy::active::Update::for_block(block).is_some()
+}
+
 /// Processors, producers, transport and defenses share one order. An empty
 /// belt can vacate a slot, moving the last active building ahead of a gun.
 pub(crate) fn simulate_active_buildings(
@@ -145,7 +156,6 @@ pub(crate) fn simulate_active_buildings(
     delta: f32,
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
-    use crate::game::{building::FORCE, turrets::combat_turret};
     use crate::network::{combat::defense_driver, economy::active::Update};
     let programs = crate::network::simulation::logic::building_turns(world);
     let mut defend = defense_driver(world, out, delta);
@@ -154,24 +164,29 @@ pub(crate) fn simulate_active_buildings(
         delta,
         |pos, age, block| {
             programs.contains_key(&(pos, age))
-                || combat_turret(block)
-                || block == FORCE.block
-                || matches!(block, 255 | 256)
-                || liquids::handles(block)
-                || Update::for_block(block).is_some()
+                || has_turn(block)
+                || crate::game::content::block_stats(block).unbuffered_consumer
         },
-        |tile| {
+        |mut tile| {
             if let Some(turn) = programs.get(&(tile.position, tile.generation)) {
                 return turn.run(world, out, delta);
             }
             let energy = power.get(&tile.position).copied();
-            if liquids::handles(tile.block) {
+            let changed = sample_consumption(world, &mut tile, delta);
+            // Some groups (e.g. assembler stations) already advanced the
+            // block and recorded its input check in their own cycle.
+            let updated = if !has_turn(tile.block) {
+                false
+            } else if generators::building_turn(tile.block) {
+                generators::update(world, out, tile, delta, energy.unwrap_or(0.))
+            } else if liquids::handles(tile.block) {
                 liquids::advance(world, out, tile, delta, energy)
             } else if let Some(update) = Update::for_block(tile.block) {
                 update.advance(world, tile, delta, energy)
             } else {
                 defend(tile, energy.unwrap_or(0.))
-            }
+            };
+            changed || updated
         },
     )
 }

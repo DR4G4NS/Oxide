@@ -38,23 +38,16 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
     dirty |= crate::network::combat::begin_unit_frame(world, out, delta);
     dirty |= crate::network::units::mining::advance_mining_transfers(world, delta);
 
-    let power = if editing {
-        None
-    } else {
+    if !editing {
         dirty |= weather::schedule(world, delta);
         dirty |= teams::update(world, out);
         dirty |= objectives::advance(world, out, delta);
-        dirty |= crate::network::economy::generators::run(world, out, delta);
-        dirty |= simulate_reactors_with_network(world, out, delta);
-        let power = update_power_network(world, delta);
         // P0-03 / P1-B1: LogicAI lease + processor validity — the Rust
         // counterpart of the timeout block at the top of
         // `LogicAI.updateMovement` (LogicAI.java:59-64). Runs before the
         // unit movement pass so an invalid/ expired lease never moves.
         dirty |= simulate_logic_control_leases(world, delta);
-
-        Some(power)
-    };
+    }
     // P1-06: Java `Logic.updateEntities` runs `Groups.unit.update()`
     // before `Groups.build.update()`. Allied movement therefore uses
     // last tick's `ucontrol` / CommandAI orders; this tick's logic
@@ -78,6 +71,9 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
     };
     dirty |= enemy_dirty;
 
+    // PowerGraphUpdater runs between units and buildings. Production and
+    // consumer admission come from the preceding building pass.
+    let power = (!editing).then(|| crate::network::economy::advance_grid(world, delta));
     if let Some(supply) = &power {
         dirty |= buildings_and_projectiles(world, out, delta, supply);
     } else {

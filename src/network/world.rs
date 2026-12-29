@@ -286,7 +286,14 @@ impl DynamicTile {
     /// A carried building keeps the last consumer sample while in flight.
     /// World placement restores the live network as its source of power.
     pub(crate) fn into_world_tile(mut self) -> Self {
-        self.modifiers.carried = None;
+        if let Some(held) = self.modifiers.carried.take() {
+            if matches!(self.block, 306 | 307) {
+                self.modifiers.storage_efficiency = held.efficiency;
+            }
+            if crate::game::content::block_stats(self.block).unbuffered_consumer {
+                self.modifiers.power_ready = Some(held.power_ready);
+            }
+        }
         self
     }
 

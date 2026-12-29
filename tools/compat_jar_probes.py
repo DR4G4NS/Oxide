@@ -519,6 +519,18 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_GENERATOR_FIXTURES", [
             "planet_light_drives_solar_panels_and_snapshot_seconds_across_sector_reloads",
         ], "CheckDaylight", f"OK daylight build={target.build} grid=3276 ticks=5760 states=1920 blocks=12")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "all_consumers_start_without_a_power_sample_and_resume_on_their_own_turn",
+        ], "CheckColdGrid", f"OK cold grid build={target.build} blocks=103 steps=824 "
+            "active=270 served=225 measured=111")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "demand_keeps_prior_ingredients_but_checks_current_output_space",
+        ], "CheckConsumerTurns", f"OK consumer turns build={target.build} layouts=16 steps=2880 "
+            "admitted=2096 working=1696 partial=853")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "grid_samples_the_previous_building_turn_before_fuel_and_sunlight_change",
+        ], "CheckGeneratorTurns", f"OK generator turns build={target.build} layouts=24 steps=7200 "
+            "generated=5337 lit=5827 stored=6346 snapshots=96")
         fixture_probe(jar_path, tmp_path, "OXIDE_GENERATOR_FIXTURES", [
             "generator_trace_compares_burn_filters_inputs_solar_and_thermal_state",
         ], "CheckGenerators", f"OK generators build={target.build} cases=60 ticks=57600 snapshots=480 reloads=120")

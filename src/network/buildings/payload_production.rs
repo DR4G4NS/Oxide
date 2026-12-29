@@ -72,7 +72,7 @@ pub(crate) fn recipe(
 /// normally has no Building.update pass samples both base efficiencies.
 pub(crate) fn update_storage_payload(world: &DynamicWorld, tile: &mut DynamicTile) {
     if let Some(CarriedPayload::Build(b)) = tile.payload.as_deref_mut() {
-        if matches!(b.tile.block, 345..=348) {
+        if matches!(b.tile.block, 306 | 307 | 345..=348) {
             sample_storage(&mut b.tile);
             b.sync.clear();
         } else {
@@ -92,7 +92,7 @@ pub(crate) fn observe_tank(world: &DynamicWorld, tank: &DynamicTile) {
     }
 }
 
-pub(super) fn sample_storage(tile: &mut DynamicTile) {
+pub(crate) fn sample_storage(tile: &mut DynamicTile) {
     tile.modifiers.storage_efficiency = if tile.enabled { [255; 2] } else { [0; 2] };
 }
 
@@ -158,7 +158,7 @@ pub(crate) fn fresh_build(world: &DynamicWorld, team: u8, block: i16) -> Option<
 pub(crate) fn update_empty(world: &DynamicWorld, b: &mut CarriedBuildPayload, dt: f32) {
     let t = &mut b.tile;
     match t.block {
-        345..=348 => sample_storage(t),
+        306 | 307 | 345..=348 => sample_storage(t),
         418 => crate::network::economy::update_heat_source(t, dt),
         249 => crate::network::combat::force::set_force_broken(t, false),
         308..=314 | 320..=322 => {

@@ -118,8 +118,12 @@ fn solar_and_projector_demand_share_partially_charged_banks_across_ticks() {
                 data.write_bool(b).unwrap();
             }
             w.tiles.get_mut(&PANEL).unwrap().enabled = on;
-            w.tiles.get_mut(&SMALL).unwrap().enabled = small_on;
-            w.tiles.get_mut(&LARGE).unwrap().enabled = large_on;
+            // CheckGrid explicitly calls update() on the two batteries.
+            for (key, enabled) in [(SMALL, small_on), (LARGE, large_on)] {
+                let mut cell = w.tiles.get_mut(&key).unwrap();
+                cell.enabled = enabled;
+                crate::network::buildings::payload_production::sample_storage(&mut cell);
+            }
             w.tiles.get_mut(&TARGET).unwrap().health =
                 if damaged { 10. } else { block_health(216) };
             {
@@ -191,6 +195,7 @@ fn chained_diodes_follow_placement_order_and_keep_disabled_buffers_isolated() {
                 let enabled =
                     !(i % 2 == 0 && (30..=57).contains(&((tick + case * 5 + i * 7) % 87)));
                 cell.enabled = enabled;
+                crate::network::buildings::payload_production::sample_storage(&mut cell);
                 data.write_bool(enabled).unwrap();
                 let injected = if tick % 93 == 1 {
                     match (case + tick / 93) % 4 {
@@ -322,3 +327,7 @@ fn all_power_modules_measure_consumer_admission_and_partial_supply() {
         std::fs::write(std::path::Path::new(&dir).join("demand.bin"), data).unwrap();
     }
 }
+
+mod turns;
+
+mod consumers;

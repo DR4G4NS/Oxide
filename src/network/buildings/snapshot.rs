@@ -1662,7 +1662,14 @@ pub fn encode_battery_sync(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io:
         output.write_i(link)?;
     }
     output.write_f(status)?;
-    super::base::finish(output, tile, 255, 255)?;
+    // Beam nodes update every turn. Passive batteries only update their
+    // efficiency while carried, independently of their stored charge.
+    let [efficiency, optional] = if matches!(tile.block, 306 | 307) {
+        tile.modifiers.storage_efficiency
+    } else {
+        [255; 2]
+    };
+    super::base::finish(output, tile, efficiency, optional)?;
     Ok(())
 }
 

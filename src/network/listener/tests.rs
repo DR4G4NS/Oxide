@@ -2380,8 +2380,9 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
     input.set_position(9);
     assert_eq!(input.read_s().unwrap(), 0);
     assert_eq!(input.read_f().unwrap(), 0.5);
-    assert_eq!(input.read_b().unwrap(), 255);
-    assert_eq!(input.read_b().unwrap(), 255);
+    // Neither charging nor placing a battery runs updateConsumption.
+    assert_eq!(input.read_b().unwrap(), 0);
+    assert_eq!(input.read_b().unwrap(), 0);
     assert_eq!(input.position() as usize, input.get_ref().len());
 
     let mender_position = (23 << 16) | 30;

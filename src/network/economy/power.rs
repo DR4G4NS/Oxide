@@ -121,6 +121,23 @@ pub(crate) fn output_item_fits(
         <= cap
 }
 
+fn weapon_request(tile: &DynamicTile) -> bool {
+    if let Some(stats) = crate::game::turrets::turret(tile.block) {
+        let control = tile.turret.as_ref().map(|state| &state.control);
+        let shooting = control.is_some_and(|c| c.shooting);
+        if stats.continuous {
+            return shooting && (stats.fuel < 0 || stored_liquid_amount(tile, stats.fuel) > 0.0);
+        }
+        if stats.duration > 0.0 {
+            return shooting
+                || control.is_some_and(|c| c.fired || c.beam.is_some() || c.target.is_some());
+        }
+        return (shooting || tile.production_progress < stats.reload)
+            && (!stats.item_turret() || tile.ammo_units >= f32::from(stats.ammo_per_shot));
+    }
+    false
+}
+
 /// Demand also depends on output space, target locks and cooldowns.
 /// Idle buildings can still have all their mandatory inputs.
 pub(crate) fn should_consume_power(world: &DynamicWorld, tile: &DynamicTile) -> bool {
@@ -162,18 +179,8 @@ pub(crate) fn should_consume_power(world: &DynamicWorld, tile: &DynamicTile) -> 
             .as_ref()
             .is_some_and(|s| s.control.target.is_some() || s.control.threat.is_some());
     }
-    if let Some(stats) = crate::game::turrets::turret(tile.block) {
-        let control = tile.turret.as_ref().map(|state| &state.control);
-        let shooting = control.is_some_and(|c| c.shooting);
-        if stats.continuous {
-            return shooting && (stats.fuel < 0 || stored_liquid_amount(tile, stats.fuel) > 0.0);
-        }
-        if stats.duration > 0.0 {
-            return shooting
-                || control.is_some_and(|c| c.fired || c.beam.is_some() || c.target.is_some());
-        }
-        return (shooting || tile.production_progress < stats.reload)
-            && (!stats.item_turret() || tile.ammo_units >= f32::from(stats.ammo_per_shot));
+    if crate::game::turrets::turret(tile.block).is_some() {
+        return weapon_request(tile);
     }
     if super::drilling::handles(tile.block) {
         return super::drilling::requests_power(world, tile);
@@ -220,7 +227,67 @@ pub(crate) fn effective_power_role(
     tile: &DynamicTile,
     delta_ticks: f32,
 ) -> Option<PowerRole> {
-    sample_role(world, tile, delta_ticks, power_role(tile.block)?)
+    sample_role(
+        world,
+        tile,
+        delta_ticks,
+        power_role(tile.block)?,
+        Sample::Immediate,
+    )
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Sample {
+    Immediate,
+    BeforeBuildings,
+}
+
+fn admitted(w: &DynamicWorld, t: &DynamicTile, dt: f32) -> bool {
+    inputs_ready(w, t, dt) || w.wave_rules.read().team_rule(t.team).cheat
+}
+
+/// Capture this building's mandatory inputs before it consumes them. An
+/// earlier source in the same group can already have delivered a stack.
+pub(crate) fn sample_consumption(w: &DynamicWorld, t: &mut DynamicTile, dt: f32) -> bool {
+    if !crate::game::content::block_stats(t.block).unbuffered_consumer {
+        return false;
+    }
+    let value = Some(admitted(w, t, dt));
+    if value == t.modifiers.power_ready {
+        return false;
+    }
+    let Some(mut live) = w
+        .tiles
+        .get_mut(&t.position)
+        .filter(|q| q.identity() == t.identity())
+    else {
+        return false;
+    };
+    live.modifiers.power_ready = value;
+    t.modifiers.power_ready = value;
+    true
+}
+
+// requestedPower consults the current shouldConsume override even though
+// shouldConsumePower was latched during the last building pass. SolidPump,
+// WallCrafter and weapon overrides do not all test the enabled bit.
+fn current_request(world: &DynamicWorld, tile: &DynamicTile) -> bool {
+    match tile.block {
+        316 => tile.enabled,
+        426 | 427 => crate::game::building::pad(tile.block)
+            .is_some_and(|spec| tile.production_progress < spec.duration),
+        193 | 194 => super::separation::wants_output(tile),
+        b if super::crafting::handles(b) => super::crafting::wants_output(world, tile),
+        b if super::drilling::handles(b) => {
+            (tile.enabled || matches!(b, 333 | 334)) && super::drilling::wants_output(world, tile)
+        }
+        b if is_pump(b) => {
+            (tile.enabled || crate::game::content::block_stats(b).pump_liquid >= 0)
+                && super::pumps::wants_output(world, tile)
+        }
+        b if crate::game::turrets::turret(b).is_some() => weapon_request(tile),
+        _ => should_consume_power(world, tile),
+    }
 }
 
 fn sample_role(
@@ -228,20 +295,23 @@ fn sample_role(
     tile: &DynamicTile,
     delta_ticks: f32,
     mut role: PowerRole,
+    sample: Sample,
 ) -> Option<PowerRole> {
+    let previous = sample == Sample::BeforeBuildings;
     role.inputs_ready = !crate::game::content::block_stats(tile.block).unbuffered_consumer
-        || inputs_ready(world, tile, delta_ticks)
-        || world.wave_rules.read().team_rule(tile.team).cheat;
-    if !tile.enabled && tile.block != 252 {
-        role.production = 0.0;
+        || if previous {
+            tile.modifiers.power_ready.unwrap_or(false)
+        } else {
+            admitted(world, tile, delta_ticks)
+        };
+    let wants_power = if previous {
+        current_request(world, tile)
+    } else {
+        should_consume_power(world, tile)
+    };
+    if !role.inputs_ready || !wants_power {
         role.demand = 0.0;
-        role.battery_capacity = 0.0;
-        return Some(role);
-    }
-    if !role.inputs_ready || !should_consume_power(world, tile) {
-        role.demand = 0.0;
-    }
-    if tile.block == 408 {
+    } else if tile.block == 408 {
         let stats = crate::game::building::payload(408)?;
         role.demand = if let Some(value) = tile.payload.as_deref() {
             let battery = matches!(value,CarriedPayload::Build(b) if crate::game::content::block_stats(b.tile.block).buffered_power);
@@ -255,11 +325,20 @@ fn sample_role(
             0.
         };
     }
+    if !tile.enabled {
+        role.production = 0.;
+        role.battery_capacity = 0.;
+        return Some(role);
+    }
     if tile.block == 409 {
         role.production = tile.output_liquid_amount.max(0.0);
     } else if role.production > 0.0 {
         let scaled_delta = delta_ticks.max(0.000_001) * tile.modifiers.time_scale;
-        role.production *= generator_efficiency(world, tile, scaled_delta);
+        role.production *= if previous && super::generators::handles(tile.block) {
+            crate::network::buildings::base::generator_state(tile).map_or(0., |s| s.0)
+        } else {
+            generator_efficiency(world, tile, scaled_delta)
+        };
     }
     if role.production > 0.0 {
         role.production *= tile.modifiers.time_scale;
@@ -292,11 +371,21 @@ pub(crate) fn compute_power_efficiency(
     calculate_power_network(world, None)
 }
 
-pub(crate) fn update_power_network(
+pub(crate) fn advance_grid(world: &DynamicWorld, delta_ticks: f32) -> HashMap<i32, f32> {
+    advance(world, delta_ticks, Sample::BeforeBuildings)
+}
+
+#[cfg(test)]
+pub(crate) fn update_power_network(world: &DynamicWorld, delta_ticks: f32) -> HashMap<i32, f32> {
+    advance(world, delta_ticks, Sample::Immediate)
+}
+
+fn advance(
     world: &DynamicWorld,
     delta_ticks: f32,
+    sample: Sample,
 ) -> std::collections::HashMap<i32, f32> {
-    let efficiency = calculate_power_network(world, Some(delta_ticks.max(0.0)));
+    let efficiency = calculate(world, Some(delta_ticks.max(0.0)), sample);
     // P1: PowerDiode (305) — insulated block that transfers battery energy
     // from its BACK PowerGraph component to its FRONT component when the
     // back is more charged (PowerDiodeBuild.updateTile). The diode itself
@@ -518,13 +607,17 @@ pub(crate) fn calculate_power_network(
     world: &DynamicWorld,
     delta_ticks: Option<f32>,
 ) -> std::collections::HashMap<i32, f32> {
+    calculate(world, delta_ticks, Sample::Immediate)
+}
+
+fn calculate(world: &DynamicWorld, delta_ticks: Option<f32>, sample: Sample) -> HashMap<i32, f32> {
     let role_delta = delta_ticks.unwrap_or(1.0).max(0.000_001);
     // Sampling demand or heat can inspect another tile. Own the building
     // snapshots and release every map guard before any of those queries.
     let vertices: Vec<_> = power_role_vertices(world)
         .into_iter()
         .filter_map(|(tile, base)| {
-            sample_role(world, &tile, role_delta, base).map(|role| (tile, role))
+            sample_role(world, &tile, role_delta, base, sample).map(|role| (tile, role))
         })
         .collect();
     let mut efficiency = HashMap::with_capacity(vertices.len());

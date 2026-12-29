@@ -56,11 +56,15 @@ pub(crate) fn sense(w: &DynamicWorld, t: &DynamicTile) -> f32 {
     }
 }
 
-pub(super) fn requests_power(w: &DynamicWorld, t: &DynamicTile) -> bool {
+pub(super) fn wants_output(w: &DynamicWorld, t: &DynamicTile) -> bool {
     let Some((id, _)) = output(w, t) else {
         return false;
     };
-    if stored_liquid_amount(t, id) >= block_stats(t.block).liquid_capacity - 0.01 {
+    stored_liquid_amount(t, id) < block_stats(t.block).liquid_capacity - 0.01
+}
+
+pub(super) fn requests_power(w: &DynamicWorld, t: &DynamicTile) -> bool {
+    if !wants_output(w, t) {
         return false;
     }
     let inputs = recipe(t.block).expect("pump consumers");

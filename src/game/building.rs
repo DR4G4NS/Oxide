@@ -19,6 +19,10 @@ pub struct BuildingModifiers {
     /// Tile.changeBuild omits this instance from Groups.build even after
     /// leaving the editor. It can still accept input and join a power graph.
     pub editor_placed: bool,
+    /// Eligibility sampled by the last updateConsumption. Fresh and native
+    /// buildings start without a sample, even if fuel is already present.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub power_ready: Option<bool>,
     pub visible_flags: u64,
     /// A stationary storage block has no update loop. Its base module
     /// retains the last efficiency sampled while inside a transporter.
@@ -35,6 +39,7 @@ impl Default for BuildingModifiers {
             remaining_ticks: 0.0,
             disabled_by: None,
             editor_placed: false,
+            power_ready: None,
             visible_flags: 0,
             storage_efficiency: [0; 2],
             carried: None,
@@ -44,7 +49,7 @@ impl Default for BuildingModifiers {
 
 impl BuildingModifiers {
     pub(crate) fn read_efficiency(&mut self, block: i16, efficiency: [u8; 2]) {
-        if matches!(block, 257 | 258 | 260 | 345..=348) {
+        if matches!(block, 257 | 258 | 260 | 306 | 307 | 345..=348) {
             self.storage_efficiency = efficiency;
         }
     }

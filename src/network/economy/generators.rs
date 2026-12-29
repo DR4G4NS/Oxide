@@ -416,6 +416,32 @@ fn cycle(
     ))
 }
 
+/// Reactors with heat inputs (323, 324) are advanced by the heat network.
+pub(crate) fn building_turn(block: i16) -> bool {
+    matches!(block, 308..=316 | 320..=322)
+}
+
+pub(crate) fn update(
+    w: &DynamicWorld,
+    out: &dyn FrameEmit,
+    t: DynamicTile,
+    delta: f32,
+    supply: f32,
+) -> bool {
+    if !matches!(t.block, 315 | 316) {
+        return advance(w, out, t, delta, 0.);
+    }
+    let pos = t.position;
+    let (changed, critical) = crate::network::buildings::reactor::advance(w, t, delta, supply);
+    if critical && damage_building(w, pos, f32::MAX).is_some_and(|q| q.0) {
+        if let Ok(frame) = encode_build_destroyed_frame(pos) {
+            out.broadcast(frame);
+        }
+        return true;
+    }
+    changed
+}
+
 pub(crate) fn run(w: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
     let mut keys: Vec<_> = w
         .tiles

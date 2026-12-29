@@ -842,6 +842,25 @@ disabled blocks, fractional deltas, overdrive and residual liquids.
 consumers. Missing inputs cause the graph to estimate the power the
 machine would receive on activation. Full output alone leaves the
 machine on the normal supply calculation.
+[CheckColdGrid](tools/inspect/CheckColdGrid.java) also starts each of the
+103 consumers from a fresh placement. It compares admission, charge,
+supply and demand on 824 steps through a disable and reactivation.
+A launch pad that has not finished charging can still request power on
+the frame it is disabled.
+
+[CheckGeneratorTurns](tools/inspect/CheckGeneratorTurns.java) advances
+the real power and building groups in that order. It checks six types
+of generators, both battery sizes, an illuminator and a fuel source
+over 7,200 steps and 96 battery snapshots. Reversing placement can
+put the source after the generator. A battery updates its charge without
+running a building turn. The mixed survival clients compare a one-coal
+charge with a processor reading in a periodic vault snapshot.
+
+[CheckConsumerTurns](tools/inspect/CheckConsumerTurns.java) changes
+ingredient quantities and output capacity before 2,880 grid updates.
+A separator can draw power for one turn after losing its input, but a
+full output stops its request at once. An explicit cryofluid drain also
+clears the mixer's legacy output slot.
 
 Run `cargo test --locked --lib power_trace:: -- --test-threads=1` to
 exercise these fixtures, shared batteries and diode transfers. The

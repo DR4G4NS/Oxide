@@ -138,15 +138,19 @@ pub(crate) fn read_tail(t: &mut DynamicTile, raw: &[u8], revision: u8) -> Result
     Ok(())
 }
 
-pub(super) fn requests_power(w: &DynamicWorld, t: &DynamicTile) -> bool {
+pub(super) fn wants_output(t: &DynamicTile) -> bool {
     let r = recipe(t.block).expect("separator recipe");
     let reserved: i32 = r
         .items
         .iter()
         .map(|&(item, _)| inventory_count(&t.inventory, item))
         .sum();
-    t.enabled
-        && inventory_total(&t.inventory) - reserved < block_stats(t.block).item_capacity
+    t.enabled && inventory_total(&t.inventory) - reserved < block_stats(t.block).item_capacity
+}
+
+pub(super) fn requests_power(w: &DynamicWorld, t: &DynamicTile) -> bool {
+    let r = recipe(t.block).expect("separator recipe");
+    wants_output(t)
         && (w.wave_rules.read().team_rule(t.team).cheat
             || r.items
                 .iter()

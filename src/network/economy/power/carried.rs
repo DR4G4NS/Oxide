@@ -74,7 +74,7 @@ pub(in crate::network::economy) fn detached(
         f32::from(live.enabled)
     };
     t.modifiers.carried = Some(CarriedConsumption {
-        power_ready: ready(w, live),
+        power_ready: live.modifiers.power_ready.unwrap_or_else(|| ready(w, live)),
         efficiency: [(efficiency.clamp(0., 1.) * 255.) as u8; 2],
     });
 }
