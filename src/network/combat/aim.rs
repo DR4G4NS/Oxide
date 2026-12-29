@@ -187,6 +187,8 @@ pub(crate) struct Orders {
     pub target: Option<Target>,
     /// LogicAI can aim at a point or at a specific body regardless of the weapon's mask.
     pub logic: bool,
+    /// A boosting LogicAI still looks at its target with the trigger held.
+    pub boost: bool,
     pub shoot: bool,
     /// Hold-fire still allows the mount to rotate and track.
     pub hold: bool,
@@ -216,7 +218,7 @@ impl Orders {
         let bombing = stats.auto_drop_bombs
             && !target.flying()
             && target.within((unit.x, unit.y), super::unit_hit_size(unit.unit_type) * 0.5);
-        let rotate = self.shoot && (in_range || bombing);
+        let rotate = self.shoot && !(self.boost && stats.can_boost) && (in_range || bombing);
         Some(Command {
             aim: predict(world.game_state.simulation_version, unit, target, w.bullet),
             rotate,
@@ -238,17 +240,6 @@ pub(crate) fn drive(
     order: Orders,
     delta: f32,
 ) -> Result {
-    control(world, out, unit, unit, order, delta)
-}
-
-fn control(
-    world: &DynamicWorld,
-    out: &dyn FrameEmit,
-    unit: &EnemyUnit,
-    body: &EnemyUnit,
-    order: Orders,
-    delta: f32,
-) -> Result {
     use crate::network::units::StatusContainer;
     let Some(stats) = unit_stats(unit.unit_type) else {
         return Result::default();
@@ -260,7 +251,7 @@ fn control(
     if order.target.is_none() && !world.game_state.extras.weapons.contains_key(&unit.id) {
         return Result::default();
     }
-    let mut shooter = body.clone();
+    let mut shooter = unit.clone();
     let first_aim = order.command(world, unit, first);
     let turn = order.target.is_some_and(|t| {
         if order.logic {
@@ -315,7 +306,9 @@ fn control(
             }
         },
     );
-    if let Some(aim) = aim.or_else(|| first_aim.map(|c| c.aim)) {
+    // The controller points each mount toward the predicted target. The
+    // unit-level aim stays at the last in-range request while fire is off.
+    if let Some(aim) = aim {
         world.weapon_aims.insert((false, unit.id), aim);
     }
     Result { changed, shooting }

@@ -702,6 +702,16 @@ Indexed `fetch` and `ubind` use the lists sampled before unit updates.
 `fetch player` resolves the current body of the indexed pilot.
 Run `cargo test --locked --lib logic::tests::roster -- --test-threads=1`.
 
+### Logic weapon control
+
+[CheckAim](tools/inspect/CheckAim.java) compares 7,056 decisions and
+16,992 mount commands. The 49 armed types track points and moving bodies
+at nine distances, with and without boost. Each mount aims at its own
+intercept. The unit only reports a new aim when a mount tracks a target
+in firing range. A boosting Nova can still turn to face that target while
+its weapons are disabled. Run
+`cargo test --locked --lib mount_lead_and_range -- --test-threads=1`.
+
 ### Logic properties and live measurements
 
 [CheckLogicAccess](tools/inspect/CheckLogicAccess.java) sends all 77

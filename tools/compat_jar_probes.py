@@ -949,7 +949,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckFlights", f"OK FlyingAI build={target.build} ticks=1440")
         fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
             "mount_lead_and_range_under_logic_control_match_moving_and_point_targets",
-        ], "CheckAim", f"OK Controller lead build={target.build} cases=3528 mounts=8496")
+        ], "CheckAim", f"OK Controller lead build={target.build} cases=7056 mounts=16992")
         fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
             "beams_compare_piercing_cutoffs_absorption_sap_and_pulse_timing",
         ], "CheckBeams", f"OK Beam impacts build={target.build} cases=952")

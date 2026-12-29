@@ -238,6 +238,7 @@ pub fn simulate_allied_units(
             shoot: !boosting,
             hold: hold_fire,
             logic: false,
+            boost: false,
         };
         changed |= aim::drive(world, out, &snapshot, orders, delta_ticks).changed;
     });

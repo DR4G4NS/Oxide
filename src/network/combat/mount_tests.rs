@@ -459,97 +459,120 @@ fn pvp_projectiles_hit_the_live_core_ship_or_the_intervening_wall() {
 
 #[test]
 fn mount_lead_and_range_under_logic_control_match_moving_and_point_targets() {
-    use super::aim::{drive, Orders, Target};
+    use super::aim::{firing, focus};
     use crate::compat_target::SimulationVersion;
     use crate::game::mounts::weapon_mounts;
+    use crate::state::game_state::LogicAim;
     for version in [SimulationVersion::Current, SimulationVersion::Previous] {
         let (mut world, _) = tests::test_world();
         world.game_state.simulation_version = version;
         *world.game_state.core_health.write() = 0.0;
         let mut data = Vec::new();
         let mut checked = 0;
-        for kind in 0..70 {
-            let weapons: Vec<_> = weapon_mounts(kind)
-                .iter()
-                .filter(|w| mounts::controlled(w) && !w.no_attack)
-                .collect();
-            if weapons.is_empty() {
-                continue;
-            }
-            let mut u = tests::enemy_unit(41);
-            u.unit_type = kind;
-            u.x = 80.0;
-            u.y = 86.0;
-            data.write_s(kind).unwrap();
-            data.write_b(weapons.len() as u8).unwrap();
-            for w in &weapons {
-                data.write_b(w.index).unwrap();
-            }
-            for i in 0..72 {
-                let a = (i as f32 * 41.3).to_radians();
-                let r = [2.0, 8.0, 42.0, 76.5, 128., 201., 393., 95., 115.][i % 9];
-                let point = (u.x + a.cos() * r, u.y + a.sin() * r);
-                let mut t = Target::position(point.0, point.1);
-                let body = i % 3 != 0;
-                if body {
-                    t.velocity = match (i / 3) % 4 {
-                        0 => (0.0, 1.4),
-                        1 => (-1.0, 0.0),
-                        2 => (2.0, -0.67),
-                        _ => (-3.0, 4.0),
-                    };
-                    t.radius = unit_hit_size(0) * 0.5;
+        for boosted in [false, true] {
+            for kind in 0..70 {
+                let weapons: Vec<_> = weapon_mounts(kind)
+                    .iter()
+                    .filter(|w| mounts::controlled(w) && !w.no_attack)
+                    .collect();
+                if weapons.is_empty() {
+                    continue;
                 }
-                u.rotation = (i as f32 * 73.0 + 17.0) % 360.0;
-                (u.velocity_x, u.velocity_y) = if i % 2 == 0 { (1.4, -0.6) } else { (0.0, 0.0) };
-                world.enemies.clear();
-                world.enemies.insert(u.id, u.clone());
-                world.projectiles.clear();
-                world.game_state.extras.rounds.lock().clear();
-                let shoot = i % 5 != 0;
-                for f in [
-                    u.rotation,
-                    u.velocity_x,
-                    u.velocity_y,
-                    point.0,
-                    point.1,
-                    t.velocity.0,
-                    t.velocity.1,
-                ] {
-                    data.write_f(f).unwrap();
-                }
-                data.write_bool(body).unwrap();
-                data.write_bool(shoot).unwrap();
-                let flags = drive(
-                    &world,
-                    &NOOP,
-                    &u,
-                    Orders {
-                        logic: true,
-                        target: Some(t),
-                        shoot,
-                        hold: false,
-                    },
-                    1.0,
-                );
-                data.write_bool(flags.shooting).unwrap();
-                data.write_f(world.enemies.get(&41).unwrap().rotation)
-                    .unwrap();
-                let state = world.game_state.extras.weapons.get(&41).unwrap();
+                let mut u = tests::enemy_unit(41);
+                u.unit_type = kind;
+                u.team = 1;
+                world.weapon_aims.remove(&(false, u.id));
+                world.game_state.extras.weapons.remove(&u.id);
+                world.game_state.extras.logic_controls.remove(&u.id);
+                u.x = 80.0;
+                u.y = 86.0;
+                data.write_s(kind).unwrap();
+                data.write_b(weapons.len() as u8).unwrap();
                 for w in &weapons {
-                    let cmd = state.mounts[usize::from(w.index)].command;
-                    data.write_bool(cmd.shoot).unwrap();
-                    data.write_bool(cmd.rotate).unwrap();
-                    data.write_f(cmd.aim.0).unwrap();
-                    data.write_f(cmd.aim.1).unwrap();
-                    checked += 1;
+                    data.write_b(w.index).unwrap();
                 }
-                let (px, py) = super::aim::pointer(&u, point);
-                data.write_f(px).unwrap();
-                data.write_f(py).unwrap();
+                for i in 0..72 {
+                    let a = (i as f32 * 41.3).to_radians();
+                    let r = [2.0, 8.0, 42.0, 76.5, 128., 201., 393., 95., 115.][i % 9];
+                    let point = (u.x + a.cos() * r, u.y + a.sin() * r);
+                    let mut velocity = (0., 0.);
+                    let body = i % 3 != 0;
+                    if body {
+                        velocity = match (i / 3) % 4 {
+                            0 => (0.0, 1.4),
+                            1 => (-1.0, 0.0),
+                            2 => (2.0, -0.67),
+                            _ => (-3.0, 4.0),
+                        };
+                    }
+                    u.rotation = (i as f32 * 73.0 + 17.0) % 360.0;
+                    (u.velocity_x, u.velocity_y) =
+                        if i % 2 == 0 { (1.4, -0.6) } else { (0.0, 0.0) };
+                    world.enemies.clear();
+                    world.enemies.insert(u.id, u.clone());
+                    world.projectiles.clear();
+                    world.game_state.extras.rounds.lock().clear();
+                    let shoot = i % 5 != 0;
+                    for f in [
+                        u.rotation,
+                        u.velocity_x,
+                        u.velocity_y,
+                        point.0,
+                        point.1,
+                        velocity.0,
+                        velocity.1,
+                    ] {
+                        data.write_f(f).unwrap();
+                    }
+                    data.write_bool(body).unwrap();
+                    data.write_bool(shoot).unwrap();
+                    if body {
+                        let mut target = tests::enemy_unit(313);
+                        (target.x, target.y) = point;
+                        (target.velocity_x, target.velocity_y) = velocity;
+                        world.enemies.insert(target.id, target);
+                    }
+                    let boost = boosted && i % 4 < 3;
+                    data.write_bool(boost).unwrap();
+                    {
+                        let mut c = world
+                            .game_state
+                            .extras
+                            .logic_controls
+                            .entry(u.id)
+                            .or_default();
+                        c.boost = boost;
+                        c.aim = Some(LogicAim {
+                            x: point.0,
+                            y: point.1,
+                            unit: body.then_some(313),
+                            building: None,
+                            shoot,
+                        });
+                    }
+                    crate::network::simulation::logic::simulate_logic_fire(&world, &NOOP, &u, 1.);
+                    let (x, y) = focus(&world, u.id, None);
+                    data.write_bool(firing(&world, &u, None)).unwrap();
+                    data.write_f(x).unwrap();
+                    data.write_f(y).unwrap();
+                    data.write_f(world.enemies.get(&41).unwrap().rotation)
+                        .unwrap();
+                    let state = world.game_state.extras.weapons.get(&41).unwrap();
+                    for w in &weapons {
+                        let cmd = state.mounts[usize::from(w.index)].command;
+                        data.write_bool(cmd.shoot).unwrap();
+                        data.write_bool(cmd.rotate).unwrap();
+                        data.write_f(cmd.aim.0).unwrap();
+                        data.write_f(cmd.aim.1).unwrap();
+                        checked += 1;
+                    }
+                    let (px, py) = super::aim::pointer(&u, point);
+                    data.write_f(px).unwrap();
+                    data.write_f(py).unwrap();
+                }
             }
         }
-        assert_eq!(checked, 118 * 72);
+        assert_eq!(checked, 2 * 118 * 72);
         save(
             &format!("bullet-controller-aim-{}.bin", version.name()),
             data,

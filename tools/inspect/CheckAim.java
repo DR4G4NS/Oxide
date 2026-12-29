@@ -28,7 +28,7 @@ public final class CheckAim {
         Vars.world.tile(2,2).setBlock(Blocks.microProcessor,Team.sharded,0);
         int checked=0,cases=0;
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"bullet-controller-aim-"+Version.buildString()+".bin"))))){
-            for(var type:Vars.content.units()){
+            for(int scenario=0;scenario<2;scenario++)for(var type:Vars.content.units()){
                 int n=type.weapons.count(w -> w.controllable && !w.shootOnDeath && !w.noAttack && !(w instanceof RepairBeamWeapon) && !(w instanceof PointDefenseWeapon));
                 if(n==0)continue;
                 kind=in.readShort();
@@ -38,6 +38,8 @@ public final class CheckAim {
                 for(int j=0;j<n;j++)indices[j]=in.readUnsignedByte();
                 var u=type.create(Team.sharded);
                 u.set(80,86);
+                var pointer=type.create(Team.sharded);
+                pointer.set(80,86);
                 var ai=new LogicAI();
                 u.controller(ai);
                 ai.controller=Vars.world.build(2,2);
@@ -57,8 +59,11 @@ public final class CheckAim {
                     ai.posTarget.y=y;
                     ai.aimControl=in.readBoolean()?LUnitControl.targetp:LUnitControl.target;
                     ai.shoot=in.readBoolean();
+                    ai.boost=in.readBoolean();
                     ai.updateWeapons();
                     flag("isShooting",in.readBoolean(),u.isShooting);
+                    check("unit.aimX",in.readFloat(),u.aimX);
+                    check("unit.aimY",in.readFloat(),u.aimY);
                     if(ai.shoot && type.omniMovement)ai.updateMovement();
                     check("rotation",in.readFloat(),u.rotation);
                     for(int j:indices){
@@ -69,9 +74,9 @@ public final class CheckAim {
                         check("aimY"+j,in.readFloat(),m.aimY);
                         checked++;
                     }
-                    u.aim(x,y,true);
-                    check("pointerX",in.readFloat(),u.aimX);
-                    check("pointerY",in.readFloat(),u.aimY);
+                    pointer.aim(x,y,true);
+                    check("pointerX",in.readFloat(),pointer.aimX);
+                    check("pointerY",in.readFloat(),pointer.aimY);
                     cases++;
                 }
             }

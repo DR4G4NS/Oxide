@@ -183,9 +183,6 @@ pub fn simulate_logic_fire(
         crate::network::combat::aim::drive(world, out, snapshot, Default::default(), delta_ticks);
         return;
     };
-    let Some(stats) = crate::game::unit_types::unit_stats(snapshot.unit_type) else {
-        return;
-    };
     use crate::network::combat::aim::{drive, Orders, Target};
     let target = if let Some(id) = aim.unit {
         Target::lookup(world, id)
@@ -197,7 +194,8 @@ pub fn simulate_logic_fire(
     let order = Orders {
         target,
         logic: true,
-        shoot: aim.shoot && !(boost && stats.can_boost),
+        boost,
+        shoot: aim.shoot,
         hold: false,
     };
     let result = drive(world, out, snapshot, order, delta_ticks);
