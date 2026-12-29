@@ -891,6 +891,9 @@ public final class SmokeJoin1597 {
         final CountDownLatch spawned=new CountDownLatch(1), corrected=new CountDownLatch(1);
         final CountDownLatch continuous=new CountDownLatch(1);
         volatile float first=Float.NaN, elapsed, correctionDistance;
+        volatile float emptyAt=Float.NaN;
+        volatile int emptyBlocks, emptySamples;
+        volatile boolean dropping;
         volatile float originX, originY, speed, x, y;
         volatile int blocks;
         int sequence;
@@ -914,7 +917,6 @@ public final class SmokeJoin1597 {
             packet.handled();
             if(Float.isNaN(first))first=packet.waveTime;
             elapsed=first-packet.waveTime;
-            if(elapsed>360 && blocks>0)continuous.countDown();
         }
 
         void travel(Client client,Tile goal)throws Exception {
@@ -949,8 +951,23 @@ public final class SmokeJoin1597 {
                     speed=u.type.speed;
                     spawned.countDown();
                 }
-                if(far==null || cargo.getCount()==0)return;
+                if(far==null)return;
                 last=u.type+" pos="+u.x+","+u.y+" tile="+u.mineTile+" stack="+u.stack;
+                if(dropping){
+                    if(Float.isNaN(emptyAt)){
+                        if(u.mineTile!=null || u.stack.amount!=0 || Float.isNaN(first))return;
+                        emptyAt=elapsed;
+                        emptyBlocks=blocks;
+                    }
+                    if(u.mineTile!=null || u.stack.amount!=0 || u.stack.item!=far.drop()
+                        || u.senseObject(mindustry.logic.LAccess.firstItem)!=null
+                        || u.sense(far.drop())!=0 || !Double.isNaN(u.sense(mindustry.content.Items.copper)))
+                        throw new AssertionError("empty stack lost type "+last);
+                    emptySamples++;
+                    if(elapsed-emptyAt>360 && blocks>emptyBlocks && emptySamples>=3)continuous.countDown();
+                    return;
+                }
+                if(cargo.getCount()==0)return;
                 if(u.mineTile==far && u.stack.item==far.drop()){
                     high=Math.max(high,u.stack.amount);
                     if(high>=3)cargo.countDown();
@@ -958,6 +975,7 @@ public final class SmokeJoin1597 {
             }catch(Throwable error){
                 failure=error;
                 cargo.countDown();
+                continuous.countDown();
             }
         }
 
@@ -981,7 +999,7 @@ public final class SmokeJoin1597 {
                 if(t.block()!=mindustry.content.Blocks.air || t.drop()==null || t.drop().hardness>1)continue;
                 float d=core.dst(t.worldx(),t.worldy());
                 if(d<210f && (closest==null || d<core.dst(closest.worldx(),closest.worldy())))closest=t;
-                if(d>265f && d<470f && distant==null)distant=t;
+                if(d>265f && d<470f && distant==null && t.drop()!=mindustry.content.Items.copper)distant=t;
             }
             if(closest==null || distant==null)throw new AssertionError("ore pair "+closest+"/"+distant);
             if(!spawned.await(3,TimeUnit.SECONDS))throw new AssertionError("missing ship");
@@ -1011,7 +1029,19 @@ public final class SmokeJoin1597 {
             offload.y=offload.viewY=near.worldy();
             client.sendUDP(offload);
             if(!deposits.await(12,TimeUnit.SECONDS))throw new AssertionError("missing core transfers="+deposits.getCount());
-            if(!continuous.await(10,TimeUnit.SECONDS))throw new AssertionError("motion ticks="+elapsed+" blocks="+blocks);
+            var stop=snapshot(client,++sequence,0);
+            stop.x=stop.viewX=near.worldx();
+            stop.y=stop.viewY=near.worldy();
+            stop.mining=null;
+            client.sendTCP(stop);
+            dropping=true;
+            var drop=new mindustry.gen.DropItemCallPacket();
+            drop.angle=35f;
+            client.sendTCP(drop);
+            if(!continuous.await(15,TimeUnit.SECONDS) || failure!=null)
+                throw new AssertionError("after drop ticks="+(elapsed-emptyAt)+" blocks="+(blocks-emptyBlocks)+" "+last,failure);
+            System.out.println("SMOKE_OK emptyStack client="+Version.buildString()+" item="+far.drop()
+                +" ticks="+(elapsed-emptyAt)+" blocks="+(blocks-emptyBlocks)+" samples="+emptySamples);
             System.out.println("SMOKE_OK motion client="+Version.buildString()+" correction="+correctionDistance
                 +" ticks="+elapsed+" blocks="+blocks+" packets="+sequence);
             System.out.println("SMOKE_OK mining client="+Version.buildString()+" orders=2 cargo="+high

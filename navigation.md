@@ -787,6 +787,11 @@ forwards singles but writes stacks directly into its shared module.
 17 miner handoffs in multiplayer and in campaign play. A locked wall plan
 on tick 540 leaves the beam active. The 32,640 ticks include 65,280
 observations of raw extraction and net core receipts.
+The real client also mines away from the core, returns and stops mining
+after three deliveries. It sends `DropItem` and checks the empty stack's
+item ID and sensors for more than 360 ticks and a periodic vault update.
+Run `OXIDE_SMOKE_SCENARIO=mining bash tools/smoke/smoke_join_1597.sh 6599`.
+
 [CheckCoreRoutes](tools/inspect/CheckCoreRoutes.java) follows 21 transport
 blocks into Shards and Bastions, directly and through linked containers.
 For 480 ticks per route the JAR checks admission, actual stock, objectives,
