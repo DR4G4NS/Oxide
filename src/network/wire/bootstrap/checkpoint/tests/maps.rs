@@ -335,3 +335,47 @@ fn only_operator_pauses_survive_a_new_world_and_failed_hosts_do_not_resume_play(
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn spatial_targets_keep_swapped_sites_in_json_and_rescan_native_tiles() {
+    use crate::network::{
+        buildings::construction::replacement::set_network_block,
+        wire::persistence::tile_tests::checkpoint,
+    };
+    let dir = directory();
+    let raw = source("[]");
+    let save = dir.join("world.json");
+    let store = WorldStore::new(boot(&save, &raw));
+    let w = store.load();
+    let order = |w: &DynamicWorld| {
+        let mut ids = Vec::new();
+        w.strategy
+            .target_sites
+            .read()
+            .as_ref()
+            .unwrap()
+            .visit(|team| team == 2, |p| ids.push(p));
+        ids
+    };
+    let [a, b, c, d] = [(21, 16), (12, 19), (13, 12), (16, 21)].map(|(x, y)| (x << 16) | y);
+    for p in [a, b, c, d] {
+        set_network_block(&w, p, 216, 2);
+    }
+    assert_eq!(order(&w), [a, b, c, d]);
+    set_network_block(&w, a, 0, 0);
+    assert_eq!(order(&w), [d, b, c]);
+    let file = checkpoint(&w);
+    let restarted = boot(&file, &raw);
+    assert_eq!(order(&restarted), [d, b, c]);
+    set_network_block(&w, d, 0, 0);
+    let admin = Administration::with_file(dir.join("admin.json"));
+    slot(&store, &file, &admin).unwrap();
+    assert_eq!(order(&store.load()), [d, b, c]);
+
+    let native = msav_roundtrip::save_msav_world(&restarted).unwrap();
+    let restored = msav_roundtrip::load_msav_world(&native, "springs").unwrap();
+    assert_eq!(order(&restored), [c, b, d]);
+    if let Some(folder) = std::env::var_os("OXIDE_SQUAD_FIXTURES") {
+        fs::write(PathBuf::from(folder).join("site-order.msav"), native).unwrap();
+    }
+}

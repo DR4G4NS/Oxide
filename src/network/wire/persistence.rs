@@ -591,6 +591,7 @@ pub(super) fn materialize_checkpoint(
     };
     use crate::game::content::block_navigation;
     if terrain.indexed_metals.is_some_and(|bits| bits > 3)
+        || !crate::network::units::nearby::sites::checkpoint::valid(&terrain.site_order, within_map)
         || !terrain.floors.is_sorted_by(|a, b| a.0 < b.0)
         || !terrain.overlays.is_sorted_by(|a, b| a.0 < b.0)
         || !terrain.data.is_sorted_by(|a, b| a.0 < b.0)
@@ -1474,6 +1475,9 @@ pub fn snapshot_persisted_world(
     };
     let mut terrain = TerrainEdits::capture(state);
     if let Some(w) = cores.live_world() {
+        if let Some(sites) = w.strategy.target_sites.read().as_ref() {
+            terrain.site_order = sites.snapshot();
+        }
         let metals = w.strategy.capture_floors.load(Ordering::Relaxed);
         if metals != 0 || !terrain.floors.is_empty() {
             terrain.indexed_metals = Some(metals);

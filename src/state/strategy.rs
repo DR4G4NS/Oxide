@@ -37,6 +37,8 @@ pub(crate) struct Strategy {
     /// The two Serpulo replacement floors seen by BlockIndexer.
     pub capture_floors: std::sync::atomic::AtomicU8,
     pub core_order: CoreOrder,
+    /// Persistent membership order of buildings used for equal-cost shots.
+    pub target_sites: parking_lot::RwLock<Option<crate::network::units::nearby::sites::Buildings>>,
     /// A once-populated map cannot fall back to a fictitious legacy core.
     pub map_has_cores: bool,
     pub logic_roster: parking_lot::RwLock<Option<crate::logic::roster::Roster>>,

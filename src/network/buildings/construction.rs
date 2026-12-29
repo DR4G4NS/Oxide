@@ -1219,6 +1219,7 @@ pub(crate) fn index_footprints(world: &DynamicWorld) {
 /// complete footprint index and the effective unloader rules are available.
 /// Preserve the saved order and exclusions when restoring a modern checkpoint.
 pub(crate) fn initialize_proximity(world: &DynamicWorld) {
+    crate::network::combat::initialize_targets(world);
     let routers: Vec<_> = world
         .tiles
         .iter()

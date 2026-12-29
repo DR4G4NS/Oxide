@@ -29,6 +29,17 @@ pub(super) struct FlightIndex {
     units: OnceCell<sweep::Frame>,
 }
 
+pub(crate) fn initialize_targets(world: &DynamicWorld) {
+    let mut sites = crate::network::units::nearby::sites::Buildings::new(world);
+    for layer in FlightIndex::default().buildings(world) {
+        for site in &layer.sites {
+            sites.register(layer.team, site.value.pos, site.value.block);
+        }
+    }
+    sites.baseline();
+    *world.strategy.target_sites.write() = Some(sites);
+}
+
 impl FlightIndex {
     pub fn units(&self, world: &DynamicWorld) -> &sweep::Frame {
         self.units.get_or_init(|| sweep::Frame::new(world))

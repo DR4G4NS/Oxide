@@ -101,6 +101,9 @@ pub(crate) fn register(world: &DynamicWorld, position: i32, initial_config: &[u8
                 world.tile_footprint.insert(cell, position);
             }
         }
+        if let Some(sites) = world.strategy.target_sites.write().as_mut() {
+            sites.register(team, position, block);
+        }
         super::router::proximity::changed(world, position, block, Some(team));
         refresh_neighbors(world, None, &cells, false);
         if registered && crate::game::content::block_stats(block).update {
@@ -355,6 +358,9 @@ fn forget_prebuilt(world: &DynamicWorld, origin: i32) -> bool {
 /// Older checkpoints can have just the registry copy of a block unit.
 pub(crate) fn retire_base_building(world: &DynamicWorld, origin: i32) {
     if forget_prebuilt(world, origin) {
+        if let Some(sites) = world.strategy.target_sites.write().as_mut() {
+            sites.retire(origin);
+        }
         crate::network::units::respawn::detach(
             world,
             crate::network::world::ControlledUnit::Building(origin),
@@ -375,6 +381,9 @@ fn retire_building(
     tile: &crate::network::world::DynamicTile,
     reason: Removal,
 ) {
+    if let Some(sites) = world.strategy.target_sites.write().as_mut() {
+        sites.retire(origin);
+    }
     let remove_tile = !matches!(reason, Removal::Destruction);
     if tile.payload.is_some() && !matches!(reason, Removal::Pickup) {
         super::payload_conveyor::removed(world, tile);
@@ -601,6 +610,9 @@ pub(crate) fn neutralize_batch(world: &DynamicWorld, team: u8, batch: &[i32]) {
         }
     }
     for (pos, block) in changed {
+        if let Some(sites) = world.strategy.target_sites.write().as_mut() {
+            sites.register(0, pos, block);
+        }
         crate::network::core_inventory::storage::storage_removed(world, team, block);
         super::activity::neighbors(world, pos, block, Some(team));
         super::activity::neighbors(world, pos, block, Some(0));

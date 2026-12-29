@@ -1413,6 +1413,14 @@ IDs for free aim, a turret and an Anthicus missile. Reproduce with
 `cargo test --locked --lib equal_cost_targets -- --test-threads=1`
 and the four-JAR gate.
 
+[CheckSiteOrder](tools/inspect/CheckSiteOrder.java) repeats building searches
+after 8,208 placements, removals, replacements and team changes in 432
+layouts. The [Rust fixture](src/network/combat/targeting/tests/sites.rs)
+also saves and resumes every layout. A cold JSON restart and a slot retain
+the live winner. A native MSAV reload starts again in map scan order.
+Reproduce with `cargo test --locked --lib spatial_targets_ -- --test-threads=1`
+and the four-JAR gate.
+
 [CheckCoreChoices](tools/inspect/CheckCoreChoices.java) makes 5,440
 queries across eight layouts with equidistant targets. Ground units
 scan active teams in registration order. For a flagged target, aircraft

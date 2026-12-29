@@ -108,6 +108,15 @@ fn restore(
     apply_wave_rules_overrides(world, admin);
     crate::network::buildings::construction::initialize_proximity(world);
     if has_checkpoint {
+        if !loaded.terrain.site_order.is_empty() {
+            if let Some(sites) = world.strategy.target_sites.write().as_mut() {
+                if sites.resume(&loaded.terrain.site_order).is_none() {
+                    tracing::warn!(
+                        "Rebuilt building target order after a change in map membership"
+                    );
+                }
+            }
+        }
         *world.enemy_spawns.write() =
             super::generation::ordered_markers(world, &loaded.terrain.spawn_order);
     }

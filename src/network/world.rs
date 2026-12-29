@@ -514,6 +514,9 @@ pub(crate) struct TerrainEdits {
     /// since disappeared. A floor-only edit can leave an explicit zero.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub indexed_metals: Option<u8>,
+    /// The active building index after placement, removal or capture.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub site_order: Vec<crate::network::units::nearby::sites::checkpoint::Layout>,
 }
 
 /// Identity and configuration actually sent to a joining player. Health,
@@ -590,6 +593,7 @@ impl TerrainEdits {
             data,
             spawn_order: Vec::new(),
             indexed_metals: None,
+            site_order: Vec::new(),
             floors: sorted_layer(&state.extras.floor_overrides),
             overlays: sorted_layer(&state.extras.overlay_overrides),
         }
@@ -613,6 +617,7 @@ impl TerrainEdits {
             && self.data.is_empty()
             && self.spawn_order.is_empty()
             && self.indexed_metals.is_none()
+            && self.site_order.is_empty()
     }
 }
 

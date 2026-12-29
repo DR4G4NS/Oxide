@@ -66,6 +66,7 @@ pub(crate) mod bolts;
 mod contact;
 pub(crate) mod contacts;
 mod flight_index;
+pub(crate) use flight_index::initialize_targets;
 mod flight_order;
 pub(crate) mod force;
 pub(crate) mod guidance;

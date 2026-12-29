@@ -4,7 +4,11 @@ use crate::network::world::DynamicWorld;
 
 pub(crate) use crate::state::physics::Entry;
 
-#[derive(Clone, Copy)]
+pub(crate) mod sites;
+const CAPACITY: usize = 5;
+const MIN_SIDE: f32 = 10.;
+
+#[derive(Clone, Copy, Debug)]
 pub(super) struct Region {
     left: f32,
     bottom: f32,
@@ -100,8 +104,11 @@ impl Index {
         mut residents: Vec<usize>,
         mode: Mode,
     ) -> Self {
-        const CAPACITY: usize = 5;
-        let min_size = if mode == Mode::Formation { 0. } else { 10. };
+        let min_size = if mode == Mode::Formation {
+            0.
+        } else {
+            MIN_SIDE
+        };
         let mut children = Vec::new();
         if residents.len() > CAPACITY && region.width > min_size && region.height > min_size {
             let mut branches: [Vec<usize>; 4] = Default::default();

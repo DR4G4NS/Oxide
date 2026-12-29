@@ -157,3 +157,5 @@ fn equal_cost_targets_follow_team_and_quadrant_order_after_unit_removal() {
         std::fs::write(std::path::Path::new(&folder).join("target-order.bin"), data).unwrap();
     }
 }
+
+mod sites;

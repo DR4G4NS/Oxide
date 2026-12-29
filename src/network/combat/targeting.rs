@@ -359,6 +359,10 @@ pub(super) fn building_matching(
     };
     visit_structures(world, consider);
     best.finish(|visit| {
+        if let Some(sites) = world.strategy.target_sites.read().as_ref() {
+            sites.visit(|side| (side == team) == friend, visit);
+            return;
+        }
         let area = [at.0 - range, at.1 - range, range * 2., range * 2.];
         super::flight_index::FlightIndex::default().visit_buildings_in_rect(
             world,
