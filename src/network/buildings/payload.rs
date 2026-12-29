@@ -72,6 +72,15 @@ pub(crate) fn processing_payload(t: &DynamicTile) -> bool {
     matches!(t.block, 404 | 405) && t.payload.is_some() && !Motion::get(t).inbound
 }
 
+/// Use the last passenger position for a delayed shot or for destruction.
+pub(crate) fn cargo_center(t: &DynamicTile) -> (f32, f32) {
+    if matches!(t.block, 398..=401) {
+        super::payload_conveyor::cargo_center(t)
+    } else {
+        Motion::get(t).center(t)
+    }
+}
+
 impl Motion {
     pub(crate) fn valid(&self, block: i16) -> bool {
         matches!(block, 402..=409 | 416 | 417)

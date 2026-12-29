@@ -1,3 +1,4 @@
+mod holders;
 use super::authority_tests::authority_world;
 use crate::game::unit_types::unit_stats;
 use crate::network::codec::Writes;
@@ -273,28 +274,7 @@ fn building_death_spills_liquids_and_schedules_inventory_and_power_discharge() {
             world.tiles.insert(pos, t);
             assert!(damage_building(&world, pos, 4000.0).unwrap().0);
             assert_eq!(world.tiles.get(&pos).unwrap().block, 0);
-            let mut seen = 0;
-            for tick in 1..=24 {
-                if matches!(tick, 1 | 2 | 5 | 11) {
-                    crate::network::combat::checkpoint::replay::interrupt(&world);
-                }
-                advance_destruction(&world, &NOOP, 1.0);
-                sample(&world, &mut data, &mut seen);
-                let mut pools: Vec<_> = world
-                    .puddles
-                    .puddles
-                    .iter()
-                    .map(|p| (*p.key(), p.value().clone()))
-                    .collect();
-                pools.sort_unstable_by_key(|(pos, _)| *pos);
-                data.write_i(pools.len() as i32).unwrap();
-                for (pos, p) in pools {
-                    data.write_i(pos).unwrap();
-                    data.write_s(p.liquid).unwrap();
-                    data.write_f(p.amount).unwrap();
-                    data.write_f(p.accepting).unwrap();
-                }
-            }
+            let seen = observe_destruction(&world, &mut data);
             if !enabled {
                 assert_eq!(world.enemies.get(&2).unwrap().health, 2500.0);
                 assert_eq!(seen, 0);
@@ -313,3 +293,29 @@ fn building_death_spills_liquids_and_schedules_inventory_and_power_discharge() {
 }
 
 mod traffic;
+
+fn observe_destruction(world: &DynamicWorld, data: &mut Vec<u8>) -> usize {
+    let mut seen = 0;
+    for tick in 1..=24 {
+        if matches!(tick, 1 | 2 | 5 | 11) {
+            crate::network::combat::checkpoint::replay::interrupt(world);
+        }
+        advance_destruction(world, &NOOP, 1.0);
+        sample(world, data, &mut seen);
+        let mut pools: Vec<_> = world
+            .puddles
+            .puddles
+            .iter()
+            .map(|p| (*p.key(), p.value().clone()))
+            .collect();
+        pools.sort_unstable_by_key(|(pos, _)| *pos);
+        data.write_i(pools.len() as i32).unwrap();
+        for (pos, p) in pools {
+            data.write_i(pos).unwrap();
+            data.write_s(p.liquid).unwrap();
+            data.write_f(p.amount).unwrap();
+            data.write_f(p.accepting).unwrap();
+        }
+    }
+    seen
+}

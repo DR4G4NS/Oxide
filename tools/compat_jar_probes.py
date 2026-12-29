@@ -1233,6 +1233,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "mass_deaths_use_the_last_periodic_stack_without_replaying_the_world",
         ], "CheckDeath", "OK fireball trajectory and ignition ticks=40")
         fixture_probe(jar_path, tmp_path, "OXIDE_DEATH_FIXTURES", [
+            "lost_payload_lines_destroy_their_incoming_building_before_the_holder",
+        ], "CheckHolderDeath", f"OK holder death build={target.build} cases=104 ticks=2496 "
+            "destroyed=88 projectiles=547 hurt=30 pools=62")
+        fixture_probe(jar_path, tmp_path, "OXIDE_DEATH_FIXTURES", [
             "building_death_spills_liquids_and_schedules_inventory_and_power_discharge",
         ], "CheckBuildingDeath", "OK building destruction cases=24 ticks=24 projectiles=100")
         fixture_probe(jar_path, tmp_path, "OXIDE_FIRE_FIXTURES", [

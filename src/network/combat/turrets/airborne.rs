@@ -73,7 +73,7 @@ fn matches_gun(b: &DynamicTile, r: &ScheduledBarrel) -> bool {
 /// Find the *current* holder. A conveyor can deliver a charged payload
 /// between scheduling and firing. No map guard may cover the shot.
 fn on_line(w: &DynamicWorld, out: &dyn FrameEmit, dt: f32, r: ScheduledBarrel) -> bool {
-    use crate::network::buildings::{payload::Motion, payload_conveyor};
+    use crate::network::buildings::payload::cargo_center;
     let Some((holder, t, center)) = w.tiles.iter().find_map(|outer| {
         let CarriedPayload::Build(b) = outer.payload.as_deref()? else {
             return None;
@@ -81,11 +81,7 @@ fn on_line(w: &DynamicWorld, out: &dyn FrameEmit, dt: f32, r: ScheduledBarrel) -
         if !matches_gun(&b.tile, &r) {
             return None;
         }
-        let center = if matches!(outer.block, 398..=401) {
-            payload_conveyor::cargo_center(&outer)
-        } else {
-            Motion::get(&outer).center(&outer)
-        };
+        let center = cargo_center(&outer);
         Some((outer.identity(), b.tile.clone(), center))
     }) else {
         return false;

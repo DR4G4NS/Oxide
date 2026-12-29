@@ -224,6 +224,19 @@ fn fall(
 /// Carried and placed buildings go through the same onDestroyed effects.
 /// Deconstruction and schematic replacement do not trigger these events.
 pub(super) fn building_death(world: &DynamicWorld, tile: &DynamicTile) {
+    use crate::network::buildings::payload::{cargo_center, processing_payload};
+    // A line destroys its input before its own storage. An item already
+    // being dismantled has left the input, and UnitPayload has no blast.
+    if let Some(CarriedPayload::Build(b)) = tile.payload.as_deref() {
+        if !processing_payload(tile) {
+            destroy_machine(world, &b.tile, cargo_center(tile));
+        }
+    }
+    let center = crate::network::economy::building_center(tile.position, tile.block);
+    destroy_machine(world, tile, center);
+}
+
+fn destroy_machine(world: &DynamicWorld, tile: &DynamicTile, (x, y): (f32, f32)) {
     if let Some(spec) = crate::game::reactor::reactor(tile.block) {
         let s = crate::network::economy::generators::Run::load(tile);
         let active = match tile.block {
@@ -238,7 +251,6 @@ pub(super) fn building_death(world: &DynamicWorld, tile: &DynamicTile) {
             _ => s.warmup >= spec.min_warmup,
         };
         if active && world.wave_rules.read().reactor_explosions {
-            let (x, y) = crate::network::economy::building_center(tile.position, tile.block);
             world
                 .game_state
                 .extras
@@ -256,7 +268,6 @@ pub(super) fn building_death(world: &DynamicWorld, tile: &DynamicTile) {
     if tile.block == 0 || !world.wave_rules.read().damage_explosions {
         return;
     }
-    let (x, y) = crate::network::economy::building_center(tile.position, tile.block);
     let cargo = building_explosion(tile);
     schedule_building(&mut world.game_state.extras.destruction.lock(), x, y, cargo);
 }

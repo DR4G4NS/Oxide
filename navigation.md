@@ -1747,6 +1747,12 @@ the position from the last slide. A conveyor runs its load even with unit
 payload updates disabled. `smoke_pilot.py --dock` reads three graphite
 from a press in a conveyor on a periodic block snapshot after 360 ticks.
 
+[CheckHolderDeath](tools/inspect/CheckHolderDeath.java) breaks eleven
+types of holder with loaded containers, batteries and oil. The input
+detonates before the holder. A dismantling slot has no input to destroy.
+Across 104 cases it compares 547 projectiles, 62 puddles, damage and
+knockback over 2,496 ticks with four JSON interruptions per case.
+
 [CheckLineBarrels](tools/inspect/CheckLineBarrels.java) queues a Scatter,
 Lancer or Salvo on each holder. It compares 13,392 ticks, 1,080 shots,
 4,068 queued states, projectile counts and the target’s shield and HP.
