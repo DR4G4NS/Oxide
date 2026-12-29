@@ -28,9 +28,15 @@ use crate::network::combat::unit_combat::invalidate_navigation_for_block;
 use crate::network::units::mining::heal_building_for_team;
 
 pub(crate) fn hostile_unit_count(world: &DynamicWorld) -> u32 {
+    census(world, |_| {})
+}
+
+fn census(world: &DynamicWorld, mut present: impl FnMut(u8)) -> u32 {
     let wave_team = world.wave_rules.read().wave_team;
-    let counts =
-        |team, kind| team == wave_team && crate::game::unit_types::unit_type_is_enemy(kind);
+    let mut counts = |team, kind| {
+        present(team);
+        team == wave_team && crate::game::unit_types::unit_type_is_enemy(kind)
+    };
     // Logic samples Groups.unit before the update, including falling
     // aircraft. A passenger never enters that group until it is dropped.
     let falling = world
@@ -51,8 +57,8 @@ pub(crate) fn hostile_unit_count(world: &DynamicWorld) -> u32 {
 
 /// Logic samples the wave team's group once per server update, even
 /// when paused. The wave clock and next StateSnapshot share this value.
-pub(crate) fn sample_hostiles(world: &DynamicWorld) -> u32 {
-    let count = hostile_unit_count(world);
+pub(crate) fn sample_hostiles(world: &DynamicWorld, present: impl FnMut(u8)) -> u32 {
+    let count = census(world, present);
     world
         .game_state
         .enemies_count
@@ -64,7 +70,7 @@ pub(crate) fn sample_hostiles(world: &DynamicWorld) -> u32 {
 /// frame. During a frame, a spawn or removal becomes visible next time.
 pub(crate) fn refresh_hostiles(world: &DynamicWorld) {
     if world.strategy.frame_hostiles.lock().is_none() {
-        sample_hostiles(world);
+        sample_hostiles(world, |_| {});
     }
 }
 

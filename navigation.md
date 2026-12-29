@@ -1651,6 +1651,13 @@ order of 360 spawn, completion and game-over calls, inventory and counts.
 for enemy count, wave, timer, pause, outcome and core inventory. The wave
 timer and the packet use the count from the start of the turn. The test
 includes 24 mid-turn count changes and 64 paused updates.
+[CheckCoreClock](tools/inspect/CheckCoreClock.java) compares the 20,894
+inventory bytes in 362 state packets. Teams present at the start of the
+step contribute their live cores after scripts run. A new team can wait
+through a pause before its inventory appears. The layouts include the
+neutral team, teams with only a building or a unit, upgrades, core loss,
+and packets with 255 and 256 teams. The latter carries every module but
+the one-byte team count wraps to zero on both official builds.
 
 [CheckRoundState](tools/inspect/CheckRoundState.java) compares the active
 [rules and roster](src/network/units/team_tests/rounds.rs) in 328 paused

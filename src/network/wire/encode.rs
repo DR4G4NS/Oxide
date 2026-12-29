@@ -365,7 +365,8 @@ pub(crate) fn encode_state_snapshot_for(
     // `GameState.core_items`, PvP teams their `team_items` entry.
     let active_teams = state_snapshot_teams(state, world);
     let mut core_data = Vec::with_capacity(4 + active_teams.len() * 8);
-    core_data.write_b(u8::try_from(active_teams.len()).map_err(Error::other)?)?;
+    // DataOutputStream.writeByte keeps the low byte even for 256 cores.
+    core_data.write_b(active_teams.len() as u8)?;
     for team in active_teams {
         core_data.write_b(team)?;
         let team_items = crate::network::economy::inventory::items_for_owner(state, team);
@@ -385,9 +386,8 @@ pub(crate) fn encode_state_snapshot_for(
     Ok(payload)
 }
 
-/// Teams reported in the StateSnapshot coreData: team 1 (the map core) plus,
-/// in PvP, every team that currently has a connected player (the official
-/// `NetServer` writes `state.teams.getActive()` for all core-bearing teams).
+/// StateSnapshot visits Teams.present in team ID order, checking each
+/// team's current core list. This includes cores owned by derelict.
 pub(crate) fn state_snapshot_teams(_state: &GameState, world: Option<&DynamicWorld>) -> Vec<u8> {
     let Some(world) = world else {
         return vec![1];
@@ -404,20 +404,23 @@ pub(crate) fn state_snapshot_teams(_state: &GameState, world: Option<&DynamicWor
         teams.dedup();
         return teams;
     }
+    let present = *world.strategy.present_teams.read();
     let mut teams: Vec<u8> = registered
         .into_iter()
         .filter(|team| {
-            *team != 0
+            present.is_none_or(|mask| mask[usize::from(*team)])
                 && crate::network::world::team_core_snapshot(world, *team)
                     .iter()
                     .any(|core| core.health > 0.0)
         })
         .collect();
-    if !world.strategy.map_has_cores && !world.wave_rules.read().pvp && teams.is_empty() {
+    if present.is_none()
+        && !world.strategy.map_has_cores
+        && !world.wave_rules.read().pvp
+        && teams.is_empty()
+    {
         teams.push(1);
     }
-    teams.sort_unstable();
-    teams.dedup();
     teams
 }
 

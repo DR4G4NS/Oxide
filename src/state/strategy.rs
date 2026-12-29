@@ -40,6 +40,9 @@ pub(crate) struct Strategy {
     /// A once-populated map cannot fall back to a fictitious legacy core.
     pub map_has_cores: bool,
     pub logic_roster: parking_lot::RwLock<Option<crate::logic::roster::Roster>>,
+    /// Teams.present is refreshed only on an unpaused update. The core
+    /// list itself can still change between that sample and a state packet.
+    pub present_teams: parking_lot::RwLock<Option<[bool; 256]>>,
     pub frame_hostiles: parking_lot::Mutex<Option<u32>>,
     pub winner: parking_lot::Mutex<Option<u8>>,
     pub activity: parking_lot::Mutex<super::administration::hosting::Activity>,

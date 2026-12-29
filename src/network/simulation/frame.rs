@@ -12,7 +12,7 @@ pub(crate) struct Step {
 }
 
 pub(crate) fn paused(world: &DynamicWorld, out: &dyn FrameEmit) {
-    let hostiles = crate::network::combat::enemy::sample_hostiles(world);
+    let hostiles = crate::network::combat::enemy::sample_hostiles(world, |_| {});
     outcome::check(world, out, Some(hostiles));
 }
 
@@ -25,7 +25,7 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
     };
     let mut dirty = world.persistence_dirty.swap(false, Ordering::Relaxed);
     crate::logic::roster::begin(world);
-    let initial_hostiles = crate::network::combat::enemy::sample_hostiles(world);
+    let initial_hostiles = teams::sample(world);
     *world.strategy.frame_hostiles.lock() = Some(initial_hostiles);
     dirty |= crate::network::fog::update(world, delta);
     dirty |= campaign::advance(world, delta);

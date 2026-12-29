@@ -16,6 +16,41 @@ use crate::{
     },
 };
 
+/// A unit or building is enough to make a team present, even before
+/// it acquires a core. Player records alone do not qualify. The wave
+/// team is present for the entire time that waves are enabled.
+pub(super) fn sample(world: &DynamicWorld) -> u32 {
+    let mut present = [false; 256];
+    let mut add = |team: u8| present[usize::from(team)] = true;
+    let count = crate::network::combat::enemy::sample_hostiles(world, &mut add);
+    {
+        let rules = world.wave_rules.read();
+        if rules.waves_enabled {
+            add(rules.wave_team);
+        }
+    }
+    for core in world.cores.iter() {
+        add(*core.key());
+    }
+    for b in world.tiles.iter() {
+        if b.block > 0 {
+            add(b.team);
+        }
+    }
+    for b in world.base_buildings.iter() {
+        if b.block > 0 {
+            add(b.team);
+        }
+    }
+    for p in world.players.iter() {
+        if !p.dead {
+            add(p.team);
+        }
+    }
+    *world.strategy.present_teams.write() = Some(present);
+    count
+}
+
 fn fill(world: &DynamicWorld, team: u8, all: bool) -> bool {
     let (burn, planet) = {
         let r = world.wave_rules.read();

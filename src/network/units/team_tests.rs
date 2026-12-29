@@ -1,4 +1,5 @@
 //! Check per-team work that runs between the global clock and entity updates.
+mod core_clock;
 mod editor;
 mod hostile_clock;
 mod occupation;
