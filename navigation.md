@@ -2149,6 +2149,11 @@ and `cargo test --locked --lib world_turn_removal -- --test-threads=1`.
 [CheckFires](tools/inspect/CheckFires.java), [CheckSpills](tools/inspect/CheckSpills.java)
 and [CheckPuddles](tools/inspect/CheckPuddles.java) check the bodies,
 lifetime, spread, liquid interactions and evaporation independently.
+Fire propagation uses the live group cursor even when a fire expires and
+another takes its slot. The eight layouts yield 7,613 complete fire records.
+Both clients in `smoke_pilot.py --dock` decode rain and fire and observe
+a Dagger losing shield and burning on the same tile after 360 ticks and
+at least one automatic block snapshot.
 
 ### Numbered sectors
 

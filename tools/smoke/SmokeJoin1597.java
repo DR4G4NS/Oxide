@@ -124,6 +124,8 @@ public final class SmokeJoin1597 {
     /** Read complete Syncc batches, including unrelated players, units,
      * weather and puddles. Every record must consume its own wire layout. */
     static final class Entities {
+        final java.util.Map<Integer,mindustry.gen.WeatherState> weather = new java.util.HashMap<>();
+        final java.util.Map<Integer,mindustry.gen.Fire> fires = new java.util.HashMap<>();
         final java.util.Map<Integer,Unit> units = new java.util.LinkedHashMap<>();
         final java.util.Map<Integer,mindustry.entities.units.UnitController> controllers = new java.util.HashMap<>();
         final java.util.Map<Integer,Player> players = new java.util.LinkedHashMap<>();
@@ -160,6 +162,10 @@ public final class SmokeJoin1597 {
                         // Resolve Player.unit through the same registry as the client.
                         if (unit.spawnedByCore && mindustry.gen.Groups.unit.getByID(id) == null)
                             mindustry.gen.Groups.unit.add(unit);
+                    } else if (entity instanceof mindustry.gen.WeatherState front) {
+                        if (weather.put(id, front)!=null) throw new AssertionError("duplicate front " + id);
+                    } else if (entity instanceof mindustry.gen.Fire fire) {
+                        if (fires.put(id, fire)!=null) throw new AssertionError("duplicate fire " + id);
                     } else if (entity instanceof Player player) {
                         if (players.put(id, player) != null) throw new AssertionError("duplicate player " + id);
                         // readUnit resolves immediately. Preserve the original reference

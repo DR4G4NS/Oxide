@@ -103,6 +103,18 @@ def main():
         world["core_items"][0] = 0
         world["enemies"].append(dict(template, id=3005701, unit_type=37, entity_class=31,
                                      x=280., y=800., health=220., elevation=1.))
+        # Sample a single rain front and an isolated fire. The fire
+        # lasts through the first automatic block sync even on bare rock.
+        world["weather"] = dict(random=[53, 87], free=0, queued=0, entries=[
+            dict(entity_id=3005702, weather_id=1, intensity=1., remaining=36000., opacity=.5,
+                 effect_time=0., wind=[.8, -.6], position=[0., 0.])])
+        site = (90 << 16) | 60
+        world["terrain"]["floors"].append([site, 33])
+        world["tiles"].append(dict(tower, position=site, occupied=[site], block=0, team=0, health=0.))
+        world["fires"] = [[site, dict(center=[720., 480.], time=0., lifetime=24000.,
+                                     damage_timer=39., puddle_flammability=0., spread_timer=0.,
+                                     fireball_timer=0., entity_id=3005703)]]
+        world["enemies"].append(dict(template, id=3005704, x=720., y=480., shield=500.))
         world["unit_orders"] = [dict(unit_id=3005701, command=4, stances=1 << 8)]
         wall = (35 << 16) | 110
         cells = [(x << 16) | y for x in (35, 36) for y in (110, 111)]
@@ -270,6 +282,9 @@ stop"""
                         match = re.search(r"plasma=(\d+) hp=121\.25", text)
                         if not match or int(match[1]) < 10:
                             raise RuntimeError(f"incomplete Oxynoe trace for {build}")
+                        match = re.search(r"miningFire=(\d+) rain=(\d+) flames=(\d+) hits=(\d+)", text)
+                        if not match or min(map(int, match.groups())) < 10:
+                            raise RuntimeError(f"incomplete mining or weather trace for {build}")
                     evidence.add((m[1], m[2]))
                     print(text.strip(), flush=True)
                     continue

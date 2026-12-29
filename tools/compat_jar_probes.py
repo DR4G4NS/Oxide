@@ -1205,7 +1205,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckBuildingDeath", "OK building destruction cases=24 ticks=24 projectiles=100")
         fixture_probe(jar_path, tmp_path, "OXIDE_FIRE_FIXTURES", [
             "fire_lifecycle_and_complete_sync_bodies_on_ground_and_buildings",
-        ], "CheckFires", "OK Fire.writeSync cases=8 ticks=550 bodies=7612")
+        ], "CheckFires", "OK Fire.writeSync cases=8 ticks=550 bodies=7613")
         fixture_probe(jar_path, tmp_path, "OXIDE_SPILL_FIXTURES", [
             "liquid_deposits_on_all_floors_and_contact_pairs_match_jar",
             "neoplasm_converts_water_puddles_and_building_liquid_over_480_ticks",

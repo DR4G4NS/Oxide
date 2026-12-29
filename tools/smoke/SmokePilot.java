@@ -204,6 +204,9 @@ final class SmokePilot {
     private int round,seen,pvpTeam,expected,previousHull,liveHull,emptyRounds;
     private boolean observedEmpty;
     private int blocks, plasmaSamples, plasmaBlocks, armedMining;
+    private String guardState = "missing";
+    private int rainSamples, flameSamples, fireHits;
+    private boolean lateRain,lateFire,lateDamage;
     private boolean observedIdle;
     private float first=Float.NaN,elapsed;
     private boolean lost,restored,rejoining;
@@ -244,7 +247,8 @@ final class SmokePilot {
         while(!done.getAsBoolean() && problem==null && System.nanoTime()<stop)wait(100);
         if(problem!=null||!done.getAsBoolean())throw new AssertionError(me+" awaiting "+stage+
             " last="+last+" claimed="+claimed+" removed="+removed+" rebuilt="+rebuilt+
-            " waiting="+waiting+" spawns="+spawns+" replacement="+replacement,problem);
+            " waiting="+waiting+" spawns="+spawns+" replacement="+replacement+
+            " samples="+rainSamples+"/"+flameSamples+"/"+fireHits+"/"+armedMining+" last="+guardState,problem);
     }
     synchronized boolean lifecycle(Object packet) {
         if(environment!=null && ready){
@@ -509,6 +513,29 @@ final class SmokePilot {
         try{
             if(environment!=null){environment.observe(entities);return;}
             if(dock){
+                var front=entities.weather.get(3005702);
+                if(front!=null){
+                    if(front.weather!=mindustry.content.Weathers.rain || front.life<=0 || front.opacity<.5f)
+                        throw new AssertionError("lost rain state");
+                    rainSamples++;
+                    if(elapsed>360)lateRain=true;
+                }
+                var fire=entities.fires.get(3005703);
+                if(fire!=null && fire.time>0){
+                    if(fire.tile==null || fire.tile.pos()!=((90<<16)|60) || fire.lifetime!=24000f)
+                        throw new AssertionError("lost fire state");
+                    flameSamples++;
+                    if(elapsed>360)lateFire=true;
+                }
+                var guard=entities.units.get(3005704);
+                if(guard!=null)guardState=guard.x+","+guard.y+" hp="+guard.health+" shield="+guard.shield+
+                    " burning="+guard.getDuration(mindustry.content.StatusEffects.burning)+" wet="+guard.getDuration(mindustry.content.StatusEffects.wet);
+                if(guard!=null && guard.shield<500f && guard.getDuration(mindustry.content.StatusEffects.burning)>0){
+                    if(guard.type!=mindustry.content.UnitTypes.dagger || guard.shield<0 || guard.health!=150f)
+                        throw new AssertionError("unexpected fire damage");
+                    fireHits++;
+                    if(elapsed>360)lateDamage=true;
+                }
                 var hull=entities.units.get(3005700);
                 if(hull!=null){
                     if(hull.type!=mindustry.content.UnitTypes.oxynoe || hull.team.id!=1 ||
@@ -814,13 +841,15 @@ final class SmokePilot {
             meet("undocked");
             if(owner)stale(client,1);
             until("docked across a normal sync",()->elapsed>361 && blocks>0 && post>10 &&
-                observedIdle && plasmaBlocks>0 && plasmaSamples>=10 && armedMining>=10);
+                observedIdle && plasmaBlocks>0 && plasmaSamples>=10 && armedMining>=10 &&
+                lateRain && lateFire && lateDamage && rainSamples>=10 && flameSamples>=10 && fireHits>=10);
             meet("checked");
             if(!client.isConnected()||spawns!=0||waiting!=0||problem!=null)
                 throw new AssertionError("unexpected launch while docking",problem);
             System.out.println("SMOKE_OK dock client="+Version.buildString()+" owner="+pilot+
                 " old="+original+" new="+replacement+" incite ticks="+(int)elapsed+" blocks="+blocks+" spawns="+spawns+
-                " plasma="+plasmaSamples+" hp=121.25 miningFire="+armedMining);
+                " plasma="+plasmaSamples+" hp=121.25 miningFire="+armedMining+
+                " rain="+rainSamples+" flames="+flameSamples+" hits="+fireHits);
             return;
         }
         if(loss){

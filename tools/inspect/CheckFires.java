@@ -54,13 +54,9 @@ public final class CheckFires {
     }
 
     static void tick() {
-        var order=active();
-        order.sort(Comparator.comparingInt(f->f.id));
-        for(int i=0;i<order.size();i++) {
-            Fire f=order.get(i);
-            f.update();
-            for(Fire next:active()) if(!order.contains(next)) order.add(next);
-        }
+        // Use the engine's live cursor. Removals swap the last actor
+        // into the current slot, including a fire created this tick.
+        Groups.all.update(member->member instanceof Fire);
     }
 
     static void check(DataInputStream data, String label, Fire fire) throws IOException {
