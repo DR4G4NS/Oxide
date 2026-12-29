@@ -1059,7 +1059,10 @@ public final class SmokeJoin1597 {
         static final int unloader = 112 << 16 | 122, outlet = 110 << 16 | 122;
         static final int direct = 36 << 16 | 100, linked = 46 << 16 | 101;
         static final int factory = 104 << 16 | 110, upgrade = 110 << 16 | 110;
-        static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked, factory, upgrade};
+        static final int dryTank = 117 << 16 | 91, logicVault = 118 << 16 | 98;
+        static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked, factory, upgrade, dryTank};
+        int mirrored;
+        float filled;
         int orderReplies;
         int logicSamples, firstReading = -1, lastReading, copper;
         boolean logicVerified;
@@ -1088,6 +1091,9 @@ public final class SmokeJoin1597 {
         void predict(arc.net.Connection connection) {
             if (Vars.state.rules.allowCoreUnloaders != requester)
                 throw new AssertionError("initial unloader permission");
+            if (Vars.world.build(dryTank).liquids.get(mindustry.content.Liquids.water) != 0 ||
+                    Vars.world.build(logicVault).items.get(mindustry.content.Items.silicon) != 0)
+                throw new AssertionError("line started before switch");
             if (requester) ruleAt = 0;
             for (int pos : new int[]{direct, linked}) {
                 var receiver = Vars.world.build(pos);
@@ -1212,7 +1218,14 @@ public final class SmokeJoin1597 {
                     var build = block.newBuilding().create(block, mindustry.game.Team.sharded);
                     build.readSync(arc.util.io.Reads.get(in), build.version());
                     int x = pos >> 16;
-                    if (pos == (118 << 16 | 98)) {
+                    if (pos == dryTank && elapsed - correctedAt > 360) {
+                        filled = build.liquids.get(mindustry.content.Liquids.water);
+                        if (block.id != 289 || build.enabled || Math.round(filled) != 120)
+                            throw new AssertionError("conduit wake delivered " + filled);
+                        flow |= 512;
+                        continue;
+                    }
+                    if (pos == logicVault) {
                         if (block != mindustry.content.Blocks.vault) throw new AssertionError("missing logic vault");
                         copper = build.items.get(mindustry.content.Items.copper);
                         int reading = build.items.get(mindustry.content.Items.lead);
@@ -1221,7 +1234,11 @@ public final class SmokeJoin1597 {
                         if (firstReading < 0) firstReading = reading;
                         lastReading = reading;
                         logicSamples++;
-                        if (elapsed - correctedAt > 360 && reading > firstReading) logicVerified = true;
+                        if (elapsed - correctedAt > 360 && reading > firstReading) {
+                            mirrored = build.items.get(mindustry.content.Items.silicon);
+                            if (mirrored != 120) throw new AssertionError("logic reads " + mirrored + " water");
+                            logicVerified = true;
+                        }
                         continue;
                     }
                     if ((pos == factory || pos == upgrade) && elapsed - correctedAt > 360) {
@@ -1372,6 +1389,8 @@ public final class SmokeJoin1597 {
                 + " hot=9990 cold=10000 slag=10 ticks=" + elapsed);
             System.out.println("SMOKE_OK mass driver client=" + Version.buildString() + " cargo=35/18"
                 + " senderSnapshots=" + sent + " receiverSnapshots=" + delivered + " ticks=" + elapsed);
+            System.out.println("SMOKE_OK conduit client=" + Version.buildString() + " mirrored=" + mirrored
+                + " water=" + filled + " samples=" + logicSamples + " ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK logic belt client=" + Version.buildString()
                 + " lead=" + lastReading + " copper=" + copper + " samples=" + logicSamples + " ticks=" + elapsed);
             System.out.println("SMOKE_OK router client=" + Version.buildString()

@@ -9,6 +9,11 @@ import zlib
 from client_smoke import ROOT, prepare_clients, running, wait_ready
 
 
+def processor_config(code):
+    payload = zlib.compress(struct.pack(">Bi", 1, len(code)) + code + bytes(4))
+    return list(struct.pack(">Bi", 14, len(payload)) + payload)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("port", nargs="?", type=int, default=6602)
@@ -63,7 +68,6 @@ op mod phase @tick 60
 op greaterThan run phase 15
 control enabled belt run 0 0 0
 end"""
-        payload = zlib.compress(struct.pack(">Bi", 1, len(code)) + code + bytes(4))
         for x, y, block in [(115, 98, 412), (116, 98, 257), (118, 98, 346), (120, 100, 443)]:
             pos = (x << 16) | y
             radius = int(block == 346)
@@ -71,9 +75,32 @@ end"""
                      for j in range(-radius, radius+1)]
             config = [5, 0, 0, 0] if block == 412 else [0]
             if block == 443:
-                config = list(struct.pack(">Bi", 14, len(payload)) + payload)
+                config = processor_config(code)
             world["tiles"].append(dict(tile, position=pos, block=block, occupied=cells, config=config,
                                        inventory=[], power_links=[], enabled=True, health=10.0))
+        # Both peers join with a dry line. After the builder switches it on,
+        # wait long enough for all conduits to sleep. Read the final volume
+        # through both a normal vault sync and the tank's private snapshot.
+        monitor = b"""getblock building gate 88 115
+sensor closed gate @enabled
+jump 0 notEqual closed 0
+wait 1.2
+getblock building faucet 121 91
+getblock building tank 117 91
+getblock building store 118 98
+control enabled faucet 1 0 0 0
+sensor water tank @water
+op add rounded water 0.5
+setprop @silicon store rounded
+jump 8 always 0 0"""
+        for x, block in [(117, 289), (118, 288), (119, 286), (120, 296), (121, 414)]:
+            pos = (x << 16) | 91
+            world["tiles"].append(dict(tile, position=pos, block=block, occupied=[pos], rotation=2,
+                                       config=[5, 4, 0, 0] if block == 414 else [0],
+                                       inventory=[], power_links=[], enabled=117 < x < 121, health=10.0))
+        pos = (120 << 16) | 94
+        world["tiles"].append(dict(tile, position=pos, block=443, occupied=[pos], enabled=True,
+                                   config=processor_config(monitor), inventory=[], power_links=[], health=10.0))
         # Both clients predict this shot. Only the receiving driver can
         # own the two stacks after the first ordinary six-second sync.
         for x in (80, 100):
@@ -187,6 +214,8 @@ end"""
                         or f"SMOKE_OK mixed client={build} " not in text
                         or f"place=true idle=true break=true mode={args.mode} firingBuilder=true chat=true predictedShot=true duplicateCalls=0" not in text):
                     raise RuntimeError(f"missing success marker for {build}")
+                if args.mode == "survival" and f"SMOKE_OK conduit client={build} mirrored=120 " not in text:
+                    raise RuntimeError(f"missing conduit wake trace for {build}")
                 if args.mode == "survival" and f"SMOKE_OK logic belt client={build} " not in text:
                     raise RuntimeError(f"missing processor vault trace for {build}")
                 if args.mode == "survival" and f"SMOKE_OK router client={build} " not in text:
