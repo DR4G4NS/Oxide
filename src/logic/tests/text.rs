@@ -65,7 +65,30 @@ fn programs() -> Vec<String> {
     ] {
         cases.push(format!("print {value}\nprint \" = {{0}}\"\nformat {value}"));
     }
+    for name in [
+        "center",
+        "top",
+        "bottom",
+        "left",
+        "right",
+        "topLeft",
+        "topRight",
+        "bottomLeft",
+        "bottomRight",
+    ] {
+        cases.push(format!("set {name} 75\nprint {name}\nprint @{name}"));
+    }
     cases
+}
+
+#[test]
+fn alignment_names_without_the_prefix_are_writable() {
+    let state = run(
+        "set left 22\nset right 3\nop sub center left right\nprint center\nprint @center",
+        1,
+        5,
+    );
+    assert_eq!(state.text_buffer, "191");
 }
 
 #[test]
@@ -93,5 +116,5 @@ fn processor_print_and_format_preserve_utf16_units_between_instructions() {
     if let Some(dir) = std::env::var_os("OXIDE_LOGIC_FIXTURES") {
         std::fs::write(std::path::Path::new(&dir).join("text.bin"), bytes).unwrap();
     }
-    assert_eq!(totals, [196, 737, 81893]);
+    assert_eq!(totals, [205, 764, 81943]);
 }

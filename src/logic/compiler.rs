@@ -332,19 +332,18 @@ impl Assembler {
             }
             return idx;
         }
-        // GlobalVars registers Arc Align values used by `draw print` as
-        // constants. Keep these aliases numeric so ordinary source such as
-        // `draw print 0 0 @topLeft` does not allocate a writable variable.
+        // Only the prefixed Arc Align names are constants. Bare names can
+        // hold numbers or building references across instructions.
         let align = match cleaned.as_str() {
-            "@center" | "center" => Some(1.0),
-            "@top" | "top" => Some(2.0),
-            "@bottom" | "bottom" => Some(4.0),
-            "@left" | "left" => Some(8.0),
-            "@right" | "right" => Some(16.0),
-            "@topLeft" | "topLeft" => Some(10.0),
-            "@topRight" | "topRight" => Some(18.0),
-            "@bottomLeft" | "bottomLeft" => Some(12.0),
-            "@bottomRight" | "bottomRight" => Some(20.0),
+            "@center" => Some(1.0),
+            "@top" => Some(2.0),
+            "@bottom" => Some(4.0),
+            "@left" => Some(8.0),
+            "@right" => Some(16.0),
+            "@topLeft" => Some(10.0),
+            "@topRight" => Some(18.0),
+            "@bottomLeft" => Some(12.0),
+            "@bottomRight" => Some(20.0),
             _ => None,
         };
         if let Some(value) = align.or_else(|| parse_number(&cleaned)) {

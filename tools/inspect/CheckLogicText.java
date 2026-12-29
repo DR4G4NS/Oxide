@@ -17,7 +17,7 @@ public final class CheckLogicText {
         int programs = 0, steps = 0, units = 0, differences = 0, partial = 0;
         var path = Path.of(args[0],"text.bin");
         try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(path)))) {
-            for (; programs<196; programs++) {
+            for (; programs<205; programs++) {
                 String code = in.readUTF();
                 var exec = new LExecutor();
                 exec.team = Team.sharded;

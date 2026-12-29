@@ -648,8 +648,9 @@ Regenerate the constants with
 [ExportLogicLiterals](tools/inspect/ExportLogicLiterals.java) and the
 `colors` or `access` argument on each supported JAR.
 
-[CheckLogicText](tools/inspect/CheckLogicText.java) compares 81,893 UTF-16
-units after 737 instructions in 196 programs. `format` consumes the first
+[CheckLogicText](tools/inspect/CheckLogicText.java) compares 81,943 UTF-16
+units after 764 instructions in 205 programs. The nine alignment constants
+need an `@` prefix. Plain names such as `left` remain writable. `format` consumes the first
 occurrence of the lowest single-digit placeholder. A pair issued by two
 `printchar` calls can span ticks. The probe includes 53 intermediate buffers
 ending in a high surrogate, numeric rounding and object truncation at 400
