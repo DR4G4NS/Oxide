@@ -18,6 +18,12 @@ pub struct ServerConfig {
     #[arg(long)]
     pub no_tui: bool,
 
+    /// IPv4 or IPv6 address for the game sockets. A specific address
+    /// disables the additional wildcard multicast discovery listener.
+    #[arg(long, default_value = "0.0.0.0")]
+    pub bind: std::net::IpAddr,
+
+    /// Override the saved game port for this process. Zero selects a free port.
     #[arg(short, long, default_value_t = 6567)]
     pub port: u16,
 
@@ -113,6 +119,14 @@ impl ServerConfig {
         admin
     }
 
+    pub fn game_port(&self, args: &clap::ArgMatches, admin: &Administration) -> u16 {
+        if args.value_source("port") == Some(clap::parser::ValueSource::CommandLine) {
+            self.port
+        } else {
+            admin.hosting().port
+        }
+    }
+
     /// Selects the dashboard without making terminal detection part of the
     /// configuration model.  `--no-tui` always wins for programmatic callers;
     /// clap prevents users from passing it together with `--tui`.
@@ -128,6 +142,35 @@ mod tests {
 
     fn config(args: &[&str]) -> ServerConfig {
         ServerConfig::try_parse_from(args).expect("valid server arguments")
+    }
+
+    #[test]
+    fn port_overrides_are_process_local_and_preserve_the_operator_default() {
+        use clap::{CommandFactory, FromArgMatches};
+        let path =
+            std::env::temp_dir().join(format!("oxide-game-port-{}.json", rand::random::<u64>()));
+        let admin = super::Administration::with_file(path.clone());
+        let load = |extra: &[&str]| {
+            let args = ServerConfig::command().try_get_matches_from(extra).unwrap();
+            let config = ServerConfig::from_arg_matches(&args).unwrap();
+            let saved = config.administration(&args, path.clone());
+            (config.bind.to_string(), config.game_port(&args, &saved))
+        };
+        assert_eq!(load(&["oxide"]), ("0.0.0.0".to_owned(), 6567));
+        admin.set_hosting("port", "7020").unwrap();
+        for bad in ["-1", "65536", "5.5", "abc"] {
+            assert!(admin.set_hosting("port", bad).is_err());
+        }
+        assert_eq!(
+            load(&["oxide", "--bind", "::1", "-p", "0"]),
+            ("::1".to_owned(), 0)
+        );
+        assert_eq!(load(&["oxide", "--port", "6567"]).1, 6567);
+        assert_eq!(load(&["oxide"]).1, 7020);
+        assert!(ServerConfig::try_parse_from(["oxide", "--bind", "::ffff::"]).is_err());
+        admin.set_hosting("port", "default").unwrap();
+        assert_eq!(load(&["oxide"]).1, 6567);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

@@ -39,12 +39,22 @@ public final class CheckHosting {
         eq("enabled default",false,Config.autosave.bool());
         eq("spacing default",300,Config.autosaveSpacing.num());
         eq("amount default",10,Config.autosaveAmount.num());
-        if(CheckHosting.class.getResource("/mindustry/server/ServerControl.class")!=null){
-            Class<?> cls=Class.forName("mindustry.server.ServerControl");
-            server=cls.getConstructor(String[].class).newInstance((Object)new String[0]);
-            commands=(CommandHandler)cls.getField("handler").get(server);
-            pause=cls.getDeclaredField("autoPaused");
-            pause.setAccessible(true);
+        try(var input=new DataInputStream(Files.newInputStream(root.resolve("startup.bin")))){
+            eq("default port",input.readInt(),Config.port.num());
+            eq("empty startup",input.readUTF(),Config.startCommands.string());
+            Config.startCommands.set(input.readUTF());
+            if(CheckHosting.class.getResource("/mindustry/server/ServerControl.class")!=null){
+                Class<?> cls=Class.forName("mindustry.server.ServerControl");
+                server=cls.getConstructor(String[].class).newInstance((Object)new String[0]);
+                commands=(CommandHandler)cls.getField("handler").get(server);
+                pause=cls.getDeclaredField("autoPaused");
+                pause.setAccessible(true);
+                eq("startup port",input.readInt(),Config.port.num());
+                eq("next launch",input.readUTF(),Config.startCommands.string());
+                eq("welcome",input.readUTF(),Config.motd.string());
+                eq("presence",input.readBoolean(),Config.showConnectMessages.bool());
+                eq("end of startup",-1,input.read());
+            }
         }
         Log.level=Log.LogLevel.err;
         Config.autosaveSpacing.set(2);
@@ -143,6 +153,6 @@ public final class CheckHosting {
         CheckCampaign.stopPathfinder();
         eq("Oxide save",47,state.wave);
         System.out.println("OK hosting build="+Version.buildString()+" steps="+steps+" saves="+saves+
-            " restores="+restores+" wave="+state.wave+" serverCommands="+opens);
+            " restores="+restores+" wave="+state.wave+" serverCommands="+opens+" startupPort="+Config.port.num());
     }
 }

@@ -46,6 +46,7 @@ for scenario in "" sync mining cargo possession handoff; do
 done
 
 # Each scenario below connects both client builds to one server.
+python3 tools/smoke/smoke_endpoints.py 6639 "${simulation[@]}"
 python3 tools/smoke/smoke_reconnect.py 6630 "${simulation[@]}"
 python3 tools/smoke/smoke_contest.py 6614 "${simulation[@]}"
 python3 tools/smoke/smoke_pilot.py 6616 "${simulation[@]}"

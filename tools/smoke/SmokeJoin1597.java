@@ -46,6 +46,7 @@ import mindustry.world.Tile;
  * Exercises the official JAR on real ArcNet TCP/UDP sockets.
  */
 public final class SmokeJoin1597 {
+    private static final String HOST = System.getProperty("oxide.smoke.host", "127.0.0.1");
     // ArcNet registration only binds the two transports. The initial
     // world can precede the avatar, so wait for its Player reference.
     private static final CountDownLatch avatarReady = new CountDownLatch(1);
@@ -61,14 +62,14 @@ public final class SmokeJoin1597 {
         var request = ByteBuffer.allocate(64);
         new ArcNetProvider.PacketSerializer().write(request, arc.net.FrameworkMessage.discoverHost);
         try (var socket = new java.net.DatagramSocket()) {
-            socket.connect(java.net.InetAddress.getByName("127.0.0.1"), port);
+            socket.connect(java.net.InetAddress.getByName(HOST), port);
             socket.setSoTimeout(5000);
             socket.send(new java.net.DatagramPacket(request.array(), request.position()));
             var reply = new java.net.DatagramPacket(new byte[500], 500);
             socket.receive(reply);
             var bytes = ByteBuffer.wrap(reply.getData(), 0, reply.getLength());
-            Host host = mindustry.net.NetworkIO.readServerData(0, "127.0.0.1", bytes);
-            if (bytes.hasRemaining() || host.version != Version.build || host.port != port
+            Host host = mindustry.net.NetworkIO.readServerData(0, HOST, bytes);
+            if (bytes.hasRemaining() || host.version != Version.build || host.port != (short)port
                     || !host.versionType.equals(Version.type) || host.name.isEmpty()
                     || host.mapname.isEmpty() || host.playerLimit <= 0
                     || trace != null && !host.mode.name().equals(trace.states[0].split(":", 2)[0])) {
@@ -1556,7 +1557,7 @@ public final class SmokeJoin1597 {
         boolean custom = takeover && args.length > 3 && args[3].equals("custom");
         boolean duplicate = role.equals("duplicate");
         CountDownLatch loaded = new CountDownLatch(1);
-        boolean joinOnly = returning || role.equals("join-only") || cargoJoin || replaced || takeover;
+        boolean joinOnly = role.equals("endpoint") || returning || role.equals("join-only") || cargoJoin || replaced || takeover;
         boolean consoleMode = args.length > 1 && args[1].equals("console");
         boolean builder = args.length > 1 && args[1].equals("mixed-builder");
         boolean breaker = args.length > 1 && args[1].equals("mixed-breaker");
@@ -2093,7 +2094,7 @@ public final class SmokeJoin1597 {
 
         client.start();
         try {
-            client.connect(5000, "127.0.0.1", connectPort, connectPort);
+            client.connect(5000, HOST, connectPort, connectPort);
             if (returning) {
                 var packet = pending.poll(5, TimeUnit.SECONDS);
                 if (packet == null) throw new AssertionError("missing ArcNet connection");
@@ -2128,6 +2129,13 @@ public final class SmokeJoin1597 {
                         + " confirmed=" + confirmed.get()
                         + " missingPostJoinPackets=" + joinedTraffic.getCount()
                         + " protocolError=" + client.getLastProtocolError());
+            }
+            if(role.equals("endpoint")){
+                if(!listing.name.equals(args[2]) || !client.isConnected() || !confirmed.get())
+                    throw new AssertionError("unexpected startup listing "+listing.name);
+                checkPlayers(port,1,"endpoint");
+                System.out.println("SMOKE_OK endpoint client="+Version.buildString()+" host="+HOST+" port="+port);
+                return;
             }
             if(campaign!=null){
                 if(!campaign.done.await(45,TimeUnit.SECONDS) || !client.isConnected() ||

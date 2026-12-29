@@ -289,6 +289,14 @@ and construction state.
 
 ## Protocol contract
 
+[Game sockets](src/network/listener/endpoints.rs) bind TCP first and use
+its local address and actual port for UDP. Only an ephemeral request
+retries on UDP conflicts. An explicit IPv6 binding accepts IPv6 only.
+The separate LAN discovery receiver is active on wildcard IPv4 hosts
+unless the game socket already occupies the multicast port. The saved
+port is read once at startup. The console then runs a snapshot of
+`startCommands`, including any changes for the following boot.
+
 1. A packet has a fixed ID, direction, variant, priority, and transport. Do not reuse an S→C layout for C→S.
 2. IDs come from the target JAR registry (`compat/<build>/packets.json`). Never from local enum order.
 3. Field order and width are confirmed with `javap` + JAR `TypeIO`. `byte`/`short`/`int` are not interchangeable.

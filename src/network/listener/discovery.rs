@@ -198,8 +198,9 @@ mod tests {
                 state.wave.store(123, Ordering::Relaxed);
                 state.players_count.store(7, Ordering::Relaxed);
                 *state.discovery_mode.write() = Some((mode, field(50, "")));
-                let udp = encode_server_info(&info, &state, &admin, 7123);
-                let lan = lan_data(&info, &state, &admin, 7123);
+                let port = [7123, 1, 6567, 32767, 32768, 49153, 65535][trial];
+                let udp = encode_server_info(&info, &state, &admin, port);
+                let lan = lan_data(&info, &state, &admin, port);
                 assert_eq!(lan.len(), 500);
                 assert!(lan.starts_with(&udp));
                 assert!(lan[udp.len()..].iter().all(|b| *b == 0));

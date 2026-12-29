@@ -231,7 +231,8 @@ Run
 for datagram isolation, packet direction and input limits.
 
 [CheckDiscovery](tools/inspect/CheckDiscovery.java) compares 35 listings in
-all five modes. On the game port, each response ends after the advertised
+all five modes, including ports 32767, 32768 and 65535. Both JARs read
+the advertised port as a signed short. On the game port, each response ends after the advertised
 port. The LAN receiver sends all 500 bytes of the buffer, with zero padding.
 Each text limit counts UTF-8 bytes. If a limit cuts the final character, the
 client displays a replacement character. The test alternates six local requests
@@ -241,6 +242,13 @@ profiles to reduce UDP amplification. The [Rust
 test](src/network/listener/discovery.rs) also changes the source port per
 request and verifies two matches can bind the same LAN discovery port.
 Run `cargo test --locked --lib listener::discovery -- --test-threads=1`.
+
+Run `python3 tools/smoke/smoke_endpoints.py 6639` on a host with both
+loopbacks to verify the game sockets with both clients. This starts on a
+system-selected IPv4 port, saves the next port and command list, then
+restarts on IPv6. Each client checks the advertisement, ArcNet registration,
+world transfer and confirmed population. Repeat with
+`--simulation-version 160.5` for the earlier simulation.
 
 ### Player and unit movement
 
@@ -323,7 +331,9 @@ targets. Run `python3 tools/smoke/smoke_reconnect.py` and repeat with
 dedicated server clock, eight due saves, file selection under distinct
 and tied modification times, and a live MSAV recorded at wave 47. The
 server JARs also execute the actual console commands, including manual
-pause, retention and `loadautosave`. The desktop JARs provide Arc's
+pause, retention and `loadautosave`. Their startup handler verifies
+`startCommands` order, invalid and empty entries, a case-insensitive
+setting and an edit to the next startup list. The desktop JARs provide Arc's
 interval and collection behavior and the official save reader.
 
 `config autoPause true` pauses a hosted game with no confirmed players.

@@ -21,6 +21,7 @@ import mindustry.net.NetworkIO;
  * responders. Send both requests to loopback on ephemeral ports. */
 public final class CheckDiscovery {
     static int cases, cuts;
+    static final int[] ports={7123,1,6567,32767,32768,49153,65535};
     static final int[] widths={100,64,32,100,50};
 
     static String value(int slot,int test){
@@ -38,7 +39,7 @@ public final class CheckDiscovery {
         Vars.state.rules.modeName=test==0?null:value(4,test);
         Vars.state.wave=123;
         Core.settings.put("totalPlayers",7);
-        Core.settings.put("port",7123);
+        Core.settings.put("port",ports[test]);
         return NetworkIO.writeServerData().flip();
     }
 
@@ -52,7 +53,7 @@ public final class CheckDiscovery {
             throw new AssertionError("discovery "+mode+" case="+test+" byte="+mismatch+" lengths="+len+"/"+udp.length+"/"+lan.length);
         var host=NetworkIO.readServerData(0,"127.0.0.1",official);
         if(official.hasRemaining() || host.mode!=mode || host.players!=7 || host.wave!=123 ||
-           host.port!=7123 || host.playerLimit!=20 || (test==0 && (host.modeName!=null || !host.description.isEmpty())))
+           host.port!=(short)ports[test] || host.playerLimit!=20 || (test==0 && (host.modeName!=null || !host.description.isEmpty())))
             throw new AssertionError("decoded listing "+mode);
         if(host.mapname.endsWith("\ufffd"))cuts++;
         cases++;

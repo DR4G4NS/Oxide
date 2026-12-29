@@ -15,6 +15,13 @@ Keep the remaining case if a test covers only part of a divergence.
 
 ## Remaining vanilla behaviour and validation gaps
 
+### Discovery requests on 160.5
+
+[CheckDiscovery](tools/inspect/CheckDiscovery.java) observes six replies
+to six rapid queries from one address on 160.5 and five on 160.9. Oxide
+keeps the newer five-per-second limit on both profiles. The shared quota
+covers direct and LAN queries.
+
 ### Null items in old entity framing examples
 
 Eight [frozen examples](tests/fixtures/msav-world-entities/) use a Dagger

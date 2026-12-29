@@ -725,6 +725,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "paused_server_sends_current_health_in_chunks_and_observes_the_runtime_interval",
         ], "CheckSnapshotClock", f"OK snapshot clock build={target.build} updates=192 health=340 batches=[200, 200, 40, 200, 40]")
         fixture_probe(jar_path, tmp_path, "OXIDE_HOSTING_FIXTURES", [
+            "startup_commands_preserve_order_and_only_edit_the_next_invocation",
             "server_autosaves_follow_arc_time_manual_pause_ownership_and_file_selection",
         ], "CheckHosting", f"OK hosting build={target.build} steps=18 saves=8 restores=2 wave=47")
         fixture_probe(jar_path, tmp_path, "OXIDE_CLIENT_FIXTURES", [

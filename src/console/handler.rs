@@ -45,6 +45,24 @@ impl ConsoleHandler {
         }
     }
 
+    /// Capture once. A command that changes startCommands takes effect only
+    /// on the following boot. Arc does not trim spaces after the comma.
+    pub async fn run_startup_commands(&self) -> bool {
+        let commands = self.admin.hosting().start_commands;
+        for line in commands.trim_end_matches(',').split_terminator(',') {
+            if line.starts_with(char::is_whitespace) || line.is_empty() {
+                warn!("Invalid startup command: '{line}'");
+                continue;
+            }
+            if let Some(command) = ServerCommand::parse(line) {
+                if self.handle_command(command).await {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     pub async fn run_interactive_loop(&self) {
         info!("Mindustry Headless Console Ready. Type 'help' for commands.");
         // A pending Tokio stdin read cannot be cancelled at runtime shutdown.
@@ -1126,6 +1144,54 @@ mod tests {
         let (tx, rx) = mpsc::unbounded_channel();
         let network = NetworkControl { sender: tx };
         (ConsoleHandler::new(state, admin, tick_engine, network), rx)
+    }
+
+    #[tokio::test]
+    async fn startup_commands_preserve_order_and_only_edit_the_next_invocation() {
+        use crate::network::codec::Writes;
+        let (handler, _rx) = harness("startup");
+        let mut records = Vec::new();
+        let commands = "config port 6809,config motd First, config port 8,,config port bad,config MOTD Server ready,config StartCommands config port 7019,config showConnectMessages off,config port 7017,,";
+        assert!(!handler.run_startup_commands().await);
+        let original = handler.admin.hosting();
+        assert_eq!(original.port, 6567);
+        assert!(original.start_commands.is_empty());
+        records.write_i(original.port.into()).unwrap();
+        records.write_utf(&original.start_commands).unwrap();
+        handler
+            .handle_command(
+                ServerCommand::parse(&format!("config startCommands {commands}")).unwrap(),
+            )
+            .await;
+        records
+            .write_utf(&handler.admin.hosting().start_commands)
+            .unwrap();
+        assert!(!handler.run_startup_commands().await);
+        let saved = handler.admin.hosting();
+        assert_eq!(saved.port, 7017);
+        assert_eq!(saved.start_commands, "config port 7019");
+        assert_eq!(saved.motd, "Server ready");
+        assert!(!saved.show_connect_messages);
+        records.write_i(saved.port.into()).unwrap();
+        records.write_utf(&saved.start_commands).unwrap();
+        records.write_utf(&saved.motd).unwrap();
+        records.write_bool(saved.show_connect_messages).unwrap();
+        assert!(!handler.run_startup_commands().await);
+        assert_eq!(handler.admin.hosting().port, 7019);
+        if let Some(dir) = std::env::var_os("OXIDE_HOSTING_FIXTURES") {
+            std::fs::write(std::path::Path::new(&dir).join("startup.bin"), records).unwrap();
+        }
+        handler
+            .admin
+            .set_hosting("startCommands", "exit,config port 1")
+            .unwrap();
+        assert!(handler.run_startup_commands().await);
+        assert_eq!(handler.admin.hosting().port, 7019);
+        handler
+            .admin
+            .set_hosting("startCommands", "default")
+            .unwrap();
+        assert!(!handler.run_startup_commands().await);
     }
 
     #[tokio::test]

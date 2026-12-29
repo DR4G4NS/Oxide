@@ -981,22 +981,6 @@ impl Administration {
         values
     }
 
-    // SOL-012 REMAINING (needs listener.rs / console wiring; the state model
-    // above is complete, these hooks are out of scope for this file):
-    // - autosave timer hook: from the game loop call `autosave_due(elapsed)`
-    //   each tick; on true, write the world save and reset the local timer.
-    //   Honor `autosave_interval_secs` (Java: Trigger.update +
-    //   autosaveCount.get(Config.autosaveSpacing * 60), gated by
-    //   Config.autosave on/off — ServerControl.java:227-241).
-    // - map rotation on game-over: in the GameOver path call `advance_map()`
-    //   and schedule the returned map after `round_wait_ticks` (Java:
-    //   gameOverListener -> maps.getNextMap + Config.roundExtraTime,
-    //   ServerControl.java:80-97).
-    // - console commands (ServerControl.java): `nextmap <name>` (set
-    //   map_list/set_map_index or a one-shot override), `shuffle
-    //   <none|all|custom|builtin>` (ShuffleMode), `roundtime <seconds>`,
-    //   `autosave <on|off>` + `autosaveSpacing` config.
-
     // --- persistence ---
 
     /// Loads persisted state from the configured file (if it exists).

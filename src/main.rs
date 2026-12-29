@@ -19,6 +19,8 @@ use tracing_subscriber::FmtSubscriber;
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = ServerConfig::command().get_matches();
     let config = ServerConfig::from_arg_matches(&args).unwrap_or_else(|err| err.exit());
+    let admin = config.administration(&args, "admin-data.json".into());
+    let port = config.game_port(&args, &admin);
     let use_tui = config.should_use_tui(
         std::io::stdin().is_terminal(),
         std::io::stdout().is_terminal(),
@@ -50,7 +52,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     info!(
         "Configuration: Port={}, MaxPlayers={}, TargetTPS={}",
-        config.port, config.max_players, config.tps
+        port,
+        admin.get_player_limit(),
+        config.tps
     );
 
     let mut state = GameState::new();
@@ -113,7 +117,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if config.develop {
         info!(target: "develop", "develop mode enabled: dump every {} ms", config.develop_interval_ms);
     }
-    let admin = config.administration(&args, "admin-data.json".into());
 
     // Auto-start hosting on configured map and game mode
     let mode = GameMode::from_name(&config.mode).unwrap_or(GameMode::Survival);
@@ -127,8 +130,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let tick_engine = Arc::new(TickEngine::new(config.tps, state.clone()));
     let _tick_handle = tick_engine.clone().start_loop();
 
-    // Start Tokio TCP Listener on port 6567 (accepts incoming Mindustry clients)
-    let net_listener = NetworkListener::new(config.port, state.clone(), admin.clone())
+    let net_listener = NetworkListener::new(port, state.clone(), admin.clone())
+        .with_bind_address(config.bind)
         .with_save_path(config.save_file)
         .with_map_path(config.map_file)
         .with_tps(config.tps);
@@ -137,6 +140,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Launch interactive server console
     let console = ConsoleHandler::new(state, admin, tick_engine, network_control);
+    if console.run_startup_commands().await {
+        console.shutdown().await?;
+        return Ok(());
+    }
     let interactive = async {
         if let Some(logs) = tui_logs {
             if let Err(error) = tui::run(&console, logs.clone(), force_tui).await {

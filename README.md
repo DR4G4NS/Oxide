@@ -60,6 +60,8 @@ cargo run --release --locked -- --no-tui --port 6567 --save-file world-delta.jso
 
 Wait for `Headless Console Ready`. In either client, open **Play → Join Game → Add Server** and enter `127.0.0.1:6567`. For other machines, use the host's address and allow **TCP and UDP** on the same port. Type `status` and `players` in the server console to confirm the join.
 
+The default game address is `0.0.0.0`. For local use, choose `--bind 127.0.0.1` or `--bind ::1`. Both disable LAN multicast. `config port 7123` sets the port for the next boot. An explicit `--port` takes precedence for one process. With `--port 0`, direct connections use the port printed at startup. For automatic discovery, choose a port from 1 to 32767 because the official client reads a signed number.
+
 The launcher selects the dashboard for an interactive terminal. Use `--tui` to force it, `--no-tui` for the line console and `--help` to inspect the available options. Unattended runs continue after standard input closes. Use `--start-paused` to let players join a saved match before the first simulation step, then enter `pause off` to resume.
 
 Use `exit` or Ctrl+C to shut down. On Unix, a service manager can send `SIGTERM`. Oxide saves the world and administration data before exiting, even when paused. Wait for `Shutdown complete` before moving the files. A failed final write returns a nonzero exit code.
@@ -105,6 +107,7 @@ The server runs without a JVM. For autonomous base construction, place the selec
 | `save before`, `load before` | Write or restore an Oxide JSON slot |
 | `save-msav before`, `load-msav before` | Export or resume a native Mindustry match |
 | `saves` | List available slots |
+| `config startCommands config motd Welcome,config autoPause true` | Run commands in order at startup. Leave no space after the comma. Clear with `config startCommands default` |
 | `config autoPause true` | Pause when the last confirmed player leaves |
 | `config autosave true`, `config autosaveAmount 10`, `config autosaveSpacing 300` | Rotate native saves every 300 seconds of play |
 | `config motd Welcome`, `config showConnectMessages false` | Set a private greeting or hide public connection notices |
@@ -234,6 +237,8 @@ cargo run --release --locked -- --no-tui --port 6567 --save-file world-delta.jso
 
 Cuando aparezca `Headless Console Ready`, abre **Jugar → Unirse a partida → Añadir servidor** e introduce `127.0.0.1:6567`. Para jugar desde otro equipo, usa la dirección del anfitrión y habilita **TCP y UDP** en el mismo puerto. Comprueba las conexiones con `status` y `players`.
 
+El servidor usa `0.0.0.0` por defecto. Para uso local elige `--bind 127.0.0.1` o `--bind ::1`. Ambas opciones desactivan el descubrimiento multidifusión en la LAN. `config port 7123` fija el puerto para el próximo arranque y `--port` lo sustituye solo para esa ejecución. Con `--port 0` usa el puerto que se imprime al arrancar para las conexiones directas. Para el descubrimiento automático elige entre 1 y 32767 porque el cliente oficial interpreta el número con signo.
+
 En una terminal interactiva, el panel se abre de forma automática. `--no-tui` selecciona la consola de texto y `--tui` fuerza el panel. Puedes consultar todas las opciones con `--help`. El servidor sigue activo si se cierra la entrada estándar. Usa `--start-paused` para que los jugadores entren en una partida guardada antes del primer paso de simulación y escribe `pause off` para reanudar.
 
 Para detener el servidor usa `exit` o Ctrl+C. En Unix, el gestor de servicios también puede enviar `SIGTERM`. Oxide guarda la partida y los datos de administración al salir, incluso en pausa. Espera a que aparezca `Shutdown complete` antes de mover los archivos. Si falla el guardado final, el proceso devuelve un código de error.
@@ -274,6 +279,7 @@ El servidor funciona sin una JVM. Para que la IA pueda usar los diseños origina
 | `save antes`, `load antes` | Guardar o restaurar un punto de control de Oxide |
 | `save-msav antes`, `load-msav antes` | Exportar o reanudar una partida nativa de Mindustry |
 | `saves` | Consultar las partidas disponibles |
+| `config startCommands config motd Bienvenido,config autoPause true` | Ejecutar comandos en orden al arrancar, sin espacio tras la coma. Borrar con `config startCommands default` |
 | `config autoPause true` | Pausar al salir el último jugador confirmado |
 | `config autosave true`, `config autosaveAmount 10`, `config autosaveSpacing 300` | Rotar guardados nativos cada 300 segundos de partida |
 | `config motd Bienvenido`, `config showConnectMessages false` | Configurar un saludo privado u ocultar los avisos públicos de conexión |

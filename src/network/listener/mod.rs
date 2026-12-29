@@ -4,6 +4,7 @@ use crate::network::packets::{KickReason, Packet};
 use crate::state::administration::Administration;
 mod chat;
 mod discovery;
+mod endpoints;
 pub use discovery::encode_server_info;
 mod votes;
 use crate::network::wire::encode::player_message_frame;
@@ -246,6 +247,7 @@ impl DiscoveryWindow {
 
 pub struct NetworkListener {
     pub port: u16,
+    bind_address: IpAddr,
     pub state: GameState,
     pub admin: Administration,
     pub server_info: ServerInfo,
@@ -265,6 +267,7 @@ impl NetworkListener {
         let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
         Self {
             port,
+            bind_address: IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
             state,
             server_info: ServerInfo::from(&admin),
             admin,
@@ -297,6 +300,11 @@ impl NetworkListener {
         self
     }
 
+    pub fn with_bind_address(mut self, address: IpAddr) -> Self {
+        self.bind_address = address;
+        self
+    }
+
     pub fn with_server_info(
         mut self,
         name: String,
@@ -316,9 +324,9 @@ impl NetworkListener {
     /// Starts TCP and UDP on the same port. UDP is mandatory in ArcNet: clients
     /// do not send their ConnectPacket until RegisterUDP has completed.
     pub async fn start(&self) -> Result<(), Box<dyn std::error::Error>> {
-        let addr = format!("0.0.0.0:{}", self.port);
-        let tcp = TcpListener::bind(&addr).await?;
-        let udp = UdpSocket::bind(&addr).await?;
+        let (tcp, udp) =
+            endpoints::game_sockets(SocketAddr::new(self.bind_address, self.port)).await?;
+        let addr = tcp.local_addr()?;
         let std_sock = udp.into_std()?;
         std_sock.set_nonblocking(true)?;
         let _ = std_sock.set_broadcast(true);
@@ -409,7 +417,7 @@ impl NetworkListener {
             discovery.clone(),
             store.registrations.clone(),
         );
-        self.spawn_multicast_discovery(discovery);
+        self.spawn_multicast_discovery(addr, discovery);
         self.spawn_tcp(tcp, connections, store, udp, std_udp);
         Ok(())
     }
@@ -420,12 +428,16 @@ impl NetworkListener {
         self.start().await
     }
 
-    fn spawn_multicast_discovery(&self, discovery: Arc<parking_lot::Mutex<DiscoveryWindow>>) {
-        if self.port != discovery::PORT {
+    fn spawn_multicast_discovery(
+        &self,
+        addr: SocketAddr,
+        discovery: Arc<parking_lot::Mutex<DiscoveryWindow>>,
+    ) {
+        if addr.is_ipv4() && addr.ip().is_unspecified() && addr.port() != discovery::PORT {
             tokio::spawn(discovery::serve(
                 self.state.clone(),
                 self.admin.clone(),
-                self.port,
+                addr.port(),
                 discovery,
             ));
         }
@@ -440,7 +452,7 @@ impl NetworkListener {
     ) {
         let state = self.state.clone();
         let admin = self.admin.clone();
-        let port = self.port;
+        let port = socket.local_addr().expect("bound game socket").port();
         tokio::spawn(async move {
             let mut buf = [0u8; 16_384];
             loop {

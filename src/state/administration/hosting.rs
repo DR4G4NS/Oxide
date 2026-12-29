@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Hosting {
+    pub port: u16,
+    pub start_commands: String,
     pub show_connect_messages: bool,
     pub motd: String,
     pub allow_custom_clients: bool,
@@ -15,6 +17,8 @@ pub(crate) struct Hosting {
 impl Default for Hosting {
     fn default() -> Self {
         Self {
+            port: 6567,
+            start_commands: String::new(),
             show_connect_messages: true,
             motd: "off".to_owned(),
             allow_custom_clients: false,
@@ -80,8 +84,10 @@ impl Activity {
 }
 
 impl Hosting {
-    pub(crate) fn entries(&self) -> [(&'static str, String); 7] {
+    pub(crate) fn entries(&self) -> [(&'static str, String); 9] {
         [
+            ("port", self.port.to_string()),
+            ("startCommands", self.start_commands.clone()),
             (
                 "showConnectMessages",
                 self.show_connect_messages.to_string(),
@@ -122,6 +128,24 @@ impl Administration {
             _ => value.parse::<i32>().map_err(|_| "expected an integer"),
         };
         let result = match key {
+            "port" => {
+                options.port = if value == "default" {
+                    defaults.port
+                } else {
+                    value
+                        .parse()
+                        .map_err(|_| "expected a port from 0 to 65535")?
+                };
+                options.port.to_string()
+            }
+            "startCommands" => {
+                options.start_commands = if value == "default" {
+                    defaults.start_commands
+                } else {
+                    value.replace("\\n", "\n")
+                };
+                options.start_commands.clone()
+            }
             "allowCustomClients" => {
                 options.allow_custom_clients = boolean(defaults.allow_custom_clients);
                 options.allow_custom_clients.to_string()
