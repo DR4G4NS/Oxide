@@ -232,6 +232,52 @@ end"""
         cells = [pos + (i << 16) + j for i in range(-1, 2) for j in range(-1, 2)]
         world["tiles"].append(dict(tile, position=pos, block=346, occupied=cells,
                                    config=[0], enabled=True, inventory=[], power_links=[], health=10.))
+        # Track five active consumers. The Manifold constructor and
+        # shockwave tower eventually stop consuming, so latch each run.
+        meters = b"""getblock building store 118 98
+getblock building point 127 70
+getblock building turret 129 65
+getblock building tower 132 70
+getblock building wave 138 70
+getblock building hangar 144 70
+sensor value point @efficiency
+op max a a value
+sensor value turret @efficiency
+op max b b value
+sensor value tower @efficiency
+op max c c value
+sensor value wave @efficiency
+op max d d value
+sensor value hangar @efficiency
+op max e e value
+op add count a b
+op add count count c
+op add count count d
+op add count count e
+setprop @phase-fabric store count
+end"""
+        world.setdefault("enemies", []).append(dict(seed["enemies"][0], id=3000001,
+                                                    x=129. * 8., y=71. * 8., health=15.))
+        for x, y, block, size, liquid in [(127, 70, 384, 1, None), (129, 65, 385, 2, 0),
+                                          (132, 70, 397, 2, 7), (138, 70, 254, 3, 10),
+                                          (144, 70, 281, 3, 9)]:
+            pos = (x << 16) | y
+            start = -((size - 1) // 2)
+            cells = [pos + (i << 16) + j for i in range(start, start + size)
+                     for j in range(start, start + size)]
+            amount = {0: 20., 7: 6., 10: 2., 9: 100.}.get(liquid, 0.)
+            supply = {} if liquid is None else dict(stored_liquid=liquid, liquid_amount=amount,
+                                                    liquid_inventory=[[liquid, amount]])
+            world["tiles"].append(dict(tile, position=pos, block=block, occupied=cells,
+                                       inventory=[], power_links=[pos-4], enabled=True, health=10.,
+                                       production_progress=0.5 if block == 254 else 0.,
+                                       config=[0], **supply))
+            world["tiles"].append(dict(tile, position=pos-4, block=410, occupied=[pos-4],
+                                       inventory=[], power_links=[pos], enabled=True, health=10.,
+                                       config=[0]))
+        pos = (139 << 16) | 62
+        world["tiles"].append(dict(tile, position=pos, block=443, occupied=[pos], inventory=[],
+                                   power_links=[], enabled=True, health=10., config=processor_config(meters)))
         # A non-campaign landing pad can receive a shipment without a
         # sector queue. Keep the batch isolated so reads see all 100 items.
         pos = (107 << 16) | 83
@@ -411,6 +457,8 @@ end"""
                         or f"SMOKE_OK mixed client={build} " not in text
                         or f"place=true idle=true break=true mode={args.mode} firingBuilder=true chat=true predictedShot=true duplicateCalls=0" not in text):
                     raise RuntimeError(f"missing success marker for {build}")
+                if args.mode == "survival" and f"SMOKE_OK station client={build} powered=5 " not in text:
+                    raise RuntimeError(f"missing station readings for {build}")
                 if args.mode == "survival" and f"SMOKE_OK cargo client={build} salvage=1 shipped=300 " not in text:
                     raise RuntimeError(f"missing cargo line readings for {build}")
                 if args.mode == "survival" and f"SMOKE_OK production client={build} readings=4 " not in text:

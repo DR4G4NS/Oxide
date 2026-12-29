@@ -1649,7 +1649,9 @@ after the modifier clock advances.
 production, loss of the tethered unit, nitrogen consumption and unloading
 over 6,480 updates. The loader reports efficiency while its construction
 timer remains private. The progress sensor returns null. Twelve layouts
-deliver 2,400 graphite into storage.
+deliver 2,400 graphite into storage. Both real clients inspect a separate
+processor's record of five active stations in survival. It includes the
+Manifold loader, all three repair blocks and the shockwave tower.
 
 The production smoke also accepts `OXIDE_SMOKE_MAP_FILE=/absolute/path/to/map.msav`.
 It places its finite-input production fixture in a separate trial save under
