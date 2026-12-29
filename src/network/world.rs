@@ -1527,6 +1527,11 @@ pub(crate) fn core_max_health_for_team(world: &DynamicWorld, team: u8) -> f32 {
 
 /// Snapshot of teams that own at least one registered core, ascending.
 pub(crate) fn registered_core_teams(world: &DynamicWorld) -> Vec<u8> {
+    // Avoid allocating an iteration guard for every empty shard in
+    // legacy worlds and after all of a map's cores have been removed.
+    if world.cores.is_empty() && world.team_core_lists.is_empty() {
+        return Vec::new();
+    }
     let mut teams: Vec<u8> = world
         .team_core_lists
         .iter()

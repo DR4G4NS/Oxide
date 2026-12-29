@@ -108,26 +108,29 @@ fn sweep(
 /// The displacement used by arc shields and mech legs is the difference
 /// between physics samples. A velocity cannot capture slides or pushes.
 pub(crate) fn sample_motion(world: &DynamicWorld, dt: f32) {
-    let now = world
-        .enemies
-        .iter()
-        .map(|u| (u.id, (u.x, u.y)))
-        .chain(
+    let mut now = Vec::new();
+    if !world.enemies.is_empty() {
+        now.extend(world.enemies.iter().map(|u| (u.id, (u.x, u.y))));
+    }
+    if !world.players.is_empty() {
+        now.extend(
             world
                 .players
                 .iter()
                 .filter(|p| !p.dead)
                 .map(|p| (p.unit_id, (p.x, p.y))),
-        )
-        .collect::<Vec<_>>();
+        );
+    }
     let mut steps = Vec::new();
     let mut samples = world.game_state.extras.unit_motion.lock();
     let prior = std::mem::take(&mut *samples);
     samples.reserve(now.len());
     for (id, (x, y)) in now {
-        let last = prior.get(&id).map_or((x, y), |s| s.position);
+        let old = prior.get(&id);
+        let last = old.map_or((x, y), |s| s.position);
+        let walked = old.is_some_and(|s| s.walked);
         let delta = (x - last.0, y - last.1);
-        if prior.get(&id).is_some_and(|sample| sample.walked) {
+        if walked {
             steps.push((id, delta));
         }
         samples.insert(
@@ -136,8 +139,8 @@ pub(crate) fn sample_motion(world: &DynamicWorld, dt: f32) {
                 position: (x, y),
                 delta,
                 walked: false,
-                previous_walk: prior.get(&id).is_some_and(|s| s.walked),
-                splash_distance: prior.get(&id).map_or(0., |s| s.splash_distance),
+                previous_walk: walked,
+                splash_distance: old.map_or(0., |s| s.splash_distance),
                 splash_sampled: false,
             },
         );

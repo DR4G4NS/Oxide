@@ -1545,8 +1545,14 @@ pub(crate) fn simulate_constructions(
     out: &dyn crate::network::outbound::FrameEmit,
     delta_ticks: f32,
 ) -> bool {
+    // Player queues can create a site in this same update. Skip both
+    // the rules clone and shard iterators only when neither can run.
+    let queued = !world.strategy.player_plans.is_empty();
+    if !queued && world.pending_builds.is_empty() {
+        return false;
+    }
     let rules = world.wave_rules.read().clone();
-    let mut changed = queue::advance(world, out, &rules, delta_ticks);
+    let mut changed = queued && queue::advance(world, out, &rules, delta_ticks);
     let keys: Vec<i32> = world
         .pending_builds
         .iter()
