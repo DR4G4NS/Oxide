@@ -211,7 +211,7 @@ final class SmokePilot {
     private int liveAmmo=20, priorBlocks;
     private float activeAt=-1;
     private int multiPacket,product;
-    private boolean mobileRepair,mobileDamage,lateGun;
+    private boolean mobileRepair,mobileDamage,lateGun,latePress;
     private boolean lateProduct,lateBatch;
     private boolean observedIdle;
     private float first=Float.NaN,elapsed;
@@ -254,7 +254,7 @@ final class SmokePilot {
         if(problem!=null||!done.getAsBoolean())throw new AssertionError(me+" awaiting "+stage+
             " last="+last+" claimed="+claimed+" removed="+removed+" rebuilt="+rebuilt+
             " waiting="+waiting+" spawns="+spawns+" replacement="+replacement+
-            " pickup="+readyToFire+"/"+liveAmmo+"/"+lateBelts+" airborne="+mobileRepair+"/"+mobileDamage+"/"+lateGun+" cargo="+lateScrap+"/"+lateProduct+"/"+lateBatch+
+            " pickup="+readyToFire+"/"+liveAmmo+"/"+lateBelts+" airborne="+mobileRepair+"/"+mobileDamage+"/"+lateGun+" press="+latePress+" cargo="+lateScrap+"/"+lateProduct+"/"+lateBatch+
             " samples="+rainSamples+"/"+flameSamples+"/"+fireHits+"/"+armedMining+" last="+guardState,problem);
     }
     synchronized boolean lifecycle(Object packet) {
@@ -364,6 +364,14 @@ final class SmokePilot {
                                 if(count!=0)throw new AssertionError("source ran in editor "+count);
                                 frozen++;
                             }else copper=count;
+                        }
+                        if(dock && site==((85<<16)|100) && elapsed>360){
+                            if(block!=Blocks.payloadConveyor ||
+                                !(build.getPayload() instanceof mindustry.world.blocks.payloads.BuildPayload press) ||
+                                press.block()!=Blocks.graphitePress || press.build.items.total()!=3 ||
+                                press.build.items.get(mindustry.content.Items.graphite)!=3)
+                                throw new AssertionError("incorrect press inside conveyor at "+elapsed);
+                            latePress=true;
                         }
                         if(dock && site==((131<<16)|120)){
                             if(block!=Blocks.duo || build.team.id!=1)throw new AssertionError("mobile repair target");
@@ -954,7 +962,7 @@ final class SmokePilot {
             until("docked across a normal sync",()->elapsed>361 && blocks>0 && post>10 &&
                 observedIdle && plasmaBlocks>0 && plasmaSamples>=10 && armedMining>=10 &&
                 lateBelts && liveAmmo<20 && blocks>priorBlocks &&
-                mobileRepair && mobileDamage && lateGun && lateBatch && multiPacket>0 && lateProduct && lateScrap && lateRain && lateFire && lateDamage && rainSamples>=10 && flameSamples>=10 && fireHits>=10);
+                mobileRepair && mobileDamage && lateGun && latePress && lateBatch && multiPacket>0 && lateProduct && lateScrap && lateRain && lateFire && lateDamage && rainSamples>=10 && flameSamples>=10 && fireHits>=10);
             meet("checked");
             if(!client.isConnected()||spawns!=0||waiting!=0||problem!=null)
                 throw new AssertionError("unexpected launch while docking",problem);
@@ -963,7 +971,7 @@ final class SmokePilot {
                 " plasma="+plasmaSamples+" hp=121.25 miningFire="+armedMining+
                 " rain="+rainSamples+" flames="+flameSamples+" hits="+fireHits+" copper=6 splitFrames="+multiPacket+
                 " belt=2 stack=4 ammo="+liveAmmo+" active="+(int)(elapsed-activeAt)+" snapshots="+(blocks-priorBlocks)+
-                " separator=4 factory="+product+" outputs=1 mobileRepair="+mobileRepair+" mobileDamage="+mobileDamage);
+                " lineGraphite=3 separator=4 factory="+product+" outputs=1 mobileRepair="+mobileRepair+" mobileDamage="+mobileDamage);
             return;
         }
         if(loss){

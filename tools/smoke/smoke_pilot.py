@@ -121,6 +121,13 @@ def main():
             building = dict(tower, position=-1, occupied=[], block=block, **extra)
             return dict(tile=building, version=0, sync=[])
 
+        # A blocked conveyor keeps its press running even while unit
+        # cargo is frozen. Three batches consume all six coal.
+        press = (85 << 16) | 100
+        cells = [(x << 16) | y for x in range(84,87) for y in range(99,102)]
+        world["tiles"].append(dict(tower, position=press, occupied=cells, block=398,
+                                   payload=held(181, inventory=[[5, 6]])))
+
         # This loaded Duo was placed in the editor. It cannot fire until
         # the Incite takes it along and the operator unfreezes the holds.
         cargo_site = (48 << 16) | 100
@@ -325,6 +332,8 @@ stop"""
                             raise RuntimeError(f"missing pilot gun or transport on {build}")
                         if "AIR_READY" not in text or "copper=6" not in text:
                             raise RuntimeError(f"missing airborne refund on {build}")
+                        if "lineGraphite=3" not in text:
+                            raise RuntimeError(f"missing conveyor production on {build}")
                         if "separator=4" not in text:
                             raise RuntimeError(f"missing separator outputs on {build}")
                         if "mobileRepair=true mobileDamage=true" not in text:
