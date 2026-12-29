@@ -14,6 +14,8 @@ use crate::{
     },
 };
 
+mod turns;
+
 const CENTER: i32 = 19 << 16 | 19;
 const EAST: i32 = 1 << 16;
 const DIR: [i32; 4] = [EAST, 1, -EAST, -1];

@@ -860,6 +860,11 @@ the trace, controller transitions and rejection of malformed saves.
 
 ### Directional power links
 
+[CheckBeamTurns](tools/inspect/CheckBeamTurns.java) exercises the first
+16 updates of 96 new grids. A diode can use a beam connection only after
+that node's scan. Both ports reach their remote batteries on the first
+turn in 32 of the 96 placement orders and orientations.
+
 [CheckPowerRays](tools/inspect/CheckPowerRays.java) changes the first object
 on each ray 320 times over 4,800 updates. It compares ordered links and
 graph membership in 26,880 observations, plus 40 snapshot bodies from

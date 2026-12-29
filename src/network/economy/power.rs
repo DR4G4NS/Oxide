@@ -383,7 +383,7 @@ pub(crate) fn compute_power_efficiency(
 
 pub(crate) fn advance_grid(world: &DynamicWorld, delta_ticks: f32) -> HashMap<i32, f32> {
     let efficiency = calculate(world, Some(delta_ticks.max(0.)), Sample::BeforeBuildings);
-    refresh_beam_power_links(world);
+    prune_dead_power_links(world);
     efficiency
 }
 
@@ -740,56 +740,54 @@ fn prune_dead_power_links(world: &DynamicWorld) {
     }
 }
 
-/// Refresh beam links after power distribution. A beam with a shorter range
-/// can receive a link from a longer beam and a power node can independently
-/// attach a laser. Only retire the old edge if neither beam still targets it.
-pub(crate) fn refresh_beam_power_links(world: &DynamicWorld) {
-    prune_dead_power_links(world);
-    let mut beams: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|t| !t.modifiers.editor_placed)
-        .filter(|t| beam_node_spec(t.block).is_some())
-        .map(|t| t.clone())
-        .collect();
-    if beams.is_empty() {
-        return;
-    }
-    // A newly observed destination appends to the power module in scan
-    // order (east, north, west, south). Leave steady links in place.
-    beams.sort_unstable_by_key(|t| (t.generation, t.position));
-    let mut connected = HashSet::new();
-    let mut links = Vec::new();
-    for beam in &beams {
-        for direction in 0..4 {
-            if let Some(to) = beam_target(world, beam, direction) {
-                if connected.insert((beam.position, to)) {
-                    connected.insert((to, beam.position));
-                    links.push((beam.position, to));
-                }
-            }
+/// Only this beam has scanned its four rays so far. In particular, a
+/// diode later in Groups.build must see this connection but cannot use a
+/// distant node's future scan. Leave independent reverse links intact.
+pub(crate) fn update_beam(world: &DynamicWorld, beam: &DynamicTile) -> bool {
+    let targets: [Option<i32>; 4] = std::array::from_fn(|i| beam_target(world, beam, i as u8));
+    let mut changed = false;
+    for &old in &beam.power_links {
+        if targets.contains(&Some(old)) {
+            continue;
         }
-    }
-    for beam in &beams {
-        for &old in &beam.power_links {
-            if connected.contains(&(beam.position, old))
-                || world.tiles.get(&old).is_some_and(|other| {
-                    // Standalone batteries stay outside Groups.build.
-                    // BeamNode only unlinks an old, still-added target.
-                    // A PowerNode is never a ray target and owns its laser.
-                    other.team == beam.team
-                        && (economy_is_power_node(other.block)
-                            || !crate::game::content::block_stats(other.block).update)
-                })
+        let other = world.tiles.get(&old).map(|t| t.clone());
+        if let Some(other) = other.filter(|t| t.team == beam.team) {
+            // Power nodes own explicit lasers. A standalone battery does
+            // not belong to Groups.build and survives a ray obstruction.
+            if economy_is_power_node(other.block)
+                || !crate::game::content::block_stats(other.block).update
+                || (beam_node_spec(other.block).is_some()
+                    && (0..4).any(|dir| beam_target(world, &other, dir) == Some(beam.position)))
             {
                 continue;
             }
-            power_nodes::remove_bidirectional_link(world, beam.position, old);
+        }
+        power_nodes::remove_bidirectional_link(world, beam.position, old);
+        changed = true;
+    }
+    for to in targets.into_iter().flatten() {
+        if !beam.power_links.contains(&to)
+            || !world
+                .tiles
+                .get(&to)
+                .is_some_and(|t| t.power_links.contains(&beam.position))
+        {
+            power_nodes::add_bidirectional(world, beam.position, to);
+            changed = true;
         }
     }
-    for (from, to) in links {
-        power_nodes::add_bidirectional(world, from, to);
-    }
+    changed
+}
+
+#[cfg(test)]
+pub(crate) fn refresh_beam_power_links(world: &DynamicWorld) {
+    prune_dead_power_links(world);
+    crate::network::buildings::activity::advance(
+        world,
+        0.,
+        |id| beam_node_spec(id).is_some(),
+        |tile| update_beam(world, &tile),
+    );
 }
 
 /// Whether `left` and `right` share a power graph edge. Mirrors official

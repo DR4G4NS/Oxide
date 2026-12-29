@@ -450,6 +450,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "all_power_modules_measure_consumer_admission_and_partial_supply",
         ], "CheckPowerDemand", f"OK demand build={target.build} blocks=129 consumers=103 cases=1648")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "beam_nodes_join_each_side_before_their_first_diode_transfer",
+        ], "CheckBeamTurns", f"OK beam turns build={target.build} layouts=96 steps=1536 first=32 charged=1472 links=3072")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "power_rays_preserve_independent_links_when_an_obstacle_changes",
         ], "CheckPowerRays", f"OK power rays build={target.build} layouts=10 changes=320 ticks=4800 "
            "observations=26880 snapshots=40")

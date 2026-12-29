@@ -186,6 +186,7 @@ enum Turn<'a> {
     Sensor,
     AutoDoor,
     Diode,
+    Beam,
     BuildTower,
     Regen,
     Shockwave,
@@ -226,6 +227,7 @@ impl Turn<'_> {
             244 | 251 => Self::Sensor,
             239 => Self::AutoDoor,
             305 => Self::Diode,
+            317 | 318 => Self::Beam,
             252 => Self::BuildTower,
             economy::REGEN_PROJECTOR_BLOCK => Self::Regen,
             economy::SHOCKWAVE_TOWER_BLOCK => Self::Shockwave,
@@ -310,6 +312,13 @@ pub(crate) fn simulate_active_buildings(
                 ),
                 Turn::AutoDoor => economy::doors::update(world, out, &tile),
                 Turn::Diode => diodes.update(world, &tile),
+                Turn::Beam => {
+                    let changed = economy::update_beam(world, &tile);
+                    if changed {
+                        diodes = economy::Diodes::default();
+                    }
+                    changed
+                }
                 Turn::BuildTower => super::build_tower::tick(world, out, &tile, delta, energy),
                 Turn::Regen => {
                     regen.update(world, tile, delta, energy);

@@ -145,11 +145,13 @@ pub(crate) use power::{
     beam_target, calculate_power_network, compute_power_efficiency, continuous_liquid_efficiency,
     economy_is_power_node, effective_power_role, generator_efficiency, item_explosiveness,
     output_item_fits, power_component_at, power_connected, power_graph_components, power_role,
-    power_role_vertices, refresh_beam_power_links, sample_consumption, should_consume_power,
-    snapshot_for_component, stored_liquid_amount,
+    power_role_vertices, sample_consumption, should_consume_power, snapshot_for_component,
+    stored_liquid_amount, update_beam,
 };
 #[cfg(test)]
-pub(crate) use power::{apply_power_diode_transfers, update_power_network};
+pub(crate) use power::{
+    apply_power_diode_transfers, refresh_beam_power_links, update_power_network,
+};
 
 pub(crate) mod heat;
 #[cfg(test)]
