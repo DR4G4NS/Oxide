@@ -936,9 +936,6 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             ));
         }
     }
-    if let Some(saved) = &combat {
-        saved.validate_world(&enemies, driver_bolts.len(), &tiles, within_map)?;
-    }
     info!("Loaded {} persisted enemies", enemies.len());
     if saved_players.len() > 1024 {
         return Err(Error::new(
@@ -1041,7 +1038,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             sanitize_unit_payloads(&mut unit, &mut ordered_unit_ids, 1);
         }
     }
-    let unit_orders = saved_unit_orders
+    let unit_orders: Vec<_> = saved_unit_orders
         .into_iter()
         .filter(|order| {
             order.unit_id > 0
@@ -1065,6 +1062,15 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 }
         })
         .collect();
+    if let Some(saved) = &combat {
+        saved.validate_world(
+            &enemies,
+            &unit_orders,
+            driver_bolts.len(),
+            &tiles,
+            within_map,
+        )?;
+    }
     // Team IDs are unsigned bytes. Crux and custom teams can own live
     // cores and items even when the map uses a different wave team.
     let mut centers = HashSet::new();

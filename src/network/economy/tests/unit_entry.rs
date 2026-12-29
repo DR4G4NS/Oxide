@@ -158,6 +158,9 @@ fn moving_entry_matches_flight_boost_and_direct_ground_approaches() {
             let u = world.enemies.get(&id).unwrap().clone();
             assert!(drive_order(&world, &NOOP, &u, 1.));
             simulate_unit_elevation(&world, 1.);
+            if tick == 1 {
+                crate::network::combat::checkpoint::replay::interrupt(&world);
+            }
             total += 1;
             let Some(u) = world.enemies.get(&id) else {
                 assert!(world.tiles.get(&pos).unwrap().payload.is_some());

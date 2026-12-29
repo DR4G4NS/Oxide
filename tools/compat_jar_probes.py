@@ -1140,6 +1140,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "command_cargo_circuits_move_board_unload_and_repeat",
             "armed_carriers_scan_hold_pursue_and_resume_while_following_cargo_routes",
+            "looping_carriers_retain_their_phase_without_another_destination",
         ], "CheckCarriers", f"OK carrier routes build={target.build} ticks=24000 loaded=300 released=279 poses=34812")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "physics_frames_match_sorted_contacts_layer_changes_and_removal",

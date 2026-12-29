@@ -585,6 +585,9 @@ impl GameState {
         self.extras.overlay_overrides.clear();
         self.extras.terrain_data.clear();
         self.extras.logic_transfer_times.clear();
+        self.extras.logic_controls.clear();
+        self.extras.entry_targets.clear();
+        self.extras.payload_transfers.clear();
         self.extras.builders.clear();
         self.extras.weapons.clear();
         self.extras.pending_regen.lock().clear();

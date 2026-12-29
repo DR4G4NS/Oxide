@@ -86,6 +86,12 @@ and velocity. Item transfer cooldowns belong to the unit and survive
 `ucontrol unbind`. Query caches use program instance IDs and start empty.
 Native MSAV loads still initialize the controller from the unit record.
 
+[Transport commands](src/network/combat/checkpoint/transport.rs) remember
+which receiver was selected on the last tick and which operation is active
+at a looping stop. The checkpoint excludes replaced receivers and checks
+unit type, order and building generation before installing these records.
+Older saves use the controller's initial selection.
+
 The [projectile group](src/network/combat/checkpoint/flights.rs)
 keeps ordered slots, including references to the existing `driver_bolts`
 array, and a separate queue of rounds that have yet to fire. A release

@@ -5,7 +5,7 @@ use crate::{
     game::mounts::weapon_mounts,
     network::{
         combat::bolts,
-        world::{DynamicTile, DynamicWorld, EnemyUnit},
+        world::{DynamicTile, DynamicWorld, EnemyUnit, UnitOrder},
     },
     state::{
         game_state::GameState,
@@ -22,6 +22,7 @@ mod flights;
 mod logic;
 #[cfg(test)]
 pub(crate) mod replay;
+mod transport;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Saved {
@@ -36,6 +37,8 @@ pub(crate) struct Saved {
     builders: Vec<builders::Builder>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     logic: Vec<logic::Control>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    transport: Vec<transport::Pending>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     rounds: Vec<ScheduledShot>,
 }
@@ -133,6 +136,7 @@ impl Saved {
         Self {
             random,
             flights: None,
+            transport: Vec::new(),
             effects: effects::Effects::default(),
             units,
             builders: builders::capture(state, bodies),
@@ -146,12 +150,14 @@ impl Saved {
         callbacks::retain_live(&mut self.rounds, world, &flights);
         self.flights = Some(flights);
         self.effects = effects::Effects::capture(world);
+        self.transport = transport::capture(world);
         deliveries
     }
 
     pub(crate) fn validate_world(
         &self,
         bodies: &[EnemyUnit],
+        orders: &[UnitOrder],
         deliveries: usize,
         tiles: &dashmap::DashMap<i32, DynamicTile>,
         within: impl Fn(i32) -> bool,
@@ -162,6 +168,12 @@ impl Saved {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "invalid projectile checkpoint",
+            ));
+        }
+        if !transport::valid(&self.transport, bodies, orders, tiles) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid transport controller",
             ));
         }
         if !logic::valid(&self.logic, bodies, &within) {
@@ -222,6 +234,7 @@ impl Saved {
         }
         builders::install(self.builders, state);
         logic::install(self.logic, state);
+        transport::install(self.transport, state);
         extras.rounds.lock().extend(self.rounds);
     }
 }

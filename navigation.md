@@ -743,6 +743,12 @@ The probe compares 18,000 updates and 800 complete unit records in addition
 to the 24,000 transport steps in [CheckCarriers](tools/inspect/CheckCarriers.java).
 Run `cargo test --locked --lib units::cargo_tests -- --test-threads=1`.
 
+[CheckCargoResume](tools/inspect/CheckCargoResume.java) keeps the same
+aircraft at a single stop for 121 ticks in each direction. Both Rust
+restarts preserve the operation through the 60-tick pickup cooldown.
+The JAR runs without interruption for all 1,210 comparisons.
+Run `cargo test --locked --lib looping_carriers -- --test-threads=1`.
+
 ### Logic properties and live measurements
 
 [CheckLogicAccess](tools/inspect/CheckLogicAccess.java) sends all 77
@@ -1346,6 +1352,7 @@ compares the 12 despawns across two saves and 576 clearance checks on
 three assemblers. [CheckUnitEntry](tools/inspect/CheckUnitEntry.java)
 distinguishes both origins in 26,448 attempts to enter a payload block.
 The JAR accepts 1,757. The routes to entry cover 1,907 movement steps.
+Rust reloads the transport controller just after selecting the receiver.
 
 [CheckAssemblyCycle](tools/inspect/CheckAssemblyCycle.java) exercises all six
 plans over 11,520 ticks, including 72 completions and 1,512 block snapshots.
