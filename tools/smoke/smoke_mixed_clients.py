@@ -187,6 +187,51 @@ jump repeat always 0 0"""
                                        inventory=[], power_links=[power], health=100.))
         world["tiles"].append(dict(tile, position=power, block=410, occupied=[power],
                                    config=[0], enabled=True, inventory=[], power_links=links, health=10.))
+        # One line dismantles copper walls. The other sends a container
+        # that has room for just 18 more items. Record the entire shipment
+        # and a typed sensor read made while the input slot is empty.
+        cargo_monitor = b"""getblock building store 118 98
+getblock building destination 190 73
+getblock building salvage 161 70
+sensor shipment destination @graphite
+setprop @scrap store shipment
+sensor work salvage @copper-wall
+sensor waiting salvage @payloadCount
+sensor fraction salvage @progress
+op greaterThan busy fraction 0
+op equal empty waiting 0
+op mul match work empty
+op mul match match busy
+op max sampled sampled match
+setprop @coal store sampled
+end"""
+        container = dict(tile, position=0, block=345, occupied=[], inventory=[[3, 282]],
+                         power_links=[], config=[0], health=10., enabled=True)
+        for x, block, radius in [(154, 416, 2), (158, 398, 1), (161, 404, 1),
+                                 (173, 408, 1), (176, 402, 1), (187, 402, 1),
+                                 (190, 409, 1), (194, 417, 2), (165, 443, 0)]:
+            pos = (x << 16) | 70
+            cells = [pos + (i << 16) + j for i in range(-radius, radius + 1)
+                     for j in range(-radius, radius + 1)]
+            config = {154: [5, 1, 0, 216], 176: list(struct.pack(">Bii", 7, 11, 0)),
+                      165: processor_config(cargo_monitor)}.get(x, [0])
+            links = []
+            if block in (404, 408, 402, 409):
+                links.append(pos - 4)
+                world["tiles"].append(dict(tile, position=pos-4, block=410, occupied=links,
+                                           inventory=[], power_links=[pos], enabled=True, health=10.,
+                                           config=[0]))
+            payload = dict(tile=container, version=0, sync=[]) if block == 408 else None
+            world["tiles"].append(dict(tile, position=pos, block=block, occupied=cells,
+                                       inventory=[[3, 36]] if block == 408 else [],
+                                       power_links=links, enabled=True, health=10.,
+                                       config=config, payload=payload))
+        # Let the unloader deliver to a vault so a tick boundary
+        # between two mlog instructions cannot clear an unread batch.
+        pos = (190 << 16) | 73
+        cells = [pos + (i << 16) + j for i in range(-1, 2) for j in range(-1, 2)]
+        world["tiles"].append(dict(tile, position=pos, block=346, occupied=cells,
+                                   config=[0], enabled=True, inventory=[], power_links=[], health=10.))
         # A non-campaign landing pad can receive a shipment without a
         # sector queue. Keep the batch isolated so reads see all 100 items.
         pos = (107 << 16) | 83
@@ -366,6 +411,8 @@ jump repeat always 0 0"""
                         or f"SMOKE_OK mixed client={build} " not in text
                         or f"place=true idle=true break=true mode={args.mode} firingBuilder=true chat=true predictedShot=true duplicateCalls=0" not in text):
                     raise RuntimeError(f"missing success marker for {build}")
+                if args.mode == "survival" and f"SMOKE_OK cargo client={build} salvage=1 shipped=300 " not in text:
+                    raise RuntimeError(f"missing cargo line readings for {build}")
                 if args.mode == "survival" and f"SMOKE_OK production client={build} readings=4 " not in text:
                     raise RuntimeError(f"missing production readings for {build}")
                 if args.mode == "survival" and f"SMOKE_OK barrel client={build} stock=75 progress=100 " not in text:

@@ -1634,7 +1634,10 @@ containers through both sizes of payload driver, a loader and an unloader.
 Each line starts with 282 graphite in the container. The loader contributes
 18. After 540 ticks, intermittent power still prevents the large drivers
 from firing. With steady power all eight routes deliver 300 and release the
-empty containers. The processor reads and drains each batch in one turn.
+empty containers. In the differential trace the processor reads and drains
+each batch in one turn. In the mixed-client smoke the unloader outputs to
+a vault. Both clients check the full stock and a successful typed sensor
+query during dismantling after more than 360 ticks and a periodic sync.
 
 [CheckStationTurns](tools/inspect/CheckStationTurns.java) places a world
 processor before, after or between three repair stations and a shockwave

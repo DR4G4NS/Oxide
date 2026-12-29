@@ -1064,7 +1064,7 @@ public final class SmokeJoin1597 {
         static final int heater = 115 << 16 | 83, landing = 107 << 16 | 83;
         static final int gun = 145 << 16 | 100;
         static final int barrier = 164 << 16 | 100, scanner = 166 << 16 | 102;
-        int percent, repaired, operating, active, stock, progress, production;
+        int percent, repaired, operating, active, stock, progress, production, salvage, shipped;
         float radarHealth, wallHealth;
         static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked, factory, upgrade, dryTank, bank, board, half, heater, landing, gun, barrier, scanner};
         int mirrored, energy, temperature, arrivals, landed;
@@ -1307,6 +1307,10 @@ public final class SmokeJoin1597 {
                         lastReading = reading;
                         logicSamples++;
                         if (elapsed - correctedAt > 360 && reading > firstReading) {
+                            salvage = build.items.get(mindustry.content.Items.coal);
+                            shipped = build.items.get(mindustry.content.Items.scrap);
+                            if (salvage!=1 || shipped!=300)
+                                throw new AssertionError("typed sensor " + salvage + " shipped " + shipped);
                             production = build.items.get(mindustry.content.Items.surgeAlloy);
                             if (production!=4)
                                 throw new AssertionError("unit production readings " + production);
@@ -1482,6 +1486,8 @@ public final class SmokeJoin1597 {
             System.out.println("SMOKE_OK mass driver client=" + Version.buildString() + " cargo=35/18"
                 + " senderSnapshots=" + sent + " receiverSnapshots=" + delivered + " ticks=" + elapsed);
             if (energy != Math.round(charge)) throw new AssertionError("battery " + charge + " meter " + energy);
+            System.out.println("SMOKE_OK cargo client=" + Version.buildString() + " salvage=" + salvage
+                + " shipped=" + shipped + " ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK production client=" + Version.buildString() + " readings=" + production
                 + " ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK barrel client=" + Version.buildString() + " stock=" + stock
