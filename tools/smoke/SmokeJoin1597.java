@@ -499,7 +499,19 @@ public final class SmokeJoin1597 {
     /** Compare the complete official Rules serializer output to the live
      * client state. Build expectations from the map tags, not the server's
      * top-level live rules, so preset and global override ordering matters. */
-    private static final class RuleTrace {
+    private static final class RuleTrace extends ArcNetProvider.PacketSerializer {
+        int maxWire, maxPayload;
+
+        @Override public Object read(ByteBuffer data) {
+            int start = data.position();
+            Object packet = super.read(data);
+            if (packet instanceof mindustry.gen.SetRulesCallPacket) {
+                maxWire = Math.max(maxWire, data.position() - start);
+                maxPayload = Math.max(maxPayload, Short.toUnsignedInt(data.getShort(start + 1)));
+            }
+            return packet;
+        }
+
         final String[] states;
         final CountDownLatch updates;
         int next;
@@ -2030,7 +2042,8 @@ public final class SmokeJoin1597 {
             System.out.println("SMOKE_OK listing client=" + Version.buildString()
                 + " description=" + listing.description);
         }
-        Client client = new Client(16384, 16384, new ArcNetProvider.PacketSerializer());
+        Client client = new Client(16384, ArcNetProvider.clientReadBufferSize,
+            trace == null ? new ArcNetProvider.PacketSerializer() : trace);
         CountDownLatch joinedTraffic = new CountDownLatch(3);
         CountDownLatch statusReplies = new CountDownLatch(2);
         AtomicInteger tcpAck = new AtomicInteger(-1);
@@ -2641,7 +2654,8 @@ public final class SmokeJoin1597 {
                 if (!trace.updates.await(60, TimeUnit.SECONDS) || trace.failure != null || !client.isConnected()) {
                     throw new AssertionError("rules stage=" + trace.next, trace.failure);
                 }
-                System.out.println("SMOKE_OK rules client=" + Version.buildString() + " states=" + trace.next);
+                System.out.println("SMOKE_OK rules client=" + Version.buildString() + " states=" + trace.next
+                    + " maxWire=" + trace.maxWire + " maxPayload=" + trace.maxPayload);
                 return;
             }
             if (pilot != null) {

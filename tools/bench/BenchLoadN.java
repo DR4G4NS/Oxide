@@ -155,7 +155,7 @@ public final class BenchLoadN {
 
     static final class Bot implements NetListener {
         final int index;
-        final Client client = new Client(131072, 131072, new Meter());
+        final Client client = new Client(16384, ArcNetProvider.clientReadBufferSize, new Meter());
         final CountDownLatch joined = new CountDownLatch(1);
         final ByteArrayOutputStream world = new ByteArrayOutputStream();
         int stream = -1, total = -1, next;

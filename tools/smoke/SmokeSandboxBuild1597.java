@@ -68,7 +68,7 @@ public final class SmokeSandboxBuild1597 {
         Vars.indexer = new BlockIndexer();
         Vars.pathfinder = new Pathfinder();
 
-        Client client = new Client(32768, 32768, new ArcNetProvider.PacketSerializer());
+        Client client = new Client(16384, ArcNetProvider.clientReadBufferSize, new ArcNetProvider.PacketSerializer());
         CountDownLatch spawned = new CountDownLatch(1);
         CountDownLatch place = new CountDownLatch(2);
         CountDownLatch breaking = new CountDownLatch(2);

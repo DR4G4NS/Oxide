@@ -2,6 +2,8 @@
 """Match Map.applyRules to real world joins and every live SetRules RPC."""
 import argparse
 import json
+import random
+import re
 import sys
 import time
 from contextlib import ExitStack
@@ -32,7 +34,14 @@ def check_clients(server, clients, run_dir, start, actions):
                     or f"SMOKE_OK rules client={build} states={len(stages)}" not in text
                     or f"SMOKE_OK load-world client={build} " not in text):
                 raise RuntimeError(f"incomplete rules trace for {build}")
-            print(text.strip(), flush=True)
+            if actions:
+                peak = re.search(r"maxWire=(\d+) maxPayload=(\d+)", text)
+                if not peak or not (16_384 < int(peak[1]) <= 25_000 and 25_000 < int(peak[2]) <= 32_767):
+                    raise RuntimeError(f"missing large wire and decoded rules for {build}")
+            # The final state includes a complete team table and a large tag.
+            # Keep the full trace in the trial directory for diagnostics.
+            for line in text.strip().splitlines():
+                print(line if len(line) <= 300 else line[:64] + " ... " + line[-32:], flush=True)
 
 
 def check_operator_commands(binary, trial, clients, port):
@@ -212,6 +221,13 @@ def operator_changes():
     yield "mode survival", state()
     # A checkpoint must retain the mission while a fresh game must forget it.
     yield "rules remove mission", state()
+    # This stage exercises the client read buffer with a poorly compressible
+    # value. The next stage restores the original tags before adding teams.
+    original = overrides["tags"]
+    value = "".join(random.Random(1609).choices("0123456789abcdef", k=19000))
+    for tags in ({"sample": value}, original):
+        overrides["tags"] = tags
+        yield "rules add tags " + json.dumps(tags), state()
     # The full table must fit in the join stream as well as SetRules.
     overrides["teams"] = {
         str(team): {"rtsMinSquad": team + 8, "unitCostMultiplier": .75, "cheat": team == 255}
@@ -221,6 +237,10 @@ def operator_changes():
     overrides["teams"]["1"]["buildSpeedMultiplier"] = 1.25
     overrides["teams"]["0"]["checkPlacement"] = False
     yield "rules teams {1:{buildSpeedMultiplier:1.25},0:{checkPlacement:false}}", state()
+    # Supplementary code points take four bytes in SetRules and six in
+    # the modified UTF-8 string used during world loads.
+    overrides["tags"]["orbit"] = "🪐" * 3000
+    yield "rules add tags " + json.dumps(overrides["tags"], ensure_ascii=False), state()
 
 
 def main():
@@ -259,6 +279,11 @@ def main():
                 command[-1] = run_dir / "world-rules.json"
                 if not command[-1].is_file():
                     raise RuntimeError("missing rules checkpoint")
+                rules = json.loads(command[-1].read_text())["rules_json"]
+                size = len(rules.encode("utf-8")) + 4
+                if not 25_000 < size <= 32_767:
+                    raise RuntimeError(f"expected a large compressible rules payload, got {size}")
+                print(f"SMOKE_OK large rules payload={size}", flush=True)
                 with running(command, run_dir / "restore.log", console=True) as server:
                     wait_ready(server, run_dir / "restore.log", "Headless Console Ready")
                     check_clients(server, clients, restore, actions[-1][1], [])

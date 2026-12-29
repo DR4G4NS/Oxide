@@ -113,7 +113,7 @@ public final class SmokeUnitPayload1597 {
             for (int y = 90; y <= 100; y++) Vars.world.tile(45, y).setBlock(Blocks.plastaniumConveyor, Team.sharded, 1);
         }
 
-        Client client = new Client(32768, 32768, new ArcNetProvider.PacketSerializer());
+        Client client = new Client(16384, ArcNetProvider.clientReadBufferSize, new ArcNetProvider.PacketSerializer());
         CountDownLatch spawned = new CountDownLatch(1);
         CountDownLatch done = new CountDownLatch(SURVIVAL_CYCLE ? 5 : 3);
         AtomicBoolean confirmed = new AtomicBoolean();

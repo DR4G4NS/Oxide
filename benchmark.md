@@ -136,6 +136,8 @@ python3 tools/bench/report.py target/longcurrent target/longprevious > target/lo
 * Each process gets a fresh directory. Servers use the same one or two
   logical CPUs. The [load generator](tools/bench/BenchLoadN.java) runs on
   disjoint CPUs and uses the selected release's desktop ArcNet serializer.
+  The client allocates the release's 16,384-byte write buffer and 25,000-byte
+  read buffer.
   Each client has a distinct eight-byte UUID. Both servers get the same
   player limit and disable only the per-IP UUID change cap for this run.
 * The desktop and headless copies of the map must match. The harness gives
