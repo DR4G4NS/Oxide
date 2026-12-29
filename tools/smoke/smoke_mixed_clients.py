@@ -103,13 +103,28 @@ format 8
 printchar first
 printchar 56832
 printflush board
+getblock building source 115 83
+getblock building plant 125 83
+control enabled source 1 0 0 0
+sensor heat plant @heat
+op add level heat 0.5
+setprop @thorium store level
 sensor water tank @water
 op add rounded water 0.5
 setprop @silicon store rounded
 sensor joules bank @powerNetStored
 op add energy joules 0.5
 setprop @graphite store energy
-jump 22 always 0 0"""
+jump 25 always 0 0"""
+        # One heat source, two redirectors, a three-way split and the
+        # atmospheric concentrator. The vault reports its received heat.
+        for x, y, block, side in [(115, 83, 418, 1), (116, 82, 207, 2), (119, 83, 206, 3),
+                                   (122, 83, 208, 3), (125, 83, 201, 3)]:
+            lower = -(side // 2) if side % 2 else 0
+            cells = [((x + lower + i) << 16) | (y + lower + j) for i in range(side) for j in range(side)]
+            world["tiles"].append(dict(tile, position=(x << 16) | y, block=block, occupied=cells,
+                                       config=[0], enabled=block != 418, inventory=[], power_links=[],
+                                       rotation=0, health=10.0))
         for x in (115, 116):
             pos = (x << 16) | 93
             world["tiles"].append(dict(tile, position=pos, block=430, occupied=[pos],
@@ -242,6 +257,8 @@ jump 22 always 0 0"""
                         or f"SMOKE_OK mixed client={build} " not in text
                         or f"place=true idle=true break=true mode={args.mode} firingBuilder=true chat=true predictedShot=true duplicateCalls=0" not in text):
                     raise RuntimeError(f"missing success marker for {build}")
+                if args.mode == "survival" and f"SMOKE_OK heat client={build} source=1000 plant=333 " not in text:
+                    raise RuntimeError(f"missing temperature readings for {build}")
                 if args.mode == "survival" and f"SMOKE_OK formatted client={build} units=11 high=55357 " not in text:
                     raise RuntimeError(f"missing formatted processor message for {build}")
                 if args.mode == "survival" and f"SMOKE_OK generator client={build} coal=1 " not in text:

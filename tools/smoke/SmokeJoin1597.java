@@ -1061,8 +1061,9 @@ public final class SmokeJoin1597 {
         static final int factory = 104 << 16 | 110, upgrade = 110 << 16 | 110;
         static final int dryTank = 117 << 16 | 91, logicVault = 118 << 16 | 98;
         static final int bank = 116 << 16 | 88, board = 116 << 16 | 93, half = 115 << 16 | 93;
-        static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked, factory, upgrade, dryTank, bank, board, half};
-        int mirrored, energy;
+        static final int heater = 115 << 16 | 83;
+        static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked, factory, upgrade, dryTank, bank, board, half, heater};
+        int mirrored, energy, temperature;
         float charge;
         float filled;
         int orderReplies;
@@ -1093,6 +1094,9 @@ public final class SmokeJoin1597 {
         void predict(arc.net.Connection connection) {
             if (Vars.state.rules.allowCoreUnloaders != requester)
                 throw new AssertionError("initial unloader permission");
+            if (Vars.world.build(heater).enabled ||
+                    Vars.world.build(logicVault).items.get(mindustry.content.Items.thorium) != 0)
+                throw new AssertionError("thermal network active before switch");
             if (Vars.world.build(bank).power.status != 0 ||
                     Vars.world.build(logicVault).items.get(mindustry.content.Items.graphite) != 0)
                 throw new AssertionError("battery charged before coal");
@@ -1223,6 +1227,12 @@ public final class SmokeJoin1597 {
                     var build = block.newBuilding().create(block, mindustry.game.Team.sharded);
                     build.readSync(arc.util.io.Reads.get(in), build.version());
                     int x = pos >> 16;
+                    if (pos == heater && elapsed - correctedAt > 360) {
+                        if (!build.enabled || block.id != 418 || build.sense(mindustry.logic.LAccess.heat) != 1000)
+                            throw new AssertionError("heat source reading " + build.sense(mindustry.logic.LAccess.heat));
+                        flow |= 8192;
+                        continue;
+                    }
                     if (pos == half && elapsed - correctedAt > 360) {
                         if (!(build instanceof mindustry.world.blocks.logic.MessageBlock.MessageBuild b)
                                 || b.message.length() != 1 || b.message.charAt(0) != 55357)
@@ -1261,6 +1271,8 @@ public final class SmokeJoin1597 {
                         lastReading = reading;
                         logicSamples++;
                         if (elapsed - correctedAt > 360 && reading > firstReading) {
+                            temperature = build.items.get(mindustry.content.Items.thorium);
+                            if (temperature != 333) throw new AssertionError("logic reads " + temperature + " heat");
                             energy = build.items.get(mindustry.content.Items.graphite);
                             mirrored = build.items.get(mindustry.content.Items.silicon);
                             if (mirrored != 120) throw new AssertionError("logic reads " + mirrored + " water");
@@ -1417,6 +1429,8 @@ public final class SmokeJoin1597 {
             System.out.println("SMOKE_OK mass driver client=" + Version.buildString() + " cargo=35/18"
                 + " senderSnapshots=" + sent + " receiverSnapshots=" + delivered + " ticks=" + elapsed);
             if (energy != Math.round(charge)) throw new AssertionError("battery " + charge + " meter " + energy);
+            System.out.println("SMOKE_OK heat client=" + Version.buildString() + " source=1000 plant=" + temperature
+                + " ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK formatted client=" + Version.buildString() + " units=11 high=55357 ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK generator client=" + Version.buildString() + " coal=1 charge=" + charge
                 + " meter=" + energy + " ticks=" + (elapsed - correctedAt));
