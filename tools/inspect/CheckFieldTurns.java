@@ -17,7 +17,7 @@ import mindustry.world.Tile;
 final class CheckFieldTurns {
     private static int errors,hits,heals,boosts,blocked;
 
-    private static void ocean(){
+    static void ocean(){
         Groups.clear();
         Vars.state=new GameState();
         Vars.state.rules.pvp=true;
@@ -36,7 +36,7 @@ final class CheckFieldTurns {
         Mathf.rand.setSeed(1111);
     }
 
-    private static Unit unit(int id,int kind,int team,float x,float y,float vx)throws Exception{
+    static Unit unit(int id,int kind,int team,float x,float y,float vx)throws Exception{
         Unit u=Vars.content.unit(kind).create(Team.get(team));
         u.id=id;
         u.set(x,y);
@@ -68,7 +68,7 @@ final class CheckFieldTurns {
         return u;
     }
 
-    private static void step(){
+    static void step(){
         Time.update();
         Vars.state.teams.updateTeamStats();
         Groups.bullet.updatePhysics();

@@ -1697,29 +1697,22 @@ pub(crate) fn simulate_player_combat(
     out: &dyn crate::network::outbound::FrameEmit,
     delta_ticks: f32,
 ) -> bool {
+    finish_player_combat(world, out, delta_ticks, true)
+}
+
+/// A full group update already advanced each registered core ship at its
+/// own slot. Editor and standalone callers still need the separate pass.
+pub(crate) fn finish_player_combat(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    delta_ticks: f32,
+    standalone: bool,
+) -> bool {
     let mut changed = false;
-    // A possessed world unit is already in the normal unit status pass.
-    // Advance only the core avatar here. A fatal effect follows the same
-    // death and respawn path as other player damage after releasing the guard.
-    use crate::network::units::StatusContainer;
     let ids: Vec<_> = world.players.iter().map(|player| *player.key()).collect();
     for id in ids {
-        let controlling = world
-            .player_sessions
-            .get(&id)
-            .is_some_and(|s| s.controlled_unit != ControlledUnit::Core);
-        let fatal = !controlling
-            && world.players.get_mut(&id).is_some_and(|mut current| {
-                if current.dead || (current.status_effect < 0 && current.statuses.is_empty()) {
-                    return false;
-                }
-                let kind = crate::network::units::status_kind(&*current, world);
-                let rule = unit_health_rule(world, current.team);
-                changed |= current.tick_statuses_scaled(delta_ticks, kind, rule);
-                current.health <= 0.
-            });
-        if fatal {
-            damage_player(world, out, id, 0., -1, 0.);
+        if standalone || !world.unit_group_order.lock().contains(&id) {
+            changed |= super::avatar::tick_status(world, out, id, delta_ticks);
         }
         if world.players.get(&id).is_some_and(|p| p.dead) {
             changed |= crate::network::units::respawn::advance(world, out, id, delta_ticks);

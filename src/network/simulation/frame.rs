@@ -84,7 +84,11 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
         dirty |= remaining::emit_calls(world, out);
     }
     dirty |= simulate_drowning(world, out, delta);
-    dirty |= simulate_player_combat(world, out, delta);
+    dirty |= if editing {
+        simulate_player_combat(world, out, delta)
+    } else {
+        crate::network::combat::finish_player_combat(world, out, delta, false)
+    };
 
     if !editing {
         dirty |= simulate_auto_doors(world, out);

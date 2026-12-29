@@ -132,6 +132,35 @@ pub(crate) fn update(
     mounts::update(world, out, &unit, command, delta)
 }
 
+/// A possessed unit already has its own status pass. A fatal effect on
+/// a core ship uses the normal death path after releasing the player guard.
+pub(crate) fn tick_status(world: &DynamicWorld, out: &dyn FrameEmit, id: i32, dt: f32) -> bool {
+    use crate::network::units::{status_kind, StatusContainer};
+    if world
+        .player_sessions
+        .get(&id)
+        .is_some_and(|s| s.controlled_unit != ControlledUnit::Core)
+    {
+        return false;
+    }
+    let Some(mut current) = world
+        .players
+        .get_mut(&id)
+        .filter(|p| !p.dead && (p.status_effect >= 0 || !p.statuses.is_empty()))
+    else {
+        return false;
+    };
+    let kind = status_kind(&*current, world);
+    let rule = super::unit_health_rule(world, current.team);
+    let changed = current.tick_statuses_scaled(dt, kind, rule);
+    let fatal = current.health <= 0.;
+    drop(current);
+    if fatal {
+        super::damage_player(world, out, id, 0., -1, 0.);
+    }
+    changed || fatal
+}
+
 pub(super) fn targetable(kind: i16, loaded: bool) -> bool {
     unit_stats(kind).is_some_and(|s| s.targetable || s.vulnerable_with_payloads && loaded)
 }

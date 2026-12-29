@@ -42,7 +42,9 @@ impl<'a> StatusTicks<'a> {
             ..
         } = *self;
         let Some(mut unit) = world.enemies.get_mut(&id) else {
-            // Avatars have a separate StatusContainer.
+            if live {
+                self.changed |= crate::network::combat::avatar::tick_status(world, out, id, dt);
+            }
             return true;
         };
         self.changed |= if live {

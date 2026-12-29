@@ -193,3 +193,86 @@ fn area_fields_fire_between_motion_and_the_next_unit_turn() {
         std::fs::write(std::path::Path::new(&dir).join("field-turns.bin"), data).unwrap();
     }
 }
+
+/// Confirmed core avatars occupy a real Groups.unit slot even though their
+/// health and status effects are stored separately from controlled units.
+#[test]
+fn core_avatars_observe_a_field_only_at_their_own_slot() {
+    use crate::network::units::{respawn, test_session};
+    let mut data = Vec::new();
+    for (kind, loaded) in [35, 36, 37, 58, 59, 60]
+        .into_iter()
+        .map(|k| (k, false))
+        .chain([58, 59, 60].into_iter().map(|k| (k, true)))
+    {
+        for field in [31, 33] {
+            for first in [true, false] {
+                for shield in [0., 12., 60.] {
+                    let w = ocean();
+                    let mut session = test_session(73);
+                    let id = session.unit_id;
+                    let team = if field == 33 { 2 } else { 1 };
+                    let mut p =
+                        respawn::fresh_profile(&w, team, session.id, id, session.uuid.clone());
+                    p.dead = false;
+                    p.core_kind = Some(kind);
+                    p.health = unit_stats(kind).unwrap().health;
+                    p.shield = shield;
+                    if loaded {
+                        let passenger = crate::network::units::carried_body(&w, 0, team).unwrap();
+                        p.payloads
+                            .push(crate::network::world::CarriedPayload::Unit(passenger));
+                    }
+                    p.x = 112.;
+                    p.y = 128.;
+                    session.x = p.x;
+                    session.y = p.y;
+                    w.players.insert(id, p);
+                    w.player_sessions.insert(id, session);
+                    if !first {
+                        w.register_unit_group(id);
+                    }
+                    let source = launch(&w, field, 1, (64., 128.), (0., 0.));
+                    if first {
+                        w.register_unit_group(id);
+                    }
+                    data.write_s(kind).unwrap();
+                    data.write_s(field).unwrap();
+                    data.write_bool(loaded).unwrap();
+                    data.write_bool(first).unwrap();
+                    data.write_i(id).unwrap();
+                    data.write_i(source).unwrap();
+                    data.write_f(shield).unwrap();
+                    for tick in 0..4 {
+                        *w.game_state.simulation_time.write() = 241. + tick as f32;
+                        frame::update(&w, &NOOP, 1.);
+                        let p = w.players.get(&id).unwrap();
+                        let duration = |effect| {
+                            p.statuses
+                                .iter()
+                                .find(|s| s.effect == effect)
+                                .map_or(0., |s| s.time)
+                        };
+                        assert!(!p.dead);
+                        assert_eq!(!p.payloads.is_empty(), loaded);
+                        let time = 360. - tick as f32 - if first { 1. } else { 0. };
+                        // The three unloaded Erekir hulls are not targets for the arc.
+                        let charged = field == 33 && (loaded || matches!(kind, 35..=37));
+                        assert_eq!(duration(10), if charged { time } else { 0. });
+                        assert_eq!(duration(14), if field == 31 { time } else { 0. });
+                        for f in [p.health, p.shield, duration(10), duration(14)] {
+                            data.write_f(f).unwrap();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(dir) = std::env::var_os("OXIDE_BUILDING_FIXTURES") {
+        std::fs::write(
+            std::path::Path::new(&dir).join("avatar-field-turns.bin"),
+            data,
+        )
+        .unwrap();
+    }
+}

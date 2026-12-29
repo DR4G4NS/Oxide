@@ -118,7 +118,7 @@ pub(crate) use damage::{
     apply_enemy_shared_pierce_damage, apply_enemy_splash_damage, apply_incoming_unit_damage,
     apply_incoming_unit_damage_in_world, apply_quad_bomb_heal, apply_quad_bomb_heal_for_team,
     apply_splash_building_heal_for_team, apply_unit_armor, building_exists, damage_player,
-    damage_team_core, enemy_armor, heal_core_at, heal_team_core, kill_enemy,
+    damage_team_core, enemy_armor, finish_player_combat, heal_core_at, heal_team_core, kill_enemy,
     nearest_player_building_in_range, point_hits_segment, point_segment_distance,
     simulate_player_combat, unit_effective_armor, unit_health_rule, unit_immune_to_status,
     AlliedPierceTarget, AreaDamage, EnemyPierceTarget, EnemyRailTarget,
