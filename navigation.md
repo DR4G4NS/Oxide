@@ -2309,10 +2309,14 @@ another takes its slot. The eight layouts yield 7,613 complete fire records.
 Both clients in `smoke_pilot.py --dock` decode rain and fire and observe
 a Dagger losing shield and burning on the same tile after 360 ticks and
 at least one automatic block snapshot. The same run starts an Oct with
-a paused deconstructor, a wall and a stocked ground factory in its hold.
+a paused deconstructor, a wall, a stocked ground factory, a Mender
+and a Lancer in its hold.
 Both clients must observe the six copper and the same single Dagger
 after the operator enables `unitPayloadUpdate`. They also confirm that the
-factory still displays a Dagger after consuming the inputs. The probe
+factory still displays a Dagger after consuming the inputs. Each client
+applies the wall's `BuildHealthUpdate` with 35 damage per Lancer shot,
+checks the gun state and reads the healed Duo in a periodic block snapshot.
+The probe
 combines entity fragments at the 800-byte boundary and requires at least
 one split update, so a unit on a different packet from its owner counts.
 

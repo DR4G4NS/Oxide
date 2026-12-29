@@ -209,6 +209,7 @@ final class SmokePilot {
     private boolean lateRain,lateFire,lateDamage;
     private boolean frozenScrap,lateScrap;
     private int multiPacket,product;
+    private boolean mobileRepair,mobileDamage,lateGun;
     private boolean lateProduct;
     private boolean observedIdle;
     private float first=Float.NaN,elapsed;
@@ -251,6 +252,7 @@ final class SmokePilot {
         if(problem!=null||!done.getAsBoolean())throw new AssertionError(me+" awaiting "+stage+
             " last="+last+" claimed="+claimed+" removed="+removed+" rebuilt="+rebuilt+
             " waiting="+waiting+" spawns="+spawns+" replacement="+replacement+
+            " airborne="+mobileRepair+"/"+mobileDamage+"/"+lateGun+" cargo="+lateScrap+"/"+lateProduct+
             " samples="+rainSamples+"/"+flameSamples+"/"+fireHits+"/"+armedMining+" last="+guardState,problem);
     }
     synchronized boolean lifecycle(Object packet) {
@@ -307,6 +309,26 @@ final class SmokePilot {
             notifyAll();
             return true;
         }
+        if(dock && packet instanceof BuildHealthUpdateCallPacket health){
+            try{
+                health.handled();
+                for(int i=0;i<health.buildings.size;i+=2){
+                    int pos=health.buildings.get(i);
+                    if(pos!=((128<<16)|100))continue;
+                    float hp=Float.intBitsToFloat(health.buildings.get(i+1));
+                    // The Lancer deals 140 damage with a 0.25 building multiplier.
+                    if(hp>=3200f || hp<=0f || (3200f-hp)%35f!=0f)
+                        throw new AssertionError("unexpected laser damage "+hp);
+                    health.handleClient();
+                    var wall=Vars.world.build(pos);
+                    if(wall==null || wall.block!=Blocks.thoriumWallLarge || wall.team.id!=2 || wall.health!=hp)
+                        throw new AssertionError("laser health update was not applied");
+                    mobileDamage=true;
+                }
+            }catch(Throwable e){problem=e;}
+            notifyAll();
+            return true;
+        }
         if((environment!=null && environment.waiting>0) || ((dock || select) && replacement!=0) || (editor && post>0) ||
            (rejoining && reclaimed>0 && !releasing)){
             try{
@@ -340,6 +362,10 @@ final class SmokePilot {
                                 if(count!=0)throw new AssertionError("source ran in editor "+count);
                                 frozen++;
                             }else copper=count;
+                        }
+                        if(dock && site==((131<<16)|120)){
+                            if(block!=Blocks.duo || build.team.id!=1)throw new AssertionError("mobile repair target");
+                            if(build.health>100f && build.health<=250f)mobileRepair=true;
                         }
                         if(dock && site==((69<<16)|100)){
                             if(block!=Blocks.duo || build.health!=121.25f || build.team.id!=1)
@@ -519,13 +545,20 @@ final class SmokePilot {
                 if(entities.fragments>1)multiPacket++;
                 var air=entities.units.get(3005705);
                 if(air!=null){
-                    if(!(air instanceof Payloadc carrier) || carrier.payloads().size!=3 ||
+                    if(!(air instanceof Payloadc carrier) || carrier.payloads().size!=5 ||
                         !(carrier.payloads().first() instanceof mindustry.world.blocks.payloads.BuildPayload held) ||
                         !(held.build instanceof mindustry.world.blocks.payloads.PayloadDeconstructor.PayloadDeconstructorBuild machine))
                         throw new AssertionError("missing carried deconstructor");
                     if(!(carrier.payloads().peek() instanceof mindustry.world.blocks.payloads.BuildPayload heldMaker) ||
                         !(heldMaker.build instanceof mindustry.world.blocks.units.UnitFactory.UnitFactoryBuild maker))
                         throw new AssertionError("lost airborne factory");
+                    if(!(carrier.payloads().get(2) instanceof mindustry.world.blocks.payloads.BuildPayload mend) ||
+                        mend.block()!=Blocks.mender ||
+                        !(carrier.payloads().get(3) instanceof mindustry.world.blocks.payloads.BuildPayload gun) ||
+                        gun.block()!=Blocks.lancer ||
+                        !(gun.build instanceof mindustry.world.blocks.defense.turrets.Turret.TurretBuild laser))
+                        throw new AssertionError("lost mobile defenses");
+                    if(elapsed>360 && laser.reloadCounter>0 && laser.rotation!=90f)lateGun=true;
                     int refund=machine.items.get(mindustry.content.Items.copper);
                     if(!frozenScrap){
                         if(machine.progress!=0f || refund!=0 ||
@@ -875,7 +908,7 @@ final class SmokePilot {
             if(owner)stale(client,1);
             until("docked across a normal sync",()->elapsed>361 && blocks>0 && post>10 &&
                 observedIdle && plasmaBlocks>0 && plasmaSamples>=10 && armedMining>=10 &&
-                multiPacket>0 && lateProduct && lateScrap && lateRain && lateFire && lateDamage && rainSamples>=10 && flameSamples>=10 && fireHits>=10);
+                mobileRepair && mobileDamage && lateGun && multiPacket>0 && lateProduct && lateScrap && lateRain && lateFire && lateDamage && rainSamples>=10 && flameSamples>=10 && fireHits>=10);
             meet("checked");
             if(!client.isConnected()||spawns!=0||waiting!=0||problem!=null)
                 throw new AssertionError("unexpected launch while docking",problem);
@@ -883,7 +916,7 @@ final class SmokePilot {
                 " old="+original+" new="+replacement+" incite ticks="+(int)elapsed+" blocks="+blocks+" spawns="+spawns+
                 " plasma="+plasmaSamples+" hp=121.25 miningFire="+armedMining+
                 " rain="+rainSamples+" flames="+flameSamples+" hits="+fireHits+" copper=6 splitFrames="+multiPacket+
-                " factory="+product+" outputs=1");
+                " factory="+product+" outputs=1 mobileRepair="+mobileRepair+" mobileDamage="+mobileDamage);
             return;
         }
         if(loss){

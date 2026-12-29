@@ -123,7 +123,18 @@ def main():
 
         # A ground factory finishes on the same grid. Only a single Dagger
         # should join the group, even while visible in the carried factory.
-        cargo = [held(404, payload=held(216), payload_accum=[0.]), held(410),
+        # A carried Mender has one injured ally. The Lancer must complete
+        # a delayed shot before the two clients read the target wall.
+        near = (131 << 16) | 120
+        world["tiles"].append(dict(tower, position=near, occupied=[near], health=100.))
+        wall = (128 << 16) | 100
+        cells = [(x << 16) | y for x in (128, 129) for y in (100, 101)]
+        world["tiles"].append(dict(tower, position=wall, occupied=cells, block=223, team=2,
+                                   health=3200.))
+        for y in range(102, 118):
+            lane = (128 << 16) | y
+            world["tiles"].append(dict(tower, position=lane, occupied=[lane], block=0, team=0, health=0.))
+        cargo = [held(404, payload=held(216), payload_accum=[0.]), held(410), held(245), held(354),
                  held(377, config=[1, 0, 0, 0, 0], inventory=[[9, 10], [1, 10]], production_progress=896.)]
         world["terrain"]["floors"].extend([[(x << 16) | y, 33] for x in range(126, 134)
                                            for y in range(118, 123)])
@@ -301,6 +312,8 @@ stop"""
                     if args.dock:
                         if "AIR_READY" not in text or "copper=6" not in text:
                             raise RuntimeError(f"missing airborne refund on {build}")
+                        if "mobileRepair=true mobileDamage=true" not in text:
+                            raise RuntimeError(f"missing airborne defense on {build}")
                         result = re.search(r"factory=(\d+) outputs=1", text)
                         if not result:
                             raise RuntimeError(f"missing airborne product on {build}")
