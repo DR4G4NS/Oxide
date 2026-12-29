@@ -1,3 +1,4 @@
+mod stock;
 use super::*;
 use crate::{
     engine::msav_roundtrip::{load_msav_world, save_msav_world},

@@ -696,6 +696,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
             "captured_cores_transfer_on_destruction_and_publish_at_the_next_clock_update",
             "json_keeps_the_attacker_and_delayed_packet_while_msav_keeps_only_the_current_building",
+            "neutral_cores_keep_their_module_on_replay_refill_and_both_save_paths",
         ], "CheckCoreCapture", f"OK core capture build={target.build} layouts=96 samples=774 destroyed=168 published=138 saves=1")
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
             "objective_scripts_see_filled_cores_and_prebuild_before_the_round_check",

@@ -1094,7 +1094,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
     let team_items: Vec<PersistedTeamItems> = saved_team_items
         .into_iter()
         .filter(|entry| {
-            entry.team > 1
+            entry.team != 1
                 && entry.items.len() <= 256
                 && entry.items.iter().all(|amount| *amount >= 0)
         })

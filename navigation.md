@@ -1641,6 +1641,14 @@ exercise attacker attribution and delivery of the queued packet once.
 The core-loss client test also follows an independent outpost from Malis
 to Crux by applying both calls and reloading the world.
 
+[CheckCoreStock](tools/inspect/CheckCoreStock.java) reads three more
+MSAV files with a Shard, a linked vault and a Nucleus. Teams 0, 2 and
+255 have separate stock from Sharded. The test checks both stores
+before and after `Logic.play`, on JSON restart and after `fillItems`.
+It compares 24 item modules (528 balances) and 36 building sync bodies.
+The legacy inventory fallback remains available for worlds without
+registered cores.
+
 [CheckObjectiveTurns](tools/inspect/CheckObjectiveTurns.java) runs 288 live
 updates on two teams and all six core types. Team supplies and prebuild ships
 can complete an objective in the same tick. A completion script that changes

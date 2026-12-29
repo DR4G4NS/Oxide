@@ -6,13 +6,23 @@
 use crate::network::world::DynamicWorld;
 use crate::state::game_state::{GameMode, GameState};
 
+/// Legacy worlds used zero for tiles that belonged to the single sharded
+/// inventory. A registered neutral core owns its own module, including in
+/// a coreless original map where a script has just created that core.
+pub(crate) fn inventory_team(world: &DynamicWorld, team: u8) -> u8 {
+    if team == 0 && !world.strategy.map_has_cores && !world.cores.contains_key(&0) {
+        1
+    } else {
+        team
+    }
+}
+
 /// Snapshot of `team`'s core item inventory (official `TeamData.items`).
 /// Team 1 reads the legacy `GameState.core_items`; other teams read their
 /// `team_items` entry (default: the official 22-slot empty array). No locks
 /// are held on return.
 pub(crate) fn items_for_team(world: &DynamicWorld, team: u8) -> Vec<i32> {
-    // Team 0 (neutral tiles) routes to the sharded default.
-    items_for_owner(&world.game_state, if team == 0 { 1 } else { team })
+    items_for_owner(&world.game_state, inventory_team(world, team))
 }
 
 pub(crate) fn items_for_owner(state: &GameState, team: u8) -> Vec<i32> {
@@ -63,8 +73,7 @@ impl std::ops::DerefMut for TeamItemsMut<'_> {
 
 /// Team-neutral (0) tiles route to team 1 (the sharded default).
 pub(crate) fn items_for_team_mut(world: &DynamicWorld, team: u8) -> TeamItemsMut<'_> {
-    // Team 0 (neutral tiles) routes to the sharded default.
-    items_for_owner_mut(world, if team == 0 { 1 } else { team })
+    items_for_owner_mut(world, inventory_team(world, team))
 }
 
 /// An explicit core owner may be derelict. Changing that core's team

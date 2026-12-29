@@ -198,6 +198,7 @@ public final class CheckCoreCapture {
         eq("MSAV source",Team.derelict,loaded.lastDamage);
         eq("MSAV protection",-1f,loaded.iframes);
         eq("MSAV hp",loaded.maxHealth,loaded.health);
+        CheckCoreStock.run(dir);
         System.out.println("OK core capture build="+Version.buildString()+" layouts="+layouts+" samples="+readings+
             " destroyed="+removed+" published="+published+" saves=1");
     }

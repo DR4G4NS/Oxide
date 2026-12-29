@@ -5,7 +5,7 @@
 //! containers/vaults (`StorageBlock.coreMerge`). Direct stacks delivered
 //! through linked storage can take this module over the HUD limit.
 
-use crate::network::economy::items_for_team_mut;
+use crate::network::economy::{inventory::inventory_team, items_for_team_mut};
 use crate::network::world::{team_core_snapshot, DynamicWorld, TeamCore};
 use std::collections::HashSet;
 
@@ -129,7 +129,7 @@ pub(crate) fn touches_core(occupied: &[i32], core: &TeamCore) -> bool {
 
 /// Maximum amount of each item shared by `team`'s cores.
 pub(crate) fn core_item_capacity(world: &DynamicWorld, team: u8) -> i32 {
-    capacity_for_owner(world, if team == 0 { 1 } else { team })
+    capacity_for_owner(world, inventory_team(world, team))
 }
 
 /// ServerControl writes the shared module directly. This operation does not
@@ -209,7 +209,7 @@ pub(crate) fn capacity_for_owner(world: &DynamicWorld, team: u8) -> i32 {
 
 /// Legacy producers and building refunds target the team's primary core.
 pub(crate) fn deposit_core_items(world: &DynamicWorld, team: u8, item: i16, amount: i32) -> i32 {
-    let owner = if team == 0 { 1 } else { team };
+    let owner = inventory_team(world, team);
     let position = team_core_snapshot(world, owner)
         .first()
         .map_or(world.core_position, |c| c.position);
