@@ -158,9 +158,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         info!("Game paused at startup. Resume with `pause off`.");
     }
 
-    // Initialize Multithreaded Fixed Tick Engine
-    let tick_engine = Arc::new(TickEngine::new(config.tps, state.clone()));
-    let _tick_handle = tick_engine.clone().start_loop();
+    // The listener owns the dedicated world's only simulation loop.
+    // The console and TUI read its completed steps through the existing
+    // counter. Standalone TickEngine users retain their independent clock.
+    let tick_engine = Arc::new(TickEngine {
+        total_ticks: state.world_ticks.clone(),
+        ..TickEngine::new(config.tps, state.clone())
+    });
 
     let net_listener = NetworkListener::new(port, state.clone(), admin.clone())
         .with_bind_address(config.bind)

@@ -42,6 +42,7 @@ pub struct ConsoleHandler {
     pub tick_engine: Arc<TickEngine>,
     pub network: NetworkControl,
     suggested: parking_lot::Mutex<Option<ServerCommand>>,
+    status_sample: parking_lot::Mutex<(Instant, u64)>,
 }
 
 impl ConsoleHandler {
@@ -54,6 +55,10 @@ impl ConsoleHandler {
         Self {
             state,
             admin,
+            status_sample: parking_lot::Mutex::new((
+                Instant::now(),
+                tick_engine.total_ticks.load(Ordering::Relaxed),
+            )),
             tick_engine,
             network,
             suggested: parking_lot::Mutex::new(None),
@@ -95,29 +100,10 @@ impl ConsoleHandler {
             }
         });
 
-        // Rolling UPS sampling state for the extended `status` command.
-        let mut last_status_sample = Instant::now();
-        let mut last_status_ticks = self.tick_engine.total_ticks.load(Ordering::Relaxed);
-
         while let Some(line) = lines.recv().await {
             if let Some(cmd) = ServerCommand::parse(&line) {
-                if matches!(cmd, ServerCommand::Status | ServerCommand::Help) {
-                    self.suggested.lock().take();
-                }
-                match cmd {
-                    ServerCommand::Status => {
-                        // The status sampling state lives in the loop so UPS
-                        // is measured between consecutive `status` commands.
-                        self.status(&mut last_status_sample, &mut last_status_ticks);
-                    }
-                    ServerCommand::Help => {
-                        self.print_help();
-                    }
-                    other => {
-                        if self.handle_command(other).await {
-                            return;
-                        }
-                    }
+                if self.handle_command(cmd).await {
+                    return;
                 }
             }
         }
@@ -197,11 +183,7 @@ impl ConsoleHandler {
         };
         match cmd {
             ServerCommand::Help => self.print_help(),
-            ServerCommand::Status => {
-                let mut sample = Instant::now();
-                let mut ticks = self.tick_engine.total_ticks.load(Ordering::Relaxed);
-                self.status(&mut sample, &mut ticks);
-            }
+            ServerCommand::Status => self.status(),
             ServerCommand::HostRandom => {
                 let previous = self.state.map_name.read().clone();
                 if let Some(map) = self
@@ -550,8 +532,24 @@ impl ConsoleHandler {
         }
     }
 
-    fn status(&self, last_status_sample: &mut Instant, last_status_ticks: &mut u64) {
-        let total_ticks = self.tick_engine.total_ticks.load(Ordering::Relaxed);
+    /// All command sources share one sampling window. Keep the counter
+    /// and timestamp together when the local and socket consoles overlap.
+    fn measure_status(&self, now: Instant) -> (u64, f64) {
+        let mut prior = self.status_sample.lock();
+        let ticks = self.tick_engine.total_ticks.load(Ordering::Relaxed);
+        let now = now.max(prior.0);
+        let elapsed = now.duration_since(prior.0).as_secs_f64();
+        let ups = if elapsed > 0.0 {
+            ticks.saturating_sub(prior.1) as f64 / elapsed
+        } else {
+            0.0
+        };
+        *prior = (now, ticks);
+        (ticks, ups)
+    }
+
+    fn status(&self) {
+        let (total_ticks, ups) = self.measure_status(Instant::now());
         let hosting = self.state.is_hosting.load(Ordering::Acquire);
         let map = self.state.map_name.read().clone();
         let players = self.state.players_count.load(Ordering::Relaxed);
@@ -561,19 +559,6 @@ impl ConsoleHandler {
         let enemies = self.state.enemies_count.load(Ordering::Relaxed);
         let core_health = *self.state.core_health.read();
         let mode = *self.state.mode.read();
-
-        // Rolling UPS sample: ticks processed by the tick engine since the
-        // previous `status` invocation.
-        let now = Instant::now();
-        let elapsed = now.duration_since(*last_status_sample).as_secs_f64();
-        let delta_ticks = total_ticks.saturating_sub(*last_status_ticks);
-        *last_status_ticks = total_ticks;
-        *last_status_sample = now;
-        let ups = if elapsed > 0.0 {
-            delta_ticks as f64 / elapsed
-        } else {
-            0.0
-        };
 
         println!("--- Server Status ---");
         println!("Status: {}", if hosting { "HOSTING" } else { "STOPPED" });
@@ -596,13 +581,12 @@ impl ConsoleHandler {
         println!("Total Ticks Processed: {}", total_ticks);
         println!("Target TPS: {}", self.tick_engine.target_tps);
         println!("UPS (since last status): {:.1}", ups);
-        println!("CPU Multithreading: Rayon Worker Pool Active");
-        // P2: world-loop metrics (the authoritative game loop, distinct from
-        // the TickEngine fixed loop).
-        println!(
-            "World Loop Iterations: {}",
+        let world_ticks = if Arc::ptr_eq(&self.state.world_ticks, &self.tick_engine.total_ticks) {
+            total_ticks
+        } else {
             self.state.world_ticks.load(Ordering::Relaxed)
-        );
+        };
+        println!("World Loop Iterations: {}", world_ticks);
         println!(
             "World Tick Duration: {:.1} ms (max {:.1} ms)",
             self.state.world_tick_us.load(Ordering::Relaxed) as f64 / 1000.0,
@@ -1187,6 +1171,23 @@ mod tests {
         let (tx, rx) = mpsc::unbounded_channel();
         let network = NetworkControl { sender: tx };
         (ConsoleHandler::new(state, admin, tick_engine, network), rx)
+    }
+
+    #[test]
+    fn status_uses_completed_ticks_between_reports_and_keeps_injected_clocks() {
+        let (handler, _) = harness("status-clock");
+        let start = Instant::now();
+        assert_eq!(handler.measure_status(start), (0, 0.0));
+        handler.tick_engine.total_ticks.store(63, Ordering::Relaxed);
+        let later = start + std::time::Duration::from_millis(1500);
+        assert_eq!(handler.measure_status(later), (63, 42.0));
+        assert_eq!(handler.measure_status(later), (63, 0.0));
+        handler.tick_engine.total_ticks.store(65, Ordering::Relaxed);
+        assert_eq!(
+            handler.measure_status(later + std::time::Duration::from_secs(2)),
+            (65, 1.0)
+        );
+        assert_eq!(handler.state.world_ticks.load(Ordering::Relaxed), 0);
     }
 
     #[tokio::test]

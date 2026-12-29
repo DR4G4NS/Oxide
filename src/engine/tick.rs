@@ -48,7 +48,7 @@ impl TickEngine {
                 "Mindustry {} TPS engine tick loop started.",
                 self.target_tps
             );
-            let tick_duration = Duration::from_secs_f64(1.0 / self.target_tps as f64);
+            let tick_duration = tick_period(self.target_tps);
             let delta = tick_delta_for_tps(self.target_tps);
             let mut timer = tokio::time::interval(tick_duration);
             timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -75,6 +75,12 @@ impl TickEngine {
     }
 }
 
+/// Round the requested frequency once, at the native Duration resolution.
+/// Tokio intervals reject a zero period, including one rounded down to zero.
+pub(crate) fn tick_period(target_tps: u32) -> Duration {
+    Duration::from_secs_f64(1.0 / f64::from(target_tps.max(1))).max(Duration::from_nanos(1))
+}
+
 /// Mindustry advances simulation time in 60 game ticks per real-time second.
 /// A loop configured below/above 60 TPS therefore uses a correspondingly
 /// larger/smaller `Time.delta`; a fixed `1.0` would make a 10 TPS loop run six
@@ -88,6 +94,19 @@ mod tests {
     use super::{tick_delta_for_tps, TickEngine};
     use crate::engine::entities::BulletEntity;
     use crate::state::game_state::GameState;
+
+    #[test]
+    fn timer_period_is_nonzero_even_above_one_megahertz() {
+        for (tps, nanos) in [
+            (0, 1_000_000_000),
+            (60, 16_666_667),
+            (120, 8_333_333),
+            (1_000_001, 1_000),
+            (u32::MAX, 1),
+        ] {
+            assert_eq!(super::tick_period(tps).as_nanos(), nanos, "{tps} Hz");
+        }
+    }
 
     #[test]
     fn tick_delta_matches_java_game_tick_rate() {

@@ -90,9 +90,12 @@ def pvp_transition(binary, trial, jar, build):
             for _ in range(40):
                 send("status")
                 reports += 1
-                wait_ready(server, log, "Total Ticks Processed:", occurrence=reports)
+                wait_ready(server, log, "World Loop Iterations:", occurrence=reports)
                 last = log.read_text().rsplit("--- Server Status ---", 1)[-1]
                 ticks = int(re.search(r"Total Ticks Processed: (\d+)", last)[1])
+                completed = int(re.search(r"World Loop Iterations: (\d+)", last)[1])
+                if ticks != completed:
+                    raise AssertionError(f"console reported {ticks} ticks after {completed} world steps")
                 if (f"Status: {expected}" in last and f"Paused: {paused}" in last and ticks > after):
                     return ticks
             raise AssertionError(last[:750])

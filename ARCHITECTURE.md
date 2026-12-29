@@ -252,6 +252,12 @@ A respawn can change the unit ID. A replacement connection can reuse
 the UUID. The confirmed player ID and UUID must both match. Registration
 and teardown also take the lock. Direct socket writes happen after release.
 
+In the dedicated executable, the console, command socket and TUI read
+completed steps from `GameState.world_ticks`. The listener runs the world.
+`TickEngine::start_loop` remains available to library users with their
+own entity manager. A status report samples completed steps and wall time
+together. Pauses and a stopped host contribute no completed steps.
+
 The world loop advances [SimulationClock](src/state/clock.rs) only for active simulation frames. It records gameplay ticks separately from the timer clock. The wall-clock scheduler and the dashboard's counters do not supply either gameplay value. Pauses reset the frame baseline so the next update excludes time spent waiting. The one-second headless frame count also runs while paused. The TPS byte in `StateSnapshot` reports the last completed window, capped at 255.
 
 The world has one logic random stream for all processors. `op rand` draws a double from that stream. The join stream, `StateSnapshot` and the optional `logic_random` checkpoint field carry the same two words. Weather scheduling and combat use independent streams.

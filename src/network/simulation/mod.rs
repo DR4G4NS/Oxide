@@ -518,8 +518,7 @@ pub fn spawn_world_simulation(
     let persistence_worker = PersistenceWorker::spawn();
     tokio::spawn(async move {
         let tps = tps.max(1);
-        let mut interval =
-            tokio::time::interval(std::time::Duration::from_micros(1_000_000 / u64::from(tps)));
+        let mut interval = tokio::time::interval(crate::engine::tick::tick_period(tps));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut dirty = false;
         let mut last_save = std::time::Instant::now();
