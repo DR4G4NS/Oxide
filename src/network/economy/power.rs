@@ -190,8 +190,7 @@ pub(crate) fn should_consume_power(world: &DynamicWorld, tile: &DynamicTile) -> 
         return super::drilling::requests_power(world, tile);
     }
     if matches!(tile.block, 404 | 405) {
-        return tile.payload.is_some()
-            && !crate::network::buildings::payload::Motion::get(tile).inbound;
+        return crate::network::buildings::payload::processing_payload(tile);
     }
     if matches!(tile.block, 406 | 407) {
         return crate::network::buildings::payload_production::recipe(world, tile).is_some();

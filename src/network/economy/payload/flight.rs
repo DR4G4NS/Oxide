@@ -100,7 +100,7 @@ pub(crate) fn advance_hold(
                 let t = &mut b.tile;
                 let before = t.modifiers;
                 t.modifiers.update(dt);
-                let Some(progress) = advance_build(w, t, dt) else {
+                let Some(progress) = advance_build(w, t, dt, (x, y)) else {
                     changed = true;
                     return false;
                 };
@@ -120,6 +120,7 @@ fn advance_build(
     w: &DynamicWorld,
     t: &mut crate::network::world::DynamicTile,
     dt: f32,
+    center: (f32, f32),
 ) -> Option<bool> {
     use crate::game::{building::CarriedConsumption, content::block_stats};
     let stats = block_stats(t.block);
@@ -164,7 +165,11 @@ fn advance_build(
         } else {
             1.
         };
-        (e, e, false)
+        let advanced = matches!(t.block, 404 | 405)
+            && crate::network::buildings::payload_production::recycle_step(
+                w, t, dt, e, center, None,
+            );
+        (e, e, advanced)
     };
     let efficiency = [eff, optional].map(|e| (e.clamp(0., 1.) * 255.) as u8);
     t.modifiers.carried = Some(CarriedConsumption {

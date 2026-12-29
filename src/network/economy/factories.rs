@@ -120,7 +120,10 @@ fn front_position(tile: &DynamicTile) -> i32 {
 /// The block then animates its sliders. UnitBlock.dumpPayload calls dump
 /// directly at that sampled position.
 fn place_held_unit(tile: &mut DynamicTile) {
-    let (x, y) = building_center(tile.position, tile.block);
+    place_held_at(tile, building_center(tile.position, tile.block));
+}
+
+fn place_held_at(tile: &mut DynamicTile, (x, y): (f32, f32)) {
     let (dx, dy) = unit_block_pay_vector(tile);
     if let Some(CarriedPayload::Unit(unit)) = tile.payload.as_deref_mut() {
         unit.x = x + dx;
@@ -133,10 +136,14 @@ fn place_held_unit(tile: &mut DynamicTile) {
 }
 
 pub(crate) fn apply_move_in(tile: &mut DynamicTile, delta: f32) -> bool {
+    move_in_at(tile, delta, building_center(tile.position, tile.block))
+}
+
+pub(crate) fn move_in_at(tile: &mut DynamicTile, delta: f32, center: (f32, f32)) -> bool {
     let Some(spec) = payload_stats(tile.block).filter(|_| tile.payload.is_some()) else {
         return false;
     };
-    place_held_unit(tile);
+    place_held_at(tile, center);
     if !matches!(tile.block, 404 | 405 | 417) {
         let dest_rot = if spec.rotate {
             f32::from(tile.rotation) * 90.

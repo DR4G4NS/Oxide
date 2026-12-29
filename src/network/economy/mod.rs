@@ -105,9 +105,9 @@ pub(crate) use factories::{
     encode_unit_block_spawn_frame, encode_unit_despawn_frame_legacy,
     encode_unit_entered_payload_frame, entry_destination, front_accepts_payload,
     initialize_received_unit_payload, is_core_ship_type, liquid_factory_recipe, logic_enter,
-    move_out_payload, reconstructor_item_capacity, reconstructor_recipe, reconstructor_upgrade,
-    separator_spec, sharded_unit_cap, simulate_unit_payload_entries, spawn_factory_unit,
-    team_unit_cap, unit_allowed_in_payloads, unit_block_consumption_ready,
+    move_in_at, move_out_payload, reconstructor_item_capacity, reconstructor_recipe,
+    reconstructor_upgrade, separator_spec, sharded_unit_cap, simulate_unit_payload_entries,
+    spawn_factory_unit, team_unit_cap, unit_allowed_in_payloads, unit_block_consumption_ready,
     unit_factory_item_capacity, unit_factory_recipe,
 };
 pub(crate) use factories::{

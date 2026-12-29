@@ -180,3 +180,4 @@ fn carried_grids_isolate_charge_production_and_consumption_across_sync() {
         std::fs::write(std::path::Path::new(&dir).join("air-power.bin"), data).unwrap();
     }
 }
+mod recycling;

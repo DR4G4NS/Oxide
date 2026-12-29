@@ -10,8 +10,8 @@ use crate::{
     },
     network::{
         economy::{
-            apply_move_in, carried_payload_requirements, decode_constructor_recipe, inventory_add,
-            inventory_count, inventory_remove, inventory_total, move_out_payload,
+            carried_payload_requirements, decode_constructor_recipe, inventory_add,
+            inventory_count, inventory_remove, inventory_total, move_in_at, move_out_payload,
             payload_block_accepts, payload_fits_limit,
         },
         outbound::FrameEmit,
@@ -344,7 +344,7 @@ pub(crate) fn accepts(
     !full
 }
 
-fn reclaim(world: &DynamicWorld, out: &dyn FrameEmit, t: &mut DynamicTile, work: f32) {
+fn reclaim(world: &DynamicWorld, out: Option<&dyn FrameEmit>, t: &mut DynamicTile, work: f32) {
     let Some(item) = t.payload.as_deref() else {
         return;
     };
@@ -366,7 +366,7 @@ fn reclaim(world: &DynamicWorld, out: &dyn FrameEmit, t: &mut DynamicTile, work:
         let shift = work / time;
         let portion = shift.min(1. - t.payload_progress);
         if t.payload_progress == 0. && shift > 0. {
-            if let CarriedPayload::Build(b) = item {
+            if let (Some(out), CarriedPayload::Build(b)) = (out, item) {
                 if b.tile.stored_liquid >= 0 && b.tile.liquid_amount > 0. {
                     let size = f32::from(block_stats(t.block).size);
                     let per_cell = b.tile.liquid_amount / (size * size) * 2.;
@@ -432,58 +432,14 @@ pub(super) fn recycle(
     power: &HashMap<i32, f32>,
 ) -> bool {
     let key = t.identity();
-    let mut changed = false;
-    let spec = payload(t.block).unwrap();
-    let delta = dt * t.modifiers.time_scale;
-    let mut state = Motion::get(&t);
-    let active = if state.inbound || t.payload.is_none() {
-        0.
-    } else {
+    let center = crate::network::economy::building_center(t.position, t.block);
+    let active = if super::payload::processing_payload(&t) {
         supply(&t, power)
-    };
-    let work = active * delta;
-    if t.payload.is_none()
-        && t.inventory.is_empty()
-        && t.payload_progress == 0.
-        && state.sample.unwrap_or(0.) == 0.
-    {
-        return false;
-    }
-    state.sample = Some(active);
-    if !t.inventory.is_empty() {
-        for _ in 0..spec.dump_rate {
-            state.dump_clock += delta;
-            router::dump(
-                world,
-                &mut t,
-                &mut state.dump_cursor,
-                state.dump_clock as usize,
-            );
-            state.dump_clock %= 1.;
-        }
-    }
-    t.payload_rotation = turn(t.payload_rotation, 90., spec.rotate_speed * work);
-    // PayloadBlock updates the incoming build until the deconstructor
-    // moves it into its separate work slot.
-    if state.inbound {
-        update_storage_payload(world, &mut t);
-    }
-    if state.inbound || t.payload.is_none() {
-        t.payload_progress = 0.;
-        t.payload_accum.clear();
-        state.store(&mut t);
-        let ready = apply_move_in(&mut t, delta);
-        state = Motion::get(&t);
-        if ready {
-            if let Some((_, requirements)) =
-                t.payload.as_deref().and_then(carried_payload_requirements)
-            {
-                t.payload_accum = vec![0.; requirements.len()];
-                state.inbound = false;
-            }
-        }
     } else {
-        reclaim(world, out, &mut t, work * spec.deconstruct_speed);
+        0.
+    };
+    if !recycle_step(world, &mut t, dt, active, center, Some(out)) {
+        return false;
     }
     if let Some(mut live) = world
         .tiles
@@ -495,8 +451,64 @@ pub(super) fn recycle(
         live.payload_rotation = t.payload_rotation;
         live.payload_progress = t.payload_progress;
         live.payload_accum = t.payload_accum;
-        state.store(&mut live);
-        changed = true;
+        live.building_data = t.building_data;
+        return true;
     }
-    changed
+    false
+}
+
+/// A machine in flight uses the carrier's power grid. Its tile is empty
+/// and cannot dump items or liquids onto the old footprint.
+pub(crate) fn recycle_step(
+    world: &DynamicWorld,
+    t: &mut DynamicTile,
+    dt: f32,
+    active: f32,
+    center: (f32, f32),
+    grid: Option<&dyn FrameEmit>,
+) -> bool {
+    let spec = payload(t.block).unwrap();
+    let delta = dt * t.modifiers.time_scale;
+    let mut state = Motion::get(t);
+    let work = active * delta;
+    if t.payload.is_none()
+        && t.inventory.is_empty()
+        && t.payload_progress == 0.
+        && state.sample.unwrap_or(0.) == 0.
+    {
+        return false;
+    }
+    state.sample = Some(active);
+    if grid.is_some() && !t.inventory.is_empty() {
+        for _ in 0..spec.dump_rate {
+            state.dump_clock += delta;
+            router::dump(world, t, &mut state.dump_cursor, state.dump_clock as usize);
+            state.dump_clock %= 1.;
+        }
+    }
+    t.payload_rotation = turn(t.payload_rotation, 90., spec.rotate_speed * work);
+    // PayloadBlock updates the incoming build until the deconstructor
+    // moves it into its separate work slot.
+    if state.inbound {
+        update_storage_payload(world, t);
+    }
+    if state.inbound || t.payload.is_none() {
+        t.payload_progress = 0.;
+        t.payload_accum.clear();
+        state.store(t);
+        let ready = move_in_at(t, delta, center);
+        state = Motion::get(t);
+        if ready {
+            if let Some((_, requirements)) =
+                t.payload.as_deref().and_then(carried_payload_requirements)
+            {
+                t.payload_accum = vec![0.; requirements.len()];
+                state.inbound = false;
+            }
+        }
+    } else {
+        reclaim(world, grid, t, work * spec.deconstruct_speed);
+    }
+    state.store(t);
+    true
 }

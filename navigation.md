@@ -1741,6 +1741,15 @@ loads and 110 whole buildings, including 12 deconstructors that retain
 the work piece, progress and fractional refunds. A smaller carrier leaves
 the busy machine and its contents in place.
 
+[CheckAirRecycling](tools/inspect/CheckAirRecycling.java) runs both
+deconstructors with building and unit cargo in an Oct. Across 32 flights
+it compares 17,280 ticks, 597 powered steps and 576 serialized payloads.
+The carrier graph supplies the work slot. During the approach, a passenger
+follows the moving carrier. Disabling `unitPayloadUpdate` freezes the work
+while the carrier still distributes power. Refunds stay with the machine.
+Run `cargo test --locked --lib air_power:: -- --test-threads=1` and the
+`CheckAirPower` group of the JAR gate for both profiles.
+
 [CheckContainerRoute](tools/inspect/CheckContainerRoute.java) follows eight
 containers through both sizes of payload driver, a loader and an unloader.
 Each line starts with 282 graphite in the container. The loader contributes
