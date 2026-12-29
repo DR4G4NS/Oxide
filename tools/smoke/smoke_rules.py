@@ -218,6 +218,9 @@ def operator_changes():
         for team in range(256)
     }
     yield "rules add teams " + json.dumps(overrides["teams"]), state()
+    overrides["teams"]["1"]["buildSpeedMultiplier"] = 1.25
+    overrides["teams"]["0"]["checkPlacement"] = False
+    yield "rules teams {1:{buildSpeedMultiplier:1.25},0:{checkPlacement:false}}", state()
 
 
 def main():

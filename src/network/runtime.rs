@@ -850,6 +850,56 @@ mod tests {
         }
     }
 
+    #[test]
+    fn rule_storage_failure_keeps_the_last_override_and_sends_no_frame() {
+        use crate::network::outbound::capture::CapturedPackets;
+        use crate::state::administration::Administration;
+        use serde_json::json;
+        use std::fs;
+
+        let dir = std::env::temp_dir().join(format!("oxide-global-{:016x}", rand::random::<u64>()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("admin.json");
+        let saved = dir.join("previous.json");
+        let admin = Administration::with_file(path.clone());
+        let out = CapturedPackets::default();
+        let mut world = test_world();
+        world.network_template = Arc::new(include_bytes!("../dummy_world.dat").to_vec());
+        let assign = |value| rules::change(&world, &admin, &out, "teams", value, false);
+        let first = json!({"1":{"cheat":true}});
+        assign(Some(first.clone()));
+        assert_eq!(out.0.lock().len(), 1);
+        let before = world.wave_rules.read().clone();
+        assert!(before.team_rule(1).cheat);
+        let revision = world.navigation_revision.load(Ordering::Relaxed);
+        world.persistence_dirty.store(false, Ordering::Relaxed);
+
+        // Force the final rename to fail, even when the test runs as root.
+        fs::rename(&path, &saved).unwrap();
+        fs::create_dir(&path).unwrap();
+        for value in [Some(json!({"7":{"rtsAi":true}})), None] {
+            assign(value);
+            assert_eq!(out.0.lock().len(), 1);
+            assert_eq!(*world.wave_rules.read(), before);
+            assert_eq!(world.navigation_revision.load(Ordering::Relaxed), revision);
+            assert!(!world.persistence_dirty.load(Ordering::Relaxed));
+            assert_eq!(admin.stored_rules().values["teams"], first);
+            assert!(admin.stored_rules().replace_teams);
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        }
+
+        fs::remove_dir(&path).unwrap();
+        fs::rename(&saved, &path).unwrap();
+        assign(None);
+        assert_eq!(out.0.lock().len(), 2);
+        assert_eq!(*world.wave_rules.read(), before);
+        assert!(Administration::with_file(path.clone())
+            .rules_overrides_snapshot()
+            .is_empty());
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
     #[tokio::test]
     async fn runwave_and_fillitems_use_live_teams_even_when_wave_clock_is_paused() {
         use crate::network::world::{register_team_core, TeamCore};

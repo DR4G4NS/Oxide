@@ -119,13 +119,33 @@ fn legacy_team_patches_and_new_assignments_survive_admin_reload() {
         admin
     };
     let admin = read(true, true);
+    admin
+        .store_override("teams", json!({"1":{"unitCostMultiplier":2.}}), true)
+        .unwrap();
+    let admin = read(true, true);
+    assert_eq!(
+        admin.stored_rules().values["teams"]["1"]["unitCostMultiplier"],
+        2.
+    );
     admin.apply_rules_override("teams", edit.clone()).unwrap();
     admin
         .apply_rules_override("waveSpacing", json!(135.))
         .unwrap();
     let admin = read(false, true);
-    admin.store_override("teams", edit, true).unwrap();
-    let admin = read(true, true);
+    admin
+        .store_override(
+            "teams",
+            json!({"0":{"cheat":true},"1":{"rtsAi":true}}),
+            true,
+        )
+        .unwrap();
+    let admin = read(false, true);
+    let mut restored = parse_wave_rules("{}");
+    apply_global_rules(&mut restored, &admin);
+    assert!(restored.team_rule(1).rts_ai);
+    assert!(restored.team_rule(0).cheat);
+    assert!(!restored.team_rule(0).check_placement);
+    assert!(!restored.team_rule(0).protect_cores);
     admin.apply_rules_override("teams", json!({})).unwrap();
     let admin = read(false, false);
     assert!(admin.remove_rules_override("teams"));

@@ -323,7 +323,10 @@ Discovery advertises the effective rules and mode name. Map rotation keeps the
 configured preset. PvP auto-pause counts confirmed players on active teams.
 
 [Live edits](src/network/runtime/rules.rs) validate and encode a candidate
-before storing the override and broadcasting the frame. Team assignment
+before storing the override and broadcasting the frame. Each
+[override](src/state/administration/overrides.rs) commits under the same
+lock as player records. If the file replacement fails, both the live rules
+and the previous override stay in effect. Team assignment
 replaces the complete table. The administration file records that choice
 in `replace_team_rules`. Pre-0.5 files and `rules teams` apply a partial
 update. Team zero gets ordinary defaults when explicitly present, including

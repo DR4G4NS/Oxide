@@ -64,9 +64,16 @@ pub(super) fn change(
             None => {
                 // ServerControl.rules removes the global entry.
                 // Its current value lasts until the next play.
-                if !admin.remove_rules_override(key) {
-                    warn!("No global rule '{key}' to remove");
-                    return;
+                match admin.try_remove_override(key) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        warn!("No global rule '{key}' to remove");
+                        return;
+                    }
+                    Err(error) => {
+                        warn!("Cannot remove rule '{key}': {error}");
+                        return;
+                    }
                 }
             }
         }

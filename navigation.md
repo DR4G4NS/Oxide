@@ -2029,7 +2029,10 @@ The 2,426,880 comparisons cover map defaults, the live packet, a reload
 and a fresh match with the saved override. `rules add teams`
 replaces the table. The shorthand `rules teams` and older administration
 files still patch the supplied fields. New full assignments add a
-`replace_team_rules` flag to the existing admin file.
+`replace_team_rules` flag to the existing admin file. Later shorthand edits
+preserve earlier fields, including across a process restart. Both real clients
+follow 67 states in [smoke_rules.py](tools/smoke/smoke_rules.py) before
+rejoining and reading the saved settings on fresh maps.
 
 [CheckLogicRules](tools/inspect/CheckLogicRules.java) exercises all
 31 `setrule` options in 317 privileged programs. It compares the live

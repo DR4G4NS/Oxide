@@ -10,6 +10,7 @@ use identity::Identities;
 pub(crate) use identity::{ClientKey, ClientLogin};
 mod limits;
 mod names;
+mod overrides;
 pub(crate) use limits::ChatDecision;
 use limits::{AddressWindows, LastMessage, Limits};
 pub(crate) mod votes;
@@ -949,70 +950,6 @@ impl Administration {
         info!(target: "admin", "Round wait set to {} ticks", ticks);
     }
 
-    /// Adds or replaces a global rule override (official `rules add <name>
-    /// <value>`). `value` must already be parsed JSON — the console layer
-    /// reports parse failures before reaching this method (Java prints
-    /// "Error parsing rule JSON" in that case). The live `Rules` struct must
-    /// be rebuilt from `rules_overrides_snapshot()` on world load so the
-    /// override applies "regardless of map" (listener.rs wiring).
-    pub fn apply_rules_override(&self, key: &str, value: serde_json::Value) -> Result<(), String> {
-        self.store_override(key, value, false)
-    }
-
-    pub(crate) fn store_override(
-        &self,
-        key: &str,
-        value: serde_json::Value,
-        patch_teams: bool,
-    ) -> Result<(), String> {
-        let key = key.trim();
-        if key.is_empty() {
-            return Err("rule name must not be empty".to_string());
-        }
-        {
-            let mut current = self.rules_overrides.write();
-            if key == "teams" {
-                current.replace_teams = !patch_teams;
-            }
-            current.values.insert(key.to_string(), value);
-        }
-        self.persist_quiet();
-        info!(target: "admin", "Rules override set: {}", key);
-        Ok(())
-    }
-
-    /// Remove a single rule without writing an intermediate empty ruleset.
-    pub fn remove_rules_override(&self, key: &str) -> bool {
-        let removed = {
-            let mut current = self.rules_overrides.write();
-            if key == "teams" {
-                current.replace_teams = false;
-            }
-            current.values.remove(key).is_some()
-        };
-        if removed {
-            self.persist_quiet();
-        }
-        removed
-    }
-
-    /// Removes every global rule override.
-    pub fn clear_rules_overrides(&self) {
-        *self.rules_overrides.write() = RuleOverrides::default();
-        self.persist_quiet();
-        info!(target: "admin", "All rules overrides cleared");
-    }
-
-    /// Sorted snapshot of the current rules overrides (never holds the map
-    /// guard across the caller's use).
-    pub fn rules_overrides_snapshot(&self) -> Vec<(String, serde_json::Value)> {
-        self.stored_rules().values.into_iter().collect()
-    }
-
-    pub(crate) fn stored_rules(&self) -> RuleOverrides {
-        self.rules_overrides.read().clone()
-    }
-
     // --- persistence ---
 
     /// Loads persisted state from the configured file (if it exists).
@@ -1138,8 +1075,11 @@ impl Administration {
         // Connections and operator commands share a single database. Lock
         // before the snapshot so an older join cannot overwrite a newer one.
         let _save = self.save_lock.lock();
-        // Snapshot every DashSet before serializing (anti-deadlock rule).
-        let rules = self.stored_rules();
+        self.persist_with_rules(self.stored_rules())
+    }
+
+    /// The caller holds save_lock. Snapshot every DashSet before serializing.
+    fn persist_with_rules(&self, rules: RuleOverrides) -> std::io::Result<()> {
         let data = PersistedAdminData {
             banned_ips: self.banned_ips_list(),
             banned_uuids: self.banned_uuids_list(),
