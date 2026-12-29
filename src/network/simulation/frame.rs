@@ -30,7 +30,7 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
     dirty |= crate::network::fog::update(world, delta);
     dirty |= campaign::advance_clock(world, delta);
     dirty |= simulate_unit_collisions(world);
-    dirty |= crate::network::units::interpolation::advance(world, std::time::Instant::now());
+    crate::network::units::interpolation::observe(world);
     crate::network::units::collision::sample_motion(world, delta);
     dirty |= crate::network::combat::mounts::advance_scheduled(world, out, delta);
     // The cut-off for spatial bullet queries comes between delayed
@@ -62,11 +62,15 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
         dirty |= simulate_all_unit_statuses(world, out, delta);
         dirty |= crate::network::economy::payload::flight::tick(world, delta);
         // Core ships can still finish a descent while editing.
-        dirty |= crate::network::combat::update_unit_group(world, out, delta, |_| {});
+        let work = super::waves::player_work(world, out, delta);
+        let mut active = false;
+        dirty |= crate::network::combat::update_unit_group(world, out, delta, |id| {
+            active |= work(id).is_some();
+        });
+        dirty |= active;
     }
     // Only the bullets present at the start of physics can be
     // intercepted. Unit fields and weapon mounts precede buildings.
-    dirty |= crate::network::units::mining::player::simulate(world, out, delta);
     let (enemy_dirty, destroyed_buildings, health_updates) = if editing {
         dirty |= simulate_controlled_unit_weapons(world, out, delta);
         simulate_waves_and_enemies(world, out, delta)
@@ -79,11 +83,7 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
     // without holding it over movement, power or building updates.
     {
         let _construction = world.persistence_lock.lock();
-        dirty |= if editing {
-            simulate_constructions(world, out, delta)
-        } else {
-            crate::network::buildings::construction::advance_sites(world, out, delta)
-        };
+        dirty |= crate::network::buildings::construction::advance_sites(world, out, delta);
         dirty |= simulate_breaks(world, out, delta);
     }
 

@@ -21,6 +21,8 @@ mod construction_tests;
 pub(crate) mod dummy;
 pub(crate) mod health;
 pub mod junction;
+#[cfg(test)]
+pub(crate) use construction::simulate_constructions;
 pub(crate) use construction::{
     add_team_plan, apply_build_plans, base_block, base_origin, block_footprint, block_footprint_in,
     construct_block_id, consume_requirements, consume_requirements_for, consume_requirements_impl,
@@ -30,7 +32,7 @@ pub(crate) use construction::{
     network_template_with_plans, network_template_with_plans_and_rules, record_break_plan_seen,
     record_snapshot_rejected, refund_requirements, refund_requirements_for,
     refund_requirements_impl, remove_team_plan, remove_team_plan_from, reset_break_timing,
-    schedule_break, schedule_build, simulate_breaks, simulate_constructions,
+    schedule_break, schedule_build, simulate_breaks,
 };
 pub(crate) mod plans;
 pub(crate) use plans::{

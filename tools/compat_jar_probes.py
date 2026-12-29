@@ -1330,6 +1330,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "miner_weapons_track_an_approaching_enemy_without_interrupting_work",
             "miner_ai_keeps_mount_timers_and_excludes_unmineable_or_covered_ore",
         ], "CheckMinerFlight", f"OK miner flight build={target.build} ticks=46080 delivered=2390 counters=92160 extracted=2775 deposited=2390")
+        fixture_probe(jar_path, tmp_path, "OXIDE_CLIENT_FIXTURES", [
+            "players_mine_after_selecting_plans_and_share_finite_core_capacity_in_live_order",
+        ], "CheckMiningTurns", f"OK player mining turns build={target.build} ticks=4800 receipts=1832")
         fixture_probe(jar_path, tmp_path, "OXIDE_PLAYER_ORE_FIXTURES", [
             "player_mining_keeps_unit_timers_and_delayed_cargo_across_handoffs",
         ], "CheckPlayerMining", f"OK player mining build={target.build} cases=34 ticks=32640 changes=132 toCore=873 pickups=1373 beam=26534 quiet=811 sectorDeltas=65280")

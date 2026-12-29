@@ -1536,11 +1536,9 @@ pub(crate) fn pending_break_progress(world: &DynamicWorld, pending: &PendingBrea
         )
 }
 
-/// Advances every registered construction by `delta` game ticks (SOL-003):
-/// the placing player's active presence and any
-/// builder-unit assist both contribute. Completed plans finish through
-/// `finish_pending_build`. Runs inside the world loop, so pause and --tps
-/// govern construction like the official server.
+/// Step isolated queues and their sites together in component tests.
+/// The live scheduler invokes the same per-body path from its group.
+#[cfg(test)]
 pub(crate) fn simulate_constructions(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,

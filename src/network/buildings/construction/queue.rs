@@ -187,8 +187,8 @@ fn step(
     Ok(changed)
 }
 
-/// Run from the construction phase with the persistence lock held. Drop
-/// all map guards before resolving actors, sites, or applying a finish.
+/// Standalone comparisons without a unit group or a building scheduler.
+#[cfg(test)]
 pub(super) fn advance(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
     let mut ids: Vec<_> = world
         .strategy

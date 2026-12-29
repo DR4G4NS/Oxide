@@ -171,7 +171,12 @@ pub(super) fn receive(world: &DynamicWorld, transfer: MinedItem) -> bool {
     true
 }
 
-fn tick(world: &DynamicWorld, out: &dyn FrameEmit, s: &SessionPlayer, delta: f32) -> bool {
+pub(crate) fn tick(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    s: &SessionPlayer,
+    delta: f32,
+) -> bool {
     let Some(pos) = s.mining_position else {
         return false;
     };
@@ -269,6 +274,8 @@ fn tick(world: &DynamicWorld, out: &dyn FrameEmit, s: &SessionPlayer, delta: f32
     true
 }
 
+/// Isolated mining comparisons without movement or a unit group.
+#[cfg(test)]
 pub(crate) fn simulate(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
     let mut players: Vec<_> = world
         .player_sessions

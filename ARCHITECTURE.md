@@ -47,8 +47,9 @@ Delayed unit rounds, turret salvos and laser arcs share `GameState.extras.rounds
 [Remote control](src/network/units/interpolation.rs) keeps the player’s
 position after physics contacts separate from the controlled body’s
 interpolated position. The input handler applies the strict displacement
-limit before recording a target. The frame samples the player first and
-then interpolates the unit on its last packet interval. Possession and
+limit before recording a target. After sampling the player, the server
+checks the build plan and mining range at the current position. The unit
+then interpolates on its last packet interval before weapon targeting. Possession and
 respawn reset that interval. A same-body `/sync` preserves it. A disconnect
 discards it, so JSON and MSAV never contain a socket clock.
 

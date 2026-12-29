@@ -7,7 +7,7 @@
 use crate::network::buildings::config as building_config;
 use crate::network::buildings::construction::{
     block_footprint, consume_requirements, dynamic_at, effective_block,
-    encode_begin_place_for_unit, simulate_breaks, simulate_constructions,
+    encode_begin_place_for_unit, simulate_breaks,
 };
 use crate::network::buildings::placement as building_placement;
 use crate::network::buildings::plans::rebuild_plan;

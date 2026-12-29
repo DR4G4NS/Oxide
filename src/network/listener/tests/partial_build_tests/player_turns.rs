@@ -5,6 +5,8 @@ use crate::network::buildings::construction::rebuild_footprints;
 use crate::network::codec::Writes;
 use crate::network::world::stamp_new_building;
 
+mod mining;
+
 #[test]
 fn live_processors_observe_the_players_build_turn_and_its_cost() {
     let source = concat!(

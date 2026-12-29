@@ -205,11 +205,13 @@ pub(crate) const PACKET_SPAM_WINDOW_MS: u64 = 3000;
 /// build plans and the live rules spliced in.
 pub use crate::network::buildings::construction::network_template_with_plans;
 pub(crate) use crate::network::buildings::construction::network_template_with_plans_and_rules;
+#[cfg(test)]
+use crate::network::buildings::construction::simulate_constructions;
 use crate::network::buildings::construction::{
     add_team_plan, apply_build_plans, block_footprint, block_footprint_in, consume_requirements,
     consume_requirements_for, dynamic_at, encode_begin_place_for_unit, finish_pending_build,
     refund_requirements, remove_team_plan, remove_team_plan_from, schedule_break, schedule_build,
-    simulate_breaks, simulate_constructions,
+    simulate_breaks,
 };
 
 /// ArcNetProvider shares the five replies per address between LAN

@@ -135,11 +135,12 @@ pub(crate) fn observed(world: &DynamicWorld, player: &SessionPlayer) -> Option<(
         .map(|m| m.observed)
 }
 
-/// The caller owns the simulation turn. Do not hold a session or physics
-/// guard while reading a second entity. A dead player's camera has no body.
-pub(crate) fn advance(world: &DynamicWorld, now: Instant) -> bool {
+/// Player.update reads the post-contact position before the units run.
+/// Keep the server-side session here until the body reaches its sync turn.
+/// Do not hold a session or physics guard while reading another entity.
+pub(crate) fn observe(world: &DynamicWorld) {
     if world.strategy.motion.is_empty() {
-        return false;
+        return;
     }
     let actors: Vec<_> = world
         .strategy
@@ -147,9 +148,8 @@ pub(crate) fn advance(world: &DynamicWorld, now: Instant) -> bool {
         .iter()
         .map(|p| (*p.key(), *p))
         .collect();
-    let mut changed = false;
     for (id, motion) in actors {
-        let Some((x, y)) = world
+        let Some(at) = world
             .players
             .get(&motion.slot)
             .filter(|p| p.player_id == id && !p.dead)
@@ -157,46 +157,95 @@ pub(crate) fn advance(world: &DynamicWorld, now: Instant) -> bool {
         else {
             continue;
         };
-        if !world
-            .player_sessions
-            .get(&motion.slot)
-            .is_some_and(|p| p.id == id && motion.matches(&p))
-        {
-            continue;
-        }
-        let pose = motion.sample(now);
         let observed = match motion.body {
             ControlledUnit::Building(_) => continue,
-            ControlledUnit::Core => (x, y),
+            ControlledUnit::Core => at,
             ControlledUnit::Standard(body) => {
-                let Some(mut u) = world.enemies.get_mut(&body) else {
+                let Some(u) = world.enemies.get(&body) else {
                     continue;
                 };
-                let point = (u.x, u.y);
-                changed |= point != pose.position || u.rotation != pose.rotation;
-                (u.x, u.y) = pose.position;
-                u.rotation = pose.rotation;
-                if u.mech_base_rotation.is_some() {
-                    u.mech_base_rotation = Some(pose.base);
-                }
-                point
+                (u.x, u.y)
             }
         };
+        {
+            let Some(mut p) = world
+                .player_sessions
+                .get_mut(&motion.slot)
+                .filter(|p| p.id == id && motion.matches(p))
+            else {
+                continue;
+            };
+            (p.x, p.y) = observed;
+        }
         if motion.observed != observed {
-            if let Some(mut p) = world.strategy.motion.get_mut(&id) {
-                p.observed = observed;
+            if let Some(mut m) = world
+                .strategy
+                .motion
+                .get_mut(&id)
+                .filter(|m| m.slot == motion.slot && m.body == motion.body)
+            {
+                m.observed = observed;
             }
         }
-        if (x, y) != pose.position {
-            if let Some(mut p) = world.players.get_mut(&motion.slot) {
-                (p.x, p.y) = pose.position;
-                changed = true;
-            }
+    }
+}
+
+/// SyncComp moves the remote body after its build and mine checks. The
+/// player record keeps the position observed at the start of this tick.
+pub(crate) fn apply_pose(world: &DynamicWorld, p: &mut SessionPlayer, now: Instant) -> bool {
+    let Some(motion) = world
+        .strategy
+        .motion
+        .get(&p.id)
+        .filter(|m| m.matches(p))
+        .map(|m| *m)
+    else {
+        return false;
+    };
+    let pose = motion.sample(now);
+    let mut changed;
+    {
+        let Some(mut profile) = world
+            .players
+            .get_mut(&motion.slot)
+            .filter(|b| b.player_id == p.id && !b.dead)
+        else {
+            return false;
+        };
+        changed = (profile.x, profile.y) != pose.position;
+        (profile.x, profile.y) = pose.position;
+    }
+    if let ControlledUnit::Standard(body) = motion.body {
+        let Some(mut u) = world.enemies.get_mut(&body) else {
+            return changed;
+        };
+        changed |= (u.x, u.y) != pose.position || u.rotation != pose.rotation;
+        (u.x, u.y) = pose.position;
+        u.rotation = pose.rotation;
+        if u.mech_base_rotation.is_some() {
+            u.mech_base_rotation = Some(pose.base);
         }
-        if let Some(mut p) = world.player_sessions.get_mut(&motion.slot) {
-            (p.x, p.y) = pose.position;
-            p.rotation = pose.rotation;
-        }
+    }
+    if let Some(mut live) = world
+        .player_sessions
+        .get_mut(&motion.slot)
+        .filter(|s| s.id == p.id && motion.matches(s))
+    {
+        (live.x, live.y) = pose.position;
+        live.rotation = pose.rotation;
+        (p.x, p.y) = pose.position;
+        p.rotation = pose.rotation;
+    }
+    changed
+}
+
+#[cfg(test)]
+pub(crate) fn advance(world: &DynamicWorld, now: Instant) -> bool {
+    observe(world);
+    let actors: Vec<_> = world.player_sessions.iter().map(|p| p.clone()).collect();
+    let mut changed = false;
+    for mut p in actors {
+        changed |= apply_pose(world, &mut p, now);
     }
     changed
 }

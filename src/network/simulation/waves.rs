@@ -35,6 +35,45 @@ pub(super) fn live(
     run(world, out, delta_ticks, true)
 }
 
+/// Resolve the physical body in the live group. A session slot can
+/// refer to a core ship or to a separately registered standard unit.
+pub(super) fn player_work<'a>(
+    world: &'a DynamicWorld,
+    out: &'a dyn crate::network::outbound::FrameEmit,
+    delta_ticks: f32,
+) -> impl Fn(i32) -> Option<crate::network::world::SessionPlayer> + 'a {
+    let mut pilots = std::collections::HashMap::new();
+    for p in world.player_sessions.iter() {
+        let body = match p.controlled_unit {
+            crate::network::world::ControlledUnit::Core => p.unit_id,
+            crate::network::world::ControlledUnit::Standard(id) => id,
+            crate::network::world::ControlledUnit::Building(_) => continue,
+        };
+        pilots.insert(body, p.unit_id);
+    }
+    let now = std::time::Instant::now();
+    move |id| {
+        let mut pilot = pilots.get(&id).and_then(|key| {
+            world
+                .player_sessions
+                .get(key)
+                .filter(|p| {
+                    p.controlled_unit.building_position().is_none()
+                        && p.controlled_unit.standard_id().unwrap_or(p.unit_id) == id
+                })
+                .map(|p| p.clone())
+        });
+        // A remote builder validates the front plan before mining. Core
+        // capacity is shared with every following unit on this pass.
+        if let Some(p) = &mut pilot {
+            crate::network::buildings::construction::player_turn(world, out, p, delta_ticks);
+            crate::network::units::mining::player::tick(world, out, p, delta_ticks);
+            crate::network::units::interpolation::apply_pose(world, p, now);
+        }
+        pilot
+    }
+}
+
 fn run(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
@@ -85,39 +124,19 @@ fn run(
     };
     let mut exploded = Vec::new();
     let mut lanes = aim::command::wave::Lanes::new(world);
-    let mut pilots = std::collections::HashMap::new();
-    if live {
-        for p in world.player_sessions.iter() {
-            let body = match p.controlled_unit {
-                crate::network::world::ControlledUnit::Core => p.unit_id,
-                crate::network::world::ControlledUnit::Standard(id) => id,
-                crate::network::world::ControlledUnit::Building(_) => continue,
-            };
-            pilots.insert(body, p.unit_id);
-        }
-    }
+    let work = live.then(|| player_work(world, out, delta_ticks));
     // A beam can destroy a unit immediately, while pickup swaps the final
     // body into its slot. A launcher appended here can still fly this tick.
     let mut cargo = crate::network::units::cargo::Turns::default();
     let mut turn = |id| {
+        let pilot = work.as_ref().and_then(|apply| apply(id));
         if statuses.as_mut().is_some_and(|ticks| !ticks.turn(id, true)) {
             return;
         }
-        let pilot = pilots.get(&id).and_then(|key| {
-            world
-                .player_sessions
-                .get(key)
-                .filter(|p| {
-                    p.controlled_unit.building_position().is_none()
-                        && p.controlled_unit.standard_id().unwrap_or(p.unit_id) == id
-                })
-                .map(|p| p.clone())
-        });
         let piloted = if live {
             // The payload component runs for possessed carriers too.
             super::units::allied_turn(world, out, delta_ticks, id, pilot.is_some());
             if let Some(p) = pilot {
-                crate::network::buildings::construction::player_turn(world, out, &p, delta_ticks);
                 super::units::controlled_turn(world, out, delta_ticks, p);
                 true
             } else {

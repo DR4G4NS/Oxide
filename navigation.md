@@ -971,6 +971,15 @@ after three deliveries. It sends `DropItem` and checks the empty stack's
 item ID and sensors for more than 360 ticks and a periodic vault update.
 Run `OXIDE_SMOKE_SCENARIO=mining bash tools/smoke/smoke_join_1597.sh 6599`.
 
+[CheckMiningTurns](tools/inspect/CheckMiningTurns.java) runs two remote
+Alpha units for 4,800 updates. A builder competes with a miner for the
+last copper or places a wall on the deposit. Two miners compete for the
+last free slot. The test changes their order, switches the editor on and
+off, and applies movement corrections at the edge of mining and building
+range. It checks both unit positions, ore, clocks and carried amounts,
+core stock, wall type and construction progress at every step. Run
+`cargo test --locked --lib players_mine_after -- --test-threads=1`.
+
 [CheckCoreRoutes](tools/inspect/CheckCoreRoutes.java) follows 21 transport
 blocks into Shards and Bastions, directly and through linked containers.
 For 480 ticks per route the JAR checks admission, actual stock, objectives,
