@@ -28,7 +28,8 @@ def main():
     world = json.loads((seeds / "smoke-sandbox-build-world-1597.json").read_text())
     if args.mode == "survival":
         # Each vault touches the router and neither touches the item source.
-        tile = json.loads((seeds / "smoke-unit-payload-world-1597.json").read_text())["tiles"][0]
+        seed = json.loads((seeds / "smoke-unit-payload-world-1597.json").read_text())
+        tile = seed["tiles"][0]
         # The Nucleus spans x=38..42. Both unloaders start with blocked
         # core access. Only the linked one touches the wall at (45,100)
         # that the second client will build after the rule is enabled.
@@ -111,6 +112,22 @@ setprop @water dock 1500
 getblock building barrel 195 100
 getblock building receiver 211 100
 setprop @copper barrel 75
+getblock building assembly 176 110
+getblock building upgrade 182 110
+setprop @silicon assembly 15
+setprop @silicon upgrade 40
+setprop @graphite upgrade 40
+sensor assemblyUsed assembly @efficiency
+sensor upgradeUsed upgrade @efficiency
+sensor fractionA assembly @progress
+sensor fractionB upgrade @progress
+op greaterThan movedA fractionA 0
+op greaterThan movedB fractionB 0
+op add both assemblyUsed upgradeUsed
+op add both both movedA
+op add both both movedB
+op max production production both
+setprop @surge-alloy store production
 getblock building gun 145 100
 sensor speed gun @timescale
 op mul percent speed 100
@@ -153,7 +170,23 @@ setprop @silicon store rounded
 sensor joules bank @powerNetStored
 op add energy joules 0.5
 setprop @graphite store energy
-jump 30 always 0 0"""
+jump repeat always 0 0"""
+        repeat = monitor[:monitor.index(b"sensor assemblyUsed")].count(b"\n")
+        monitor = monitor.replace(b"jump repeat", f"jump {repeat}".encode())
+        # Start both unit lines through the processor. A Dagger waits in
+        # the reconstructor. The vault records when both lines advance.
+        power = (179 << 16) | 106
+        links = []
+        for x, block in [(176, 378), (182, 380)]:
+            pos = (x << 16) | 110
+            cells = [pos + (i << 16) + j for i in range(-1, 2) for j in range(-1, 2)]
+            links.append(pos)
+            payload = dict(seed["enemies"][0], x=x * 8., y=880.) if block == 380 else None
+            world["tiles"].append(dict(tile, position=pos, block=block, occupied=cells,
+                                       config=[0], enabled=True, payload=payload,
+                                       inventory=[], power_links=[power], health=100.))
+        world["tiles"].append(dict(tile, position=power, block=410, occupied=[power],
+                                   config=[0], enabled=True, inventory=[], power_links=links, health=10.))
         # A non-campaign landing pad can receive a shipment without a
         # sector queue. Keep the batch isolated so reads see all 100 items.
         pos = (107 << 16) | 83
@@ -333,6 +366,8 @@ jump 30 always 0 0"""
                         or f"SMOKE_OK mixed client={build} " not in text
                         or f"place=true idle=true break=true mode={args.mode} firingBuilder=true chat=true predictedShot=true duplicateCalls=0" not in text):
                     raise RuntimeError(f"missing success marker for {build}")
+                if args.mode == "survival" and f"SMOKE_OK production client={build} readings=4 " not in text:
+                    raise RuntimeError(f"missing production readings for {build}")
                 if args.mode == "survival" and f"SMOKE_OK barrel client={build} stock=75 progress=100 " not in text:
                     raise RuntimeError(f"missing second driver shipment for {build}")
                 if args.mode == "survival" and f"SMOKE_OK active client={build} checks=4 " not in text:
