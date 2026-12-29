@@ -1064,7 +1064,7 @@ public final class SmokeJoin1597 {
         static final int heater = 115 << 16 | 83, landing = 107 << 16 | 83;
         static final int gun = 145 << 16 | 100;
         static final int barrier = 164 << 16 | 100, scanner = 166 << 16 | 102;
-        int percent, repaired, operating;
+        int percent, repaired, operating, active;
         float radarHealth, wallHealth;
         static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked, factory, upgrade, dryTank, bank, board, half, heater, landing, gun, barrier, scanner};
         int mirrored, energy, temperature, arrivals, landed;
@@ -1307,6 +1307,8 @@ public final class SmokeJoin1597 {
                         lastReading = reading;
                         logicSamples++;
                         if (elapsed - correctedAt > 360 && reading > firstReading) {
+                            active = build.items.get(mindustry.content.Items.plastanium);
+                            if (active!=4) throw new AssertionError("source, router, self and dry slag checks " + active);
                             operating = build.items.get(mindustry.content.Items.pyratite);
                             if (operating!=2) throw new AssertionError("wall + radar efficiency " + operating);
                             percent = build.items.get(mindustry.content.Items.metaglass);
@@ -1473,6 +1475,8 @@ public final class SmokeJoin1597 {
             System.out.println("SMOKE_OK mass driver client=" + Version.buildString() + " cargo=35/18"
                 + " senderSnapshots=" + sent + " receiverSnapshots=" + delivered + " ticks=" + elapsed);
             if (energy != Math.round(charge)) throw new AssertionError("battery " + charge + " meter " + energy);
+            System.out.println("SMOKE_OK active client=" + Version.buildString() + " checks=" + active
+                + " ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK support client=" + Version.buildString() + " efficiency=" + operating
                 + " radar=" + radarHealth + " wall=" + wallHealth + " ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK projector client=" + Version.buildString() + " speed=" + percent

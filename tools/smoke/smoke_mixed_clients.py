@@ -122,6 +122,18 @@ sensor walluse barrier @efficiency
 sensor radaruse scanner @efficiency
 op add total walluse radaruse
 setprop @pyratite store total
+getblock building feeder 69 100
+getblock building sorter 70 100
+getblock building dry 183 100
+sensor produced feeder @efficiency
+sensor moved sorter @efficiency
+sensor sampled @this @efficiency
+sensor slag dry @efficiency
+op strictEqual empty slag null
+op add total produced moved
+op add total total sampled
+op add total total empty
+setprop @plastanium store total
 sensor landed dock @copper
 setprop @titanium store landed
 sensor heat plant @heat
@@ -167,6 +179,10 @@ jump 27 always 0 0"""
             world["tiles"].append(dict(tile, position=pos, block=block, occupied=cells,
                                        inventory=[], power_links=links, config=[0], enabled=True,
                                        health=30.0 if pos == scanner else 300.0 if pos == barrier else 10.0))
+        # No slag is available. @efficiency on this incinerator is null.
+        empty = (183 << 16) | 100
+        world["tiles"].append(dict(tile, position=empty, block=209, occupied=[empty],
+                                   inventory=[], power_links=[], config=[0], enabled=True, health=10.))
         # One heat source, two redirectors, a three-way split and the
         # atmospheric concentrator. The vault reports its received heat.
         for x, y, block, side in [(115, 83, 418, 1), (116, 82, 207, 2), (119, 83, 206, 3),
@@ -308,6 +324,8 @@ jump 27 always 0 0"""
                         or f"SMOKE_OK mixed client={build} " not in text
                         or f"place=true idle=true break=true mode={args.mode} firingBuilder=true chat=true predictedShot=true duplicateCalls=0" not in text):
                     raise RuntimeError(f"missing success marker for {build}")
+                if args.mode == "survival" and f"SMOKE_OK active client={build} checks=4 " not in text:
+                    raise RuntimeError(f"missing active efficiency readings for {build}")
                 if args.mode == "survival" and f"SMOKE_OK support client={build} efficiency=2 " not in text:
                     raise RuntimeError(f"missing regeneration or efficiency readings for {build}")
                 if args.mode == "survival" and f"SMOKE_OK projector client={build} speed=150 " not in text:
