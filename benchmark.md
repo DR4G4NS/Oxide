@@ -196,8 +196,12 @@ python3 tools/bench/report.py target/flycurrent target/flyprevious > target/flig
   all clients, including framework messages, excluding transport headers,
   TCP lengths and the initial world transfer. The meter also counts received
   entity, state, block and team plan preview packets and groups remaining
-  traffic under `other`. The five byte counts must sum to the total. A CSV
-  exported from an older report leaves those columns blank. The receive
+  traffic under `other`. The five byte counts must sum to the total.
+  `decoded_kib_s` reconstructs the size before LZ4 from the packet lengths,
+  including the same four framing bytes. Arc framework messages keep their
+  wire size. `entity_decoded_kib_s` isolates entity snapshots and
+  `entity_lz4_packets` counts compressed frames in that class. A CSV
+  exported from an older report leaves missing columns blank. The receive
   meter timestamps deserialization. The per-client counters timestamp
   notification, so a packet on the window boundary can fall into only
   one of those samples. These are loopback results.

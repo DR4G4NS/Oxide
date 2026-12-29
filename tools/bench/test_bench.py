@@ -12,11 +12,11 @@ SITES 123,93 129,93
 JOIN_US [10000, 50000]
 RTT_US [1000, 1500, 2000, 5000]
 TPS [59, 60]
-RX entity 7 16384
-RX state 5 8192
-RX block 3 4096
-RX preview 32 1024
-RX other 4 3072
+RX entity 7 16384 32768 7
+RX state 5 8192 9216 4
+RX block 3 4096 8192 3
+RX preview 32 1024 1024 0
+RX other 4 3072 3072 0
 WEAPONS true 0 0
 RESULT 8192 32768 8100 0
 BOT 0 80 20 8 2 2 3 1 4 4 300000 true
@@ -64,12 +64,19 @@ class BenchTest(unittest.TestCase):
 
     def test_counts_the_actual_compressed_bytes_for_each_download_class(self):
         traffic = parse_clients(DATA, BUILD, 2)["traffic"]
-        self.assertEqual(traffic["preview"], {"bytes": 1024, "packets": 32})
+        self.assertEqual(traffic["preview"], {"bytes": 1024, "packets": 32, "decoded_bytes": 1024, "lz4_packets": 0})
         self.assertEqual(sum(group["bytes"] for group in traffic.values()), 32768)
-        for change in ["", "RX other 4 3072", "RX unknown 4 3072", "RX preview 1 0",
-                       "RX preview -1 1024", "RX preview 31 1023", "RX preview 0 1024"]:
+        for change in ["", "RX other 4 3072 3072 0", "RX unknown 4 3072 3072 0", "RX preview 1 0 0 0",
+                       "RX preview -1 1024 1024 0", "RX preview 31 1023 1023 0", "RX preview 0 1024 1024 0"]:
             with self.subTest(change=change), self.assertRaises(ValueError):
-                parse_clients(DATA.replace("RX preview 32 1024", change), BUILD, 2)
+                parse_clients(DATA.replace("RX preview 32 1024 1024 0", change), BUILD, 2)
+
+    def test_decoded_totals_include_the_frame_header_and_allow_lz4_growth(self):
+        for counters in ["-1 7", "32768 0", "32768 8", "32768 -1", "999999 1", "incomplete"]:
+            with self.subTest(counters=counters), self.assertRaises(ValueError):
+                parse_clients(DATA.replace("32768 7", counters), BUILD, 2)
+        record = parse_clients(DATA.replace("32768 7", "16377 7"), BUILD, 2)
+        self.assertEqual(record["traffic"]["entity"]["decoded_bytes"], 16377)
 
     def test_firing_requires_both_replication_and_no_duplicate_calls(self):
         line = "WEAPONS true 0 0"
@@ -137,6 +144,9 @@ class BenchTest(unittest.TestCase):
             list(rows(dict(report, runs=[records[0], dict(records[1], duplicate_calls=1)])))
         self.assertEqual(first["preview_packets"], 32)
         self.assertEqual(first["entity_kib_s"], 2)
+        self.assertEqual(first["entity_decoded_kib_s"], 4)
+        self.assertEqual(first["entity_lz4_packets"], 7)
+        self.assertEqual(first["decoded_kib_s"], 6.625)
         historical = [dict(rec) for rec in records]
         for rec in historical:
             rec.pop("traffic")

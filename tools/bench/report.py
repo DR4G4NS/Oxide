@@ -50,6 +50,8 @@ def rows(report):
                     or not 0 < entry["replies"] <= entry["pings"]
                     or entry["replies"] != entry["rtt_ms"]["n"]):
                 raise ValueError("inconsistent population or latency samples")
+            traffic = entry.get("traffic", {})
+            decoded = bool(traffic) and all("decoded_bytes" in frame for frame in traffic.values())
             yield {
                 "revision": report["revision"], "binary_sha256": report["binary_sha256"],
                 "profile": entry["profile"], "map": config["map"], "map_sha256": report["map_sha256"],
@@ -67,6 +69,11 @@ def rows(report):
                 "up_kib_s": round(entry["upload_kib_s"], 3), "down_kib_s": round(entry["download_kib_s"], 3),
                 **{name + "_kib_s": round(entry["traffic"][name]["bytes"]/config["duration"]/1024, 3)
                    if "traffic" in entry else "" for name in ("entity", "state", "block", "preview", "other")},
+                "decoded_kib_s": (round(sum(frame["decoded_bytes"] for frame in traffic.values())
+                                          /config["duration"]/1024, 3) if decoded else ""),
+                "entity_decoded_kib_s": (round(traffic["entity"]["decoded_bytes"]/config["duration"]/1024, 3)
+                                          if decoded else ""),
+                "entity_lz4_packets": traffic.get("entity", {}).get("lz4_packets", ""),
                 **{name: entry.get(name, "") for name in weapon_data},
                 **{f"flight_{key}": entry.get("flight", {}).get(key, "") for key in FLIGHT_FIELDS},
                 "preview_packets": entry.get("traffic", {}).get("preview", {}).get("packets", ""),

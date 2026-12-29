@@ -114,12 +114,17 @@ def parse_clients(raw, args, count):
         if name in ("SITES", "MAP"):
             data[name] = value.split()
         if name == "RX":
-            group, packets, size = value.split()
-            packets, size = int(packets), int(size)
-            if (group not in TRAFFIC or group in traffic or not 0 <= packets <= size
-                    or (packets == 0) != (size == 0)):
-                raise ValueError(f"invalid compressed traffic sample {value}")
-            traffic[group] = {"packets": packets, "bytes": size}
+            group, *fields = value.split()
+            packets, size, plain, compressed = map(int, fields)
+            # Small LZ4 blocks may expand. The uncompressed counter includes
+            # the same four-byte envelope as the actual on-wire total.
+            if (group not in TRAFFIC or group in traffic or not 0 <= compressed <= packets
+                    or not packets <= size <= packets * 25000
+                    or not packets <= plain <= packets * (32767 + 4)
+                    or compressed == 0 and size != plain):
+                raise ValueError(f"invalid traffic sample {value}")
+            traffic[group] = {"packets": packets, "bytes": size,
+                              "decoded_bytes": plain, "lz4_packets": compressed}
         if name == "FLIGHT":
             assigned, complete, samples, corrections, rms = value.split()
             if args.workload != "flight" or "flight" in data:

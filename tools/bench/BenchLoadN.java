@@ -45,6 +45,8 @@ public final class BenchLoadN {
 
         final LongAdder bytes = new LongAdder();
         final LongAdder packets = new LongAdder();
+        final LongAdder decoded = new LongAdder();
+        final LongAdder compressed = new LongAdder();
 
         static Traffic of(Object packet) {
             if (packet instanceof EntitySnapshotCallPacket) return entity;
@@ -66,6 +68,17 @@ public final class BenchLoadN {
                 var group = Traffic.of(value);
                 group.bytes.add(length);
                 group.packets.increment();
+                // Absolute reads leave the next frame untouched. The length
+                // field excludes the id, short and compression flag. Arc
+                // framework messages have no Mindustry length header.
+                if (value instanceof Packet) {
+                    int plain = 4 + Short.toUnsignedInt(data.getShort(start+1));
+                    if (data.get(start+3) != 0) group.compressed.increment();
+                    else if (plain != length) throw new AssertionError("invalid frame accounting");
+                    group.decoded.add(plain);
+                } else {
+                    group.decoded.add(length);
+                }
             }
             return value;
         }
@@ -360,7 +373,8 @@ public final class BenchLoadN {
             System.out.println("RTT_US " + pingMicros);
             System.out.println("TPS " + tps);
             for (var group : Traffic.values()) {
-                System.out.printf("RX %s %d %d%n", group.name(), group.packets.sum(), group.bytes.sum());
+                System.out.printf("RX %s %d %d %d %d%n", group.name(), group.packets.sum(),
+                    group.bytes.sum(), group.decoded.sum(), group.compressed.sum());
             }
             if (flight != null) flight.report();
             System.out.printf("WEAPONS %b %d %d%n", firing, unexpected.sum(), fireballs.sum());
