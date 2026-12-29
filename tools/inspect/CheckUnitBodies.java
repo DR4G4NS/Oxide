@@ -56,6 +56,7 @@ public final class CheckUnitBodies {
     }
 
     public static void main(String[] args) throws Exception {
+        Version.init();
         Vars.headless = true;
         Core.app = new arc.mock.MockApplication();
         Core.settings = new arc.Settings();
@@ -81,6 +82,7 @@ public final class CheckUnitBodies {
             }
             if (in.read() != -1) throw new AssertionError("extra unit entries");
         }
+        CheckUnitFocus.verify(Path.of(args[0]));
         System.out.println("OK unit bodies types=" + count + " complete save and sync");
     }
 }

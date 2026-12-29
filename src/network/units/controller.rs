@@ -80,15 +80,22 @@ pub(crate) fn write_unit_controller_sync(
     world: Option<&DynamicWorld>,
     unit: &EnemyUnit,
 ) -> std::io::Result<()> {
+    let owner = world.and_then(|world| crate::network::units::unit_possessed_by(world, unit.id));
+    write_controller_for(output, world, unit, owner)
+}
+
+pub(crate) fn write_controller_for(
+    output: &mut Vec<u8>,
+    world: Option<&DynamicWorld>,
+    unit: &EnemyUnit,
+    owner: Option<i32>,
+) -> std::io::Result<()> {
     use crate::network::codec::Writes;
 
-    if let Some(player_id) = world
-        .and_then(|world| crate::network::units::unit_possessed_by(world, unit.id))
-        .or(match unit.authority {
-            crate::network::world::UnitAuthority::Player { player_id } => Some(player_id),
-            _ => None,
-        })
-    {
+    if let Some(player_id) = owner.or(match unit.authority {
+        crate::network::world::UnitAuthority::Player { player_id } => Some(player_id),
+        _ => None,
+    }) {
         output.write_b(0)?;
         output.write_i(player_id)?;
         return Ok(());
@@ -134,10 +141,12 @@ pub(crate) fn write_unit_controller_sync(
         output.write_b(u8::from(order.target_kind == 1))?;
         output.write_i(order.target_id)?;
     }
-    // TypeIO: null command is -1 on the wire; read maps that to moveCommand.
-    let command_byte = order
-        .as_ref()
-        .map_or(-1, |order| i8::try_from(order.command).unwrap_or(-1));
+    // CommandAI.init selects the type default even with no queued target.
+    // An explicitly invalid legacy command retains the signed null sentinel.
+    let command_byte = order.as_ref().map_or_else(
+        || crate::network::economy::default_unit_command(unit.unit_type) as i8,
+        |order| i8::try_from(order.command).unwrap_or(-1),
+    );
     output.write_b(command_byte as u8)?;
 
     let queue = order

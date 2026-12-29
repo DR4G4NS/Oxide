@@ -8,7 +8,7 @@ use crate::{
         combat::{
             collision_position_passable,
             enemy::{enemy_goals_field, navigation_index, world_to_tile, NavigationClass},
-            unit_combat::{unit_can_shoot, unit_collision_layer},
+            unit_combat::unit_collision_layer,
         },
         units::mining::{choose_flow_step, navigation_tile_avoided},
     },
@@ -238,7 +238,7 @@ pub(super) fn suicide(
     s: &UnitStats,
     tracking: &mut Tracking,
     now: f32,
-) -> bool {
+) -> Command {
     let world = search.world;
     let at = (u.x, u.y);
     let core = lanes.core(u, false);
@@ -258,7 +258,8 @@ pub(super) fn suicide(
     tracking.main = target.map(|t| t.lock);
     let mut direct = false;
     let mut fire = false;
-    if let Some(t) = target.filter(|t| t.target.within(at, s.max_range)) {
+    let close = target.filter(|t| t.target.within(at, s.max_range));
+    if let Some(t) = close {
         fire = weapon_mounts(u.unit_type)
             .first()
             .is_some_and(|w| t.target.within(at, w.range));
@@ -285,5 +286,9 @@ pub(super) fn suicide(
         path(world, lanes, u, false, search.dt);
     }
     face(world, search.unit, u, target, search.dt);
-    fire && unit_can_shoot(u)
+    Command {
+        rotate: close.is_some(),
+        shoot: fire,
+        ..Command::default()
+    }
 }

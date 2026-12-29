@@ -17,7 +17,6 @@ use crate::network::economy::spec::storage_capacity;
 use crate::network::units::controller::{controlling_session_for_unit, valid_item_stack};
 use crate::network::wire::persistence::outbound_typeio_object;
 use crate::network::wire::transfer::enemy_weapon_mount_count;
-use crate::network::wire::transfer::nearest_opposing_unit;
 
 use std::io::{Error, ErrorKind};
 use std::sync::atomic::Ordering;
@@ -762,65 +761,34 @@ pub(super) fn units_for_view(
     if enemies.is_empty() && puddles.is_empty() && fires.is_empty() && weather.is_empty() {
         return batch.finish();
     }
-    let (core_x, core_y) = core_world(world);
+    // Resolve the controlling session only once per batch. Core avatars
+    // and turret proxies are written by the player encoder.
+    let owners: std::collections::HashMap<_, _> = world
+        .player_sessions
+        .iter()
+        .filter_map(|player| {
+            player
+                .controlled_unit
+                .standard_id()
+                .map(|id| (id, player.clone()))
+        })
+        .collect();
     for enemy in enemies {
-        let controlling_player = controlling_session_for_unit(world, enemy.id);
-        if viewer.hide_unit(world, &enemy, controlling_player.as_ref()) {
+        let controlling_player = owners.get(&enemy.id);
+        if viewer.hide_unit(world, &enemy, controlling_player) {
             continue;
         }
-        let mining_position = crate::network::units::mining::active_mine_tile(
-            world,
-            &enemy,
-            controlling_player.as_ref(),
-        );
-        let (aim_x, aim_y) = if let Some(player) = controlling_player.as_ref() {
-            player
-                .weapon_aim
-                .unwrap_or((player.mouse_x, player.mouse_y))
-        } else if enemy.entity_class == 39 {
-            // MissileAI steers using its shooter's aim. It does not assign
-            // its own weapon aim to a nearby enemy or an opposing core.
-            (0., 0.)
-        } else if let Some(aim) = world
-            .game_state
-            .extras
-            .logic_controls
-            .get(&enemy.id)
-            .and_then(|c| c.aim)
-        {
-            world
-                .weapon_aims
-                .get(&(false, enemy.id))
-                .map_or((aim.x, aim.y), |aim| *aim)
-        } else if let Some(position) = mining_position {
-            (
-                (position >> 16) as i16 as f32 * 8.0,
-                position as i16 as f32 * 8.0,
-            )
-        } else if enemy.unit_type == MONO.unit_type {
-            // Traveling/depositing mono: MineWeapon.update's non-mining
-            // branch points the mount forward along the unit's rotation.
-            let rotation = (enemy.rotation - 90.0).to_radians();
-            (
-                enemy.x + rotation.cos() * 20.0,
-                enemy.y + rotation.sin() * 20.0,
-            )
-        } else if enemy.team == world.wave_rules.read().wave_team {
-            (core_x, core_y)
-        } else {
-            nearest_opposing_unit(world, enemy.team, enemy.x, enemy.y)
-                .map(|(_, x, y)| (x, y))
-                .unwrap_or((enemy.x, enemy.y))
-        };
+        let mining_position =
+            crate::network::units::mining::active_mine_tile(world, &enemy, controlling_player);
         batch.data.write_i(enemy.id)?;
         batch.data.write_b(enemy.entity_class)?;
         let assist_plan = assist_visual_plan(world, &enemy);
-        write_unit_sync(
+        write_unit_record(
             &mut batch.data,
             Some(world),
             &enemy,
-            aim_x,
-            aim_y,
+            controlling_player,
+            (0., 0.),
             mining_position,
             assist_plan.as_ref(),
         )?;
@@ -905,16 +873,10 @@ pub(crate) fn encode_unit_spawn_frame(
 ) -> std::io::Result<Vec<u8>> {
     use crate::network::codec::Writes;
 
-    // Newly created units have not run a targeting update. The initial
-    // notification carries their current aim even with enemies in range.
-    let (aim_x, aim_y) = world
-        .weapon_aims
-        .get(&(false, unit.id))
-        .map_or((0., 0.), |p| *p);
     let mut payload = Vec::with_capacity(100);
     payload.write_i(unit.id)?;
     payload.write_b(unit.entity_class)?;
-    write_unit_sync(&mut payload, Some(world), unit, aim_x, aim_y, None, None)?;
+    write_unit_sync(&mut payload, Some(world), unit, 0., 0., None, None)?;
     frame_generated_packet(UNIT_SPAWN_PACKET_ID, &payload, false)
 }
 
@@ -1233,32 +1195,30 @@ pub(crate) fn write_unit_sync(
     mining_position: Option<i32>,
     build_plan: Option<&BuildPlan>,
 ) -> std::io::Result<()> {
-    use crate::network::codec::{write_tcp_packet, Writes};
-    use crate::network::decoders::BuildPlan;
+    let controller = world.and_then(|w| controlling_session_for_unit(w, unit.id));
+    write_unit_record(
+        output,
+        world,
+        unit,
+        controller.as_ref(),
+        (aim_x, aim_y),
+        mining_position,
+        build_plan,
+    )
+}
 
-    // Replication must not pick a new target independently of the
-    // controller. A repair bolt can remain aimed at a just-healed wall.
-    let command_state = world
-        .filter(|world| {
-            controlling_session_for_unit(world, unit.id).is_none()
-                && !crate::network::units::unit_bound_to_logic(world, unit.id)
-                && crate::network::units::unit_uses_command_ai(Some(world), unit)
-        })
-        .and_then(|world| {
-            let firing = world
-                .game_state
-                .extras
-                .weapons
-                .get(&unit.id)
-                .filter(|w| w.kind == unit.unit_type)
-                .map(|w| w.mounts.iter().any(|m| m.command.shoot))?;
-            let point = world
-                .weapon_aims
-                .get(&(false, unit.id))
-                .map_or((0., 0.), |p| *p);
-            Some((point, firing))
-        });
-    let (aim_x, aim_y) = command_state.map_or((aim_x, aim_y), |s| s.0);
+fn write_unit_record(
+    output: &mut Vec<u8>,
+    world: Option<&DynamicWorld>,
+    unit: &EnemyUnit,
+    controller: Option<&SessionPlayer>,
+    offline_aim: (f32, f32),
+    mining_position: Option<i32>,
+    build_plan: Option<&BuildPlan>,
+) -> std::io::Result<()> {
+    let (aim_x, aim_y) = world.map_or(offline_aim, |w| {
+        crate::network::combat::aim::focus(w, unit.id, controller)
+    });
     let timed_kill_lifetime = if unit.entity_class == 39 {
         // Network and save codecs carry lifetime and elapsed time.
         crate::game::unit_types::unit_missile_lifetime(unit.unit_type).unwrap_or(102.0)
@@ -1274,7 +1234,12 @@ pub(crate) fn write_unit_sync(
     if matches!(unit.entity_class, 4 | 17 | 19 | 32) {
         output.write_f(unit.mech_base_rotation.unwrap_or(unit.rotation))?; // mech base rotation
     }
-    write_unit_controller_sync(output, world, unit)?;
+    crate::network::units::controller::write_controller_for(
+        output,
+        world,
+        unit,
+        controller.map(|p| p.id),
+    )?;
     output.write_f(if unit.entity_class == 3 && unit.health > 0. {
         1.0
     } else {
@@ -1283,10 +1248,7 @@ pub(crate) fn write_unit_sync(
     output.write_d(unit.flag)?; // flag
     output.write_f(unit.health)?;
     let attacking = world
-        .map(|world| {
-            let controller = controlling_session_for_unit(world, unit.id);
-            super::visibility::firing(world, unit, controller.as_ref())
-        })
+        .map(|world| super::visibility::firing(world, unit, controller))
         .unwrap_or_else(|| {
             unit.attack_damage > 0.0
                 && (unit.x - aim_x).hypot(unit.y - aim_y) > 0.001

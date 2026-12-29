@@ -236,7 +236,7 @@ fn update(
         (false, None)
     };
     let mut override_core = None;
-    let mut detonate = false;
+    let mut suicide = None;
     let mut unload = main;
     match ai {
         WaveAI::Flying => flight::fly(world, lanes, u, stats, main, &mut away, dt),
@@ -245,7 +245,14 @@ fn update(
             unload = flight::defend(world, lanes, u, &mut tracking, &mut guidance, now, dt);
         }
         WaveAI::Suicide => {
-            detonate = ground::suicide(&search, lanes, u, stats, &mut tracking, now);
+            suicide = Some(ground::suicide(
+                &search,
+                lanes,
+                u,
+                stats,
+                &mut tracking,
+                now,
+            ));
         }
         WaveAI::Ground | WaveAI::Hug => {
             override_core = ground::advance(&search, lanes, u, stats, main, &mut guidance);
@@ -278,6 +285,17 @@ fn update(
     w.tracking = tracking;
     w.guidance = guidance;
     w.turning_away = away;
+    if let Some(trigger) = suicide {
+        // SuicideAI toggles the weapon controls before the disarm check
+        // decides whether the weapon actually fires.
+        for (mount, weapon) in w.mounts.iter_mut().zip(weapon_mounts(u.unit_type)) {
+            if weapon.controllable {
+                mount.command.rotate = trigger.rotate;
+                mount.command.shoot = trigger.shoot;
+            }
+        }
+        return trigger.shoot && crate::network::combat::unit_combat::unit_can_shoot(u);
+    }
     if let Some(core) = override_core {
         for (mount, weapon) in w.mounts.iter_mut().zip(weapon_mounts(u.unit_type)) {
             if weapon.controllable && bullet_collision(weapon.bullet).ground {
@@ -285,7 +303,7 @@ fn update(
             }
         }
     }
-    detonate
+    false
 }
 
 /// Exercise a complete first controller tick with the team's real choices,

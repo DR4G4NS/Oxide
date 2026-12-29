@@ -11,11 +11,51 @@ use crate::game::{
 };
 use crate::network::{
     outbound::FrameEmit,
-    world::{DynamicWorld, EnemyUnit},
+    world::{DynamicWorld, EnemyUnit, SessionPlayer},
 };
 use crate::state::weapons::Command;
 
 type Point = (f32, f32);
+
+/// The unit-level aim is latched by its controller. Each mount may have a
+/// separate target. A newly added body has not chosen either one yet.
+pub(crate) fn focus(world: &DynamicWorld, id: i32, controller: Option<&SessionPlayer>) -> Point {
+    if let Some(player) = controller {
+        if crate::network::units::interpolation::awaiting_input(world, player) {
+            return (0., 0.);
+        }
+        return player
+            .weapon_aim
+            .unwrap_or((player.mouse_x, player.mouse_y));
+    }
+    world
+        .weapon_aims
+        .get(&(false, id))
+        .map_or((0., 0.), |point| *point)
+}
+
+/// Firing exposes the unit to other teams even outside the current field.
+/// Use the same trigger reported in the synchronized weapon state.
+pub(crate) fn firing(
+    world: &DynamicWorld,
+    u: &EnemyUnit,
+    controller: Option<&SessionPlayer>,
+) -> bool {
+    if let Some(player) = controller {
+        return player.shooting
+            && !crate::network::units::interpolation::awaiting_input(world, player);
+    }
+    if let Some(c) = world.game_state.extras.logic_controls.get(&u.id) {
+        return c.shooting;
+    }
+    world
+        .game_state
+        .extras
+        .weapons
+        .get(&u.id)
+        .filter(|w| w.kind == u.unit_type)
+        .is_some_and(|w| w.mounts.iter().any(|m| m.command.shoot))
+}
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Target {

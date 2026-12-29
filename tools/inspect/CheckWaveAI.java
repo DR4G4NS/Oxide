@@ -11,6 +11,7 @@ import mindustry.entities.Puddles;
 import mindustry.entities.units.AIController;
 import mindustry.game.Team;
 import mindustry.gen.*;
+import mindustry.logic.LAccess;
 import mindustry.world.Tile;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 
@@ -116,6 +117,12 @@ public final class CheckWaveAI {
             if(fallback.get(ai) instanceof AIController override)ai=override;
             ticks++;
             String diff=null;
+            boolean shooting=in.readBoolean();
+            float aimX=in.readFloat(),aimY=in.readFloat();
+            if(shooting!=u.isShooting || aimX!=u.aimX || aimY!=u.aimY)
+                diff="focus Rust=("+aimX+","+aimY+","+shooting+") JAR=("+u.aimX+","+u.aimY+","+u.isShooting+")";
+            if(u.sense(LAccess.shooting)!=(u.isShooting?1.:0.) || u.sense(LAccess.shootX)!=u.aimX/8f ||
+                u.sense(LAccess.shootY)!=u.aimY/8f)throw new AssertionError("weapon sensors "+u.type);
             float[] values={u.x,u.y,u.vel.x,u.vel.y,u.rotation,u.elevation};
             for(int j=0;j<values.length;j++){
                 float actual=in.readFloat();
@@ -154,7 +161,7 @@ public final class CheckWaveAI {
             }
             if(diff!=null){
                 System.err.println(u.type+" #"+mode+" t="+t+" "+diff);
-                in.skipNBytes((duration-t)*(33L+mounts.length*14L+(other==-1?0:8)+(pools==null?0:20)));
+                in.skipNBytes((duration-t)*(42L+mounts.length*14L+(other==-1?0:8)+(pools==null?0:20)));
                 errors++;
                 break;
             }
@@ -183,6 +190,6 @@ public final class CheckWaveAI {
             while(in.available()>0)trace(in);
         }
         if(errors>0)throw new AssertionError(errors+" routes differ out of "+routes);
-        System.out.println("OK wave AI build="+Version.buildString()+" routes="+routes+" ticks="+ticks+" shots="+shots+" triggers="+triggers+" crawler-steps="+crawling+" consumed-pool-samples="+drained);
+        System.out.println("OK wave AI build="+Version.buildString()+" routes="+routes+" ticks="+ticks+" shots="+shots+" triggers="+triggers+" crawler-steps="+crawling+" consumed-pool-samples="+drained+" weapon-sensors="+(3*ticks));
     }
 }

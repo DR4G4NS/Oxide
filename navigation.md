@@ -1013,6 +1013,18 @@ block snapshots after at least 360 ticks.
 
 ## Entity replication
 
+[CheckUnitFocus](tools/inspect/CheckUnitFocus.java) compares complete
+records from the first periodic snapshot with `Unit.writeSync` before
+an AI update. Across 70 types and four roles (default, wave, PvP and RTS)
+the two internal BlockUnit types have no independent record. The other
+272 cases include mount controls, command defaults and abilities.
+[CheckWaveAI](tools/inspect/CheckWaveAI.java) then follows the unit-level
+aim and firing state for 77,347 ticks, including Crawler's final trigger.
+The same state backs `@shooting`, `@shootX` and `@shootY`, in tile units.
+A weapon can track a moving target even while the chassis retains its
+previous aim. Run
+`cargo test --locked --lib units::wave_tests -- --test-threads=1`.
+
 [CheckFogWire](tools/inspect/CheckFogWire.java) sends the generated packets
 to the client over 180 steps and checks 246 hidden actors and 12 returns.
 The same probe reads 180 initial world streams and compares all 446 unit

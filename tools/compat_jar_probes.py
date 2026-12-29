@@ -537,6 +537,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckLogicIO", f"OK logic I/O build={target.build} pixels=960 text=228 displays=3 switches=2 ticks=1440 snapshots=3")
         fixture_probe(jar_path, tmp_path, "OXIDE_CLIENT_FIXTURES", [
             "all_unit_classes_preserve_complete_save_and_sync_bodies",
+            "first_periodic_pose_uses_only_the_new_controllers_actual_aim",
         ], "CheckUnitBodies", "OK unit bodies types=70 complete save and sync",
             readback_key="OXIDE_OFFICIAL_UNIT_BODIES")
         fixture_probe(jar_path, tmp_path, "OXIDE_DUMP_FIXTURES", [

@@ -243,7 +243,13 @@ fn compare(version: SimulationVersion) {
                 if pulse {
                     crate::network::combat::enemy::apply_enemy_support_abilities(&world, &NOOP, 1.);
                 }
-                let u = world.enemies.get(&id).unwrap();
+                let u = world.enemies.get(&id).unwrap().clone();
+                let point = crate::network::combat::aim::focus(&world, id, None);
+                let firing = crate::network::wire::visibility::firing(&world, &u, None);
+                focus::check_sensors(&world, id, firing, point);
+                frames.write_bool(firing).unwrap();
+                frames.write_f(point.0).unwrap();
+                frames.write_f(point.1).unwrap();
                 for v in [
                     u.x,
                     u.y,
@@ -522,5 +528,6 @@ fn wave_controller_replacement_discards_escort_but_keeps_gun_state() {
     assert_eq!(state.mounts[0].reload, 21.);
 }
 
+mod focus;
 mod formation;
 mod naval;

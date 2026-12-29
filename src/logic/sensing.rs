@@ -108,34 +108,15 @@ impl WorldView<'_> {
                         .and_then(|p| p.selection.block)
                         .map_or(NULL, |id| SensorValue::Obj(LObject::Block(id))),
                     Name => player.map_or(NULL, |p| SensorValue::Obj(LObject::Str(p.name))),
-                    Shooting => num(player.map_or_else(
-                        || {
-                            self.world
-                                .game_state
-                                .extras
-                                .logic_controls
-                                .get(&id)
-                                .is_some_and(|control| control.shooting)
-                        },
-                        |p| p.shooting && !units::interpolation::awaiting_input(self.world, &p),
+                    Shooting => num(crate::network::combat::aim::firing(
+                        self.world,
+                        unit,
+                        player.as_ref(),
                     )),
                     ShootX | ShootY => {
-                        let (x, y) = player.map_or_else(
-                            || {
-                                self.world
-                                    .weapon_aims
-                                    .get(&(false, id))
-                                    .map_or((0.0, 0.0), |aim| *aim)
-                            },
-                            |p| {
-                                if units::interpolation::awaiting_input(self.world, &p) {
-                                    (0., 0.)
-                                } else {
-                                    p.weapon_aim.unwrap_or((p.mouse_x, p.mouse_y))
-                                }
-                            },
-                        );
-                        num(if item == ShootX { x } else { y } / 8.0)
+                        let (x, y) =
+                            crate::network::combat::aim::focus(self.world, id, player.as_ref());
+                        num(if item == ShootX { x } else { y } / 8.)
                     }
                     _ => {
                         let mine =

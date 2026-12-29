@@ -120,27 +120,7 @@ impl View {
     }
 }
 
-/// Firing exposes the unit to other teams even outside the current field.
-/// Use the same trigger reported in the synchronized weapon state.
-pub(crate) fn firing(
-    world: &DynamicWorld,
-    u: &EnemyUnit,
-    controller: Option<&SessionPlayer>,
-) -> bool {
-    if let Some(player) = controller {
-        return player.shooting;
-    }
-    if let Some(c) = world.game_state.extras.logic_controls.get(&u.id) {
-        return c.shooting;
-    }
-    world
-        .game_state
-        .extras
-        .weapons
-        .get(&u.id)
-        .filter(|w| w.kind == u.unit_type)
-        .is_some_and(|w| w.mounts.iter().any(|m| m.command.shoot))
-}
+pub(crate) use crate::network::combat::aim::firing;
 
 /// NetworkIO writes only units in view. Shooting in fog exposes the
 /// actor in subsequent sync packets, after the initial world stream.
