@@ -73,7 +73,7 @@ pub(crate) fn update_unit_group(
     };
     let mut changed = false;
     for id in detached {
-        changed |= advance(world, out, dt, id);
+        changed |= advance_wreck(world, out, dt, id);
     }
     loop {
         let Some(id) = world.unit_group_order.lock().next_turn() else {
@@ -87,7 +87,7 @@ pub(crate) fn update_unit_group(
         {
             live(id);
         } else if !editor || falling.contains(&id) {
-            changed |= advance(world, out, dt, id);
+            changed |= advance_wreck(world, out, dt, id);
         }
     }
     missing.sort_unstable();
@@ -114,7 +114,12 @@ pub(in crate::network::combat) fn sample_fall(world: &DynamicWorld, dt: f32) {
     }
 }
 
-fn advance(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32, id: i32) -> bool {
+pub(crate) fn advance_wreck(
+    world: &DynamicWorld,
+    out: &dyn super::FrameEmit,
+    dt: f32,
+    id: i32,
+) -> bool {
     let queue = &world.game_state.extras.destruction;
     let Some(mut w) = queue.lock().begin_descent(id) else {
         return false;

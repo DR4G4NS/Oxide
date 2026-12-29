@@ -1645,6 +1645,11 @@ to Crux by applying both calls and reloading the world.
 state checks against `Logic.update`. This covers 140 game overs, 48 captures,
 16 changes to attack mode, 1,312 unit limits and the corresponding ArcNet
 packets. The dedicated server uses `UpdateGameOver` for the rotation wait.
+[CheckOccupation](tools/inspect/CheckOccupation.java) follows 192 units for
+2,304 turns across both planets. In a captured sector, a non-default team
+loses its units on their own turns when it has no players. A player waiting
+for a ship still protects its team. The test checks disconnect, PvP,
+a final core lost during play, 68 death calls and 272 falling positions.
 [CheckDefeat](tools/inspect/CheckDefeat.java) follows the conversion of enemy
 buildings and the delayed removal of units for 18 layouts, including six
 captures, plus 64 loaded payload conveyors. The defeat check captures

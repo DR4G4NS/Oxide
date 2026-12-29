@@ -153,5 +153,6 @@ public final class CheckRoundState {
         if(victories==0 || captures==0 || changes==0)throw new AssertionError("empty round coverage");
         System.out.println("OK round state build="+Version.buildString()+" sectors=95 steps="+steps
             +" winners="+victories+" captures="+captures+" secondPhase="+changes);
+        CheckOccupation.run(dir);
     }
 }

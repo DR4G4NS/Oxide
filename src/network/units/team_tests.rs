@@ -1,5 +1,6 @@
 //! Check per-team work that runs between the global clock and entity updates.
 mod editor;
+mod occupation;
 mod rounds;
 use super::{authority_tests::authority_world, wave_tests::place, *};
 use crate::{

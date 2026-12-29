@@ -44,6 +44,29 @@ pub(crate) fn record_deltas(w: &DynamicWorld, data: &mut Vec<u8>, item: i16) {
     data.write_i(f.production_delta(item as usize)).unwrap();
 }
 
+/// A captured sector retires every AI-only team, independently of the
+/// delayed cleanup scheduled for the former enemy base. Count connected
+/// players here, including those waiting for a replacement body.
+pub(super) fn garrison(w: &DynamicWorld) -> Option<[bool; 256]> {
+    let rules = w.wave_rules.read_recursive();
+    if rules.details.sector.is_none()
+        || rules.waves_enabled
+        || rules.attack_mode
+        || rules.pvp
+        || w.game_state.game_over.load(Ordering::Relaxed)
+    {
+        return None;
+    }
+    let mut keep = [false; 256];
+    keep[usize::from(rules.default_team)] = true;
+    drop(rules);
+    let sessions: Vec<_> = w.player_sessions.iter().map(|p| p.clone()).collect();
+    for player in &sessions {
+        keep[usize::from(super::player_team(w, player))] = true;
+    }
+    Some(keep)
+}
+
 pub(crate) fn managed(w: &DynamicWorld) -> bool {
     w.game_state.extras.campaign.lock().active.is_some()
 }

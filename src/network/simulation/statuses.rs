@@ -15,6 +15,7 @@ pub(super) struct StatusTicks<'a> {
     world: &'a DynamicWorld,
     out: &'a dyn FrameEmit,
     env: i32,
+    garrison: Option<[bool; 256]>,
     dt: f32,
     posted: Vec<limits::Posted>,
     changed: bool,
@@ -26,6 +27,7 @@ impl<'a> StatusTicks<'a> {
             world,
             out,
             env: world.wave_rules.read().env,
+            garrison: super::campaign::garrison(world),
             dt,
             posted: Vec::new(),
             changed: false,
@@ -55,6 +57,21 @@ impl<'a> StatusTicks<'a> {
         if unit.health <= 0. {
             drop(unit);
             kill_enemy(world, out, id);
+            self.changed = true;
+            return false;
+        }
+        if live
+            && self
+                .garrison
+                .as_ref()
+                .is_some_and(|keep| !keep[usize::from(unit.team)])
+            && crate::game::unit_types::unit_stats(unit.unit_type).is_some_and(|s| s.killable)
+        {
+            drop(unit);
+            kill_enemy(world, out, id);
+            // The descent is part of this same UnitComp turn. A ground
+            // unit already left the group and has no wreck to advance.
+            crate::network::combat::advance_wreck(world, out, dt, id);
             self.changed = true;
             return false;
         }

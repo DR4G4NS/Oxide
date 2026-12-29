@@ -126,7 +126,7 @@ pub(crate) use damage::{
 pub(crate) use destruction::advance_destruction;
 pub(crate) use destruction::{
     begin_unit_frame, crush, fireball, footfall, retire_team,
-    wrecks::{restore_falls, saved_bodies, update_unit_group},
+    wrecks::{advance_wreck, restore_falls, saved_bodies, update_unit_group},
 };
 pub(crate) fn unit_damage_rule(world: &crate::network::world::DynamicWorld, team: u8) -> f32 {
     projectiles::fire_damage_rule(world, team, false)
