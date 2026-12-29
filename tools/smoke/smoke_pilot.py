@@ -90,6 +90,19 @@ def main():
                                   attack_reload_time=5., attack_range=57.2)]
         world["terrain"] = dict(floors=[[(x << 16) | y, 22] for x in range(62, 69)
                                         for y in range(97, 104)], overlays=[])
+        # The Gamma's mining beam and offensive mounts are independent.
+        # Place a single requested copper deposit close to the core.
+        ore = (35 << 16) | 100
+        world["terrain"]["floors"].insert(0, [ore, 33])
+        world["terrain"]["overlays"].append([ore, 167])
+        world["core_items"][0] = 0
+        world["enemies"].append(dict(template, id=3005701, unit_type=37, entity_class=31,
+                                     x=280., y=800., health=220., elevation=1.))
+        world["unit_orders"] = [dict(unit_id=3005701, command=4, stances=1 << 8)]
+        wall = (35 << 16) | 110
+        cells = [(x << 16) | y for x in (35, 36) for y in (110, 111)]
+        world["tiles"].append(dict(tower, position=wall, occupied=cells, block=223, team=2,
+                                   health=3200.))
     if args.builder:
         source = (43 << 16) | 100
         tower.update(block=252, occupied=[(x << 16) | y for x in range(44, 47) for y in range(99, 102)],

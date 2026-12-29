@@ -733,7 +733,9 @@ plasma and heal. Its damage alone never causes the ship to fire. The Rust
 library still exposes `simulate_allied_oxynoe_repair` for explicit requests.
 Run `cargo test --locked --lib oxynoe_ -- --test-threads=1`.
 The two clients in `smoke_pilot.py --dock` check the idle state through
-a periodic block snapshot of a turret with 121.25 health.
+a periodic block snapshot of a turret with 121.25 health. In the same
+round both clients must see a Gamma firing at a hostile wall with its
+mining beam on the requested copper deposit.
 
 [CheckArmedCargo](tools/inspect/CheckArmedCargo.java) replays all five
 transport commands on Mega, Quad, Oct, Quell and Disrupt. The 100 routes

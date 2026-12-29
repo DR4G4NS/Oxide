@@ -176,7 +176,7 @@ final class SmokePilot {
     final boolean rounds;
     private int round,seen,pvpTeam,expected,previousHull,liveHull,emptyRounds;
     private boolean observedEmpty;
-    private int blocks, plasmaSamples, plasmaBlocks;
+    private int blocks, plasmaSamples, plasmaBlocks, armedMining;
     private boolean observedIdle;
     private float first=Float.NaN,elapsed;
     private boolean lost,restored,rejoining;
@@ -490,6 +490,14 @@ final class SmokePilot {
                     plasmaSamples++;
                     if(elapsed>360)observedIdle=true;
                 }
+                var miner=entities.units.get(3005701);
+                if(miner!=null && miner.mineTile!=null){
+                    if(miner.type!=mindustry.content.UnitTypes.gamma || miner.team.id!=1 ||
+                       miner.mineTile.pos()!=((35<<16)|100))
+                        throw new AssertionError("unexpected mining beam "+miner.mineTile);
+                    if(miner.isShooting && (miner.mounts[0].shoot || miner.mounts[1].shoot))
+                        armedMining++;
+                }
             }
             if(rejoining && (entities.players.containsKey(departed) || entities.units.containsKey(original)))
                 throw new AssertionError("retired entity reappeared");
@@ -778,13 +786,13 @@ final class SmokePilot {
             meet("undocked");
             if(owner)stale(client,1);
             until("docked across a normal sync",()->elapsed>361 && blocks>0 && post>10 &&
-                observedIdle && plasmaBlocks>0 && plasmaSamples>=10);
+                observedIdle && plasmaBlocks>0 && plasmaSamples>=10 && armedMining>=10);
             meet("checked");
             if(!client.isConnected()||spawns!=0||waiting!=0||problem!=null)
                 throw new AssertionError("unexpected launch while docking",problem);
             System.out.println("SMOKE_OK dock client="+Version.buildString()+" owner="+pilot+
                 " old="+original+" new="+replacement+" incite ticks="+(int)elapsed+" blocks="+blocks+" spawns="+spawns+
-                " plasma="+plasmaSamples+" hp=121.25");
+                " plasma="+plasmaSamples+" hp=121.25 miningFire="+armedMining);
             return;
         }
         if(loss){
