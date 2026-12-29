@@ -106,6 +106,10 @@ printflush board
 getblock building source 115 83
 getblock building plant 125 83
 control enabled source 1 0 0 0
+getblock building dock 107 83
+setprop @water dock 1500
+sensor landed dock @copper
+setprop @titanium store landed
 sensor heat plant @heat
 op add level heat 0.5
 setprop @thorium store level
@@ -115,7 +119,14 @@ setprop @silicon store rounded
 sensor joules bank @powerNetStored
 op add energy joules 0.5
 setprop @graphite store energy
-jump 25 always 0 0"""
+jump 27 always 0 0"""
+        # A non-campaign landing pad can receive a shipment without a
+        # sector queue. Keep the batch isolated so reads see all 100 items.
+        pos = (107 << 16) | 83
+        cells = [pos + (i << 16) + j for i in range(-1, 3) for j in range(-1, 3)]
+        world["tiles"].append(dict(tile, position=pos, block=428, occupied=cells,
+                                   config=[5, 0, 0, 0], enabled=True,
+                                   inventory=[], power_links=[], health=10.0))
         # One heat source, two redirectors, a three-way split and the
         # atmospheric concentrator. The vault reports its received heat.
         for x, y, block, side in [(115, 83, 418, 1), (116, 82, 207, 2), (119, 83, 206, 3),
@@ -257,6 +268,8 @@ jump 25 always 0 0"""
                         or f"SMOKE_OK mixed client={build} " not in text
                         or f"place=true idle=true break=true mode={args.mode} firingBuilder=true chat=true predictedShot=true duplicateCalls=0" not in text):
                     raise RuntimeError(f"missing success marker for {build}")
+                if args.mode == "survival" and f"SMOKE_OK landing client={build} calls=1 copper=100 " not in text:
+                    raise RuntimeError(f"missing landing pad shipment for {build}")
                 if args.mode == "survival" and f"SMOKE_OK heat client={build} source=1000 plant=333 " not in text:
                     raise RuntimeError(f"missing temperature readings for {build}")
                 if args.mode == "survival" and f"SMOKE_OK formatted client={build} units=11 high=55357 " not in text:

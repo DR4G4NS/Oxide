@@ -1061,9 +1061,9 @@ public final class SmokeJoin1597 {
         static final int factory = 104 << 16 | 110, upgrade = 110 << 16 | 110;
         static final int dryTank = 117 << 16 | 91, logicVault = 118 << 16 | 98;
         static final int bank = 116 << 16 | 88, board = 116 << 16 | 93, half = 115 << 16 | 93;
-        static final int heater = 115 << 16 | 83;
-        static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked, factory, upgrade, dryTank, bank, board, half, heater};
-        int mirrored, energy, temperature;
+        static final int heater = 115 << 16 | 83, landing = 107 << 16 | 83;
+        static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked, factory, upgrade, dryTank, bank, board, half, heater, landing};
+        int mirrored, energy, temperature, arrivals, landed;
         float charge;
         float filled;
         int orderReplies;
@@ -1094,6 +1094,8 @@ public final class SmokeJoin1597 {
         void predict(arc.net.Connection connection) {
             if (Vars.state.rules.allowCoreUnloaders != requester)
                 throw new AssertionError("initial unloader permission");
+            if (Vars.world.build(landing).items.any() || Vars.world.build(landing).liquids.currentAmount() != 0)
+                throw new AssertionError("shipment before switch");
             if (Vars.world.build(heater).enabled ||
                     Vars.world.build(logicVault).items.get(mindustry.content.Items.thorium) != 0)
                 throw new AssertionError("thermal network active before switch");
@@ -1227,6 +1229,14 @@ public final class SmokeJoin1597 {
                     var build = block.newBuilding().create(block, mindustry.game.Team.sharded);
                     build.readSync(arc.util.io.Reads.get(in), build.version());
                     int x = pos >> 16;
+                    if (pos == landing && elapsed - correctedAt > 360) {
+                        if (!(build instanceof mindustry.world.blocks.campaign.LandingPad.LandingPadBuild b)
+                                || b.arriving != null || b.config != mindustry.content.Items.copper
+                                || b.items.get(b.config) != 100 || Math.abs(b.liquids.get(mindustry.content.Liquids.water)) > 0.001f)
+                            throw new AssertionError("unsettled pad with " + build.items.total() + " items");
+                        flow |= 16384;
+                        continue;
+                    }
                     if (pos == heater && elapsed - correctedAt > 360) {
                         if (!build.enabled || block.id != 418 || build.sense(mindustry.logic.LAccess.heat) != 1000)
                             throw new AssertionError("heat source reading " + build.sense(mindustry.logic.LAccess.heat));
@@ -1271,6 +1281,8 @@ public final class SmokeJoin1597 {
                         lastReading = reading;
                         logicSamples++;
                         if (elapsed - correctedAt > 360 && reading > firstReading) {
+                            landed = build.items.get(mindustry.content.Items.titanium);
+                            if (landed != 100) throw new AssertionError("logic reads " + landed + " delivered items");
                             temperature = build.items.get(mindustry.content.Items.thorium);
                             if (temperature != 333) throw new AssertionError("logic reads " + temperature + " heat");
                             energy = build.items.get(mindustry.content.Items.graphite);
@@ -1429,6 +1441,9 @@ public final class SmokeJoin1597 {
             System.out.println("SMOKE_OK mass driver client=" + Version.buildString() + " cargo=35/18"
                 + " senderSnapshots=" + sent + " receiverSnapshots=" + delivered + " ticks=" + elapsed);
             if (energy != Math.round(charge)) throw new AssertionError("battery " + charge + " meter " + energy);
+            if (arrivals != 1) throw new AssertionError("landing calls " + arrivals);
+            System.out.println("SMOKE_OK landing client=" + Version.buildString() + " calls=" + arrivals
+                + " copper=" + landed + " ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK heat client=" + Version.buildString() + " source=1000 plant=" + temperature
                 + " ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK formatted client=" + Version.buildString() + " units=11 high=55357 ticks=" + (elapsed - correctedAt));
@@ -2048,6 +2063,9 @@ public final class SmokeJoin1597 {
                             && live.x == 328f && live.y == 800f) {
                         respawnMovement.countDown();
                     }
+                } else if (router != null && object instanceof mindustry.gen.LandingPadLandedCallPacket packet) {
+                    packet.handled();
+                    if (packet.tile != null && packet.tile.pos() == RouterTrace.landing) router.arrivals++;
                 } else if (router != null && object instanceof mindustry.gen.TileConfigCallPacket packet) {
                     router.correction(packet);
                 } else if (router != null && object instanceof mindustry.gen.BlockSnapshotCallPacket packet) {
