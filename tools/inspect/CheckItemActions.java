@@ -112,7 +112,7 @@ public final class CheckItemActions {
                 } else eq("unexpected action",-1,filterItem);
                 compare(in);
                 eq("carried",in.readInt(),unit.stack.amount);
-                eq("type",in.readShort(),unit.hasItem()?unit.item().id:-1);
+                eq("type",in.readShort(),unit.item().id);
                 eq("stock",in.readInt(),core.items.get(item));
                 eq("core delta",in.readInt(),counters.core(item));
                 eq("production",in.readInt(),counters.produced(item));

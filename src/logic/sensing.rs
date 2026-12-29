@@ -268,20 +268,14 @@ impl WorldView<'_> {
                         };
                         num(ticks / 60.)
                     }
-                    LObject::Item(id) => unit
-                        .items
-                        .first()
-                        .filter(|(item, _)| item == id)
-                        .map_or_else(
-                            || {
-                                if unit.items.is_empty() && *id == 0 {
-                                    num(0)
-                                } else {
-                                    NULL
-                                }
-                            },
-                            |&(_, n)| num(n),
-                        ),
+                    LObject::Item(id) => {
+                        let (kind, amount) = crate::network::units::unit_fields::stack_record(unit);
+                        if kind == *id {
+                            num(amount)
+                        } else {
+                            NULL
+                        }
+                    }
                     LObject::Block(_) | LObject::UnitType(_) => num(unit
                         .payloads
                         .iter()

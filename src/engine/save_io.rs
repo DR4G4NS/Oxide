@@ -2173,7 +2173,7 @@ pub(crate) fn read_saved_unit<R: crate::network::codec::Reads + std::io::Seek>(
         elevation,
         payloads,
         flag,
-        items: if item >= 0 && amount > 0 {
+        items: if item >= 0 && (amount > 0 || (amount == 0 && item > 0)) {
             vec![(item, amount)]
         } else {
             Vec::new()

@@ -80,7 +80,7 @@ pub(super) fn body_for(
         authority: UnitAuthority::Player {
             player_id: session.id,
         },
-        items: if amount > 0 {
+        items: if amount > 0 || item > 0 {
             vec![(item, amount)]
         } else {
             vec![]

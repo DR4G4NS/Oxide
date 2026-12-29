@@ -428,7 +428,7 @@ pub(crate) fn advance_mine_tile(
                 );
                 if accepted > 0 {
                     if let Some(mut unit) = world.enemies.get_mut(&snapshot.id) {
-                        unit.items.clear();
+                        unit.clear_stack();
                     }
                     accepts = true;
                     if let Ok(frame) = crate::network::wire::encode_transfer_item_to_frame(

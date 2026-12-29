@@ -57,6 +57,7 @@ public final class CheckMinerFlight {
             CheckTerrain.equal(key+" timer",in.readFloat(),u.mineTimer);
             CheckTerrain.equal(key+" lift",in.readFloat(),u.elevation);
             CheckTerrain.equal(key+" carried",in.readInt(),u.stack.item==item?u.stack.amount:0);
+            CheckLogicControl.stack(in, u, key);
             CheckTerrain.equal(key+" stock",in.readInt(),core.items.get(item));
             deltas.compare(in,item,key);
             counters+=2;

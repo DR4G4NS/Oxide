@@ -760,6 +760,7 @@ fn unit_item_stack_never_serializes_a_null_item_with_contents() {
     assert_eq!(valid_item_stack(0, 0), (0, 0));
     assert_eq!(valid_item_stack(0, 12), (0, 12));
     assert_eq!(valid_item_stack(1, 1), (1, 1));
+    assert_eq!(valid_item_stack(1, 0), (1, 0));
 }
 use crate::network::codec::{Reads, Writes};
 
@@ -22858,6 +22859,7 @@ fn all_unit_classes_preserve_complete_save_and_sync_bodies() {
             entries.extend_from_slice(&(bytes.len() as i32).to_be_bytes());
             entries.extend_from_slice(&bytes);
         }
+        crate::network::units::unit_fields::check_empty_stack(unit, &mut entries);
     }
     if let Some(path) = std::env::var_os("OXIDE_CLIENT_FIXTURES") {
         std::fs::write(
@@ -22944,7 +22946,8 @@ fn possession_keeps_stacks_on_their_owners_and_respects_each_units_capacity() {
         deposit_player_inventory(&mut session, &world, pos, &mut ChatRateLimiter::new()),
         Some((pos, 1, 60))
     );
-    assert!(world.enemies.get(&3100002).unwrap().items.is_empty());
+    assert_eq!((session.carried_item, session.carried_amount), (1, 0));
+    assert_eq!(world.enemies.get(&3100002).unwrap().items, vec![(1, 0)]);
     assert_eq!(world.game_state.core_items.read()[1], 92);
     apply_unit_control(&world, &mut session, 2, 3100001).unwrap();
     assert_eq!((session.carried_item, session.carried_amount), (1, 20));

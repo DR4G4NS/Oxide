@@ -110,7 +110,7 @@ pub fn simulate_mono_mining(
         target.returning = false;
         world.mono_mining_targets.insert(unit_id, target);
         if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
-            unit.items.clear();
+            unit.clear_stack();
         }
         if accepted > 0 {
             if let Ok(frame) = crate::network::wire::encode_transfer_item_to_frame(
@@ -147,7 +147,7 @@ pub fn simulate_mono_mining(
         target.mine_tile = None;
         world.mono_mining_targets.insert(unit_id, target);
         if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
-            unit.items.clear();
+            unit.clear_stack();
         }
         return carried_amount > 0;
     }

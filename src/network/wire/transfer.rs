@@ -131,11 +131,7 @@ pub(crate) fn store_controlled_stack(world: &DynamicWorld, player: &SessionPlaye
         {
             return;
         }
-        unit.items.clear();
-        if player.carried_amount > 0 {
-            unit.items
-                .push((player.carried_item, player.carried_amount));
-        }
+        unit.set_stack(player.carried_item, player.carried_amount);
     }
 }
 

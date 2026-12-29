@@ -1600,7 +1600,8 @@ pub struct EnemyUnit {
     /// Logic flag (setflag via ucontrol flag; read by radar/sensor).
     #[serde(default)]
     pub flag: f64,
-    /// Carried items (item id, amount) for logic miners (ucontrol mine).
+    /// Unit stack in the existing JSON list format. A zero count can
+    /// retain the last item type. The legacy empty list implies copper.
     #[serde(default)]
     pub items: Vec<(i16, i32)>,
     /// Mining progress accumulator (ucontrol mine).

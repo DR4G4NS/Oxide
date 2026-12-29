@@ -4227,6 +4227,7 @@ fn logic_item_transfers_match_shared_timers_team_range_and_capacity() {
                 data.write_bool(enemy).unwrap();
                 data.write_bool(only_core).unwrap();
                 let unit = world.enemies.get(&77).unwrap().clone();
+                crate::network::units::unit_fields::record_item_sensors(&mut data, &world, &unit);
                 for item in 0..=1 {
                     data.write_i(inventory_count(&unit.items, item)).unwrap();
                     let stored = if block == 339 {

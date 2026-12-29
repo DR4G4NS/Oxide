@@ -142,7 +142,11 @@ fn layout(out: &mut Vec<u8>, block: i16, owner: u8) {
                     Reply::Kick(_) => panic!("unexpected kick"),
                 }
                 out.write_i(actor.carried_amount).unwrap();
-                out.write_s(actor.carried_item).unwrap();
+                let stack = crate::network::units::valid_item_stack(
+                    actor.carried_item,
+                    actor.carried_amount,
+                );
+                out.write_s(stack.0).unwrap();
                 out.write_i(items_for_team(&w, owner)[item as usize])
                     .unwrap();
                 let campaign = w.game_state.extras.campaign.lock();

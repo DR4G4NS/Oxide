@@ -674,7 +674,7 @@ pub(crate) fn switch_player_unit_with_snapshot(
     player.controlled_unit = new_unit.map_or(ControlledUnit::Core, ControlledUnit::Standard);
     (player.carried_item, player.carried_amount) = incoming
         .as_ref()
-        .and_then(crate::network::units::unit_fields::unit_stack)
+        .map(crate::network::units::unit_fields::stack_record)
         .unwrap_or((-1, 0));
     player.mining_position = incoming
         .as_ref()

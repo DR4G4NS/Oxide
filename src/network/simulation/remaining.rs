@@ -103,6 +103,7 @@ fn unit_take_item(world: &DynamicWorld, id: i32, item: i16, amount: i32) -> bool
     let Some(mut unit) = world.enemies.get_mut(&id) else {
         return false;
     };
+    unit.items.retain(|&(_, n)| n > 0);
     if let Some(entry) = unit.items.iter_mut().find(|(id, _)| *id == item) {
         entry.1 = entry.1.saturating_add(amount);
     } else {
@@ -115,7 +116,7 @@ fn player_take_item(world: &DynamicWorld, id: i32, item: i16, amount: i32) -> bo
     let Some(mut session) = world.player_sessions.get_mut(&id) else {
         return false;
     };
-    if session.carried_item >= 0 && session.carried_item != item {
+    if session.carried_amount > 0 && session.carried_item != item {
         return false;
     }
     session.carried_item = item;

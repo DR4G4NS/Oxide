@@ -58,6 +58,16 @@ public final class CheckLogicControl {
         if (server != jar) throw new AssertionError(label + " Oxide=" + server + " JAR=" + jar);
     }
 
+    static void stack(DataInputStream data, Unit unit, String context) throws IOException {
+        equal(context + " stack type", data.readShort(), unit.stack.item.id);
+        Object first = unit.senseObject(LAccess.firstItem);
+        equal(context + " first item", data.readShort(), first instanceof mindustry.type.Item i ? i.id : -1);
+        for (var item : new mindustry.type.Item[]{Items.copper, Items.lead}) {
+            double value = unit.sense(item);
+            equal(context + " sensor " + item.name, data.readInt(), Double.isNaN(value) ? -1 : (int)value);
+        }
+    }
+
     static void itemTrace(Path dir) throws Exception {
         int cases = 0, campaign = 0, debits = 0;
         try (var data = new DataInputStream(Files.newInputStream(dir.resolve("logic-items.bin")))) {
@@ -89,6 +99,7 @@ public final class CheckLogicControl {
                             num(amount), num(0), num(0), num(0)).run(exec);
                     }
                     String context = unit.type.name + " " + build.block.name + " step=" + step;
+                    stack(data, unit, context);
                     for (var item : new mindustry.type.Item[]{Items.copper, Items.lead}) {
                         equal(context + " carried " + item.name, data.readInt(), unit.item() == item ? unit.stack.amount : 0);
                         equal(context + " stored " + item.name, data.readInt(), build.items.get(item));

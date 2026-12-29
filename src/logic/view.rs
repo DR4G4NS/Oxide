@@ -794,7 +794,7 @@ impl<'a> WorldView<'a> {
         // @air discards the whole stack, bypassing the transfer cooldown.
         if to.objval == LObject::Block(0) {
             if let Some(mut unit) = self.world.enemies.get_mut(&id) {
-                unit.items.clear();
+                unit.clear_stack();
             }
             return;
         }
@@ -814,7 +814,7 @@ impl<'a> WorldView<'a> {
             return;
         }
         if let Some(mut unit) = self.world.enemies.get_mut(&id) {
-            crate::network::economy::inventory_remove(&mut unit.items, item, accepted);
+            unit.set_stack(item, held - accepted);
         }
         update_transfer_timeout(self.world, state, id);
         if let Ok(frame) = crate::network::wire::encode_transfer_item_to_frame(
@@ -850,8 +850,7 @@ impl<'a> WorldView<'a> {
         ) else {
             return;
         };
-        unit.items.clear();
-        unit.items.push((item, carried + taken));
+        unit.set_stack(item, carried + taken);
         drop(unit);
         update_transfer_timeout(self.world, state, id);
         if let Ok(frame) = crate::network::wire::transfer::encode_take_items_frame(

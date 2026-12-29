@@ -20,11 +20,18 @@ pub(crate) fn write_abilities(output: &mut Vec<u8>, unit: &EnemyUnit) -> Result<
 pub(crate) fn stack_record(unit: &EnemyUnit) -> (i16, i32) {
     unit_stack(unit).unwrap_or_else(|| {
         let last = unit
-            .tether
-            .as_ref()
-            .filter(|_| unit.unit_type == 62)
-            .map_or(0, |b| b.last_item);
-        (last, 0)
+            .items
+            .first()
+            .filter(|(_, n)| *n == 0)
+            .map(|&(id, _)| id)
+            .or_else(|| {
+                unit.tether
+                    .as_ref()
+                    .filter(|_| unit.unit_type == 62)
+                    .map(|b| b.last_item)
+            })
+            .unwrap_or(0);
+        super::controller::valid_item_stack(last, 0)
     })
 }
 
@@ -32,6 +39,88 @@ pub(crate) fn unit_stack(unit: &EnemyUnit) -> Option<(i16, i32)> {
     let stack = unit.items.iter().copied().find(|&(_, count)| count > 0)?;
     let (item, amount) = super::controller::valid_item_stack(stack.0, stack.1);
     (amount > 0).then_some((item, amount))
+}
+
+impl EnemyUnit {
+    /// Only one stack belongs to a unit. Empty copper is the default and
+    /// requires no allocation. Old tether saves may also carry the type.
+    pub(crate) fn set_stack(&mut self, item: i16, amount: i32) {
+        let stack = super::controller::valid_item_stack(item, amount);
+        self.items.clear();
+        if stack != (0, 0) {
+            self.items.push(stack);
+        }
+        if let Some(binding) = self.tether.as_mut().filter(|_| self.unit_type == 62) {
+            binding.last_item = stack.0;
+        }
+    }
+
+    pub(crate) fn clear_stack(&mut self) {
+        self.set_stack(stack_record(self).0, 0);
+    }
+}
+
+/// Zero and null are distinct MLog results, even for an empty stack.
+#[cfg(test)]
+pub(crate) fn record_item_sensors(
+    data: &mut Vec<u8>,
+    world: &crate::network::world::DynamicWorld,
+    unit: &EnemyUnit,
+) {
+    use crate::logic::{LAccess, LObject, SensorValue, WorldView};
+    let view = WorldView {
+        world,
+        processor_pos: 0,
+        out: &crate::network::outbound::NOOP,
+    };
+    data.write_s(stack_record(unit).0).unwrap();
+    let first = match view.unit_sensor(unit.id, LAccess::FirstItem) {
+        SensorValue::Obj(LObject::Item(id)) => id,
+        SensorValue::Obj(LObject::Null) => -1,
+        other => panic!("unexpected first item {other:?}"),
+    };
+    data.write_s(first).unwrap();
+    for item in 0..=1 {
+        let result = match view.content_sensor(&LObject::Unit(unit.id), &LObject::Item(item)) {
+            SensorValue::Num(n) => n as i32,
+            SensorValue::Obj(LObject::Null) => -1,
+            other => panic!("unexpected item sensor {other:?}"),
+        };
+        data.write_i(result).unwrap();
+    }
+}
+
+/// Exercise a different empty stack on each chassis through a JSON
+/// checkpoint, native write, immediate readback and a periodic record.
+#[cfg(test)]
+pub(crate) fn check_empty_stack(mut unit: EnemyUnit, entries: &mut Vec<u8>) {
+    use crate::engine::save_io::{read_unit_write, write_unit_entity_body};
+    let kind = unit.unit_type;
+    let item = (kind + 1) % 22;
+    unit.set_stack(item, 1);
+    unit.clear_stack();
+    let bytes = serde_json::to_vec(&unit).unwrap();
+    let saved: EnemyUnit = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(stack_record(&saved), (item, 0));
+    assert_eq!(unit_stack(&saved), None);
+    let class = saved.entity_class;
+    let body = write_unit_entity_body(&saved, class, None).unwrap();
+    let mut sync = Vec::new();
+    crate::network::wire::encode::write_unit_sync(&mut sync, None, &saved, 0., 0., None, None)
+        .unwrap();
+    let official = std::env::var_os("OXIDE_OFFICIAL_UNIT_BODIES").map(|dir| {
+        std::fs::read(std::path::PathBuf::from(dir).join(format!("empty-{kind}.unit"))).unwrap()
+    });
+    for bytes in std::iter::once(&body).chain(official.as_ref()) {
+        let mut input = std::io::Cursor::new(bytes.as_slice());
+        let decoded = read_unit_write(&mut input, class).unwrap();
+        assert_eq!(stack_record(&decoded), (item, 0), "kind {kind}");
+        assert_eq!(input.position() as usize, bytes.len());
+    }
+    for bytes in [body, sync] {
+        entries.write_i(bytes.len() as i32).unwrap();
+        entries.extend_from_slice(&bytes);
+    }
 }
 
 pub(crate) fn write_statuses(

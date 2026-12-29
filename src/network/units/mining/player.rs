@@ -86,7 +86,7 @@ fn set_timer(world: &DynamicWorld, actor: &SessionPlayer, progress: f32, stop: b
 }
 
 fn set_stack(actor: &mut SessionPlayer, item: i16, amount: i32) {
-    actor.carried_item = if amount > 0 { item } else { -1 };
+    actor.carried_item = item;
     actor.carried_amount = amount;
 }
 
@@ -162,10 +162,7 @@ pub(super) fn receive(world: &DynamicWorld, transfer: MinedItem) -> bool {
             .map_or(0, |entry| entry.1);
         let amount = old.saturating_add(1).min(stats.item_capacity);
         let owner = unit.authority;
-        unit.items.clear();
-        if amount > 0 {
-            unit.items.push((item, amount));
-        }
+        unit.set_stack(item, amount);
         drop(unit);
         if let UnitAuthority::Player { player_id } = owner {
             mirror_stack(world, id, player_id, item, amount);

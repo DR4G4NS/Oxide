@@ -564,7 +564,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckUnitProperties", f"OK unit properties build={target.build} units=70 dynamic=210 durations=6440 teams=490")
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "privileged_writes_keep_the_pilot_and_each_controlled_body_in_sync",
-        ], "CheckPilotProperties", f"OK pilot properties build={target.build} cases=66 ships=6 teams=264")
+        ], "CheckPilotProperties", f"OK pilot properties build={target.build} cases=66 ships=24 teams=264")
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "processor_region_queries_match_tree_order_team_filters_and_aliases",
             "fetch_uses_insertion_order_and_only_typed_filters",

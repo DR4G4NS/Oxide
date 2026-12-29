@@ -1434,7 +1434,6 @@ pub async fn handle_tcp(
                 // Official InputHandler.dropItem clears the carried stack; the
                 // dropped item lands as an effect for all clients.
                 if player.carried_item >= 0 && player.carried_amount > 0 {
-                    player.carried_item = -1;
                     player.carried_amount = 0;
                     crate::network::wire::transfer::store_controlled_stack(&world, player);
                     world.player_sessions.insert(player.unit_id, player.clone());

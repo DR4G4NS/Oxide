@@ -453,7 +453,7 @@ pub(crate) fn roundtrip_controller_save(world: &DynamicWorld, unit_id: i32) -> s
 /// destruction dereferences `item()` unconditionally even when amount is zero.
 /// Never serialize a null content ID for a unit stack.
 pub(crate) fn valid_item_stack(item: i16, amount: i32) -> (i16, i32) {
-    if (0..22).contains(&item) && amount > 0 {
+    if (0..22).contains(&item) && amount >= 0 {
         (item, amount)
     } else {
         (0, 0)

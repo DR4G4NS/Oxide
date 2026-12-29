@@ -4,7 +4,7 @@
 use super::{LAccess, LVar, SetPropKey, WorldView};
 use crate::network::{
     combat::{avatar, damage_player},
-    units::{controller::controlling_session_for_unit, unit_fields::unit_stack},
+    units::{controller::controlling_session_for_unit, unit_fields::stack_record},
     world::{ControlledUnit, EnemyUnit, UnitAuthority},
 };
 use std::sync::atomic::Ordering;
@@ -103,10 +103,7 @@ impl WorldView<'_> {
                 let capacity = crate::game::unit_types::unit_stats(unit.unit_type)
                     .map_or(0, |spec| spec.item_capacity);
                 let amount = (value.num() as i32).clamp(0, capacity);
-                unit.items.clear();
-                if amount > 0 {
-                    unit.items.push((*item, amount));
-                }
+                unit.set_stack(*item, amount);
             }
             _ => return false,
         }
@@ -138,7 +135,7 @@ impl WorldView<'_> {
                 SetPropKey::Access(LAccess::VelocityY) => session.velocity_y = body.velocity_y,
                 SetPropKey::Access(LAccess::Rotation) => session.rotation = body.rotation,
                 SetPropKey::Item(_) => {
-                    let (item, count) = unit_stack(body).unwrap_or((-1, 0));
+                    let (item, count) = stack_record(body);
                     session.carried_item = item;
                     session.carried_amount = count;
                 }

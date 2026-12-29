@@ -128,10 +128,7 @@ impl Flight {
             })
             .is_some_and(|mut t| inventory_remove(&mut t.inventory, item, amount));
         if taken {
-            unit.items = vec![(item, amount)];
-            if let Some(link) = unit.tether.as_mut() {
-                link.last_item = item;
-            }
+            unit.set_stack(item, amount);
             if let Ok(frame) = encode_take_items_frame(home.position, item, amount, unit.id) {
                 run.out.broadcast(frame);
             }
@@ -143,7 +140,7 @@ impl Flight {
             if due(&mut self.search, run.now, 40.) {
                 self.next(run.stops, unit.team, item, 0);
                 if self.destination.is_none() {
-                    unit.items.clear();
+                    unit.clear_stack();
                 }
             }
             return;
@@ -182,7 +179,7 @@ impl Flight {
         }
         drop(pad);
         if amount > 0 {
-            inventory_remove(&mut unit.items, item, amount);
+            unit.set_stack(item, n - amount);
             if let Ok(frame) = encode_transfer_item_to_frame(
                 unit.id,
                 item,
@@ -201,7 +198,7 @@ impl Flight {
             self.cursor = self.next(run.stops, unit.team, item, self.cursor);
             self.wait = 0.;
             if self.destination.is_none() {
-                unit.items.clear();
+                unit.clear_stack();
             }
         }
     }

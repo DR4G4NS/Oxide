@@ -383,6 +383,19 @@ fn privileged_writes_keep_the_pilot_and_each_controlled_body_in_sync() {
         ] {
             set(access, value);
         }
+        for (item, quantity) in [(0, 0.), (1, -1.), (16, 0.)] {
+            view.set_prop(&SetPropKey::Item(item), &obj, &LVar::new_num("", quantity));
+            let active = world.player_sessions.get(&actor.unit_id).unwrap().clone();
+            assert_eq!((active.carried_item, active.carried_amount), (item, 0));
+            let body = payload_carrier(&world, &actor).unwrap();
+            crate::network::units::unit_fields::record_item_sensors(&mut records, &world, &body);
+            if id == actor.unit_id {
+                let state = world.players.get(&id).unwrap().clone();
+                records.extend(
+                    encode_initial_entity_snapshot_in(&active, Some(&state), Some(&world)).unwrap(),
+                );
+            }
+        }
         view.set_prop(&SetPropKey::Item(1), &obj, &LVar::new_num("", 33.5));
         let body = payload_carrier(&world, &actor).unwrap();
         let active = world.player_sessions.get(&actor.unit_id).unwrap().clone();

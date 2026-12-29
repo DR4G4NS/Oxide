@@ -55,6 +55,25 @@ public final class CheckUnitBodies {
         }
     }
 
+    static void empty(DataInputStream records, int id, int classId, boolean sync, Path dir) throws IOException {
+        int length = records.readInt();
+        var bytes = new ByteArrayInputStream(records.readNBytes(length));
+        var in = Reads.get(new DataInputStream(bytes));
+        var u = (Unit)EntityMapping.map(classId).get();
+        if (sync) u.readSync(in); else u.read(in);
+        int item = (id + 1) % 22;
+        if (bytes.available() != 0 || u.type.id != id || u.stack.amount != 0 || u.item().id != item
+            || u.senseObject(mindustry.logic.LAccess.firstItem) != null || u.sense(u.item()) != 0)
+            throw new AssertionError("empty " + id + " stack=" + u.stack + " sync=" + sync);
+        if (!sync) {
+            u.addItem(Vars.content.item(item), 1);
+            u.clearItem();
+            try (var out = new DataOutputStream(Files.newOutputStream(dir.resolve("empty-" + id + ".unit")))) {
+                u.write(arc.util.io.Writes.get(out));
+            }
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Version.init();
         Vars.headless = true;
@@ -79,10 +98,12 @@ public final class CheckUnitBodies {
                 int classId = in.readUnsignedByte();
                 check(in, id, classId, false, Path.of(args[0]));
                 check(in, id, classId, true, Path.of(args[0]));
+                empty(in, id, classId, false, Path.of(args[0]));
+                empty(in, id, classId, true, Path.of(args[0]));
             }
             if (in.read() != -1) throw new AssertionError("extra unit entries");
         }
         CheckUnitFocus.verify(Path.of(args[0]));
-        System.out.println("OK unit bodies types=" + count + " complete save and sync");
+        System.out.println("OK unit bodies types=" + count + " complete save and sync emptyStacks=" + (2*count));
     }
 }

@@ -160,9 +160,6 @@ pub(crate) fn process(
             };
             if moved > 0 {
                 p.carried_amount -= moved;
-                if p.carried_amount == 0 {
-                    p.carried_item = -1;
-                }
             }
             (
                 encode_transfer_item_to_frame(id, item, moved, p.x, p.y, origin)?,

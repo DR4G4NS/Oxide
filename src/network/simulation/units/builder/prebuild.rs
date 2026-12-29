@@ -159,7 +159,7 @@ pub(super) fn advance(world: &DynamicWorld, u: &EnemyUnit, state: &mut Prebuild,
 
 fn clear(world: &DynamicWorld, id: i32) {
     if let Some(mut live) = world.enemies.get_mut(&id) {
-        live.items.clear();
+        live.clear_stack();
     }
 }
 

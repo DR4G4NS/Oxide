@@ -64,6 +64,7 @@ fn travel(data: &mut Vec<u8>, kind: i16, near: bool) -> i32 {
         let carried = inventory_count(&unit.items, 1);
         let stock = world.game_state.core_items.read()[1];
         data.write_i(carried).unwrap();
+        crate::network::units::unit_fields::record_item_sensors(data, &world, &unit);
         data.write_i(stock).unwrap();
         campaign::record_deltas(&world, data, 1);
         if mine.is_some() {

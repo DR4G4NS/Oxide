@@ -116,7 +116,7 @@ public final class CheckPlayerMining {
             u.update();
             CheckForce.same("tile",in.readInt(),u.mineTile==null?-1:u.mineTile.pos());
             CheckForce.same("timer",in.readFloat(),u.mineTimer);
-            CheckForce.same("held item",in.readShort(),u.stack.amount==0?-1:u.stack.item.id);
+            CheckForce.same("held item",in.readShort(),u.stack.item.id);
             CheckForce.same("amount",in.readInt(),u.stack.amount);
             CheckForce.same("stock",in.readInt(),core.items.get(item));
             CheckForce.same("secondary stock",in.readInt(),core.items.get(second));

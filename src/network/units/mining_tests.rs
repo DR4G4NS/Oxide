@@ -249,15 +249,16 @@ fn mining_replay(managed: bool) -> Vec<u8> {
                     let u = w.enemies.get(&key).unwrap();
                     timer = u.mine_progress;
                     assert_eq!(
-                        super::unit_fields::unit_stack(&u).unwrap_or((-1, 0)),
-                        (live.carried_item, live.carried_amount)
+                        super::unit_fields::stack_record(&u),
+                        super::valid_item_stack(live.carried_item, live.carried_amount)
                     );
                     assert_eq!(timer, live.mining_progress);
                 }
                 let stock = w.game_state.core_items.read()[item as usize];
                 data.write_i(live.mining_position.unwrap_or(-1)).unwrap();
                 data.write_f(timer).unwrap();
-                data.write_s(live.carried_item).unwrap();
+                data.write_s(super::valid_item_stack(live.carried_item, live.carried_amount).0)
+                    .unwrap();
                 data.write_i(live.carried_amount).unwrap();
                 data.write_i(stock).unwrap();
                 data.write_i(w.game_state.core_items.read()[second as usize])
