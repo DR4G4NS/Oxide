@@ -859,7 +859,16 @@ admission decisions and exercises both a factory and a conveyor with
 creation and after discharge. They include 118 blocked exits and 284
 releases with complete spawn notifications and both velocity components.
 Another 52 drops from Oct verify the release offset, preserved velocity,
-random state and 232 foot positions. [CheckFootfalls](tools/inspect/CheckFootfalls.java)
+random state and 232 foot positions.
+[CheckCarriedActivity](tools/inspect/CheckCarriedActivity.java) follows
+63 passengers across pickup, 252 in-flight records and release. The
+comparison includes four mining targets and 171 mount cooldowns. On
+boarding, Vela's own laser keeps exactly ten ticks even when fewer
+remained. A different unit's laser retains its existing lifetime.
+An Oxide JSON checkpoint preserves the suspended mounts. Loading an
+MSAV rebuilds them and retains the passenger's trigger and mining tile.
+Run `cargo test --locked --lib held_weapons -- --test-threads=1`.
+[CheckFootfalls](tools/inspect/CheckFootfalls.java)
 follows four kinds of walkers for 7,800 ticks, including their first
 steps after unloading. The comparison covers 258 damage events and 719
 pieces of scenery removed.

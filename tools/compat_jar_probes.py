@@ -545,6 +545,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "unit_payload_dump_matches_solidity_front_offset_bounds_and_occupancy",
             "passenger_discharge_preserves_velocity_rng_and_spawn_notification",
             "oct_drops_restore_foot_positions_and_keep_the_passengers_velocity",
+            "oct_keeps_passenger_controls_across_pickup_and_drop",
             "oct_can_release_at_the_cap_but_lowering_it_before_a_drop_posts_removal",
         ], "CheckPayloadDump", "OK UnitPayload.dump cases=2100")
         fixture_probe(jar_path, tmp_path, "OXIDE_PATH_FIXTURES", [

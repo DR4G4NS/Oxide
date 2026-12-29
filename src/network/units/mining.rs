@@ -31,7 +31,7 @@ pub(crate) fn active_mine_tile(
         Some(player) => player.mining_position,
         None => match controller_tile(world, enemy) {
             Some(pos) => Some(pos),
-            None => return enemy.restored_activity.and_then(|a| a.tile(world)),
+            None => return enemy.restored_activity.as_ref().and_then(|a| a.tile(world)),
         },
     };
     target.filter(|&position| {

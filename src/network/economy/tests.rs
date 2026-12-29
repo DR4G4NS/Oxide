@@ -1,4 +1,5 @@
 mod campaign;
+mod carried_activity;
 mod discharge;
 mod disposal;
 mod drop_caps;

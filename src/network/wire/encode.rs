@@ -876,7 +876,9 @@ pub(crate) fn encode_unit_spawn_frame(
     let mut payload = Vec::with_capacity(100);
     payload.write_i(unit.id)?;
     payload.write_b(unit.entity_class)?;
-    write_unit_sync(&mut payload, Some(world), unit, 0., 0., None, None)?;
+    let (x, y) = crate::network::combat::aim::focus(world, unit.id, None);
+    let mine = crate::network::units::mining::active_mine_tile(world, unit, None);
+    write_unit_sync(&mut payload, Some(world), unit, x, y, mine, None)?;
     frame_generated_packet(UNIT_SPAWN_PACKET_ID, &payload, false)
 }
 
@@ -1164,11 +1166,21 @@ pub(crate) fn write_unit_mounts(
     aim: (f32, f32),
     attacking: bool,
 ) -> std::io::Result<()> {
-    let count = enemy_weapon_mount_count(kind);
-    output.write_b(count)?;
     let state = world
         .and_then(|w| w.game_state.extras.weapons.get(&id))
         .filter(|s| s.kind == kind);
+    write_mount_commands(output, kind, state.as_deref(), aim, attacking)
+}
+
+pub(crate) fn write_mount_commands(
+    output: &mut Vec<u8>,
+    kind: i16,
+    state: Option<&crate::state::weapons::Armament>,
+    aim: (f32, f32),
+    attacking: bool,
+) -> std::io::Result<()> {
+    let count = enemy_weapon_mount_count(kind);
+    output.write_b(count)?;
     for i in 0..count {
         let (flags, point) = state
             .as_ref()
@@ -1250,7 +1262,7 @@ fn write_unit_record(
     let attacking = world
         .map(|world| super::visibility::firing(world, unit, controller))
         .unwrap_or_else(|| {
-            if let Some(activity) = unit.restored_activity {
+            if let Some(activity) = &unit.restored_activity {
                 return activity.shooting;
             }
             unit.attack_damage > 0.0
@@ -1262,7 +1274,11 @@ fn write_unit_record(
         output.write_f(timed_kill_lifetime)?; // TimedKillUnit.lifetime
     }
     let mine = if world.is_none() {
-        mining_position.or_else(|| unit.restored_activity.and_then(|activity| activity.mine))
+        mining_position.or_else(|| {
+            unit.restored_activity
+                .as_ref()
+                .and_then(|activity| activity.mine)
+        })
     } else {
         mining_position
     };

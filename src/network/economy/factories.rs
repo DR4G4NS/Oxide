@@ -1109,6 +1109,7 @@ pub(crate) fn admit(
     if !can_enter(world, &t, &unit) {
         return false;
     }
+    unit.pack_activity(world, None);
     unit.authority = UnitAuthority::Command;
     unit.stored_order = Some(Box::new(UnitOrder {
         unit_id: id,

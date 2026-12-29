@@ -3,21 +3,41 @@
 use super::mining;
 use crate::{
     game::mounts::weapon_mounts,
-    network::world::{DynamicWorld, EnemyUnit, UnitAuthority},
+    network::{
+        combat::{aim, checkpoint},
+        world::{DynamicWorld, EnemyUnit, SessionPlayer, UnitAuthority},
+    },
+    state::weapons::Armament,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub(crate) struct Activity {
     pub(crate) shooting: bool,
     pub(crate) mine: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    carried: Option<Box<Weapons>>,
+}
+
+/// Pickup removes the passenger from Groups.unit without rebuilding its
+/// mounts. Keep these private values in JSON. MSAV restores cold mounts.
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+struct Weapons {
+    focus: (f32, f32),
+    armament: Armament,
 }
 
 impl Activity {
-    pub(crate) fn new(shooting: bool, mine: Option<i32>) -> Option<Self> {
-        (shooting || mine.is_some()).then_some(Self { shooting, mine })
+    pub(crate) fn cold(shooting: bool, mine: Option<i32>) -> Option<Box<Self>> {
+        (shooting || mine.is_some()).then(|| {
+            Box::new(Self {
+                shooting,
+                mine,
+                carried: None,
+            })
+        })
     }
 
-    pub(crate) fn tile(self, world: &DynamicWorld) -> Option<i32> {
+    pub(super) fn tile(&self, world: &DynamicWorld) -> Option<i32> {
         self.mine.filter(|&p| {
             (0..world.width).contains(&(p >> 16)) && (0..world.height).contains(&(p as i16 as i32))
         })
@@ -26,16 +46,82 @@ impl Activity {
 
 impl EnemyUnit {
     pub(crate) fn cancel_restored_mining(&mut self) {
-        self.restored_activity = self
-            .restored_activity
-            .and_then(|a| Activity::new(a.shooting, None));
+        if let Some(a) = &mut self.restored_activity {
+            a.mine = None;
+            if !a.shooting && a.carried.is_none() {
+                self.restored_activity = None;
+            }
+        }
+    }
+
+    pub(crate) fn carried_armament(&self) -> Option<&Armament> {
+        let weapons = self.restored_activity.as_ref()?.carried.as_ref()?;
+        Some(&weapons.armament)
+    }
+
+    pub(crate) fn valid_activity(&self, passenger: bool) -> bool {
+        self.restored_activity
+            .as_ref()
+            .and_then(|a| a.carried.as_ref())
+            .is_none_or(|w| {
+                passenger
+                    && w.armament.kind == self.unit_type
+                    && w.focus.0.is_finite()
+                    && w.focus.1.is_finite()
+                    && checkpoint::valid_armament(&w.armament)
+            })
+    }
+
+    /// Capture before detaching the old controller and runtime indexes.
+    /// Nothing in the active world is changed if a receiver rejects entry.
+    pub(crate) fn pack_activity(&mut self, world: &DynamicWorld, player: Option<&SessionPlayer>) {
+        let shooting = aim::firing(world, self, player);
+        let mine = mining::active_mine_tile(world, self, player);
+        let focus = aim::focus(world, self.id, player);
+        let live = world
+            .game_state
+            .extras
+            .weapons
+            .get(&self.id)
+            .filter(|a| a.kind == self.unit_type)
+            .map(|a| a.clone());
+        let carried = if live.is_some() || focus != (0., 0.) {
+            let mut armament = live.unwrap_or_else(|| Armament::new(self.unit_type));
+            checkpoint::detach_session_targets(&mut armament);
+            for m in &mut armament.mounts {
+                m.continuous = None;
+            }
+            Some(Box::new(Weapons { focus, armament }))
+        } else {
+            None
+        };
+        self.restored_activity = (shooting || mine.is_some() || carried.is_some()).then(|| {
+            Box::new(Activity {
+                shooting,
+                mine,
+                carried,
+            })
+        });
+    }
+
+    pub(crate) fn unpack_activity(&mut self, world: &DynamicWorld) {
+        let Some(a) = &mut self.restored_activity else {
+            return;
+        };
+        if let Some(w) = a.carried.take() {
+            world.weapon_aims.insert((false, self.id), w.focus);
+            world.game_state.extras.weapons.insert(self.id, w.armament);
+        }
+        if !a.shooting && a.mine.is_none() {
+            self.restored_activity = None;
+        }
     }
 }
 
 /// Run MinerComp on the inherited tile until a controller replaces it or
 /// mining ends. A map load can be followed by another save before this pass.
 pub(crate) fn advance(world: &DynamicWorld, unit: &EnemyUnit, delta: f32) -> bool {
-    let Some(prior) = unit.restored_activity else {
+    let Some(prior) = unit.restored_activity.as_ref() else {
         return false;
     };
     let player = matches!(unit.authority, UnitAuthority::Player { .. });
@@ -52,14 +138,13 @@ pub(crate) fn advance(world: &DynamicWorld, unit: &EnemyUnit, delta: f32) -> boo
         mined = true;
         mining::advance_mine_tile(world, unit, pos, delta)
     });
-    let next = Activity::new(shooting, mine);
-    if next != Some(prior) {
-        if let Some(mut live) = world
-            .enemies
-            .get_mut(&unit.id)
-            .filter(|u| u.restored_activity == Some(prior))
-        {
-            live.restored_activity = next;
+    if (shooting, mine) != (prior.shooting, prior.mine) {
+        if let Some(mut live) = world.enemies.get_mut(&unit.id).filter(|u| {
+            u.restored_activity
+                .as_ref()
+                .is_some_and(|a| a.shooting == prior.shooting && a.mine == prior.mine)
+        }) {
+            live.restored_activity = Activity::cold(shooting, mine);
         }
         return true;
     }

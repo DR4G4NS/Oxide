@@ -142,6 +142,7 @@ pub(crate) fn launch_unit_payload(world: &DynamicWorld, unit: &mut EnemyUnit) {
         unit.velocity_x += state.rand.range(0.5);
         unit.velocity_y += state.rand.range(0.5);
     }
+    unit.unpack_activity(world);
     crate::network::units::initial_legs(world, unit, true);
 }
 
@@ -655,21 +656,23 @@ pub(crate) fn payload_used_of(payload: &CarriedPayload) -> f32 {
 /// entity ID leaves the active indexes until a drop allocates a new ID.
 fn take_passenger(world: &DynamicWorld, carrier_id: i32, target_id: i32) -> Option<Vec<u8>> {
     let (_, mut passenger) = world.enemies.remove(&target_id)?;
+    let previous = passenger.restored_activity.clone();
+    passenger.pack_activity(world, None);
     if let Some((_, command)) = world.unit_orders.remove(&target_id) {
         passenger.stored_order = Some(Box::new(command));
     }
-    world.unregister_unit_group(target_id);
-    detach_unit_control(world, target_id);
     if let Some(mut live) = world.enemies.get_mut(&carrier_id) {
         live.payloads.push(CarriedPayload::Unit(passenger));
     } else {
         if let Some(order) = passenger.stored_order.take() {
             world.unit_orders.insert(target_id, *order);
         }
+        passenger.restored_activity = previous;
         world.enemies.insert(target_id, passenger);
-        world.register_unit_group(target_id);
         return None;
     }
+    world.unregister_unit_group(target_id);
+    detach_unit_control(world, target_id);
     // The pickup event consumes one headless sound pitch draw.
     world.game_state.extras.destruction.lock().rand.next_float();
     encode_picked_unit_payload_frame(carrier_id, target_id).ok()
@@ -829,6 +832,7 @@ pub(crate) fn drop_passenger(
         .map(|order| *order)
         .unwrap_or_else(|| fresh_command_order(unit.id, default_unit_command(unit.unit_type)));
     order.unit_id = unit.id;
+    unit.unpack_activity(world);
     crate::network::units::initial_legs(world, &unit, true);
     world.register_unit_group(unit.id);
     world.unit_orders.insert(unit.id, order);

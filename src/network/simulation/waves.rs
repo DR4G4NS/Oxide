@@ -80,7 +80,7 @@ pub fn simulate_enemy_statuses(
         }
         abilities::prepare_pulse(&mut unit);
         let kind = unit.unit_type;
-        let resumed = unit.restored_activity.map(|_| unit.clone());
+        let resumed = unit.restored_activity.as_ref().map(|_| unit.clone());
         drop(unit);
         if let Some(snapshot) = resumed {
             changed |= crate::network::units::activity::advance(world, &snapshot, delta_ticks);

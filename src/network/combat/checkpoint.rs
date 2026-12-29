@@ -64,7 +64,7 @@ fn valid_mount(m: &Mount) -> bool {
         .all(f32::is_finite)
 }
 
-fn valid_armament(a: &Armament) -> bool {
+pub(crate) fn valid_armament(a: &Armament) -> bool {
     let s = &a.support;
     let g = &a.guidance;
     a.mounts.len() == weapon_mounts(a.kind).len()
@@ -89,6 +89,14 @@ fn valid_armament(a: &Armament) -> bool {
         .all(f32::is_finite)
 }
 
+/// A session ID can be reused by a different player after restart.
+pub(crate) fn detach_session_targets(a: &mut Armament) {
+    a.tracking.main = a.tracking.main.filter(durable);
+    for m in &mut a.mounts {
+        m.lock = m.lock.filter(durable);
+    }
+}
+
 impl Saved {
     pub(crate) fn capture(state: &GameState, bodies: &[EnemyUnit]) -> Self {
         let mut units = Vec::new();
@@ -103,11 +111,7 @@ impl Saved {
             else {
                 continue;
             };
-            // A session ID can be reused by a different player after restart.
-            a.tracking.main = a.tracking.main.filter(durable);
-            for m in &mut a.mounts {
-                m.lock = m.lock.filter(durable);
-            }
+            detach_session_targets(&mut a);
             kinds.insert(body.id, body.unit_type);
             units.push((body.id, a));
         }

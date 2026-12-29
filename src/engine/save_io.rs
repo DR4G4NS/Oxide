@@ -1151,6 +1151,7 @@ pub(crate) fn write_unit_entity_body(
     let shooting = runtime.map_or_else(
         || {
             unit.restored_activity
+                .as_ref()
                 .is_some_and(|activity| activity.shooting)
         },
         |w| crate::network::wire::visibility::firing(w, unit, controller.as_ref()),
@@ -1161,22 +1162,36 @@ pub(crate) fn write_unit_entity_body(
         out.write_f(lifetime)?;
     }
     let mine = runtime.map_or_else(
-        || unit.restored_activity.and_then(|activity| activity.mine),
+        || {
+            unit.restored_activity
+                .as_ref()
+                .and_then(|activity| activity.mine)
+        },
         |w| crate::network::units::mining::active_mine_tile(w, unit, controller.as_ref()),
     );
     out.write_i(mine.unwrap_or(-1))?;
-    crate::network::wire::encode::write_unit_mounts(
-        &mut out,
-        runtime,
-        unit.id,
-        unit.unit_type,
-        controller.as_ref().map_or((0., 0.), |session| {
-            session
-                .weapon_aim
-                .unwrap_or((session.mouse_x, session.mouse_y))
-        }),
-        shooting && (controller.is_some() || unit.restored_activity.is_none()),
-    )?;
+    if let Some(held) = unit.carried_armament() {
+        crate::network::wire::encode::write_mount_commands(
+            &mut out,
+            unit.unit_type,
+            Some(held),
+            (0., 0.),
+            false,
+        )?;
+    } else {
+        crate::network::wire::encode::write_unit_mounts(
+            &mut out,
+            runtime,
+            unit.id,
+            unit.unit_type,
+            controller.as_ref().map_or((0., 0.), |session| {
+                session
+                    .weapon_aim
+                    .unwrap_or((session.mouse_x, session.mouse_y))
+            }),
+            shooting && (controller.is_some() || unit.restored_activity.is_none()),
+        )?;
+    }
     if matches!(class_id, 5 | 23 | 26 | 36) {
         out.write_i(i32::try_from(unit.payloads.len()).unwrap_or(i32::MAX))?;
         for carried in &unit.payloads {
@@ -2187,7 +2202,7 @@ pub(crate) fn read_saved_unit<R: crate::network::codec::Reads + std::io::Seek>(
         } else {
             Vec::new()
         },
-        restored_activity: crate::network::units::activity::Activity::new(shooting, mine),
+        restored_activity: crate::network::units::activity::Activity::cold(shooting, mine),
         mine_progress: 0.0,
         attack_reload: 0.0,
         secondary_attack_reload: 0.0,

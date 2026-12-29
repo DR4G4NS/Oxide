@@ -49,6 +49,7 @@ pub(crate) fn firing(
         return c.shooting;
     }
     if u.restored_activity
+        .as_ref()
         .is_some_and(|activity| activity.shooting)
     {
         return true;

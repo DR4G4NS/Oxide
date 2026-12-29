@@ -140,6 +140,27 @@ impl Round {
     }
 }
 
+/// Removing a unit detaches its own continuous beams. The remaining
+/// lifetime is set even if the beam was about to expire.
+pub(crate) fn remove(world: &DynamicWorld, id: i32) {
+    let Some((_, armament)) = world.game_state.extras.weapons.remove(&id) else {
+        return;
+    };
+    for (m, stats) in armament.mounts.iter().zip(weapon_mounts(armament.kind)) {
+        if !stats.continuous {
+            continue;
+        }
+        let Some(key) = m.continuous else { continue };
+        if let Some(mut p) = world
+            .projectiles
+            .get_mut(&key)
+            .filter(|p| p.shooter_id == id && p.source_position.is_none())
+        {
+            p.remaining_ticks = 10.;
+        }
+    }
+}
+
 pub(super) fn on_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUnit) {
     if !super::unit_can_shoot(unit) {
         return;

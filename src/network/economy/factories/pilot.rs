@@ -20,7 +20,7 @@ pub(crate) fn embark(world: &DynamicWorld, p: &mut SessionPlayer, t: &DynamicTil
     }
     // Keep the old ID for the call being broadcast. The payload has its
     // own identity before it can be dumped back into the entity group.
-    let Some((_, original)) = world.enemies.remove_if(&id, |_, u| {
+    let Some((_, mut original)) = world.enemies.remove_if(&id, |_, u| {
         u.authority == driver
             && u.health > 0.
             && u.team == team
@@ -32,12 +32,15 @@ pub(crate) fn embark(world: &DynamicWorld, p: &mut SessionPlayer, t: &DynamicTil
     }) else {
         return false;
     };
+    let previous = original.restored_activity.clone();
+    original.pack_activity(world, Some(p));
     let Some(mut target) = world.tiles.get_mut(&t.position).filter(|v| {
         v.identity() == t.identity()
             && v.team == t.team
             && v.block == t.block
             && v.payload.is_none()
     }) else {
+        original.restored_activity = previous;
         world.enemies.insert(id, original);
         return false;
     };
