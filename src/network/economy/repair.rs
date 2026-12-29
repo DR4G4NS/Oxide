@@ -270,6 +270,7 @@ pub(crate) fn simulate_repair_and_cargo(
     power: &HashMap<i32, f32>,
 ) -> bool {
     super::stations::advance(world, dt, power)
+        | crate::network::units::cargo::advance(world, out, dt)
         | simulate_tethers(world, out, dt, power)
         | super::loader::advance(world, out, dt, power)
         | super::loader::unload_points(world, dt)
@@ -286,7 +287,6 @@ pub(crate) fn simulate_tethers(
     changed |= crate::network::buildings::build_tower::advance(world, out, delta_ticks, power);
     changed |= crate::network::units::tether::prune(world, out);
     changed |= crate::network::buildings::dummy::advance(world, out, delta_ticks);
-    changed |= crate::network::units::cargo::advance(world, out, delta_ticks);
     changed |= prune_assemblers(world);
     changed
 }

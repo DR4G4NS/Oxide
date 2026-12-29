@@ -1233,6 +1233,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckCargoTurns", f"OK cargo turns build={target.build} cases=12 steps=6480 "
             "powered=4830 absent=6456 created=12 shipped=2400")
         fixture_probe(jar_path, tmp_path, "OXIDE_CARGO_FLIGHTS", [
+            "concurrent_manifolds_take_and_deliver_in_live_group_order",
+        ], "CheckCargoOrder", f"OK cargo order build={target.build} cases=48 loads=144 deliveries=88 received=2388")
+        fixture_probe(jar_path, tmp_path, "OXIDE_CARGO_FLIGHTS", [
             "cargo_routes_match_air_motion_transfers_and_backpressure",
         ], "CheckCargoFlights", f"OK cargo flights build={target.build} cases=16 ticks=23040 bodies=1280 "
             "loads=81 drops=85 stale=17799 stored=2840")

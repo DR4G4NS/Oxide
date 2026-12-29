@@ -1653,6 +1653,12 @@ deliver 2,400 graphite into storage. Both real clients inspect a separate
 processor's record of five active stations in survival. It includes the
 Manifold loader, all three repair blocks and the shockwave tower.
 
+[CheckCargoOrder](tools/inspect/CheckCargoOrder.java) sends three Manifolds
+to the same unloading pad in all six unit insertion orders. Across two teams
+and four capacity limits, it checks the remaining stacks and the bytes of
+144 pickups and 88 deliveries. A total of 2,388 items arrive. The first
+unit to update takes the available space, even when it has the highest ID.
+
 [CheckAssemblyTurns](tools/inspect/CheckAssemblyTurns.java) compares all
 six assembly plans. Each receives a final wall, directly or through a
 module. Six placement orders per plan cover consumption, processor reads,

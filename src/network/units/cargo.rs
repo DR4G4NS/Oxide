@@ -259,27 +259,19 @@ impl Route<'_> {
     }
 }
 
-fn locations(w: &DynamicWorld, mut homes: Option<&mut Vec<DynamicTile>>) -> Vec<Stop> {
-    let mut stops = Vec::new();
-    for t in &w.tiles {
-        match t.block {
-            LOADER if t.stored_amount > 0 => {
-                if let Some(all) = homes.as_mut() {
-                    all.push(t.clone())
-                }
-            }
-            PAD => stops.push(Stop {
-                id: t.identity(),
-                team: t.team,
-                item: cargo_filter(&t),
-                stale: t.ammo_units > 0.5,
-            }),
-            _ => {}
-        }
-    }
-    if homes.is_none_or(|all| !all.is_empty()) {
-        stops.sort_by_key(|s| (s.id.generation, s.id.position as i16, s.id.position >> 16));
-    }
+fn locations(w: &DynamicWorld) -> Vec<Stop> {
+    let mut stops: Vec<_> = w
+        .tiles
+        .iter()
+        .filter(|t| t.block == PAD)
+        .map(|t| Stop {
+            id: t.identity(),
+            team: t.team,
+            item: cargo_filter(&t),
+            stale: t.ammo_units > 0.5,
+        })
+        .collect();
+    stops.sort_by_key(|s| (s.id.generation, s.id.position as i16, s.id.position >> 16));
     stops
 }
 
@@ -294,7 +286,7 @@ pub(crate) fn descending(w: &DynamicWorld, out: &dyn FrameEmit, u: &mut EnemyUni
     else {
         return;
     };
-    let stops = locations(w, None);
+    let stops = locations(w);
     let run = Route {
         world: w,
         out,
@@ -305,23 +297,59 @@ pub(crate) fn descending(w: &DynamicWorld, out: &dyn FrameEmit, u: &mut EnemyUni
     run.guide(u, &home);
 }
 
-pub(crate) fn advance(w: &DynamicWorld, out: &dyn FrameEmit, dt: f32) -> bool {
-    let mut homes = Vec::new();
-    let stops = locations(w, Some(&mut homes));
-    if homes.is_empty() {
-        return false;
+/// Manifolds compete for capacity in Groups.unit order. Share the ordered
+/// stop list for the pass, but read stock and identity again at each drop.
+#[derive(Default)]
+pub(crate) struct Turns {
+    stops: Option<Vec<Stop>>,
+}
+
+impl Turns {
+    pub(crate) fn update(
+        &mut self,
+        w: &DynamicWorld,
+        out: &dyn FrameEmit,
+        u: &EnemyUnit,
+        dt: f32,
+    ) -> bool {
+        let home = match u.tether.as_deref() {
+            Some(_) => w
+                .tiles
+                .get(&tether::position(None, u))
+                .filter(|t| t.block == LOADER && t.stored_amount == u.id)
+                .map(|t| t.clone()),
+            // A loader restored from a legacy checkpoint may bind by id.
+            None => w
+                .tiles
+                .iter()
+                .find(|t| t.block == LOADER && t.stored_amount == u.id)
+                .map(|t| t.clone()),
+        };
+        let Some(home) = home else { return false };
+        let route = Route {
+            world: w,
+            out,
+            stops: self.stops.get_or_insert_with(|| locations(w)),
+            dt: dt.max(0.),
+            now: *w.game_state.simulation_time.read(),
+        };
+        route.tick(&home)
     }
-    homes.sort_by_key(|t| t.stored_amount);
-    let run = Route {
-        world: w,
-        out,
-        stops: &stops,
-        dt: dt.max(0.),
-        now: *w.game_state.simulation_time.read(),
-    };
+}
+
+#[cfg(test)]
+pub(crate) fn advance(w: &DynamicWorld, out: &dyn FrameEmit, dt: f32) -> bool {
+    let mut turns = Turns::default();
     let mut changed = false;
-    for home in homes {
-        changed |= run.tick(&home);
+    for id in w.updating_unit_ids() {
+        let unit = w
+            .enemies
+            .get(&id)
+            .filter(|u| u.unit_type == MANIFOLD)
+            .map(|u| u.clone());
+        if let Some(u) = unit {
+            changed |= turns.update(w, out, &u, dt);
+        }
     }
     changed
 }

@@ -98,6 +98,7 @@ fn run(
     }
     // A beam can destroy a unit immediately, while pickup swaps the final
     // body into its slot. A launcher appended here can still fly this tick.
+    let mut cargo = crate::network::units::cargo::Turns::default();
     let mut turn = |id| {
         if statuses.as_mut().is_some_and(|ticks| !ticks.turn(id, true)) {
             return;
@@ -138,7 +139,9 @@ fn run(
         if controlled && !crate::network::units::terrain::ensure_passable(world, out, &mut enemy) {
             return;
         }
-        if live && enemy.unit_type == 63 && enemy.tether.is_some() {
+        if live && enemy.unit_type == 62 {
+            cargo.update(world, out, &enemy, delta_ticks);
+        } else if live && enemy.unit_type == 63 && enemy.tether.is_some() {
             crate::network::economy::fly_assembler_drone(world, out, id, delta_ticks);
         } else if live && enemy.entity_class == 39 {
             crate::network::combat::unit_combat::missile_turn(world, out, delta_ticks, enemy);
