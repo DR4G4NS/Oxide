@@ -63,7 +63,7 @@ pub(crate) fn startup(
         name,
         save.to_path_buf(),
         Some(mode),
-        None,
+        super::RoundInput::default(),
         generation,
     )?;
     if !has_checkpoint {
@@ -248,7 +248,7 @@ pub(crate) fn slot(store: &WorldStore, path: &Path, admin: &Administration) -> R
         name,
         old.save_path.clone(),
         Some(mode),
-        None,
+        super::RoundInput::default(),
         loaded
             .terrain_seed
             .map_or(Generation::Raw, Generation::Replay),

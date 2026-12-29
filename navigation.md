@@ -918,6 +918,12 @@ a fire and a second weather state appear. It reads all 12 world sections,
 looks up each actor through `Groups.sync` and checks the original ID.
 Run `cargo test --locked --lib imported_weather_cannot -- --test-threads=1`
 to include TCP registration and replacement hull reservations.
+The [hot import test](src/network/wire/bootstrap/checkpoint/tests/identity.rs)
+also prepares two saves from unrelated processes with IDs already leased
+to sockets. It checks the original IDs on a cold load, attack targets,
+queued commands and memory references through a change of map and a JSON
+restart. The JAR loads both streams, adds the two pilots and their ships
+and looks up all 14 actors, including each command target.
 With fog enabled, `writeEntitySnapshotsTeam` produces 13 hidden lists
 containing 11,571 IDs across 14 group states. A local case with 7,000
 hidden units also checks splitting for the client's 25,000-byte limit.

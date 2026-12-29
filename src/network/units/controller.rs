@@ -249,6 +249,9 @@ pub(crate) fn read_saved_controller(
                 let entity_type = input.read_b()?;
                 target_id = input.read_i()?;
                 target_kind = if entity_type == 1 { 1 } else { 2 };
+                if target_kind == 2 {
+                    target_id = ids.actor(target_id);
+                }
             }
             let command = if matches!(tag, 6..=9) {
                 ids.content(16, i16::from(input.read_b()? as i8))
@@ -271,7 +274,7 @@ pub(crate) fn read_saved_controller(
                             });
                         }
                         1 => {
-                            let id = input.read_i()?;
+                            let id = ids.actor(input.read_i()?);
                             queue.push(UnitOrderTarget {
                                 kind: 2,
                                 id,

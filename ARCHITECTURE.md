@@ -299,8 +299,13 @@ and construction state.
    [Registration](src/network/wire/registration.rs) leases a local slot and
    an independent signed ArcNet ID until TCP cleanup finishes. Only the
    latter binds a UDP endpoint. Sessions share the registry across world
-   changes and skip occupied actor IDs on admission. Snapshots and player
-   control use game entity references throughout the session.
+   changes and skip occupied actor IDs on admission. When a native map
+   arrives later, the [importer](src/engine/msav_roundtrip/import.rs)
+   assigns fresh IDs only to conflicts with live reservations. It collects
+   all saved IDs before choosing replacements. Plans, processor variables,
+   memory, stored payloads and unit orders use the same translation.
+   Snapshots and player control use game entity references throughout the
+   session.
    [World entry](src/network/units/respawn/joining.rs) reserves a team and
    the owner of the stream when the connection is accepted. The reservation
    has no collision body, builder or combat target. The first confirmation

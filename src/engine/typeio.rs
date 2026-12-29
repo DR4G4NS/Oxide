@@ -280,7 +280,12 @@ fn read_object_bytes_nested<R: Read + Seek>(
             skip_exact(cursor, length, "boolean array")?;
         }
         17 => {
-            cursor.read_i32::<BigEndian>()?;
+            let saved = cursor.read_i32::<BigEndian>()?;
+            if let Some(id) = ids.and_then(|ids| ids.actors.get(&saved)) {
+                let mut out = vec![17];
+                out.extend(id.to_be_bytes());
+                return Ok(out);
+            }
         }
         18 => {
             let length = cursor.read_i16::<BigEndian>()? as usize;

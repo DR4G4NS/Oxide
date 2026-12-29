@@ -68,6 +68,22 @@ impl Registrations {
         })
     }
 
+    /// A transport may still be waiting for ConnectPacket when another
+    /// world is prepared. Protect both of its identifiers until teardown.
+    pub(crate) fn reserved_ids(&self) -> std::collections::HashSet<i32> {
+        self.0
+            .lock()
+            .by_slot
+            .keys()
+            .flat_map(|&slot| {
+                [
+                    player_id_for_connection(slot),
+                    initial_unit_for_connection(slot),
+                ]
+            })
+            .collect()
+    }
+
     /// Call only during the initial RegisterTCP write.
     pub(crate) fn wire_id(&self, slot: i32) -> Option<i32> {
         self.0.lock().by_slot.get(&slot).copied()

@@ -605,12 +605,25 @@ pub fn inspect_custom_chunks(compressed: &[u8]) -> std::io::Result<Vec<u8>> {
 /// Interpret the network queue in its own content namespace. Builders
 /// and future joins use current IDs after loading a map.
 pub fn inspect_team_plans(compressed: &[u8]) -> std::io::Result<crate::engine::typeio::TeamBlocks> {
+    read_team_plans(compressed, None)
+}
+
+pub(crate) fn read_team_plans(
+    compressed: &[u8],
+    content: Option<&entity_content::EntityContent>,
+) -> std::io::Result<crate::engine::typeio::TeamBlocks> {
     let world = decompress_limited(compressed, "world stream")?;
     let (_, map_end) = locate_network_map_range(&world)?;
     let tail = locate_trailing_sections(&world, map_end)?;
-    let (start, end) = locate_network_content_range(&world)?;
-    let ids = entity_content::EntityContent::read(&world[start..end])?;
-    plans::restore(&world[tail.plans], &ids, false)
+    let local;
+    let ids = if let Some(ids) = content {
+        ids
+    } else {
+        let (start, end) = locate_network_content_range(&world)?;
+        local = entity_content::EntityContent::read(&world[start..end])?;
+        &local
+    };
+    plans::restore(&world[tail.plans], ids, false)
 }
 
 /// Replaces the `SaveVersion.writeMap` section of a network-world template with

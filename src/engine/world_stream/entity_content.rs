@@ -56,6 +56,7 @@ static REGISTRY: LazyLock<[HashMap<&'static str, i16>; 18]> = LazyLock::new(|| {
 pub(crate) struct EntityContent {
     tables: [Vec<i16>; 18],
     remapped: bool,
+    pub(crate) actors: HashMap<i32, i32>,
     pub(crate) profile: crate::compat_target::SimulationVersion,
 }
 
@@ -95,6 +96,7 @@ impl EntityContent {
         Self {
             tables,
             remapped,
+            actors: HashMap::new(),
             profile: Default::default(),
         }
     }
@@ -106,7 +108,11 @@ impl EntityContent {
     /// A byte-exact embedded building cannot be reused after its registry
     /// changed. Its next write must use the decoded fields and live IDs.
     pub(crate) fn remapped(&self) -> bool {
-        self.remapped
+        self.remapped || !self.actors.is_empty()
+    }
+
+    pub(crate) fn actor(&self, saved: i32) -> i32 {
+        self.actors.get(&saved).copied().unwrap_or(saved)
     }
 
     fn get(&self, kind: usize, id: i16, label: &str) -> Result<i16> {

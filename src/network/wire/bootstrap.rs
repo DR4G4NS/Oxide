@@ -17,6 +17,7 @@ use crate::state::game_state::{GameMode, GameState};
 use dashmap::DashMap;
 use tracing::{debug, info, warn};
 
+use crate::engine::msav_roundtrip::EntityImport;
 use crate::engine::world_stream::entity_content::EntityContent;
 use crate::network::outbound::enqueue_outbound;
 use crate::network::session::world_stream_frames;
@@ -340,7 +341,7 @@ pub(crate) fn prepare_round(
         map_name,
         save_path,
         mode,
-        None,
+        RoundInput::default(),
         Generation::Raw,
     )?;
     crate::network::buildings::construction::initialize_proximity(&world);
@@ -357,18 +358,28 @@ enum Generation {
     Replay(i64),
 }
 
+#[derive(Default)]
+struct RoundInput<'a> {
+    launch: Option<&'a campaign::Launch>,
+    entities: Option<&'a EntityImport>,
+}
+
 fn prepare_selected_round(
     state: &GameState,
     network_template: Vec<u8>,
     map_name: String,
     save_path: PathBuf,
     mode: Option<GameMode>,
-    launch: Option<&campaign::Launch>,
+    input: RoundInput<'_>,
     generation: Generation,
 ) -> std::io::Result<DynamicWorld> {
     let (mut base_map, mut content_ids) =
         crate::engine::world_stream::inspect_map_with_content(&network_template)?;
     content_ids.profile = state.simulation_version;
+    let RoundInput { launch, entities } = input;
+    if let Some(entities) = entities {
+        entities.remap_building_references(&mut content_ids);
+    }
     let metadata = crate::engine::world_stream::inspect_metadata(&network_template)?;
     let width = i32::from(base_map.width);
     let height = i32::from(base_map.height);
@@ -552,7 +563,8 @@ fn prepare_selected_round(
             unit_links.push((building.position, links));
         }
     }
-    let team_build_plans = crate::engine::world_stream::inspect_team_plans(&network_template)?;
+    let team_build_plans =
+        crate::engine::world_stream::read_team_plans(&network_template, Some(&content_ids))?;
     // WaveSpawner counts markers and visits active attack cores separately.
     let enemy_spawns = base_map.enemy_spawns();
     // Wave generation comes from the loaded map's Rules, with the wave/team
@@ -943,22 +955,33 @@ fn switch_match(
     // until decoding, entity restoration and network projection succeed.
     let previous = &old_world.game_state;
     let state = staged_state(previous);
+    let entities = match &source {
+        HostMapSource::Msav(msav) => {
+            let mut reserved = store.registrations.reserved_ids();
+            reserved.extend(sessions.iter().map(|s| s.id));
+            Some(EntityImport::read(msav, &reserved)?)
+        }
+        HostMapSource::EmbeddedTemplate => None,
+    };
     let world = prepare_selected_round(
         &state,
         template,
         map_name.clone(),
         old_world.save_path.clone(),
         mode,
-        launch.as_ref(),
-        if mode.is_some() && matches!(&source, HostMapSource::Msav(_)) {
+        RoundInput {
+            launch: launch.as_ref(),
+            entities: entities.as_ref(),
+        },
+        if mode.is_some() && entities.is_some() {
             Generation::Fresh
         } else {
             Generation::Raw
         },
     )?;
     let mut game_mode = mode.unwrap_or_else(|| *world.game_state.mode.read());
-    if let HostMapSource::Msav(msav) = &source {
-        crate::engine::msav_roundtrip::apply_msav_entities(&world, msav)?;
+    if let Some(entities) = entities {
+        entities.apply(&world)?;
         crate::network::combat::limits::native_caps(&world, &crate::network::outbound::NOOP);
         crate::network::combat::restore_falls(&world, None);
         crate::network::simulation::remaining::restore_pending_from_construct(&world);

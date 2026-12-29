@@ -281,6 +281,7 @@ final class CheckSyncOrder {
         if (trace.steps != 45 || trace.saves != 4 || trace.differences != 0 || !trace.members().isEmpty()) throw new AssertionError("edits=" + trace.steps + " differences=" + trace.differences + "/" + trace.chunks);
         trace.decode();
         trace.imported(directory);
+        rejoin(directory);
         System.out.println("OK group changes=" + trace.steps + " packets=" + trace.packets +
             " records=" + trace.records + " saves=" + trace.saves + " chunks=" + trace.chunks);
     }
@@ -337,6 +338,43 @@ final class CheckSyncOrder {
         Groups.clear();
         if (cases != 6) throw new AssertionError("ID cases=" + cases);
         System.out.println("OK imported IDs worlds=" + cases * 2 + " actors=" + cases * 4);
+    }
+
+    // The stream has its own IDs, independent of the upstream save.
+    // Test both before and after adding the returning players and ships.
+    private static void rejoin(Path directory) throws IOException {
+        try (var in = new DataInputStream(Files.newInputStream(directory.resolve("hot-ids.bin")))) {
+            for (int trial = 0; trial < 2; trial++) {
+                Groups.clear();
+                Groups.updatePooling();
+                var returning = new ArrayList<Entityc>();
+                for (int i = 0; i < 4; i++) {
+                    Entityc body = i < 2 ? Player.create() : UnitTypes.alpha.create(Team.sharded);
+                    body.id(in.readInt());
+                    returning.add(body);
+                }
+                var raw = in.readNBytes(in.readInt());
+                var data = new DataInputStream(new ByteArrayInputStream(raw));
+                mindustry.io.SaveIO.getSaveWriter().readWorldEntities(data, EntityMapping.idMap,
+                    new mindustry.io.SaveReadState(Vars.world.context));
+                if (data.available() != 0 || Groups.sync.size() != 3 || Groups.unit.size() != 2)
+                    throw new AssertionError("invalid rejoin world");
+                var target = Groups.unit.index(0);
+                var owner = Groups.unit.index(1);
+                for (var actor : returning) actor.add();
+                if (Groups.sync.size() != 7) throw new AssertionError("lost occupants");
+                for (var actor : Groups.sync) {
+                    if (Groups.sync.getByID(actor.id()) != actor) throw new AssertionError("alias after rejoin");
+                }
+                if (!(owner.controller() instanceof mindustry.ai.types.CommandAI ai) || ai.attackTarget != target ||
+                        ai.commandQueue.size != 1 || ai.commandQueue.first() != target)
+                    throw new AssertionError("lost target during transfer " + trial);
+            }
+            if (in.read() != -1) throw new AssertionError("trailing hot ID data");
+        } finally {
+            Groups.clear();
+        }
+        System.out.println("OK rejoin worlds=2 actors=14 targets=4");
     }
 
     static List<Integer> population(int count) {

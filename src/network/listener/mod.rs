@@ -542,7 +542,13 @@ impl NetworkListener {
                     continue;
                 }
 
-                let Some(lease) = store.registrations.reserve(&store.load()) else {
+                // A map import reserves all existing leases. New ones pick
+                // slots against the published map after that same boundary.
+                let lease = {
+                    let _boundary = store.transition.lock();
+                    store.registrations.reserve(&store.load())
+                };
+                let Some(lease) = lease else {
                     warn!(
                         "Rejected {} because no free player or avatar slot remained",
                         peer
