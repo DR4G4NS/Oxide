@@ -121,6 +121,12 @@ def main():
             building = dict(tower, position=-1, occupied=[], block=block, **extra)
             return dict(tile=building, version=0, sync=[])
 
+        # This loaded Duo was placed in the editor. It cannot fire until
+        # the Incite takes it along and the operator unfreezes the holds.
+        cargo_site = (48 << 16) | 100
+        world["tiles"].append(dict(tower, position=cargo_site, occupied=[cargo_site],
+                                   modifiers=dict(editor_placed=True),
+                                   turret=dict(rotation=90., last_length=0., magazine=[[0, 20]])))
         # A ground factory finishes on the same grid. Only a single Dagger
         # should join the group, even while visible in the carried factory.
         # A carried Mender has one injured ally. The Lancer must complete
@@ -136,6 +142,9 @@ def main():
             world["tiles"].append(dict(tower, position=lane, occupied=[lane], block=0, team=0, health=0.))
         cargo = [held(404, payload=held(216), payload_accum=[0.]), held(410), held(245), held(354),
                  held(193, stored_liquid=1, liquid_amount=10.),
+                 held(257, conveyor_items=[[0, .4], [0, 0.]], stored_item=0, stored_amount=2),
+                 held(259, conveyor_items=[[0, 0.]] * 4, stored_item=0, stored_amount=4,
+                      stack_link=cargo_site, stack_cooldown=.85),
                  held(377, config=[1, 0, 0, 0, 0], inventory=[[9, 10], [1, 10]], production_progress=896.)]
         world["terrain"]["floors"].extend([[(x << 16) | y, 33] for x in range(126, 134)
                                            for y in range(118, 123)])
@@ -311,6 +320,9 @@ stop"""
                         raise RuntimeError(f"incomplete {action} trace for {build}")
                     product = None
                     if args.dock:
+                        payload = re.search(r"belt=2 stack=4 ammo=(\d+) active=(\d+) snapshots=(\d+)", text)
+                        if not payload or int(payload[1]) >= 20 or int(payload[2]) <= 360 or not int(payload[3]):
+                            raise RuntimeError(f"missing pilot gun or transport on {build}")
                         if "AIR_READY" not in text or "copper=6" not in text:
                             raise RuntimeError(f"missing airborne refund on {build}")
                         if "separator=4" not in text:

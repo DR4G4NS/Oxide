@@ -1785,6 +1785,12 @@ aimed at the same Alpha. The six registration orders run in play and in
 the editor. The check compares the order of 216 shots, 9,928 bullet
 records and the Alpha's health across 1,536 ticks. It starts the shared
 random stream after the pilots and the three BlockUnits exist.
+In `smoke_pilot.py --dock`, the Incite takes a loaded Duo from a tile
+created in the editor. The pilot and observer see the same initial
+20 rounds, then track fire for over 360 ticks and a periodic block
+snapshot. They also see two objects reach the end of a held belt
+and a stack of four finish its movement. The initial client reading
+includes the extra step performed by `Conveyor.read`.
 
 [CheckAirTurrets](tools/inspect/CheckAirTurrets.java) moves an Oct with a
 gun and a power source through 64 ammunition trials. It compares locks,

@@ -181,8 +181,7 @@ site can charge a scarce material. A pilot's [hold](src/network/economy/payload/
 updates after mining and before remote interpolation. This applies to
 both core ships and possessed carriers. In editor mode a player still
 advances the hold and its guns, while bullets wait for physics to resume.
-A piloted build tower runs in the
-building group after its power and nitrogen update. The construction lock
+A piloted build tower runs in the building group after its power and nitrogen update. The construction lock
 covers a single queue and its ledger changes. Release it before resuming
 the group cursor. Detached work from older saves and outstanding help are
 settled before the power and building passes.

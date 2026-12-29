@@ -207,7 +207,9 @@ final class SmokePilot {
     private String guardState = "missing";
     private int rainSamples, flameSamples, fireHits;
     private boolean lateRain,lateFire,lateDamage;
-    private boolean frozenScrap,lateScrap;
+    private boolean frozenScrap,lateScrap,lateBelts,readyToFire;
+    private int liveAmmo=20, priorBlocks;
+    private float activeAt=-1;
     private int multiPacket,product;
     private boolean mobileRepair,mobileDamage,lateGun;
     private boolean lateProduct,lateBatch;
@@ -252,7 +254,7 @@ final class SmokePilot {
         if(problem!=null||!done.getAsBoolean())throw new AssertionError(me+" awaiting "+stage+
             " last="+last+" claimed="+claimed+" removed="+removed+" rebuilt="+rebuilt+
             " waiting="+waiting+" spawns="+spawns+" replacement="+replacement+
-            " airborne="+mobileRepair+"/"+mobileDamage+"/"+lateGun+" cargo="+lateScrap+"/"+lateProduct+"/"+lateBatch+
+            " pickup="+readyToFire+"/"+liveAmmo+"/"+lateBelts+" airborne="+mobileRepair+"/"+mobileDamage+"/"+lateGun+" cargo="+lateScrap+"/"+lateProduct+"/"+lateBatch+
             " samples="+rainSamples+"/"+flameSamples+"/"+fireHits+"/"+armedMining+" last="+guardState,problem);
     }
     synchronized boolean lifecycle(Object packet) {
@@ -545,7 +547,7 @@ final class SmokePilot {
                 if(entities.fragments>1)multiPacket++;
                 var air=entities.units.get(3005705);
                 if(air!=null){
-                    if(!(air instanceof Payloadc carrier) || carrier.payloads().size!=6 ||
+                    if(!(air instanceof Payloadc carrier) || carrier.payloads().size!=8 ||
                         !(carrier.payloads().first() instanceof mindustry.world.blocks.payloads.BuildPayload held) ||
                         !(held.build instanceof mindustry.world.blocks.payloads.PayloadDeconstructor.PayloadDeconstructorBuild machine))
                         throw new AssertionError("missing carried deconstructor");
@@ -560,6 +562,15 @@ final class SmokePilot {
                         throw new AssertionError("lost mobile defenses");
                     if(!(carrier.payloads().get(4) instanceof mindustry.world.blocks.payloads.BuildPayload batch) ||
                         batch.block()!=Blocks.separator)throw new AssertionError("lost separator");
+                    if(!(carrier.payloads().get(5) instanceof mindustry.world.blocks.payloads.BuildPayload line) ||
+                        !(line.build instanceof mindustry.world.blocks.distribution.Conveyor.ConveyorBuild belt) ||
+                        !(carrier.payloads().get(6) instanceof mindustry.world.blocks.payloads.BuildPayload packet) ||
+                        !(packet.build instanceof mindustry.world.blocks.distribution.StackConveyor.StackConveyorBuild stack) ||
+                        belt.len!=2 || stack.items.get(mindustry.content.Items.copper)!=4)
+                        throw new AssertionError("lost transport cargo");
+                    float front=Math.max(belt.ys[0],belt.ys[1]),rear=Math.min(belt.ys[0],belt.ys[1]);
+                    if(activeAt>=0 && elapsed-activeAt>361 && front>.99f && Math.abs(rear-.6f)<.01f &&
+                        stack.cooldown==0f)lateBelts=true;
                     int outputs=batch.build.items.total();
                     float supply=batch.build.liquids.get(mindustry.content.Liquids.slag);
                     if(elapsed>360 && outputs==4 && supply<0.0001f)lateBatch=true;
@@ -572,8 +583,13 @@ final class SmokePilot {
                             wall.block()!=Blocks.copperWall)throw new AssertionError("unfrozen cargo at join");
                         if(maker.payload!=null || maker.progress!=896f || maker.items.total()!=20)
                             throw new AssertionError("unexpected initial product");
+                        // Conveyor.read performs a local update even when
+                        // the server has kept the hold frozen.
+                        float step=((mindustry.world.blocks.distribution.Conveyor)belt.block).speed*arc.util.Time.delta;
+                        if(Math.abs(front-(.4f+step))>.005f || Math.abs(rear-step)>.005f ||
+                            Math.abs(stack.cooldown-.85f)>.0001f)
+                            throw new AssertionError("unexpected transport start "+front+"/"+stack.cooldown);
                         frozenScrap=true;
-                        System.out.println("AIR_READY");
                     }
                     if(elapsed>360 && machine.deconstructing==null && refund==6)lateScrap=true;
                     for(Unit child:entities.units.values()){
@@ -703,6 +719,23 @@ final class SmokePilot {
                         !ship.within(Vars.world.tile(dock?SITE:target).build,dock?0.1f:8f))
                         throw new AssertionError("invalid replacement "+last);
                     if(replacement!=0&&replacement!=ship.id)throw new AssertionError("changed ship twice");
+                    if(dock && ship instanceof Payloadc incite && incite.hasPayload()){
+                        if(incite.payloads().size!=1 ||
+                            !(incite.payloads().first() instanceof mindustry.world.blocks.payloads.BuildPayload held) ||
+                            held.block()!=Blocks.duo ||
+                            !(held.build instanceof mindustry.world.blocks.defense.turrets.ItemTurret.ItemTurretBuild weapon))
+                            throw new AssertionError("wrong pilot cargo");
+                        liveAmmo=weapon.totalAmmo;
+                        if(frozenScrap && !readyToFire){
+                            if(liveAmmo!=20)throw new AssertionError("Duo started at "+liveAmmo);
+                            readyToFire=true;
+                            System.out.println("AIR_READY");
+                        }
+                        if(liveAmmo<20 && activeAt<0){
+                            activeAt=elapsed;
+                            priorBlocks=blocks;
+                        }
+                    }else if(dock && readyToFire)throw new AssertionError("lost pilot cargo");
                     replacement=ship.id;
                     post++;
                 }
@@ -911,9 +944,16 @@ final class SmokePilot {
             if(owner)client.sendTCP(new UnitClearCallPacket());
             until("undocked",()->replacement!=0);
             meet("undocked");
-            if(owner)stale(client,1);
+            if(owner){
+                stale(client,1);
+                var take=new RequestBuildPayloadCallPacket();
+                take.build=Vars.world.tile(48,100).build;
+                if(take.build==null || take.build.block!=Blocks.duo)throw new AssertionError("missing pickup");
+                client.sendTCP(take);
+            }
             until("docked across a normal sync",()->elapsed>361 && blocks>0 && post>10 &&
                 observedIdle && plasmaBlocks>0 && plasmaSamples>=10 && armedMining>=10 &&
+                lateBelts && liveAmmo<20 && blocks>priorBlocks &&
                 mobileRepair && mobileDamage && lateGun && lateBatch && multiPacket>0 && lateProduct && lateScrap && lateRain && lateFire && lateDamage && rainSamples>=10 && flameSamples>=10 && fireHits>=10);
             meet("checked");
             if(!client.isConnected()||spawns!=0||waiting!=0||problem!=null)
@@ -922,6 +962,7 @@ final class SmokePilot {
                 " old="+original+" new="+replacement+" incite ticks="+(int)elapsed+" blocks="+blocks+" spawns="+spawns+
                 " plasma="+plasmaSamples+" hp=121.25 miningFire="+armedMining+
                 " rain="+rainSamples+" flames="+flameSamples+" hits="+fireHits+" copper=6 splitFrames="+multiPacket+
+                " belt=2 stack=4 ammo="+liveAmmo+" active="+(int)(elapsed-activeAt)+" snapshots="+(blocks-priorBlocks)+
                 " separator=4 factory="+product+" outputs=1 mobileRepair="+mobileRepair+" mobileDamage="+mobileDamage);
             return;
         }
