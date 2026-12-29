@@ -26,6 +26,11 @@ public final class CheckSupportTurns {
             System.err.println("trial="+trial+" tick="+tick+" "+name+" Rust="+rust+" JAR="+actual);
     }
 
+    static void admission(DataInputStream in,Building b) throws IOException {
+        if(in.readBoolean()!=b.shouldConsumePower)
+            throw new AssertionError("power admission "+trial+"/"+tick+"/"+b.block.name);
+    }
+
     static void replay(String program,DataInputStream in) throws Exception {
         Groups.clear();
         Time.clear();
@@ -82,14 +87,17 @@ public final class CheckSupportTurns {
             if (logic.executor.optionalVar("walluse").num()>0) wallPower++;
             if (logic.executor.optionalVar("radaruse").num()>0) radarPower++;
             for (int i=0;i<2;i++) {
+                admission(in,sites[i]);
                 var p=(RegenProjector.RegenProjectorBuild)sites[i];
                 check(in,"regen hp",p.health);
                 check(in,"hydrogen",p.liquids.get(gas));
                 check(in,"warmup",p.warmup);
             }
+            admission(in,wall);
             check(in,"wall",wall.health);
             check(in,"shield",wall.shield);
             check(in,"timer",wall.breakTimer);
+            admission(in,radar);
             check(in,"radar",radar.health);
             check(in,"progress",radar.progress);
             check(in,"smooth",radar.smoothEfficiency);

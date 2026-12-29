@@ -83,6 +83,7 @@ fn charge(t: &mut DynamicTile, power: f32, dt: f32, now: f32, cheat: bool) -> bo
         (available / (SPEC.rate * delta)).clamp(0., 1.)
     };
     c.supplied = cheat || (t.enabled && liquid > 1e-7);
+    t.modifiers.power_ready = Some(c.supplied);
     c.potential = if !t.enabled {
         0.
     } else if cheat {

@@ -111,6 +111,7 @@ fn support_buildings_share_consumption_repair_and_processor_clock() {
                 }
                 for (i, &pos) in POS.iter().take(4).enumerate() {
                     let t = world.tiles.get(&pos).unwrap();
+                    trace.write_bool(t.modifiers.power_ready.unwrap()).unwrap();
                     trace.write_f(t.health).unwrap();
                     match i {
                         0 | 1 => {

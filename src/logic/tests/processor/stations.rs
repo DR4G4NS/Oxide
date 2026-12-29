@@ -153,6 +153,7 @@ fn repair_targets_and_shockwave_charging_share_the_processor_clock() {
                     .unwrap();
                 for (i, &pos) in POS.iter().take(4).enumerate() {
                     let t = world.tiles.get(&pos).unwrap();
+                    trace.write_bool(t.modifiers.power_ready.unwrap()).unwrap();
                     trace
                         .write_f(if i == 3 {
                             crate::network::combat::shockwave::efficiency(&t)

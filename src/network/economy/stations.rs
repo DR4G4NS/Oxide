@@ -329,6 +329,7 @@ pub(crate) fn update(world: &DynamicWorld, mut t: DynamicTile, dt: f32, energy: 
     let cheat = world.wave_rules.read().team_rule(t.team).cheat;
     let mut c = Cycle::get(&t).cloned().unwrap_or_default();
     c.consume(&mut t, s, dt, cheat);
+    t.modifiers.power_ready = Some(c.supplied);
     if t.enabled || !block_stats(s.block).no_update_disabled {
         if s.liquid < 0 {
             c.beam(world, &mut t, s, dt);

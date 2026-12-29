@@ -249,7 +249,12 @@ fn admitted(w: &DynamicWorld, t: &DynamicTile, dt: f32) -> bool {
 /// Capture this building's mandatory inputs before it consumes them. An
 /// earlier source in the same group can already have delivered a stack.
 pub(crate) fn sample_consumption(w: &DynamicWorld, t: &mut DynamicTile, dt: f32) -> bool {
-    if !crate::game::content::block_stats(t.block).unbuffered_consumer {
+    // These towers and beams determine admission inside their own
+    // consumption cycle, even if they have no current target. Reading
+    // their previous cycle here adds a tick after power or fuel returns.
+    if matches!(t.block, 253 | 254 | 384 | 385 | 397)
+        || !crate::game::content::block_stats(t.block).unbuffered_consumer
+    {
         return false;
     }
     let value = Some(admitted(w, t, dt));

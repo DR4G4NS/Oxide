@@ -88,6 +88,8 @@ public final class CheckStationTurns {
             check(in,"health",unit.health);
             if(unit.health>12)healed++;
             for(int i=0;i<4;i++){
+                if(in.readBoolean()!=sites[i].shouldConsumePower)
+                    throw new AssertionError("power admission "+trial+"/"+tick+"/"+i);
                 check(in,"efficiency"+i,sites[i].efficiency);
                 if(i!=0)check(in,"liquid"+i,sites[i].liquids.get(Vars.content.liquid(liquid[i])));
                 if(i==3)check(in,"charge",((ShockwaveTower.ShockwaveTowerBuild)sites[i]).reloadCounter);

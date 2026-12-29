@@ -263,6 +263,7 @@ impl Turns {
         let mut c = Cycle::get(&t);
         let cheat = w.wave_rules.read().team_rule(t.team).cheat;
         let work = c.consume(&mut t, power, dt, cheat);
+        t.modifiers.power_ready = Some(c.supplied);
         let suppressed = building_heal_suppressed(w, key, t.block);
         if suppressed {
             effect(w, 0.03, dt);
