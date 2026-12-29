@@ -22,7 +22,8 @@ import mindustry.world.Tile;
 
 /** Loopback-only clients for bench.py. All clocks use monotonic nanoseconds. */
 public final class BenchLoadN {
-    static int players, hz, port, warmupSteps;
+    static int players, hz, port, warmup, warmupSteps;
+    static BenchFlight flight;
     static boolean build;
     static List<Tile> sites;
     static float x, y;
@@ -193,6 +194,11 @@ public final class BenchLoadN {
         @Override public void received(Connection connection, Object packet) {
             long now = System.nanoTime();
             try {
+                if (flight != null) {
+                    if (index == 0 && packet instanceof EntitySnapshotCallPacket frame)
+                        flight.observe(frame, now);
+                    if (packet instanceof SetPositionCallPacket && sample(now)) flight.corrected();
+                }
                 if (packet instanceof Packets.StreamBegin begin) {
                     if (stream != -1) throw new IOException("unexpected map change");
                     stream = begin.id;
@@ -247,7 +253,7 @@ public final class BenchLoadN {
         void send(int step, boolean measured) throws IOException {
             var input = new ClientSnapshotCallPacket();
             input.snapshotID = ++next;
-            // Both servers retain the authoritative position on an unmatched unit.
+            // The stationary workloads keep the authoritative position on an unmatched unit.
             // Exercise builder/weapon logic without assuming any assignment of IDs.
             input.unitID = -1;
             input.x = input.viewX = x;
@@ -257,6 +263,7 @@ public final class BenchLoadN {
             input.viewWidth = 640;
             input.viewHeight = 480;
             input.plans = new Queue<>();
+            if (flight != null) flight.move(input, index, step, measured);
             if (build && (measured || step < warmupSteps)) {
                 var tile = sites.get(index);
                 int phase = step / hz % 4;
@@ -300,9 +307,11 @@ public final class BenchLoadN {
         port = Integer.parseInt(args[0]);
         players = Integer.parseInt(args[1]);
         hz = Integer.parseInt(args[2]);
-        int warmup = Integer.parseInt(args[3]), seconds = Integer.parseInt(args[4]);
+        warmup = Integer.parseInt(args[3]);
+        int seconds = Integer.parseInt(args[4]);
         int ramp = Integer.parseInt(args[5]);
         build = args[6].equals("build");
+        if (args[6].equals("flight")) flight = new BenchFlight(players);
         // Exercise full cycles during warm-up, including JVM compilation, and
         // leave the same empty cells for the first measured construction.
         warmupSteps = warmup / 4 * 4 * hz;
@@ -353,6 +362,7 @@ public final class BenchLoadN {
             for (var group : Traffic.values()) {
                 System.out.printf("RX %s %d %d%n", group.name(), group.packets.sum(), group.bytes.sum());
             }
+            if (flight != null) flight.report();
             System.out.printf("WEAPONS %b %d %d%n", firing, unexpected.sum(), fireballs.sum());
             System.out.printf("RESULT %d %d %d %d%n", tx.sum(), rx.sum(), maxLate / 1000, bots.get(0).enemies);
             for (var b : bots) {

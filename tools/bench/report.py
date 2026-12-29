@@ -2,8 +2,22 @@
 import argparse
 import csv
 import json
+import math
 from pathlib import Path
 import sys
+
+
+FLIGHT_FIELDS = ("ships", "completed", "samples", "corrections", "rms")
+
+
+def validate_flight(metrics, count):
+    if (not isinstance(metrics, dict)
+            or not all(type(metrics.get(key)) is int for key in FLIGHT_FIELDS[:-1])
+            or metrics["ships"] != count or metrics["completed"] != count
+            or metrics["samples"] < 4 * count or metrics["corrections"] < 0
+            or type(metrics.get("rms")) not in (int, float)
+            or not math.isfinite(metrics["rms"]) or metrics["rms"] < 0):
+        raise ValueError(f"incomplete flight {metrics}")
 
 
 def rows(report):
@@ -22,6 +36,10 @@ def rows(report):
                 or first.get("SITES") != second.get("SITES")):
             raise ValueError("different profile, loaded map or work sites")
         for entry in pair:
+            if config["workload"] == "flight":
+                validate_flight(entry.get("flight"), count)
+            elif "flight" in entry:
+                raise ValueError("unexpected flight evidence")
             weapon_data = ("firing", "duplicate_calls", "fireballs")
             if any(key in entry for key in weapon_data) and (
                     entry.get("firing") is not (config["workload"] == "build")
@@ -50,6 +68,7 @@ def rows(report):
                 **{name + "_kib_s": round(entry["traffic"][name]["bytes"]/config["duration"]/1024, 3)
                    if "traffic" in entry else "" for name in ("entity", "state", "block", "preview", "other")},
                 **{name: entry.get(name, "") for name in weapon_data},
+                **{f"flight_{key}": entry.get("flight", {}).get(key, "") for key in FLIGHT_FIELDS},
                 "preview_packets": entry.get("traffic", {}).get("preview", {}).get("packets", ""),
                 "states_s_client": round(entry["state_packets"] / count / config["duration"], 3),
                 **{key: entry[key] for key in ("pings", "replies", "min_states", "min_blocks", "max_state_gap_ms",

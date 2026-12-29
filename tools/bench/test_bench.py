@@ -81,6 +81,20 @@ class BenchTest(unittest.TestCase):
         self.assertEqual(result["fireballs"], 2)
         self.assertEqual(result["duplicate_calls"], 0)
 
+    def test_flight_requires_each_assigned_ship_in_all_quadrants(self):
+        args = SimpleNamespace(workload="flight", duration=8, hz=10)
+        line = "FLIGHT 2 2 300 1 1.25"
+        raw = DATA.replace("WEAPONS true", "WEAPONS false").replace("80 20", "80 0") + line + "\n"
+        record = parse_clients(raw, args, 2)
+        self.assertEqual(record["flight"],
+                         dict(ships=2, completed=2, samples=300, corrections=1, rms=1.25))
+        for change in ("", line + "\n" + line, "FLIGHT 1 2 300 1 1.25", "FLIGHT 2 1 300 1 1.25",
+                       "FLIGHT 2 2 7 1 1.25", "FLIGHT 2 2 8 -1 1.25", "FLIGHT 2 2 8 0 NaN"):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                parse_clients(raw.replace(line, change), args, 2)
+        with self.assertRaises(ValueError):
+            parse_clients(DATA + line, BUILD, 2)
+
     def test_failed_samples_never_become_a_successful_pair(self):
         for old, new in [
                 ("129,93", "123,93"), ("500 500 126 93 true", "500 500 126 93 false"),
@@ -110,6 +124,14 @@ class BenchTest(unittest.TestCase):
         self.assertEqual(first["rss_peak_mib"], 24)
         self.assertEqual(first["states_s_client"], 0.312)
         self.assertTrue(first["firing"])
+        self.assertEqual(first["flight_rms"], "")
+        flight = dict(ships=2, completed=2, samples=10, corrections=0, rms=2.5)
+        runs = [dict(rec, firing=False, flight=flight) for rec in records]
+        aerial = dict(report, options=dict(options, workload="flight"), runs=runs)
+        self.assertEqual(next(rows(aerial))["flight_rms"], 2.5)
+        for bad in (None, dict(flight, completed=1), dict(flight, rms=float("inf"))):
+            with self.assertRaises(ValueError):
+                list(rows(dict(aerial, runs=[runs[0], dict(runs[1], flight=bad)])))
         self.assertEqual(first["duplicate_calls"], 0)
         with self.assertRaises(ValueError):
             list(rows(dict(report, runs=[records[0], dict(records[1], duplicate_calls=1)])))

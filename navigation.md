@@ -312,6 +312,9 @@ remote ships on the same spot. It compares the positions after the
 asynchronous physics step, player update and unit interpolation. In 54,376
 of 54,528 observations the player moves and the ship returns to its prior
 position. This is the stationary control pattern in the load benchmark.
+For moving clients, [the flight benchmark](benchmark.md#measuring-movement)
+reads the assigned hull ID and checks each pilot against the returned
+positions on an eight-second orbit.
 
 Run `cargo test --locked --lib interpolation -- --test-threads=1` and
 `OXIDE_SMOKE_SCENARIO=mining bash tools/smoke/smoke_join_1597.sh 6597`.

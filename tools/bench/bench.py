@@ -21,6 +21,11 @@ import time
 import zipfile
 import zlib
 
+if __package__:
+    from .report import validate_flight
+else:
+    from report import validate_flight
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -115,6 +120,12 @@ def parse_clients(raw, args, count):
                     or (packets == 0) != (size == 0)):
                 raise ValueError(f"invalid compressed traffic sample {value}")
             traffic[group] = {"packets": packets, "bytes": size}
+        if name == "FLIGHT":
+            assigned, complete, samples, corrections, rms = value.split()
+            if args.workload != "flight" or "flight" in data:
+                raise ValueError(f"unexpected flight {value}")
+            data["flight"] = dict(ships=int(assigned), completed=int(complete), samples=int(samples),
+                                  corrections=int(corrections), rms=float(rms))
         if name == "WEAPONS":
             observed, unexpected, fireballs = value.split()
             if ("firing" in data or observed not in ("true", "false") or int(unexpected) != 0
@@ -139,6 +150,8 @@ def parse_clients(raw, args, count):
             or any(bot[0] != i or bot[1] != args.duration * args.hz or bot[3] != args.duration
                    or not all(bot[4:7]) for i, bot in enumerate(bots))):
         raise ValueError("incomplete map, join, snapshot or latency samples")
+    if args.workload == "flight":
+        validate_flight(data.get("flight"), count)
     if args.workload == "build" and (
         len(set(data.get("SITES", []))) != count or any(not all((b[2], b[8], b[9])) for b in bots)
     ):
@@ -281,7 +294,7 @@ def main():
     parser.add_argument("--previous", action="store_true")
     parser.add_argument("--players", type=int, nargs="+", default=[8, 32])
     parser.add_argument("--map", choices=["maze", "archipelago"], default="maze")
-    parser.add_argument("--workload", choices=["build", "idle"], default="build")
+    parser.add_argument("--workload", choices=["build", "idle", "flight"], default="build")
     parser.add_argument("--duration", type=int, default=60)
     parser.add_argument("--warmup", type=int, default=10)
     parser.add_argument("--hz", type=int, default=10)
@@ -313,7 +326,8 @@ def main():
     classes = out / "classes"
     if not args.no_build:
         subprocess.run(["cargo", "build", "--locked", "--release", "--bin", "oxide"], cwd=ROOT, check=True)
-    subprocess.run(["javac", "-cp", jars[0], "-d", classes, HERE / "BenchLoadN.java"], check=True)
+    subprocess.run(["javac", "-cp", jars[0], "-d", classes, HERE / "BenchLoadN.java",
+                    HERE / "BenchFlight.java"], check=True)
     source = out / f"{args.map}.msav"
     entry = f"maps/default/{source.name}"
     with zipfile.ZipFile(jars[1]) as headless, zipfile.ZipFile(jars[0]) as client:

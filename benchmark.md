@@ -105,7 +105,8 @@ python3 tools/bench/bench.py --players 32 --map archipelago --warmup 20 --durati
 python3 tools/bench/bench.py --previous --players 32 --map archipelago --warmup 20 --duration 1800 --out target/longprevious
 ```
 
-Use `--workload idle` for stationary input, `--map maze` for 256 × 256,
+Use `--workload flight` for moving pilots, `--workload idle` for stationary
+input, `--map maze` for 256 × 256,
 `--interval 200` for the official state interval and `--trials 2` to
 reverse the order of a pair on the second trial. The default is 50 ms on
 both servers. A trial needs a new output directory. With no `--out`, the
@@ -131,6 +132,32 @@ python3 tools/bench/report.py target/scalescurrent target/scalesprevious > targe
 python3 tools/bench/report.py target/longcurrent target/longprevious > target/long-results.csv
 ```
 
+## Measuring movement
+
+[BenchFlight](tools/bench/BenchFlight.java) reads each player's unit
+reference from the official client decoder and the TypeIO field in the
+received player record. The clients fly a circle of radius 48 world units
+around the starting core, with one revolution per eight seconds and evenly
+spaced starting angles. The load generator sends its observed unit ID,
+position, velocity and heading. One client reads the complete entity stream.
+A pair is invalid if an assignment is missing or shared, a ship changes,
+or any ship fails to cross all four quadrants beyond half the requested
+radius during the measurement window.
+
+`flight_samples` counts returned ship positions across all pilots.
+`flight_rms` is the root mean square distance in world units between
+the observed position and the requested continuous path at notification
+time. It includes input sampling, physics, interpolation and delivery.
+`flight_corrections` counts explicit server position corrections across
+all clients. The four-pilot flight trial on Maze produced no block packets.
+Use Archipelago to observe movement alongside block snapshots.
+
+```bash
+python3 tools/bench/bench.py --workload flight --players 32 --map archipelago --duration 60 --out target/flycurrent
+python3 tools/bench/bench.py --previous --workload flight --players 32 --map archipelago --duration 60 --out target/flyprevious
+python3 tools/bench/report.py target/flycurrent target/flyprevious > target/flight-results.csv
+```
+
 ## Workload and measurements
 
 * Each process gets a fresh directory. Servers use the same one or two
@@ -147,13 +174,14 @@ python3 tools/bench/report.py target/longcurrent target/longprevious > target/lo
   intact. The first client also compares a digest of every received floor,
   overlay and block, the spawn and all work sites between the two runs.
 * Sandbox keeps automatic waves off. Clients send 10 UDP snapshots per
-  second and keep their authoritative spawn position. The four-second
+  second by default. The build and idle workloads keep each pilot at
+  the starting position. In the build workload, the four-second
   cycle places a copper wall on each client's distinct cell, fires, breaks
   the wall and idles. Warm-up uses complete cycles only. One TCP ping per
   client per second measures application RTT. Each client counts placements
   and demolitions broadcast by the server. Counts in the summary use one
   observer to avoid counting a single building once per recipient.
-  Current runs require a decoded, firing core ship aimed at the commanded
+  Build runs require a decoded, firing core ship aimed at the commanded
   point. The clients reject duplicate `CreateBullet` calls and count explicit
   fireball calls separately. Historical rows leave these fields empty.
 * The measurement window starts after streaming, confirmation and warm-up.
