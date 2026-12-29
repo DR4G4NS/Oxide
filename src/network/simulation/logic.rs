@@ -108,6 +108,7 @@ pub fn simulate_logic_control_leases(world: &DynamicWorld, delta_ticks: f32) -> 
 }
 
 mod processors;
+pub(crate) use processors::building_turns;
 pub use processors::simulate_logic;
 
 pub(crate) fn empty_logic_program() -> Arc<crate::logic::Program> {

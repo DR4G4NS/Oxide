@@ -14,7 +14,7 @@ use crate::network::{
 };
 use std::sync::atomic::Ordering;
 
-struct BuildingTurn {
+pub(crate) struct BuildingTurn {
     position: i32,
     block: i16,
     team: u8,
@@ -173,12 +173,11 @@ fn process(world: &DynamicWorld, tile: &BuildingTurn, out: &dyn FrameEmit, delta
     changed
 }
 
-pub fn simulate_logic(world: &DynamicWorld, out: &dyn FrameEmit, delta_ticks: f32) -> bool {
-    if !delta_ticks.is_finite() || delta_ticks <= 0. {
-        return false;
-    }
+// Load every program before the first instruction can read or write a
+// different processor. The actual execution belongs to the building turn.
+fn prepare(world: &DynamicWorld) -> Vec<BuildingTurn> {
     let strict = world.game_state.strict_mode.load(Ordering::Relaxed);
-    let mut tiles: Vec<_> = world
+    let tiles: Vec<_> = world
         .tiles
         .iter()
         .filter(|t| !t.modifiers.editor_placed)
@@ -196,10 +195,6 @@ pub fn simulate_logic(world: &DynamicWorld, out: &dyn FrameEmit, delta_ticks: f3
             hash: processor::links::config_hash(&t.config),
         })
         .collect();
-    if tiles.is_empty() {
-        return false;
-    }
-    tiles.sort_unstable_by_key(|t| (t.generation, t.position));
     for t in &tiles {
         if is_construct_block(t.block) {
             continue;
@@ -223,21 +218,48 @@ pub fn simulate_logic(world: &DynamicWorld, out: &dyn FrameEmit, delta_ticks: f3
             world.logic_executors.insert(t.position, state);
         }
     }
+    tiles
+}
+
+impl BuildingTurn {
+    pub(crate) fn run(&self, world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
+        if is_construct_block(self.block) {
+            world
+                .tiles
+                .get_mut(&self.position)
+                .is_some_and(|mut current| {
+                    current.generation == self.generation && current.finish_site_update()
+                })
+        } else {
+            process(world, self, out, delta)
+        }
+    }
+}
+
+pub(crate) fn building_turns(world: &DynamicWorld) -> std::collections::HashMap<i32, BuildingTurn> {
+    prepare(world)
+        .into_iter()
+        .map(|t| (t.position, t))
+        .collect()
+}
+
+/// Standalone logic stepping for tools that advance several ticks at once.
+/// Live frames dispatch the same turns from the shared building group.
+pub fn simulate_logic(world: &DynamicWorld, out: &dyn FrameEmit, delta_ticks: f32) -> bool {
+    if !delta_ticks.is_finite() || delta_ticks <= 0. {
+        return false;
+    }
+    let mut tiles = prepare(world);
+    if tiles.is_empty() {
+        return false;
+    }
+    tiles.sort_unstable_by_key(|t| (t.generation, t.position & 0xffff, t.position >> 16));
     let mut changed = false;
     let mut remaining = delta_ticks;
     while remaining > 0. {
         let delta = remaining.min(1.);
         for tile in &tiles {
-            if is_construct_block(tile.block) {
-                changed |= world
-                    .tiles
-                    .get_mut(&tile.position)
-                    .is_some_and(|mut current| {
-                        current.generation == tile.generation && current.finish_site_update()
-                    });
-            } else {
-                changed |= process(world, tile, out, delta);
-            }
+            changed |= tile.run(world, out, delta);
         }
         remaining -= delta;
     }

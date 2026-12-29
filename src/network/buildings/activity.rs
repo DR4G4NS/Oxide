@@ -56,6 +56,15 @@ pub(crate) fn advance(
     w: &DynamicWorld,
     delta: f32,
     include: impl Fn(i16) -> bool,
+    update: impl FnMut(DynamicTile) -> bool,
+) -> bool {
+    walk(w, delta, |_, block| include(block), update)
+}
+
+fn walk(
+    w: &DynamicWorld,
+    delta: f32,
+    include: impl Fn(i32, i16) -> bool,
     mut update: impl FnMut(DynamicTile) -> bool,
 ) -> bool {
     use crate::game::content::block_stats;
@@ -84,7 +93,7 @@ pub(crate) fn advance(
             index += 1;
             continue;
         };
-        let run = include(block);
+        let run = include(pos, block);
         if generation != age || (!run && !activity.contains_key(&pos)) {
             index += 1;
             continue;
@@ -113,7 +122,7 @@ pub(crate) fn advance(
     changed
 }
 
-/// Producers, transport and defenses share one live order. An empty
+/// Processors, producers, transport and defenses share one order. An empty
 /// belt can vacate a slot, moving the last active building ahead of a gun.
 pub(crate) fn simulate_active_buildings(
     world: &DynamicWorld,
@@ -123,17 +132,22 @@ pub(crate) fn simulate_active_buildings(
 ) -> bool {
     use crate::game::{building::FORCE, turrets::combat_turret};
     use crate::network::{combat::defense_driver, economy::active::Update};
+    let programs = crate::network::simulation::logic::building_turns(world);
     let mut defend = defense_driver(world, out, delta);
-    advance(
+    walk(
         world,
         delta,
-        |block| {
-            combat_turret(block)
+        |pos, block| {
+            programs.contains_key(&pos)
+                || combat_turret(block)
                 || block == FORCE.block
                 || matches!(block, 255 | 256)
                 || Update::for_block(block).is_some()
         },
         |tile| {
+            if let Some(turn) = programs.get(&tile.position) {
+                return turn.run(world, out, delta);
+            }
             let energy = power.get(&tile.position).copied();
             if let Some(update) = Update::for_block(tile.block) {
                 update.advance(world, tile, delta, energy)

@@ -78,8 +78,10 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
     };
     dirty |= enemy_dirty;
 
-    if !editing {
-        dirty |= simulate_logic(world, out, delta);
+    if let Some(supply) = &power {
+        dirty |= buildings_and_projectiles(world, out, delta, supply);
+    } else {
+        dirty |= remaining::emit_calls(world, out);
     }
     if world.game_state.rules_dirty.swap(false, Ordering::Relaxed) {
         let json = crate::engine::msav_roundtrip::rules_json_from_world(world);
@@ -88,11 +90,6 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
         }
     }
 
-    if let Some(supply) = &power {
-        dirty |= buildings_and_projectiles(world, out, delta, supply);
-    } else {
-        dirty |= remaining::emit_calls(world, out);
-    }
     dirty |= if editing {
         simulate_player_combat(world, out, delta)
     } else {

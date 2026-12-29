@@ -176,7 +176,11 @@ edit alone leaves it unchanged. JSON also saves the observed types.
 
 [Building activity](src/network/buildings/activity.rs) walks the live group
 once for item sources, drills, crafters without heat inputs, separators,
-belts, ducts, stack conveyors and defenses. [Item updates](src/network/economy/active.rs)
+belts, ducts, stack conveyors, processors, active deconstruction sites
+and defenses. [Logic programs](src/network/simulation/logic/processors.rs)
+load before the first turn so that one processor can access another. A
+processor spends its prior instruction budget and accrues the next one
+once per building update, even with a variable delta. [Item updates](src/network/economy/active.rs)
 read the tile at its turn. A delivery can wake a sleeping belt and append
 it to the current frame. Removing an idle belt moves the group's last
 member into its slot. Both operations can change which producer fills a

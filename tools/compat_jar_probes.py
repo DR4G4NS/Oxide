@@ -534,6 +534,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "status_operands_resolve_at_execution_time_and_respect_the_selected_revision",
         ], "CheckProcessors", f"OK logic processors build={target.build} ticks=1920 reloads=4 sync=8 slots=222 statuses=96")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "processors_sample_belts_at_their_live_building_slot",
+        ], "CheckLogicTurns", f"OK logic turns build={target.build} cases=24 ticks=3456 variables=13824 deliveries=64 disabled=1060 asleep=2040")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "team_lists_change_between_frames_and_preserve_falls_and_pilot_slots",
         ], "CheckLogicRoster", f"OK logic roster build={target.build} ticks=20 instructions=5640 pilots=6 downed=160")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
