@@ -1622,6 +1622,13 @@ can move inward on arrival, then start consuming on the next update.
 JSON keeps that decision. Native saves retain the efficiency bytes and
 recompute eligibility when the machine updates.
 
+[CheckPayloadTurns](tools/inspect/CheckPayloadTurns.java) exercises all six
+placement orders of each source or constructor, conveyor or router and
+receiver. A processor reads progress and payload count over 12,960 ticks.
+[CheckCargoSensors](tools/inspect/CheckCargoSensors.java) compares 602
+readings across carried, stored and dismantled cargo. An active work slot
+still answers content queries after the input slot has emptied.
+
 The production smoke also accepts `OXIDE_SMOKE_MAP_FILE=/absolute/path/to/map.msav`.
 It places its finite-input production fixture in a separate trial save under
 `target/`, preserving the supplied map and existing player saves. The air cycle

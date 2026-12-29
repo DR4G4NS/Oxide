@@ -217,7 +217,7 @@ pub(crate) fn construct(
 ) -> bool {
     let mut changed = false;
     for key in keys(world, 406) {
-        let Some(mut t) = world
+        let Some(t) = world
             .tiles
             .get(&key.position)
             .filter(|t| t.identity() == key && matches!(t.block, 406 | 407))
@@ -225,64 +225,75 @@ pub(crate) fn construct(
         else {
             continue;
         };
-        let delta = dt * t.modifiers.time_scale;
-        let mut state = Motion::get(&t);
-        let progress = t.production_progress;
-        let was_busy = t.payload.is_some();
-        let mut consume = None;
-        let mut active = 0.;
-        if let Some((plan, multiplier)) = recipe(world, &t) {
-            active = supply(&t, power);
-            if active > 0. {
-                t.production_progress += payload(t.block).unwrap().build_speed * (active * delta);
-                if t.production_progress >= plan.build_time {
-                    let Some(built) = fresh_build(world, t.team, plan.block) else {
-                        continue;
-                    };
-                    consume = Some((plan.block, multiplier));
-                    t.payload = Some(Box::new(built));
-                    state.x = 0.;
-                    state.y = 0.;
-                    t.production_progress %= 1.;
-                }
-            }
-        } else if let Some(CarriedPayload::Build(b)) = t.payload.as_deref_mut() {
-            update_empty(world, b, dt);
-        }
-        let moving = t.payload.is_some();
-        if !moving && active == 0. && state.sample.unwrap_or(0.) == 0. {
-            continue;
-        }
-        let Some(mut live) = world.tiles.get_mut(&key.position).filter(|q| {
-            q.identity() == key
-                && q.team == t.team
-                && q.block == t.block
-                && q.enabled == t.enabled
-                && q.config == t.config
-                && q.inventory == t.inventory
-                && q.production_progress == progress
-                && q.payload.is_some() == was_busy
-        }) else {
-            continue;
-        };
-        if let Some((block, cost)) = consume {
-            for (id, amount) in inputs(block, cost) {
-                if amount > 0 {
-                    inventory_remove(&mut live.inventory, id, amount);
-                }
-            }
-        }
-        live.production_progress = t.production_progress;
-        live.payload = t.payload;
-        state.sample = Some(active);
-        state.store(&mut live);
-        changed = true;
-        drop(live);
-        if moving {
-            move_out_payload(world, out, key.position, delta);
-        }
+        changed |= build(world, out, t, dt, power);
     }
     changed
+}
+
+pub(super) fn build(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    mut t: DynamicTile,
+    dt: f32,
+    power: &HashMap<i32, f32>,
+) -> bool {
+    let key = t.identity();
+    let delta = dt * t.modifiers.time_scale;
+    let mut state = Motion::get(&t);
+    let progress = t.production_progress;
+    let was_busy = t.payload.is_some();
+    let mut consume = None;
+    let mut active = 0.;
+    if let Some((plan, multiplier)) = recipe(world, &t) {
+        active = supply(&t, power);
+        if active > 0. {
+            t.production_progress += payload(t.block).unwrap().build_speed * (active * delta);
+            if t.production_progress >= plan.build_time {
+                let Some(built) = fresh_build(world, t.team, plan.block) else {
+                    return false;
+                };
+                consume = Some((plan.block, multiplier));
+                t.payload = Some(Box::new(built));
+                state.x = 0.;
+                state.y = 0.;
+                t.production_progress %= 1.;
+            }
+        }
+    } else if let Some(CarriedPayload::Build(b)) = t.payload.as_deref_mut() {
+        update_empty(world, b, dt);
+    }
+    let moving = t.payload.is_some();
+    if !moving && active == 0. && state.sample.unwrap_or(0.) == 0. {
+        return false;
+    }
+    let Some(mut live) = world.tiles.get_mut(&key.position).filter(|q| {
+        q.identity() == key
+            && q.team == t.team
+            && q.block == t.block
+            && q.enabled == t.enabled
+            && q.config == t.config
+            && q.inventory == t.inventory
+            && q.production_progress == progress
+            && q.payload.is_some() == was_busy
+    }) else {
+        return false;
+    };
+    if let Some((block, cost)) = consume {
+        for (id, amount) in inputs(block, cost) {
+            if amount > 0 {
+                inventory_remove(&mut live.inventory, id, amount);
+            }
+        }
+    }
+    live.production_progress = t.production_progress;
+    live.payload = t.payload;
+    state.sample = Some(active);
+    state.store(&mut live);
+    drop(live);
+    if moving {
+        move_out_payload(world, out, key.position, delta);
+    }
+    true
 }
 
 fn cost(world: &DynamicWorld, t: &DynamicTile, item: &CarriedPayload) -> f32 {
@@ -400,7 +411,7 @@ pub(crate) fn deconstruct(
 ) -> bool {
     let mut changed = false;
     for key in keys(world, 404) {
-        let Some(mut t) = world
+        let Some(t) = world
             .tiles
             .get(&key.position)
             .filter(|t| t.identity() == key && matches!(t.block, 404 | 405))
@@ -408,71 +419,84 @@ pub(crate) fn deconstruct(
         else {
             continue;
         };
-        let spec = payload(t.block).unwrap();
-        let delta = dt * t.modifiers.time_scale;
-        let mut state = Motion::get(&t);
-        let active = if state.inbound || t.payload.is_none() {
-            0.
-        } else {
-            supply(&t, power)
-        };
-        let work = active * delta;
-        if t.payload.is_none()
-            && t.inventory.is_empty()
-            && t.payload_progress == 0.
-            && state.sample.unwrap_or(0.) == 0.
-        {
-            continue;
+        changed |= recycle(world, out, t, dt, power);
+    }
+    changed
+}
+
+pub(super) fn recycle(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    mut t: DynamicTile,
+    dt: f32,
+    power: &HashMap<i32, f32>,
+) -> bool {
+    let key = t.identity();
+    let mut changed = false;
+    let spec = payload(t.block).unwrap();
+    let delta = dt * t.modifiers.time_scale;
+    let mut state = Motion::get(&t);
+    let active = if state.inbound || t.payload.is_none() {
+        0.
+    } else {
+        supply(&t, power)
+    };
+    let work = active * delta;
+    if t.payload.is_none()
+        && t.inventory.is_empty()
+        && t.payload_progress == 0.
+        && state.sample.unwrap_or(0.) == 0.
+    {
+        return false;
+    }
+    state.sample = Some(active);
+    if !t.inventory.is_empty() {
+        for _ in 0..spec.dump_rate {
+            state.dump_clock += delta;
+            router::dump(
+                world,
+                &mut t,
+                &mut state.dump_cursor,
+                state.dump_clock as usize,
+            );
+            state.dump_clock %= 1.;
         }
-        state.sample = Some(active);
-        if !t.inventory.is_empty() {
-            for _ in 0..spec.dump_rate {
-                state.dump_clock += delta;
-                router::dump(
-                    world,
-                    &mut t,
-                    &mut state.dump_cursor,
-                    state.dump_clock as usize,
-                );
-                state.dump_clock %= 1.;
+    }
+    t.payload_rotation = turn(t.payload_rotation, 90., spec.rotate_speed * work);
+    // PayloadBlock updates the incoming build until the deconstructor
+    // moves it into its separate work slot.
+    if state.inbound {
+        update_storage_payload(world, &mut t);
+    }
+    if state.inbound || t.payload.is_none() {
+        t.payload_progress = 0.;
+        t.payload_accum.clear();
+        state.store(&mut t);
+        let ready = apply_move_in(&mut t, delta);
+        state = Motion::get(&t);
+        if ready {
+            if let Some((_, requirements)) =
+                t.payload.as_deref().and_then(carried_payload_requirements)
+            {
+                t.payload_accum = vec![0.; requirements.len()];
+                state.inbound = false;
             }
         }
-        t.payload_rotation = turn(t.payload_rotation, 90., spec.rotate_speed * work);
-        // PayloadBlock updates the incoming build until the deconstructor
-        // moves it into its separate work slot.
-        if state.inbound {
-            update_storage_payload(world, &mut t);
-        }
-        if state.inbound || t.payload.is_none() {
-            t.payload_progress = 0.;
-            t.payload_accum.clear();
-            state.store(&mut t);
-            let ready = apply_move_in(&mut t, delta);
-            state = Motion::get(&t);
-            if ready {
-                if let Some((_, requirements)) =
-                    t.payload.as_deref().and_then(carried_payload_requirements)
-                {
-                    t.payload_accum = vec![0.; requirements.len()];
-                    state.inbound = false;
-                }
-            }
-        } else {
-            reclaim(world, out, &mut t, work * spec.deconstruct_speed);
-        }
-        if let Some(mut live) = world
-            .tiles
-            .get_mut(&key.position)
-            .filter(|v| v.identity() == key && v.team == t.team && v.block == t.block)
-        {
-            live.inventory = t.inventory;
-            live.payload = t.payload;
-            live.payload_rotation = t.payload_rotation;
-            live.payload_progress = t.payload_progress;
-            live.payload_accum = t.payload_accum;
-            state.store(&mut live);
-            changed = true;
-        }
+    } else {
+        reclaim(world, out, &mut t, work * spec.deconstruct_speed);
+    }
+    if let Some(mut live) = world
+        .tiles
+        .get_mut(&key.position)
+        .filter(|v| v.identity() == key && v.team == t.team && v.block == t.block)
+    {
+        live.inventory = t.inventory;
+        live.payload = t.payload;
+        live.payload_rotation = t.payload_rotation;
+        live.payload_progress = t.payload_progress;
+        live.payload_accum = t.payload_accum;
+        state.store(&mut live);
+        changed = true;
     }
     changed
 }

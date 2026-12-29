@@ -537,7 +537,7 @@ pub(crate) fn pick(world: &DynamicWorld, out: &dyn FrameEmit, t: &DynamicTile, d
 
 /// UnitComp samples only the building underneath a grounded, non-hovering
 /// unit. Applying this once after all line updates also covers empty belts.
-fn move_passengers(world: &DynamicWorld) -> bool {
+pub(super) fn move_passengers(world: &DynamicWorld) -> bool {
     use crate::network::{
         combat::enemy::world_to_tile,
         units::{collision::slide, unit_receives_floor_status},
@@ -583,6 +583,26 @@ fn move_passengers(world: &DynamicWorld) -> bool {
         changed = true;
     }
     changed
+}
+
+// A send can recursively advance the destination's tile. Finish all jobs
+// for that handoff before the live cursor goes on to the next building.
+pub(super) fn update(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    id: BuildingIdentity,
+    delta: f32,
+) -> bool {
+    Sweep {
+        world,
+        out,
+        now: *world.game_state.simulation_time.read(),
+        delta,
+        jobs: vec![Job::Tick(id)],
+        changed: false,
+        handoffs: Default::default(),
+    }
+    .run()
 }
 
 pub(crate) fn advance(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {

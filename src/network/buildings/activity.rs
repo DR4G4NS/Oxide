@@ -185,7 +185,7 @@ fn has_turn(block: i16) -> bool {
         || crate::game::building::projector(block).is_some()
         || matches!(block, 244 | 251 | 253 | 255 | 256 | 271)
         || crate::network::economy::is_unit_payload_block(block)
-        || matches!(block, 426..=428)
+        || matches!(block, 398..=401 | 404..=407 | 416 | 417 | 426..=428)
         || heat::handles(block)
         || generators::building_turn(block)
         || liquids::handles(block)
@@ -207,6 +207,7 @@ pub(crate) fn simulate_active_buildings(
     let mut regen = crate::network::economy::regen::Turns::default();
     let drivers = super::driver::Turns::begin(world, delta);
     let mut pads = super::landing::Turns::default();
+    let mut passengers = false;
     let changed = walk(
         world,
         delta,
@@ -243,6 +244,15 @@ pub(crate) fn simulate_active_buildings(
                     delta,
                     energy.unwrap_or(0.),
                 )
+            } else if matches!(tile.block, 398..=401) {
+                passengers = true;
+                super::payload_conveyor::update(world, out, tile.identity(), delta)
+            } else if matches!(tile.block, 404 | 405) {
+                super::payload_production::recycle(world, out, tile, delta, power)
+            } else if matches!(tile.block, 406 | 407) {
+                super::payload_production::build(world, out, tile, delta, power)
+            } else if matches!(tile.block, 416 | 417) {
+                super::payload_source::update(world, out, tile, delta)
             } else if tile.block == 271 {
                 super::driver::update(world, tile, delta, energy.unwrap_or(0.))
             } else if matches!(tile.block, 244 | 251) {
@@ -274,5 +284,7 @@ pub(crate) fn simulate_active_buildings(
     );
     regen.finish(world);
     pads.finish(world);
-    changed | drivers.finish(world, delta)
+    changed
+        | drivers.finish(world, delta)
+        | (passengers && super::payload_conveyor::move_passengers(world))
 }

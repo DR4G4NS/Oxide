@@ -7,6 +7,13 @@ use crate::network::{
     economy,
 };
 
+/// Deconstruction moves the payload into a dedicated work slot at the
+/// centre. The input is then empty, but a content sensor can still query
+/// the material being dismantled.
+pub(super) fn processing_payload(t: &DynamicTile) -> bool {
+    matches!(t.block, 404 | 405) && t.payload.is_some() && !Motion::get(t).inbound
+}
+
 pub(super) fn weapon(tile: &DynamicTile, item: LAccess) -> Option<SensorValue> {
     use LAccess::*;
     let stats = turrets::turret(tile.block)?;
@@ -44,7 +51,8 @@ pub(super) fn weapon(tile: &DynamicTile, item: LAccess) -> Option<SensorValue> {
 pub(super) fn progress(t: &DynamicTile) -> SensorValue {
     let fraction = |time: f32| (t.production_progress / time).clamp(0., 1.);
     num(match t.block {
-        5..=20 | 404..=407 | 418 => t.production_progress,
+        404 | 405 => t.payload_progress,
+        5..=20 | 406 | 407 | 418 => t.production_progress,
         245 | 246 => {
             let Some(spec) = building::projector(t.block) else {
                 return NULL;

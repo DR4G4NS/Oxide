@@ -290,7 +290,35 @@ impl WorldView<'_> {
                     return NULL;
                 };
                 let stats = content::block_stats(tile.block);
+                if let Some(p) = tile.payload.as_deref() {
+                    let matches = payload_type(p) == *content;
+                    if buildings::processing_payload(&tile) {
+                        return num(matches);
+                    }
+                    if matches {
+                        return num(1);
+                    }
+                }
                 match content {
+                    LObject::Block(id) | LObject::UnitType(id)
+                        if matches!(tile.block, 393..=395) =>
+                    {
+                        let kind = if matches!(content, LObject::Block(_)) {
+                            1
+                        } else {
+                            6
+                        };
+                        num(tile
+                            .payload_inventory
+                            .iter()
+                            .filter(|(part, _)| {
+                                part == id
+                                    && crate::network::buildings::unit_block::stack_type(*part)
+                                        == kind
+                            })
+                            .map(|&(_, n)| n)
+                            .sum::<i32>())
+                    }
                     LObject::Item(id) if stats.has_items || self.shared_storage(&tile) => num(self
                         .held_items(&tile)
                         .iter()
@@ -628,6 +656,8 @@ impl WorldView<'_> {
                 units::controlling_session_for_building(self.world, tile.position).as_ref(),
             ),
 
+            PayloadCount if buildings::processing_payload(tile) => num(0),
+            PayloadType if buildings::processing_payload(tile) => NULL,
             PayloadCount => num(tile.payload_inventory.iter().map(|&(_, n)| n).sum::<i32>()
                 + i32::from(tile.payload.is_some())),
             PayloadType => tile

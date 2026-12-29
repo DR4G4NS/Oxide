@@ -644,9 +644,11 @@ fn processor_edits_keep_binding_indices_until_the_building_is_replaced() {
 mod edits;
 mod turns;
 
+mod cargo;
 mod drivers;
 mod heat;
 mod pads;
+mod payload_lines;
 mod projectors;
 mod support;
 mod unit_production;

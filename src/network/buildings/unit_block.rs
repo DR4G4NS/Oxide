@@ -65,7 +65,7 @@ fn plan_time(block: i16, tier: usize) -> f32 {
     assembler_plan(block, tier.min(1)).map_or(1.0, |(_, time, _)| time)
 }
 
-fn stack_type(content: i16) -> u8 {
+pub(crate) fn stack_type(content: i16) -> u8 {
     // The six unit IDs in both tiers of the three vanilla recipes have
     // no overlap with the legal wall inputs. PayloadSeq stores the type.
     if matches!(content, 38 | 39 | 43 | 44 | 49 | 50) {
