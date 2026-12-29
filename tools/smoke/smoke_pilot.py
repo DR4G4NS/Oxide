@@ -121,7 +121,12 @@ def main():
             building = dict(tower, position=-1, occupied=[], block=block, **extra)
             return dict(tile=building, version=0, sync=[])
 
-        cargo = [held(404, payload=held(216), payload_accum=[0.]), held(410)]
+        # A ground factory finishes on the same grid. Only a single Dagger
+        # should join the group, even while visible in the carried factory.
+        cargo = [held(404, payload=held(216), payload_accum=[0.]), held(410),
+                 held(377, config=[1, 0, 0, 0, 0], inventory=[[9, 10], [1, 10]], production_progress=896.)]
+        world["terrain"]["floors"].extend([[(x << 16) | y, 33] for x in range(126, 134)
+                                           for y in range(118, 123)])
         world["enemies"].append(dict(template, id=3005705, unit_type=24, entity_class=26,
                                      x=1024., y=960., health=24000., elevation=1., payloads=cargo))
         world["unit_orders"] = [dict(unit_id=3005701, command=4, stances=1 << 8)]
@@ -292,16 +297,21 @@ stop"""
                                   rf"old=(-?\d+) new=(-?\d+) {ship} ticks=(\d+) blocks=(\d+) spawns={spawns}", text)
                     if not m or m[1] == m[2] or int(m[3]) <= 360 or int(m[4]) == 0:
                         raise RuntimeError(f"incomplete {action} trace for {build}")
+                    product = None
                     if args.dock:
                         if "AIR_READY" not in text or "copper=6" not in text:
                             raise RuntimeError(f"missing airborne refund on {build}")
+                        result = re.search(r"factory=(\d+) outputs=1", text)
+                        if not result:
+                            raise RuntimeError(f"missing airborne product on {build}")
+                        product = int(result[1])
                         match = re.search(r"plasma=(\d+) hp=121\.25", text)
                         if not match or int(match[1]) < 10:
                             raise RuntimeError(f"incomplete Oxynoe trace for {build}")
                         match = re.search(r"miningFire=(\d+) rain=(\d+) flames=(\d+) hits=(\d+)", text)
                         if not match or min(map(int, match.groups())) < 10:
                             raise RuntimeError(f"incomplete mining or weather trace for {build}")
-                    evidence.add((m[1], m[2]))
+                    evidence.add((m[1], m[2], product))
                     print(text.strip(), flush=True)
                     continue
                 if args.builder:

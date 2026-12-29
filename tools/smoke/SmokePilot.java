@@ -208,7 +208,8 @@ final class SmokePilot {
     private int rainSamples, flameSamples, fireHits;
     private boolean lateRain,lateFire,lateDamage;
     private boolean frozenScrap,lateScrap;
-    private int multiPacket;
+    private int multiPacket,product;
+    private boolean lateProduct;
     private boolean observedIdle;
     private float first=Float.NaN,elapsed;
     private boolean lost,restored,rejoining;
@@ -518,19 +519,32 @@ final class SmokePilot {
                 if(entities.fragments>1)multiPacket++;
                 var air=entities.units.get(3005705);
                 if(air!=null){
-                    if(!(air instanceof Payloadc carrier) || carrier.payloads().size!=2 ||
+                    if(!(air instanceof Payloadc carrier) || carrier.payloads().size!=3 ||
                         !(carrier.payloads().first() instanceof mindustry.world.blocks.payloads.BuildPayload held) ||
                         !(held.build instanceof mindustry.world.blocks.payloads.PayloadDeconstructor.PayloadDeconstructorBuild machine))
                         throw new AssertionError("missing carried deconstructor");
+                    if(!(carrier.payloads().peek() instanceof mindustry.world.blocks.payloads.BuildPayload heldMaker) ||
+                        !(heldMaker.build instanceof mindustry.world.blocks.units.UnitFactory.UnitFactoryBuild maker))
+                        throw new AssertionError("lost airborne factory");
                     int refund=machine.items.get(mindustry.content.Items.copper);
                     if(!frozenScrap){
                         if(machine.progress!=0f || refund!=0 ||
                             !(machine.deconstructing instanceof mindustry.world.blocks.payloads.BuildPayload wall) ||
                             wall.block()!=Blocks.copperWall)throw new AssertionError("unfrozen cargo at join");
+                        if(maker.payload!=null || maker.progress!=896f || maker.items.total()!=20)
+                            throw new AssertionError("unexpected initial product");
                         frozenScrap=true;
                         System.out.println("AIR_READY");
                     }
                     if(elapsed>360 && machine.deconstructing==null && refund==6)lateScrap=true;
+                    for(Unit child:entities.units.values()){
+                        if(child.type!=mindustry.content.UnitTypes.dagger || child.id==3005704)continue;
+                        if(product!=0 && child.id!=product)throw new AssertionError("duplicate product");
+                        product=child.id;
+                        if(elapsed>360 && maker.items.total()==0 && maker.payload!=null &&
+                            maker.payload.unit.type==child.type && child.team==air.team &&
+                            child.within(air,30f))lateProduct=true;
+                    }
                 }
                 var front=entities.weather.get(3005702);
                 if(front!=null){
@@ -861,14 +875,15 @@ final class SmokePilot {
             if(owner)stale(client,1);
             until("docked across a normal sync",()->elapsed>361 && blocks>0 && post>10 &&
                 observedIdle && plasmaBlocks>0 && plasmaSamples>=10 && armedMining>=10 &&
-                multiPacket>0 && lateScrap && lateRain && lateFire && lateDamage && rainSamples>=10 && flameSamples>=10 && fireHits>=10);
+                multiPacket>0 && lateProduct && lateScrap && lateRain && lateFire && lateDamage && rainSamples>=10 && flameSamples>=10 && fireHits>=10);
             meet("checked");
             if(!client.isConnected()||spawns!=0||waiting!=0||problem!=null)
                 throw new AssertionError("unexpected launch while docking",problem);
             System.out.println("SMOKE_OK dock client="+Version.buildString()+" owner="+pilot+
                 " old="+original+" new="+replacement+" incite ticks="+(int)elapsed+" blocks="+blocks+" spawns="+spawns+
                 " plasma="+plasmaSamples+" hp=121.25 miningFire="+armedMining+
-                " rain="+rainSamples+" flames="+flameSamples+" hits="+fireHits+" copper=6 splitFrames="+multiPacket);
+                " rain="+rainSamples+" flames="+flameSamples+" hits="+fireHits+" copper=6 splitFrames="+multiPacket+
+                " factory="+product+" outputs=1");
             return;
         }
         if(loss){
