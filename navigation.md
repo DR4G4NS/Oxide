@@ -1772,6 +1772,13 @@ steps. The JAR reads and writes 780 payloads. The real clients in
 `smoke_pilot.py --dock` see a separator start with ten units of slag
 and retain four products after the next periodic block snapshot.
 
+[CheckPilotGuns](tools/inspect/CheckPilotGuns.java) runs with CheckArea.
+Three remote players pilot Evoke, Incite and Emanate. Each holds a Duo
+aimed at the same Alpha. The six registration orders run in play and in
+the editor. The check compares the order of 216 shots, 9,928 bullet
+records and the Alpha's health across 1,536 ticks. It starts the shared
+random stream after the pilots and the three BlockUnits exist.
+
 [CheckAirTurrets](tools/inspect/CheckAirTurrets.java) moves an Oct with a
 gun and a power source through 64 ammunition trials. It compares locks,
 rotation, efficiency, reload, queued shots, projectile counts and victim

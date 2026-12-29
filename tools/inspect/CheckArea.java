@@ -117,6 +117,7 @@ public final class CheckArea {
         }
         CheckFieldTurns.run(args[0]);
         CheckPilotFields.run(args[0]);
+        CheckPilotGuns.run(args[0]);
         System.out.println("OK area fields build="+Version.buildString()+" suppressed="+suppressed+" pulses="+pulses+" targets="+targets+" buildings="+builds);
     }
 }

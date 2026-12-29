@@ -68,6 +68,10 @@ pub(super) fn player_work<'a>(
         if let Some(p) = &mut pilot {
             crate::network::buildings::construction::player_turn(world, out, p, delta_ticks);
             crate::network::units::mining::player::tick(world, out, p, delta_ticks);
+            // PayloadComp follows mining and sees the ship before remote
+            // interpolation. Registration order also breaks ties between
+            // two guns appending projectiles on the same tick.
+            crate::network::economy::payload::flight::pilot(world, out, id, delta_ticks);
             crate::network::units::interpolation::apply_pose(world, p, now);
         }
         pilot
@@ -134,12 +138,11 @@ fn run(
             return;
         }
         let piloted = if live {
-            // The payload component runs for possessed carriers too.
-            super::units::allied_turn(world, out, delta_ticks, id, pilot.is_some());
             if let Some(p) = pilot {
                 super::units::controlled_turn(world, out, delta_ticks, p);
                 true
             } else {
+                super::units::allied_turn(world, out, delta_ticks, id, false);
                 false
             }
         } else {

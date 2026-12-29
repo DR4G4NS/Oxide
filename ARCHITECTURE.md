@@ -177,7 +177,11 @@ saves stay in the scheduler.
 
 A connected builder spends its [plan queue](src/network/buildings/construction/queue.rs)
 in the turn of the controlled unit. The physical unit order decides which
-site can charge a scarce material. A piloted build tower runs in the
+site can charge a scarce material. A pilot's [hold](src/network/economy/payload/flight.rs)
+updates after mining and before remote interpolation. This applies to
+both core ships and possessed carriers. In editor mode a player still
+advances the hold and its guns, while bullets wait for physics to resume.
+A piloted build tower runs in the
 building group after its power and nitrogen update. The construction lock
 covers a single queue and its ledger changes. Release it before resuming
 the group cursor. Detached work from older saves and outstanding help are

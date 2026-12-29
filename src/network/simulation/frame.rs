@@ -58,22 +58,24 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
         // Weather then applies impulses and statuses before Groups.unit.
         crate::network::economy::sample_environment(world);
         dirty |= super::environment::update(world, out, delta);
-        dirty |= crate::network::economy::payload::flight::pilots(world, out, delta);
     } else {
         dirty |= simulate_all_unit_statuses(world, out, delta);
-        dirty |= crate::network::economy::payload::flight::all(world, out, delta);
         // Core ships can still finish a descent while editing.
         let work = super::waves::player_work(world, out, delta);
         let mut active = false;
         dirty |= crate::network::combat::update_unit_group(world, out, delta, |id| {
-            active |= work(id).is_some();
+            if let Some(p) = work(id) {
+                super::units::controlled_turn(world, out, delta, p);
+                active = true;
+            } else if world.enemies.get(&id).is_some_and(|u| u.spawned_by_core) {
+                active |= crate::network::economy::payload::flight::pilot(world, out, id, delta);
+            }
         });
         dirty |= active;
     }
     // Only the bullets present at the start of physics can be
     // intercepted. Unit fields and weapon mounts precede buildings.
     let (enemy_dirty, destroyed_buildings, health_updates) = if editing {
-        dirty |= simulate_controlled_unit_weapons(world, out, delta);
         simulate_waves_and_enemies(world, out, delta)
     } else {
         super::waves::live(world, out, delta)

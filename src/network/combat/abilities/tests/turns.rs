@@ -1,5 +1,6 @@
 //! Exercise fields through a complete frame. Both owner and recipient
 //! can cross the boundary while the group cursor is moving.
+mod holds;
 use super::*;
 use crate::network::{simulation::frame, units::spawn_unit_world};
 

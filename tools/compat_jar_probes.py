@@ -996,6 +996,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "offensive_fields_follow_offsets_suppression_boundaries_and_energy_interception",
             "area_fields_fire_between_motion_and_the_next_unit_turn",
             "core_avatars_observe_a_field_only_at_their_own_slot",
+            "remote_core_guns_fire_in_the_live_unit_sequence",
         ], "CheckArea", f"OK area fields build={target.build} suppressed=10770 pulses=69 targets=105840 buildings=51840")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "unit_fields_track_individual_reload_attachment_range_and_smart_healing",

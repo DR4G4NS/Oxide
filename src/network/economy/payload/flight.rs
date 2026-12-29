@@ -11,39 +11,26 @@ use crate::network::{
 
 #[cfg(test)]
 pub(crate) fn tick(w: &DynamicWorld, dt: f32) -> bool {
-    all(w, &crate::network::outbound::NOOP, dt)
+    let out = &crate::network::outbound::NOOP;
+    let mut ids = w.updating_unit_ids();
+    ids.extend(w.players.iter().map(|p| p.unit_id));
+    ids.sort_unstable();
+    ids.dedup();
+    ids.into_iter()
+        .fold(false, |changed, id| pilot(w, out, id, dt) | changed)
 }
 
-pub(crate) fn all(w: &DynamicWorld, out: &dyn FrameEmit, dt: f32) -> bool {
-    let mut changed = false;
-    for id in w.updating_unit_ids() {
-        let carrier = w
-            .enemies
-            .get(&id)
-            .filter(|u| !u.payloads.is_empty() && u.health > 0.)
-            .map(|u| u.clone());
-        if let Some(u) = carrier {
-            changed |= apply(w, out, &u, dt);
-        }
-    }
-    changed | pilots(w, out, dt)
-}
-
-pub(crate) fn pilots(w: &DynamicWorld, out: &dyn FrameEmit, dt: f32) -> bool {
-    let mut changed = false;
-    let mut pilots: Vec<_> = w
-        .players
-        .iter()
-        .filter(|p| !p.payloads.is_empty() && !p.dead)
-        .map(|p| p.unit_id)
-        .collect();
-    pilots.sort_unstable();
-    for id in pilots {
-        if let Some(u) = avatar::body(w, id) {
-            changed |= apply(w, out, &u, dt);
-        }
-    }
-    changed
+/// A possessed unit keeps its own body. A core ship keeps cargo in the
+/// profile keyed by its body ID. Skip the detached copy for empty holds.
+pub(crate) fn pilot(w: &DynamicWorld, out: &dyn FrameEmit, id: i32, dt: f32) -> bool {
+    let carrier = if let Some(unit) = w.enemies.get(&id) {
+        (!unit.payloads.is_empty() && unit.health > 0.).then(|| unit.clone())
+    } else if w.players.get(&id).is_some_and(|p| !p.payloads.is_empty()) {
+        avatar::body(w, id)
+    } else {
+        None
+    };
+    carrier.is_some_and(|u| apply(w, out, &u, dt))
 }
 
 fn same(a: &CarriedPayload, b: &CarriedPayload) -> bool {
