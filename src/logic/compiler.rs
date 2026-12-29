@@ -1,5 +1,6 @@
-//! Logic compiler: source text -> Program (LAssembler + LParser subset).
+//! Assembly of processor text and map scripts into executable instructions.
 
+mod fields;
 mod source;
 
 use super::executor::{
@@ -34,12 +35,10 @@ pub struct Program {
     pub vars: Vec<LVar>,
     pub instructions: Vec<Instr>,
     /// Index of the @counter variable.
-    #[allow(dead_code)]
     pub counter_var: usize,
     /// Index of the @this variable (runtime-filled per tile).
     pub this_var: usize,
-    /// Index of the @unit variable (always null in phase 1).
-    #[allow(dead_code)]
+    /// Index of the @unit reference maintained by the binding instructions.
     pub unit_var: usize,
     /// Index of the @links variable (runtime-filled).
     pub links_var: usize,
@@ -111,15 +110,12 @@ impl Program {
     }
 }
 
-/// Compiler: source text -> Program (LAssembler + LParser subset).
+/// Compile standalone source, including aliases supported by older Oxide callers.
 pub fn compile(source: &str) -> Option<Arc<Program>> {
     compile_report(source).0
 }
 
-/// P0-7: compiles `source` and returns the program together with every
-/// structured diagnostic (unsupported statements and malformed arity with
-/// source line numbers). Strict callers reject programs with diagnostics
-/// instead of silently running a degraded program.
+/// Compile standalone source and return diagnostics with source line numbers.
 pub fn compile_report(source: &str) -> (Option<Arc<Program>>, Vec<String>) {
     compile_processor(source, true, true)
 }
@@ -196,9 +192,8 @@ pub struct Assembler {
     ipt_var: Option<usize>,
     runtime_globals: Vec<(usize, RuntimeGlobal)>,
     warned: std::collections::HashSet<String>,
-    /// P0-7: structured diagnostics for statements that cannot be compiled
-    /// faithfully (unsupported names or malformed arity). Populated in
-    /// strict mode so callers can reject silently-degraded programs.
+    /// Compilation diagnostics are collected regardless of the host's
+    /// policy on rejecting unknown or malformed statements.
     pub(crate) diagnostics: Vec<String>,
     privileged: bool,
     legacy_aliases: bool,
@@ -407,13 +402,18 @@ impl Assembler {
         let mut built = Vec::with_capacity(statements.len());
         for source::Statement {
             line: line_index,
-            tokens,
+            mut tokens,
         } in statements
         {
             let statement_name = tokens[0].clone();
-            if !privileged && world_statement(&statement_name) {
-                built.push(Instr::NoOp);
-                continue;
+            if let Some(layout) = fields::registered(&statement_name) {
+                if !privileged && layout.world {
+                    built.push(Instr::NoOp);
+                    continue;
+                }
+                if !self.legacy_aliases {
+                    layout.complete(&mut tokens);
+                }
             }
             if statement_name == "clientdata" {
                 if allow_logic_data {
@@ -428,9 +428,7 @@ impl Assembler {
                 continue;
             }
             let instr = self.build_statement(&tokens);
-            // P0-7: a statement that compiled to NoOp without being a
-            // structural no-op (label/end) is silent degradation. Record a
-            // located diagnostic so strict callers can reject it.
+            // Avoid diagnosing intentional no-ops on headless hosts.
             if matches!(instr, Instr::NoOp)
                 && !is_structural_or_client_noop(&statement_name)
                 && !self
@@ -448,37 +446,6 @@ impl Assembler {
         self.instructions = built;
         Some(())
     }
-}
-
-fn world_statement(name: &str) -> bool {
-    matches!(
-        name,
-        "query"
-            | "getblock"
-            | "setblock"
-            | "spawn"
-            | "bullet"
-            | "status"
-            | "weathersense"
-            | "weatherset"
-            | "spawnwave"
-            | "setrule"
-            | "message"
-            | "cutscene"
-            | "effect"
-            | "explosion"
-            | "fetch"
-            | "sync"
-            | "clientdata"
-            | "getflag"
-            | "setflag"
-            | "setprop"
-            | "playsound"
-            | "playmusic"
-            | "setmarker"
-            | "makemarker"
-            | "localeprint"
-    )
 }
 
 fn is_structural_or_client_noop(name: &str) -> bool {
@@ -584,6 +551,9 @@ impl Assembler {
                         let a = self.expr(&args[2..3]);
                         let b = self.expr(&args[3..]);
                         return Instr::Jump(target, cond, a, b);
+                    }
+                    if !self.legacy_aliases {
+                        return Instr::NoOp;
                     }
                     // Expression condition form: jump <label> <a> <op> <b>
                     if let Some(cond) = parse_cond(&args[2]) {
@@ -718,6 +688,11 @@ impl Assembler {
             "control" => {
                 if args.len() >= 2 {
                     let ctrl = args[0].as_str();
+                    // An invalid enum never reaches the operand pass. A real
+                    // sensor name can be assembled even if it has no setter.
+                    if LAccess::parse(ctrl).and_then(LAccess::name) != Some(ctrl) {
+                        return Instr::NoOp;
+                    }
                     self.reserve_operands(&args[1..], 5);
                     let target = self.expr(&args[1..2]);
                     match ctrl {
@@ -931,13 +906,13 @@ impl Assembler {
                 // Older Oxide programs put the source first.
                 // radar <from> <t1> <t2> <t3> <order> <sort> <output>
                 if args.len() >= 7 {
-                    let from = self.expr(&args[0..1]);
                     if let (Some(t1), Some(t2), Some(t3), Some(sort)) = (
                         RadarTarget::parse(&args[1]),
                         RadarTarget::parse(&args[2]),
                         RadarTarget::parse(&args[3]),
                         RadarSort::parse(&args[5]),
                     ) {
+                        let from = self.expr(&args[0..1]);
                         let order = self.expr(&args[4..5]);
                         let output = self.var(&args[6]);
                         return Instr::Radar(RadarSpec {
@@ -955,9 +930,13 @@ impl Assembler {
             "ulocate" => {
                 if args.len() >= 6 {
                     if let Some(kind) = UlocKind::parse(&args[0]) {
-                        // group is only meaningful for building/damaged finds;
-                        // real-world code writes `0` for spawn/core.
-                        let group = UlocGroup::parse(&args[1]).unwrap_or(UlocGroup::All);
+                        // The reader validates BlockFlag even on ore and spawn
+                        // instructions, before allocating any variables.
+                        let group = match UlocGroup::parse(&args[1]) {
+                            Some(group) => group,
+                            None if self.legacy_aliases => UlocGroup::All,
+                            None => return Instr::NoOp,
+                        };
                         let enemy = self.expr(&args[2..3]);
                         let ore = (kind == UlocKind::Ore).then_some(self.expr(&args[3..4]));
                         // The public grammar always carries an ore operand,
@@ -1036,6 +1015,18 @@ impl Assembler {
                         let index = self.expr(if legacy { &args[1..2] } else { &args[2..3] });
                         return Instr::Lookup(kind, index, result);
                     }
+                    // A registered ContentType can have an empty logic
+                    // table. Its instruction still binds both operands
+                    // and clears the destination on every execution.
+                    if include_str!("../game/content_counts.tsv")
+                        .lines()
+                        .skip(1)
+                        .any(|row| row.split('\t').nth(1) == Some(args[0].as_str()))
+                    {
+                        let result = self.var(&args[1]);
+                        self.expr(&args[2..3]);
+                        return Instr::Set(result, Expr::Content(LObject::Null));
+                    }
                 }
                 self.warn_unsupported("lookup");
                 Instr::NoOp
@@ -1056,10 +1047,12 @@ impl Assembler {
                 } else {
                     Action::set(kind.unwrap_or("pos"))
                 };
-                let Some(action) = action else {
+                // makemarker uses a free string. An unregistered name
+                // still consumes operands but creates nothing at runtime.
+                if !make && action.is_none() {
                     self.warn_unsupported(name);
                     return Instr::NoOp;
-                };
+                }
                 let id = args
                     .get(1)
                     .map_or(Expr::Num(0.), |v| self.expr(std::slice::from_ref(v)));
@@ -1323,7 +1316,12 @@ impl Assembler {
                 // Official LogicIO ApplyStatusStatement:
                 // status <clear> <effect> <unit> <duration>
                 if args.len() >= 3 {
-                    if let Some(clear) = parse_status_clear(&args[0]) {
+                    let clear = if self.legacy_aliases {
+                        parse_status_clear(&args[0])
+                    } else {
+                        Some(args[0].eq_ignore_ascii_case("true"))
+                    };
+                    if let Some(clear) = clear {
                         // Only 160.9 rewrites a legacy bare effect name.
                         // In 160.5 it is still an ordinary variable.
                         let legacy = (self.version == SimulationVersion::Current)
@@ -1491,9 +1489,7 @@ impl Assembler {
 
     fn warn_unsupported(&mut self, name: &str) {
         if self.warned.insert(name.to_string()) {
-            log::warn!(
-                "logic: statement '{name}' is not supported yet (phase 1); compiled to NoOp"
-            );
+            log::warn!("Invalid logic instruction '{name}' compiled to NoOp");
         }
         // The located diagnostic is appended by the pass-2 NoOp detector.
     }

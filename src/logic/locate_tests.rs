@@ -54,6 +54,11 @@ fn logic_locations_and_tile_layers_match_bound_units_teams_and_visibility() {
         (17, 14, 384, 1, false),
         (26, 12, 306, 2, false),
         (15, 3, 432, 1, false),
+        (7, 18, 353, 1, false),
+        (15, 29, 426, 2, false),
+        (21, 9, 282, 1, false),
+        (22, 3, 393, 2, false),
+        (8, 28, 245, 1, false),
     ] {
         let pos = (x << 16) | y;
         let health = crate::game::content::block_health(block) - if damaged { 3.0 } else { 0.0 };
@@ -88,7 +93,15 @@ fn logic_locations_and_tile_layers_match_bound_units_teams_and_visibility() {
             }
             writeln!(data, "unit {kind} {x} {y}").unwrap();
             let mut run = |instruction: &str| {
-                let mut state = ExecutorState::new(compile(instruction).unwrap(), vec![]);
+                let program = crate::logic::compiler::compile_for(
+                    instruction,
+                    false,
+                    false,
+                    crate::compat_target::SimulationVersion::Current,
+                )
+                .0
+                .unwrap();
+                let mut state = ExecutorState::new(program, vec![]);
                 state.bound_unit = Some(id);
                 state.run_tick(Some(&view), 1);
                 let logic = matches!(
@@ -150,6 +163,14 @@ fn logic_locations_and_tile_layers_match_bound_units_teams_and_visibility() {
                 "reactor",
                 "drill",
                 "shield",
+                "extinguisher",
+                "launchPad",
+                "unitCargoUnloadPoint",
+                "unitAssembler",
+                "hasFogRadius",
+                "steamVent",
+                "blockRepair",
+                "synced",
             ] {
                 for enemy in [0, 1] {
                     run(&format!(
@@ -165,7 +186,7 @@ fn logic_locations_and_tile_layers_match_bound_units_teams_and_visibility() {
             run("ucontrol unbind 0 0 0 0 0");
         }
     }
-    assert_eq!(cases, 720);
+    assert_eq!(cases, 976);
     if let Some(path) = std::env::var_os("OXIDE_LOGIC_FIXTURES") {
         std::fs::write(std::path::Path::new(&path).join("logic-locate.txt"), data).unwrap();
     }

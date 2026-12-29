@@ -516,6 +516,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "live_logic_builds_keep_execution_and_absolute_save_links_across_480_ticks",
             "sync_instruction_sends_typed_variables_by_executor_id_only_when_requested",
             "assembled_operand_slots_match_sync_and_processor_save_order",
+            "registered_instructions_keep_defaults_permissions_and_variable_ids",
             "status_operands_resolve_at_execution_time_and_respect_the_selected_revision",
         ], "CheckProcessors", f"OK logic processors build={target.build} ticks=1920 reloads=4 sync=8 slots=222 statuses=96")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
@@ -601,7 +602,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckAvatarCargo", f"OK avatar cargo build={target.build} frames=27 loaded=21 walls=48")
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "logic_locations_and_tile_layers_match_bound_units_teams_and_visibility",
-        ], "CheckLogicLocations", "OK LExecutor locate and getBlock=720")
+        ], "CheckLogicLocations", "OK LExecutor locate and getBlock=976")
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "logic_movement_mining_boost_and_aim_survive_interleaved_orders",
             "logic_mono_keeps_mining_in_flight_for_480_ticks",

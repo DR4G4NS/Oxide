@@ -99,7 +99,7 @@ public final class CheckLogicLocations {
                 }
             }
         }
-        if (mismatches > 0 || cases != 720) throw new AssertionError("mismatches=" + mismatches + " cases=" + cases);
+        if (mismatches > 0 || cases != 976) throw new AssertionError("mismatches=" + mismatches + " cases=" + cases);
         System.out.println("OK LExecutor locate and getBlock=" + cases + " unit types=4 positions=4");
     }
 }

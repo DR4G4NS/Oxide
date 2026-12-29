@@ -627,6 +627,24 @@ Regenerate the constants with
 
 ### Logic variable IDs and versioned status operands
 
+[CheckStatementFields](tools/inspect/CheckStatementFields.java) reads
+`LogicIO.allStatements` and checks the [defaults and privileges](src/logic/compiler/statements.tsv)
+of all 53 registered instructions. Each of the 2,610 assemblies compares
+the ordered writable variables and whether the statement runs, occupies an
+inert slot or is absent. Cases cover missing and excess operands, 362 enum
+choices in 26 fields and both settings of `allowLogicData`. The standalone
+compiler still accepts historical Oxide shorthand. Installed programs
+use the defaults for the selected release.
+
+The same probe runs 8,136 `lookup` instructions. All 18 content types
+assemble. Only blocks, units, items, liquids and teams have lookup tables.
+The others overwrite the destination with null. [CheckLogicLocations](tools/inspect/CheckLogicLocations.java)
+compares 976 searches and control operations, including every `BlockFlag`
+accepted by `ulocate`. Run
+`cargo test --locked --lib logic::tests::statements -- --test-threads=1`
+and the four-JAR gate. Running `CheckStatementFields` with no arguments
+prints the default rows. Pass `--enums` for the [enum cases](src/logic/tests/enums.tsv).
+
 [CheckProcessors](tools/inspect/CheckProcessors.java) compares the order
 of all writable variables for 222 programs, eight typed sync packets
 handled by the official client decoder and 96 status changes. Both builds

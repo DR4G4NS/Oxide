@@ -177,7 +177,7 @@ pub struct DrawSpec {
     pub p4: Expr,
 }
 
-/// Compiled instruction (LExecutor instruction subset).
+/// An instruction in the headless executor.
 #[derive(Clone, Debug)]
 pub enum Instr {
     Set(usize, Expr),
@@ -229,7 +229,7 @@ pub enum Instr {
     /// strings, null) binds nothing, mirroring the official instanceof
     /// dispatch.
     UbindExpr(Expr),
-    /// unit control subcommand (phase 2 subset).
+    /// Unit control subcommand.
     Ucontrol(UcOp),
     /// radar t1 t2 t3 sort from order output.
     Radar(RadarSpec),
@@ -439,7 +439,7 @@ pub struct UlocSpec {
     pub y: usize,
 }
 
-/// `ucontrol` subcommands (unsupported ones compile to NoOp).
+/// Actions on the unit bound to a processor.
 #[derive(Clone, Debug)]
 pub enum UcOp {
     Move(Expr, Expr),
@@ -588,7 +588,13 @@ pub enum UlocGroup {
     Reactor,
     Drill,
     Shield,
+    LaunchPad,
+    CargoUnload,
     Unit,
+    FogRadius,
+    SteamVent,
+    BlockRepair,
+    Synced,
     All,
 }
 
@@ -602,11 +608,17 @@ impl UlocGroup {
             "factory" => UlocGroup::Factory,
             "repair" => UlocGroup::Repair,
             "battery" => UlocGroup::Battery,
-            "resupply" => UlocGroup::Resupply,
+            "extinguisher" | "resupply" => UlocGroup::Resupply,
             "reactor" => UlocGroup::Reactor,
             "drill" => UlocGroup::Drill,
             "shield" => UlocGroup::Shield,
-            "unit" => UlocGroup::Unit,
+            "launchPad" => UlocGroup::LaunchPad,
+            "unitCargoUnloadPoint" => UlocGroup::CargoUnload,
+            "unitAssembler" | "unit" => UlocGroup::Unit,
+            "hasFogRadius" => UlocGroup::FogRadius,
+            "steamVent" => UlocGroup::SteamVent,
+            "blockRepair" => UlocGroup::BlockRepair,
+            "synced" => UlocGroup::Synced,
             "all" => UlocGroup::All,
             _ => return None,
         })
@@ -658,9 +670,7 @@ pub struct ExecutorState {
     /// World processors (block 443) execute privileged LExecutor code;
     /// ordinary micro/logic/hyper processors remain unprivileged.
     pub privileged: bool,
-    /// P0-7: set when strict mode rejected this program (unsupported or
-    /// malformed statements). A rejected executor never runs, so the server
-    /// fails loudly instead of executing a silently-degraded program.
+    /// A program rejected by the host's strict mode does not run.
     pub rejected: bool,
     /// Local elapsed ticks for standalone execution and sync cadence.
     pub exec_time: f64,
@@ -1520,10 +1530,10 @@ pub fn run_instruction(
             state.write_sensor(*result, SensorValue::Obj(object));
         }
         Instr::Marker(spec) => {
-            if let Some(view) = world.filter(|_| state.privileged) {
+            if let (Some(view), Some(action)) = (world.filter(|_| state.privileged), spec.action) {
                 let id = state.eval(&spec.id).num() as i32;
                 let args = std::array::from_fn(|i| state.eval(&spec.operands[i]));
-                view.marker(spec.action, id, &args, &mut state.text_buffer);
+                view.marker(action, id, &args, &mut state.text_buffer);
             }
         }
         Instr::LocalePrint(key) => {

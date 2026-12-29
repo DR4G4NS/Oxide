@@ -173,6 +173,7 @@ public final class CheckProcessors {
         checkSync(Path.of(args[0],"logic-variables.bin"));
         int slots=checkSlots(Path.of(args[0],"logic-slots-"+Version.buildString()+".bin"));
         int statuses=checkStatuses(Path.of(args[0],"logic-status-"+Version.buildString()+".bin"));
+        CheckStatementFields.check(Path.of(args[0]));
         System.out.println("OK logic processors build="+Version.buildString()+" ticks=1920 reloads=4 sync=8 slots="+slots+" statuses="+statuses);
     }
 }

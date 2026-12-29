@@ -30,7 +30,13 @@ impl UlocGroup {
             Self::Resupply => 8,
             Self::Drill => 9,
             Self::Shield => 10,
+            Self::LaunchPad => 11,
+            Self::CargoUnload => 12,
             Self::Unit => 13,
+            Self::FogRadius => 14,
+            Self::SteamVent => 15,
+            Self::BlockRepair => 16,
+            Self::Synced => 17,
             Self::All => return true,
         };
         content::block_stats(block).flags & (1 << bit) != 0

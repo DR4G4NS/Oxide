@@ -15,6 +15,7 @@ mod radars;
 mod roster;
 mod source;
 mod spawn;
+mod statements;
 mod terrain_save;
 use super::view::{mathf_range_from_unit, spawn_world_position, SPAWN_POSITION_JITTER};
 use super::*;
@@ -384,11 +385,19 @@ fn printchar_stop_packcolor_unpackcolor_compile() {
 }
 
 #[test]
-fn unsupported_statements_compile_to_noop() {
-    // Statements without a supported form compile to NoOp without
-    // killing the program; ubind executes for real (P0-02) and must
-    // not disturb surrounding statements.
-    let state = run("set x 1\nubind @dagger\nset y 2", 1, 8);
+fn unknown_statements_preserve_the_counter_and_diagnose_the_source_line() {
+    let source = "set x 1\n# skip\nunknownOp value\nubind @dagger\nset y 2";
+    let (program, diagnostics) = compile_report(source);
+    let p = program.unwrap();
+    assert_eq!(
+        diagnostics,
+        ["statement 'unknownOp' at line 3 compiled to NoOp"]
+    );
+    assert!(matches!(
+        p.instructions.as_slice(),
+        [Instr::Set(..), Instr::NoOp, Instr::Ubind(0), Instr::Set(..)]
+    ));
+    let state = run(source, 1, 4);
     assert_eq!(var_num(&state, "x"), 1.0);
     assert_eq!(var_num(&state, "y"), 2.0);
 }
