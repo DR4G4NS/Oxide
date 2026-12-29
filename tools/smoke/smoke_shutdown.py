@@ -67,6 +67,33 @@ def rejected_write(binary, trial, port):
     print("SMOKE_OK shutdown write failure reported")
 
 
+def invalid_admin(binary, trial):
+    directory = trial / "invalid-admin"
+    directory.mkdir()
+    admin = directory / "admin-data.json"
+    original = b'{"admins":["legacy"],"whitelist_enabled":true,'
+    admin.write_bytes(original)
+    result = subprocess.run(
+        [binary, "--no-tui", "--bind", "127.0.0.1", "--port", "0"],
+        input=b"exit\n", cwd=directory, timeout=20,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    )
+    if (not result.returncode or b"Cannot load admin-data.json" not in result.stdout
+            or b"listening on" in result.stdout or admin.read_bytes() != original
+            or (directory / "world-delta.json").exists()):
+        raise RuntimeError("invalid administration data did not prevent hosting")
+    admin.write_bytes(original[:-1] + b"}")
+    result = subprocess.run(
+        [binary, "--no-tui", "--bind", "127.0.0.1", "--port", "0"],
+        input=b"exit\n", cwd=directory, timeout=25, check=True,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    )
+    saved = json.loads(admin.read_bytes())
+    if not saved["whitelist_enabled"] or saved["admins"] != ["legacy"]:
+        raise RuntimeError("legacy grant lost on restart")
+    print("SMOKE_OK admin invalid=preserved legacy=restored")
+
+
 def operator(binary, trial):
     directory = trial / "operator"
     directory.mkdir()
@@ -149,6 +176,7 @@ def main():
         exercise(binary, trial, args.port, method, wave)
     rejected_write(binary, trial, args.port)
     operator(binary, trial)
+    invalid_admin(binary, trial)
 
 
 if __name__ == "__main__":

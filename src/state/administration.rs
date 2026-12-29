@@ -226,10 +226,12 @@ impl Administration {
 
     /// Creates the manager and loads persisted state from `path` when present.
     pub fn with_file(path: PathBuf) -> Self {
-        Self::with_defaults(path, 0, "Mindustry server written in Rust".into())
+        let admin = Self::unloaded(path, 0, "Mindustry server written in Rust".into());
+        admin.load();
+        admin
     }
 
-    pub(crate) fn with_defaults(path: PathBuf, max_players: u32, description: String) -> Self {
+    pub(crate) fn unloaded(path: PathBuf, max_players: u32, description: String) -> Self {
         let admin = Self {
             banned_ips: Arc::new(DashSet::new()),
             banned_uuids: Arc::new(DashSet::new()),
@@ -275,7 +277,6 @@ impl Administration {
             shuffle_mode: Arc::new(RwLock::new("none".to_string())),
         };
         admin.install_default_action_filters();
-        admin.load();
         admin
     }
 
@@ -988,22 +989,30 @@ impl Administration {
 
     /// Loads persisted state from the configured file (if it exists).
     pub fn load(&self) {
+        if let Err(err) = self.try_load() {
+            warn!(
+                "Cannot load admin data {}: {err}",
+                self.file_path().display()
+            );
+        }
+    }
+
+    /// Parse first. Missing files are normal on first boot, but a broken
+    /// file cannot safely be replaced by an empty administration database.
+    pub(crate) fn try_load(&self) -> std::io::Result<()> {
         let path = self.file_path();
         let bytes = match std::fs::read(&path) {
             Ok(bytes) => bytes,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
-            Err(err) => {
-                warn!("Could not read admin data {}: {}", path.display(), err);
-                return;
+            Err(err)
+                if err.kind() == std::io::ErrorKind::NotFound
+                    && std::fs::symlink_metadata(&path).is_err() =>
+            {
+                return Ok(())
             }
+            Err(err) => return Err(err),
         };
-        let data: PersistedAdminData = match serde_json::from_slice(&bytes) {
-            Ok(data) => data,
-            Err(err) => {
-                warn!("Could not parse admin data {}: {}", path.display(), err);
-                return;
-            }
-        };
+        let data: PersistedAdminData = serde_json::from_slice(&bytes)
+            .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
         self.banned_ips.clear();
         for value in data.banned_ips {
             self.banned_ips.insert(value);
@@ -1090,11 +1099,12 @@ impl Administration {
             }
         }
         info!(target: "admin", "Loaded admin data from {}", path.display());
+        Ok(())
     }
 
     /// Atomically writes the current administration state (snapshot first).
     pub fn persist(&self) -> std::io::Result<()> {
-        // Connections and operator commands share one temporary file. Lock
+        // Connections and operator commands share a single database. Lock
         // before the snapshot so an older join cannot overwrite a newer one.
         let _save = self.save_lock.lock();
         // Snapshot every DashSet before serializing (anti-deadlock rule).
@@ -1173,19 +1183,23 @@ impl Administration {
         {
             std::fs::create_dir_all(parent)?;
         }
-        let temporary = path.with_extension("tmp");
+        use std::io::Write;
+        let temporary = path.with_extension(format!("tmp-{:016x}", rand::random::<u64>()));
+        let mut options = std::fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
         {
-            use std::io::Write;
-            let mut options = std::fs::OpenOptions::new();
-            options.create(true).truncate(true).write(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600);
-            }
-            options.open(&temporary)?.write_all(&bytes)?;
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
         }
-        std::fs::rename(temporary, path)
+        let mut file = options.open(&temporary)?;
+        let written = file.write_all(&bytes);
+        drop(file);
+        let committed = written.and_then(|()| std::fs::rename(&temporary, path));
+        if committed.is_err() {
+            let _ = std::fs::remove_file(&temporary);
+        }
+        committed
     }
 
     /// `persist()` that logs failures instead of propagating them; used by the
@@ -1357,6 +1371,42 @@ mod tests {
         ));
         let _ = std::fs::remove_file(&path);
         path
+    }
+
+    #[test]
+    fn admin_reads_are_transactional_and_writes_do_not_reuse_another_slot() {
+        let path = temp_file("recovery");
+        let old_temp = path.with_extension("tmp");
+        let legacy = br#"{"admins":["legacy"],"whitelist_enabled":true}"#;
+        std::fs::write(&path, legacy).unwrap();
+        std::fs::write(&old_temp, "unrelated").unwrap();
+        let admin = Administration::with_file(path.clone());
+        assert!(admin.is_admin("legacy") && admin.is_whitelist_enabled());
+        std::fs::write(&path, &legacy[..legacy.len() - 1]).unwrap();
+        assert_eq!(
+            admin.try_load().unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
+        );
+        assert!(admin.is_admin("legacy") && admin.is_whitelist_enabled());
+        assert_eq!(std::fs::read(&path).unwrap(), &legacy[..legacy.len() - 1]);
+        std::fs::write(&path, legacy).unwrap();
+        admin.persist().unwrap();
+        assert_eq!(std::fs::read_to_string(&old_temp).unwrap(), "unrelated");
+        let reload = Administration::with_file(path.clone());
+        assert!(reload.is_admin("legacy") && reload.is_whitelist_enabled());
+        std::fs::remove_file(old_temp).unwrap();
+        std::fs::remove_file(&path).unwrap();
+
+        // A temporary file must not survive a failed final rename.
+        std::fs::create_dir(&path).unwrap();
+        let prefix = path.file_stem().unwrap().to_string_lossy();
+        assert!(reload.persist().is_err());
+        let names = std::fs::read_dir(path.parent().unwrap()).unwrap();
+        assert!(!names.flatten().any(|entry| entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(&format!("{prefix}.tmp-"))));
+        std::fs::remove_dir(path).unwrap();
     }
 
     #[test]

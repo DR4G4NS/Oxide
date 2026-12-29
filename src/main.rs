@@ -34,7 +34,11 @@ fn log_filter(debug: bool) -> EnvFilter {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = ServerConfig::command().get_matches();
     let config = ServerConfig::from_arg_matches(&args).unwrap_or_else(|err| err.exit());
-    let admin = config.administration(&args, "admin-data.json".into());
+    let admin = config
+        .try_administration(&args, "admin-data.json".into())
+        .map_err(|err| {
+            std::io::Error::new(err.kind(), format!("Cannot load admin-data.json: {err}"))
+        })?;
     let port = config.game_port(&args, &admin);
     let use_tui = config.should_use_tui(
         std::io::stdin().is_terminal(),

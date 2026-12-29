@@ -95,7 +95,24 @@ impl ServerConfig {
     /// CLI options take precedence over saved console edits. A default supplied
     /// by clap should not undo a deliberate change on the next restart.
     pub fn administration(&self, args: &clap::ArgMatches, path: PathBuf) -> Administration {
-        let admin = Administration::with_defaults(path, self.max_players, self.description.clone());
+        let admin = Administration::unloaded(path, self.max_players, self.description.clone());
+        admin.load();
+        self.apply_listing(args, admin)
+    }
+
+    /// The dedicated server cannot accept connections without its saved
+    /// access policy. Keep the original infallible library API for callers.
+    pub fn try_administration(
+        &self,
+        args: &clap::ArgMatches,
+        path: PathBuf,
+    ) -> std::io::Result<Administration> {
+        let admin = Administration::unloaded(path, self.max_players, self.description.clone());
+        admin.try_load()?;
+        Ok(self.apply_listing(args, admin))
+    }
+
+    fn apply_listing(&self, args: &clap::ArgMatches, admin: Administration) -> Administration {
         let use_arg = |key| args.value_source(key) == Some(clap::parser::ValueSource::CommandLine);
         if use_arg("max_players") {
             admin.set_startup_limit(self.max_players);
