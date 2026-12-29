@@ -143,7 +143,8 @@ fn measure(r: &mut Bytes<'_>, block: i16, v: u8) -> Result<()> {
         421 => skip(r, 12)?,
         422..=424 => skip(r, 8)?,
         430 | 442 | 445 => {
-            r.read_utf()?;
+            let length = usize::from(r.read_us()?);
+            skip(r, length)?;
         }
         432..=434 | 443 => logic(r, block, v)?,
         435 | 436 | 444 => {

@@ -18,33 +18,8 @@ pub(crate) struct Display {
     pub operations: i64,
 }
 
-pub(crate) fn message_config(block: i16, raw: &[u8]) -> Option<String> {
-    let (4, bytes) = raw.split_first()? else {
-        return None;
-    };
-    let mut input = Cursor::new(bytes);
-    let value = input.read_typeio_string().ok()??;
-    let stats = logic_stats(block);
-    if stats.text == 0
-        || input.position() != bytes.len() as u64
-        || value.encode_utf16().count() > stats.text
-    {
-        return None;
-    }
-    let mut lines = 0;
-    let value = value
-        .trim_matches(|c: char| c <= ' ')
-        .chars()
-        .filter(|&c| {
-            if c != '\n' {
-                return true;
-            }
-            lines += 1;
-            lines <= stats.newlines + 1
-        })
-        .collect();
-    Some(value)
-}
+pub(crate) mod message;
+pub(crate) use message::message_config;
 
 pub(crate) fn valid_canvas(block: i16, object: &[u8]) -> bool {
     let len = logic_stats(block).canvas_bytes();
@@ -155,16 +130,7 @@ pub(crate) fn write_display(out: &mut Vec<u8>, tile: &DynamicTile) -> Result<()>
 pub(crate) fn read_tail(tile: &mut DynamicTile, raw: &[u8], revision: u8) -> Result<()> {
     let mut input = Cursor::new(raw);
     match tile.block {
-        430 | 442 | 445 => {
-            let message = input.read_utf()?;
-            if input.position() != raw.len() as u64 {
-                return Err(invalid());
-            }
-            let mut config = vec![4];
-            config.write_typeio_string(Some(&message))?;
-            tile.message = Some(message);
-            tile.config = config;
-        }
+        430 | 442 | 445 => message::read(tile, raw)?,
         431 | 446 if revision == 1 && raw.len() == 1 => {
             tile.enabled = input.read_bool()?;
             tile.config = vec![10, u8::from(tile.enabled)];

@@ -1215,11 +1215,14 @@ pub fn run_instruction(
         }
         Instr::PrintFlush(target) => {
             let target = state.eval(target);
-            state.unpaired_text = None;
-            let text = std::mem::take(&mut state.text_buffer);
             if let Some(w) = world {
-                w.write_message(&target, &text, state.privileged);
+                if let Some(raw) = &state.unpaired_text {
+                    w.write_message_units(&target, raw, state.privileged);
+                } else {
+                    w.write_message(&target, &state.text_buffer, state.privileged);
+                }
             }
+            state.clear_text();
         }
         Instr::ControlEnabled(target, value) => {
             let target = state.eval(target);

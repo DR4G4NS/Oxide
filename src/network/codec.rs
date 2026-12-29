@@ -62,72 +62,39 @@ pub fn read_modified_utf8_public<R: Read + ?Sized>(r: &mut R) -> std::io::Result
     let len = r.read_u16::<BigEndian>()?;
     let mut buf = vec![0u8; len as usize];
     r.read_exact(&mut buf)?;
-    let mut out = String::with_capacity(len as usize);
-    let mut i = 0usize;
-    while i < buf.len() {
-        let b = buf[i];
-        if b & 0x80 == 0 {
-            out.push(b as char);
-            i += 1;
-        } else if b & 0xE0 == 0xC0 {
-            if i + 1 >= buf.len() {
-                return Err(Error::new(
-                    ErrorKind::InvalidData,
-                    "truncated MUTF-8 2-byte",
-                ));
-            }
-            let c = (((b & 0x1F) as u32) << 6) | ((buf[i + 1] & 0x3F) as u32);
-            out.push(
-                char::from_u32(c).ok_or_else(|| {
-                    Error::new(ErrorKind::InvalidData, "invalid MUTF-8 code point")
-                })?,
-            );
-            i += 2;
-        } else if b & 0xF0 == 0xE0 {
-            if i + 2 >= buf.len() {
-                return Err(Error::new(
-                    ErrorKind::InvalidData,
-                    "truncated MUTF-8 3-byte",
-                ));
-            }
-            let c = (((b & 0x0F) as u32) << 12)
-                | (((buf[i + 1] & 0x3F) as u32) << 6)
-                | ((buf[i + 2] & 0x3F) as u32);
-            // Surrogate halves are combined back into the supplementary code
-            // point exactly like DataInput.readUTF.
-            if (0xD800..0xDC00).contains(&c) {
-                if i + 5 >= buf.len() {
-                    return Err(Error::new(
-                        ErrorKind::InvalidData,
-                        "truncated surrogate pair",
-                    ));
-                }
-                let b2 = buf[i + 3];
-                let c2 = (((b2 & 0x0F) as u32) << 12)
-                    | (((buf[i + 4] & 0x3F) as u32) << 6)
-                    | ((buf[i + 5] & 0x3F) as u32);
-                if !(0xDC00..0xE000).contains(&c2) {
-                    return Err(Error::new(ErrorKind::InvalidData, "invalid low surrogate"));
-                }
-                let combined = 0x10000 + ((c - 0xD800) << 10) + (c2 - 0xDC00);
-                out.push(char::from_u32(combined).ok_or_else(|| {
-                    Error::new(ErrorKind::InvalidData, "invalid supplementary code point")
-                })?);
-                i += 6;
-            } else {
-                out.push(char::from_u32(c).ok_or_else(|| {
-                    Error::new(ErrorKind::InvalidData, "invalid MUTF-8 code point")
-                })?);
-                i += 3;
-            }
-        } else {
-            return Err(Error::new(
-                ErrorKind::InvalidData,
-                "invalid MUTF-8 lead byte",
-            ));
-        }
+    if buf.is_ascii() {
+        return Ok(String::from_utf8(buf).expect("ASCII is valid UTF-8"));
     }
-    Ok(out)
+    let units = decode_modified_utf8_units(&buf)?;
+    String::from_utf16(&units)
+        .map_err(|_| Error::new(ErrorKind::InvalidData, "invalid MUTF-8 surrogate pair"))
+}
+
+/// DataInput.readUTF works in Java char units. A message block can contain a
+/// lone surrogate at a print limit. Ordinary protocol strings still require
+/// valid pairs when converted to a Rust String.
+pub(crate) fn decode_modified_utf8_units(buf: &[u8]) -> std::io::Result<Vec<u16>> {
+    let mut units = Vec::with_capacity(buf.len());
+    let mut input = buf.iter().copied();
+    let invalid = || Error::new(ErrorKind::InvalidData, "malformed MUTF-8 sequence");
+    while let Some(first) = input.next() {
+        let (value, rest) = match first {
+            0..=127 => (first, 0),
+            0xc0..=0xdf => (first & 31, 1),
+            0xe0..=0xef => (first & 15, 2),
+            _ => return Err(invalid()),
+        };
+        let mut code = u16::from(value);
+        for _ in 0..rest {
+            let byte = input
+                .next()
+                .filter(|b| b & 0xc0 == 0x80)
+                .ok_or_else(invalid)?;
+            code = (code << 6) | u16::from(byte & 63);
+        }
+        units.push(code);
+    }
+    Ok(units)
 }
 
 impl<R: Read + ?Sized> Reads for R {}
@@ -191,30 +158,22 @@ pub trait Writes: Write {
 /// surrogate half). Byte-for-byte identical to what the official client
 /// produces with `Writes.str`, which keeps every protocol string in sync.
 pub fn encode_modified_utf8(val: &str) -> Vec<u8> {
-    let mut out = Vec::with_capacity(val.len() + val.len() / 2);
-    for ch in val.chars() {
-        let c = ch as u32;
-        if c == 0 {
-            out.extend_from_slice(&[0xC0, 0x80]);
-        } else if c <= 0x7F {
-            out.push(c as u8);
-        } else if c <= 0x7FF {
-            out.push(0xC0 | ((c >> 6) as u8));
-            out.push(0x80 | ((c & 0x3F) as u8));
-        } else if c <= 0xFFFF {
-            out.push(0xE0 | ((c >> 12) as u8));
-            out.push(0x80 | (((c >> 6) & 0x3F) as u8));
-            out.push(0x80 | ((c & 0x3F) as u8));
-        } else {
-            // supplementary plane: surrogate pair, 3 bytes each
-            let v = c - 0x10000;
-            let hi = 0xD800 + (v >> 10);
-            let lo = 0xDC00 + (v & 0x3FF);
-            for s in [hi, lo] {
-                out.push(0xE0 | ((s >> 12) as u8));
-                out.push(0x80 | (((s >> 6) & 0x3F) as u8));
-                out.push(0x80 | ((s & 0x3F) as u8));
+    encode_modified_utf8_units(val.encode_utf16())
+}
+
+pub(crate) fn encode_modified_utf8_units(units: impl Iterator<Item = u16>) -> Vec<u8> {
+    let mut out = Vec::with_capacity(units.size_hint().0);
+    for unit in units {
+        match unit {
+            1..=0x7f => out.push(unit as u8),
+            0..=0x7ff => {
+                out.extend_from_slice(&[0xc0 | (unit >> 6) as u8, 0x80 | (unit & 63) as u8])
             }
+            _ => out.extend_from_slice(&[
+                0xe0 | (unit >> 12) as u8,
+                0x80 | ((unit >> 6) & 63) as u8,
+                0x80 | (unit & 63) as u8,
+            ]),
         }
     }
     out
@@ -443,6 +402,25 @@ mod tests {
         // CJK (3 bytes in both)
         let cjk = encode_modified_utf8("中文");
         assert_eq!(cjk, "中文".as_bytes());
+    }
+
+    #[test]
+    fn modified_utf8_separates_java_char_units_from_rust_strings() {
+        let units: Vec<u16> = (0..=u16::MAX).collect();
+        let encoded = encode_modified_utf8_units(units.iter().copied());
+        assert_eq!(decode_modified_utf8_units(&encoded).unwrap(), units);
+        for bad in [
+            &[0x80][..],
+            &[0xc2],
+            &[0xc0, 0],
+            &[0xe0, 0x80],
+            &[0xe0, 65, 66],
+            &[0xf0, 0x90, 0x80, 0x80],
+        ] {
+            assert!(decode_modified_utf8_units(bad).is_err());
+        }
+        let mut half = &[0, 3, 0xed, 0xa0, 0x80][..];
+        assert!(half.read_utf().is_err());
     }
 
     #[test]

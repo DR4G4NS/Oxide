@@ -24,15 +24,7 @@ pub(crate) fn value(t: &DynamicTile) -> io::Result<Vec<u8>> {
     Ok(match t.block {
         228 | 229 => vec![10, u8::from(t.door_open)],
         431 | 446 => vec![10, u8::from(t.enabled)],
-        430 | 442 | 445 => {
-            let mut bytes = vec![4];
-            let message = t
-                .message
-                .clone()
-                .or_else(|| logic_io::message_config(t.block, &t.config));
-            bytes.write_typeio_string(Some(message.as_deref().unwrap_or_default()))?;
-            bytes
-        }
+        430 | 442 | 445 => logic_io::message::config(t)?,
         262 | 263 | 271 | 293 | 294 | 402 | 403 => {
             if t.config.len() == 9 && t.config[0] == 7 {
                 return Ok(t.config.clone());

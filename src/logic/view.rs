@@ -119,11 +119,7 @@ impl<'a> WorldView<'a> {
         let tile = self.world.tiles.get(&pos)?;
         if matches!(tile.block, 430 | 442 | 445) {
             let index = usize::try_from(addr.num() as i32).ok()?;
-            return tile
-                .message
-                .as_deref()?
-                .encode_utf16()
-                .nth(index)
+            return crate::network::buildings::logic_io::message::character(&tile, index)
                 .map(|c| SensorValue::Num(f64::from(c)));
         }
         if !privileged && (tile.team != team || matches!(tile.block, 443 | 444)) {
@@ -177,11 +173,12 @@ impl<'a> WorldView<'a> {
         }
     }
 
-    /// Official `PrintFlushI.run` gate (desktop 158.1 offsets 20-54): the
-    /// target must be a MessageBuild AND (executor privileged OR (same team
-    /// AND block not privileged)); the textBuffer is capped at
-    /// `MessageBlock.maxTextLength` (400, JAR MessageBlock offsets 5-11).
+    /// Write a Unicode message using the same permissions as printflush.
     pub fn write_message(&self, target: &LVar, text: &str, privileged: bool) {
+        self.write_message_units(target, &text.encode_utf16().collect::<Vec<_>>(), privileged);
+    }
+
+    pub(super) fn write_message_units(&self, target: &LVar, text: &[u16], privileged: bool) {
         let LObject::Building(pos) = target.objval else {
             return;
         };
@@ -190,24 +187,10 @@ impl<'a> WorldView<'a> {
         // the same map (get). Resolve the team before taking the guard.
         let processor_team = self.processor_team();
         if let Some(mut tile) = self.world.tiles.get_mut(&pos) {
-            let message_block = matches!(tile.block, 430 | 442 | 445);
-            if message_block {
-                let owned = privileged || (tile.team == processor_team && tile.block != 445);
-                if owned {
-                    // PrintFlushI appends min(textBuffer.length,
-                    // maxTextLength) — a UTF-16 code-unit cap.
-                    let max = crate::game::logic_blocks::logic_stats(tile.block).text;
-                    let mut length = 0;
-                    let mut capped = String::new();
-                    for character in text.chars() {
-                        length += character.len_utf16();
-                        if length > max {
-                            break;
-                        }
-                        capped.push(character);
-                    }
-                    tile.message = Some(capped);
-                }
+            if matches!(tile.block, 430 | 442 | 445)
+                && (privileged || tile.team == processor_team && tile.block != 445)
+            {
+                crate::network::buildings::logic_io::message::print(&mut tile, text);
             }
         }
     }

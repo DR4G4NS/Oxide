@@ -217,3 +217,112 @@ fn legacy_large_canvas_indices_survive_expansion_and_text_uses_java_lengths() {
     assert!(logic_io::read_tail(&mut message, &[0, 2, 0], 0).is_err());
     assert!(logic_io::read_tail(&mut message, &[0, 0, 0], 0).is_err());
 }
+
+#[test]
+fn message_blocks_keep_utf16_at_printflush_config_sync_and_both_reload_paths() {
+    let (world, processor_pos) = ubind_world(1);
+    let out = dashmap::DashMap::new();
+    let view = WorldView {
+        world: &world,
+        processor_pos,
+        out: &out,
+    };
+    let mut data = Vec::new();
+    let target = LVar::new_obj("", LObject::Building(POS));
+    let cases = [
+        "printchar 55357\nprintchar 56832".to_string(),
+        "printchar 55357".to_string(),
+        "printchar 56832".to_string(),
+        "printchar 55296\nprint \"Hi\"\nprintchar 56320".to_string(),
+        format!("print \"{}🚀!\"", ".".repeat(399)),
+        format!("print \"{}{{1}}x\"\nformat \"abc🚀\"", ".".repeat(396)),
+        "print \"  {1}{0} \"\nformat 1\nformat 2\nprintchar 55296\nprintchar 32".to_string(),
+        "printchar 0\nprintchar 65535\nprintchar 65533\nprintchar 0".to_string(),
+    ];
+    let mut checks = [0usize; 3];
+    for block in [430, 442, 445] {
+        for (team, privileged) in [(1, false), (2, false), (2, true)] {
+            for program in &cases {
+                let code = format!("{program}\nprintflush target");
+                data.write_utf(&code).unwrap();
+                let tile = DynamicTile {
+                    position: POS,
+                    block,
+                    team,
+                    health: crate::game::content::block_health(block),
+                    ..Default::default()
+                };
+                world.tiles.insert(POS, tile);
+                let mut state = ExecutorState::new(compile(&code).unwrap(), vec![]);
+                state.privileged = privileged;
+                let slot = state.program.var_index("target").unwrap();
+                state.vars[slot] = target.clone();
+                let steps = state.program.instructions.len();
+                state.run_tick(Some(&view), steps - 1);
+                let mut expected = state.text_units();
+                expected.truncate(400);
+                state.run_tick(Some(&view), 1);
+                assert!(state.text_units().is_empty());
+                if !privileged && (team != 1 || block == 445) {
+                    expected.clear();
+                }
+                let saved = world.tiles.get(&POS).unwrap().clone();
+                let mut raw = Vec::new();
+                logic_io::message::write(&saved, &mut raw).unwrap();
+                let config = logic_io::message::config(&saved).unwrap();
+                assert_eq!(config[2..], raw);
+                assert!(valid_tile_config(block, &config));
+                sized(&mut data, &raw);
+                let mut full = vec![];
+                snapshot::encode_message_sync(&mut full, &saved).unwrap();
+                assert!(full.ends_with(&raw));
+                sized(&mut data, &full);
+                let json: DynamicTile =
+                    serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
+                let mut native = DynamicTile {
+                    block,
+                    team,
+                    position: POS,
+                    ..Default::default()
+                };
+                crate::engine::save_io::apply_msav_building_tail(&mut native, &raw).unwrap();
+                let mut configured = native.clone();
+                configured.config = config.clone();
+                configured.message = logic_io::message_config(block, &config);
+                for (step, tile) in [saved, json, native, configured].into_iter().enumerate() {
+                    let mut restored = vec![];
+                    logic_io::message::write(&tile, &mut restored).unwrap();
+                    let units =
+                        crate::network::codec::decode_modified_utf8_units(&restored[2..]).unwrap();
+                    if step < 3 {
+                        assert_eq!(units, expected);
+                    }
+                    sized(&mut data, &restored);
+                    world.tiles.insert(POS, tile);
+                    let len = number(Some(view.sensor(&target, LAccess::BufferSize)));
+                    assert_eq!(len, units.len() as i32);
+                    data.write_i(len).unwrap();
+                    for index in -1..=len {
+                        let value = number(view.read_value(
+                            &target,
+                            &LVar::new_num("", f64::from(index)),
+                            false,
+                        ));
+                        assert_eq!(
+                            value,
+                            units.get(index as usize).copied().map_or(-1, i32::from)
+                        );
+                        data.write_i(value).unwrap();
+                        checks[1] += 1;
+                    }
+                    checks[0] += 1;
+                    checks[2] += usize::from(String::from_utf16(&units).is_err());
+                }
+            }
+        }
+    }
+    assert_eq!(checks, [288, 16931, 120]);
+    if let Some(dir) = std::env::var_os("OXIDE_BUILDING_FIXTURES") {
+        std::fs::write(std::path::Path::new(&dir).join("messages.bin"), data).unwrap();
+    }
+}

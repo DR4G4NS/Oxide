@@ -655,6 +655,14 @@ occurrence of the lowest single-digit placeholder. A pair issued by two
 ending in a high surrogate, numeric rounding and object truncation at 400
 units. Run `cargo test --locked --lib logic::tests::text -- --test-threads=1`.
 
+[CheckMessageUnits](tools/inspect/CheckMessageUnits.java) follows 72 flushes
+to three types of message blocks. It compares native tails, snapshots, JSON
+reloads and player edits with 16,931 reads. A Java char can remain unpaired.
+The existing TypeIO configuration preserves it as modified UTF-8 while JSON
+retains a valid string projection. Both real clients check two consecutive
+format operations and a pair formed by separate instructions after more
+than 360 ticks and a periodic block snapshot in the mixed survival test.
+
 ### Logic variable IDs and versioned status operands
 
 [CheckStatementFields](tools/inspect/CheckStatementFields.java) reads

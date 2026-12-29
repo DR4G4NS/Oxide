@@ -569,6 +569,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "access_constants_survive_variable_sync_sensing_and_native_reload",
         ], "CheckLogicAccess", f"OK logic properties build={target.build} access=77 sync=77 sensors=385")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "message_blocks_keep_utf16_at_printflush_config_sync_and_both_reload_paths",
+        ], "CheckMessageUnits", f"OK message units build={target.build} writes=72 records=288 reads=16931 partial=120")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "logic_io_matches_packed_canvases_messages_and_displays_after_reload",
         ], "CheckLogicIO", f"OK logic I/O build={target.build} pixels=960 text=228 displays=3 switches=2 ticks=1440 snapshots=3")
         fixture_probe(jar_path, tmp_path, "OXIDE_CLIENT_FIXTURES", [

@@ -877,11 +877,8 @@ pub fn encode_accelerator_sync(
 }
 
 pub fn encode_message_sync(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io::Result<()> {
-    use crate::network::codec::Writes;
-    // MessageBuild.write / WorldMessageBuild.write: super + write.str(text).
     encode_simple_wall_sync(output, tile)?;
-    output.write_utf(tile.message.as_deref().unwrap_or(""))?;
-    Ok(())
+    super::logic_io::message::write(tile, output)
 }
 
 pub fn encode_switch_sync(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io::Result<()> {
