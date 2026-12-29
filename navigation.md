@@ -1773,13 +1773,16 @@ trace resumes 12 interrupted bursts through the JSON combat record.
 Run `cargo test --locked --lib turrets::tests::flight -- --test-threads=1`
 for these trials and a pickup and drop with two identical turrets.
 
-[CheckAirSupport](tools/inspect/CheckAirSupport.java) carries 12 types of
+[CheckAirSupport](tools/inspect/CheckAirSupport.java) carries 15 types of
 support buildings and launch pads on a Disrupt. Its lack of an allied
 healing pulse or a bullet shield isolates the equipment from the carrier.
-The 36 layouts compare 17,280 steps. A damaged Duo gains health or
+The 46 layouts compare 22,080 steps. A damaged Duo gains health or
 overdrive, a Dagger receives repairs, Parallax pulls a Flare and Segment
 intercepts incoming rounds. The comparison also tracks force field
-buildup and checks the origin of each launch. Pausing payload updates
+buildup, shockwave reload and the origin of each launch. A mobile Regen
+Projector retains its targets until a map edit. With one projector in flight
+and another on the ground, only the first one commits the pending repairs
+within the same update. Pausing payload updates
 and disabling the building are separate cases.
 
 [CheckAirProduction](tools/inspect/CheckAirProduction.java) compares 30

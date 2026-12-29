@@ -24,6 +24,7 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
         (r.editor, !r.editor && r.can_game_over)
     };
     let mut dirty = world.persistence_dirty.swap(false, Ordering::Relaxed);
+    crate::network::economy::regen::begin(world);
     crate::logic::roster::begin(world);
     let initial_hostiles = teams::sample(world);
     *world.strategy.frame_hostiles.lock() = Some(initial_hostiles);

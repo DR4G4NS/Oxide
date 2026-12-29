@@ -171,20 +171,8 @@ pub(crate) fn update(
 ) -> bool {
     let key = t.position;
     let generation = t.generation;
-    let now = *world.game_state.simulation_time.read();
-    initialize(&mut t, &world.game_state);
-    let cheat = world.wave_rules.read().team_rule(t.team).cheat;
-    let check = charge(&mut t, energy, dt, now, cheat);
-    let targets = if check {
-        candidates(world, t.team, building_world_center(key, t.block))
-    } else {
-        vec![]
-    };
-    if !targets.is_empty() {
-        t.production_progress = 0.;
-        t.transport_progress = 1.;
-    }
-    t.transport_progress = (t.transport_progress - dt / SPEC.reload * SPEC.cooldown).clamp(0., 1.);
+    let at = building_world_center(key, t.block);
+    let targets = sample(world, &mut t, dt, energy, at);
     if let Some(mut live) = world
         .tiles
         .get_mut(&key)
@@ -194,6 +182,47 @@ pub(crate) fn update(
     } else {
         return false;
     }
+    hit(world, out, targets);
+    true
+}
+
+pub(crate) fn in_flight(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    t: &mut DynamicTile,
+    dt: f32,
+    at: (f32, f32),
+) -> f32 {
+    let targets = sample(world, t, dt, t.power_stored, at);
+    hit(world, out, targets);
+    efficiency(t)
+}
+
+fn sample(
+    world: &DynamicWorld,
+    t: &mut DynamicTile,
+    dt: f32,
+    energy: f32,
+    at: (f32, f32),
+) -> Vec<i32> {
+    let now = *world.game_state.simulation_time.read();
+    initialize(t, &world.game_state);
+    let cheat = world.wave_rules.read().team_rule(t.team).cheat;
+    let check = charge(t, energy, dt, now, cheat);
+    let targets = if check {
+        candidates(world, t.team, at)
+    } else {
+        vec![]
+    };
+    if !targets.is_empty() {
+        t.production_progress = 0.;
+        t.transport_progress = 1.;
+    }
+    t.transport_progress = (t.transport_progress - dt / SPEC.reload * SPEC.cooldown).clamp(0., 1.);
+    targets
+}
+
+fn hit(world: &DynamicWorld, out: &dyn FrameEmit, targets: Vec<i32>) {
     if !targets.is_empty() {
         world.game_state.extras.destruction.lock().rand.next_float();
         let damage = SPEC
@@ -203,7 +232,6 @@ pub(crate) fn update(
             contacts::damage(world, out, id, damage);
         }
     }
-    true
 }
 
 #[cfg(test)]

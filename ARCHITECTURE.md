@@ -84,6 +84,12 @@ optional JSON `falls` entries preserve transient drag, this movement
 state and pending orphan removal. The payload step runs at the carrier's current pose, even
 during a fall. Building cargo is evaluated at impact.
 
+Portable buildings see their carrier's grid before their consumption
+update. The [Regen Projector](src/network/economy/regen.rs) remembers the
+position of its last target scan until a world edit. A projector in the
+unit group can commit pending repairs before the first placed projector
+runs. Subsequent submissions stay pending until the next simulation step.
+
 The optional [combat record](src/network/combat/checkpoint.rs) in revision
 15 binds the controller and mount clocks to each saved unit ID and type.
 It restores them after the live and falling groups split. It also records

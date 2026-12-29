@@ -23,12 +23,18 @@ use crate::{
     },
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::atomic::Ordering};
 
 pub(crate) const REGEN_PROJECTOR_BLOCK: i16 = SPEC.block;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct Cycle {
+    /// The reference list changes on a world edit, even if the unit has
+    /// crossed the edge of this square since its last scan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scan: Option<(f32, f32)>,
+    #[serde(skip)]
+    revision: Option<u64>,
     targets: bool,
     healed: bool,
     supplied: bool,
@@ -39,6 +45,9 @@ pub struct Cycle {
 impl Cycle {
     pub(crate) fn valid(self, block: i16) -> bool {
         block == SPEC.block
+            && self
+                .scan
+                .is_none_or(|(x, y)| x.is_finite() && y.is_finite())
             && (0. ..=1.).contains(&self.potential)
             && (0. ..=self.potential).contains(&self.efficiency)
             && (0. ..=self.efficiency).contains(&self.optional)
@@ -128,7 +137,9 @@ impl Targets {
         dt: f32,
         pending: &mut HashMap<i32, f32>,
     ) {
-        let (x, y) = building_world_center(t.position, t.block);
+        let (x, y) = c
+            .scan
+            .unwrap_or_else(|| building_world_center(t.position, t.block));
         let mut in_range = vec![];
         self.index.intersect(
             &self.entries,
@@ -236,6 +247,37 @@ fn commit(w: &DynamicWorld, pending: &mut HashMap<i32, f32>) {
     }
 }
 
+pub(crate) fn begin(w: &DynamicWorld) {
+    w.strategy.carried_regen.store(false, Ordering::Relaxed);
+}
+
+/// A carried projector runs in the unit group before the building pass.
+/// Later sources in either group merge into the next frame's pending map.
+pub(crate) fn in_flight(
+    w: &DynamicWorld,
+    t: &mut DynamicTile,
+    dt: f32,
+    at: (f32, f32),
+) -> (f32, f32, bool) {
+    let revision = w.navigation_revision.load(Ordering::Relaxed);
+    let mut c = Cycle::get(t);
+    if c.scan.is_none() || c.revision.is_some_and(|old| old != revision) {
+        c.scan = Some(at);
+    }
+    c.revision = Some(revision);
+    let cheat = w.wave_rules.read().team_rule(t.team).cheat;
+    let work = c.consume(t, t.power_stored, dt, cheat);
+    let queue = &w.game_state.extras.pending_regen;
+    let mut pending = std::mem::take(&mut *queue.lock());
+    Targets::new(w, t.team).submit(w, t, &mut c, work, dt, &mut pending);
+    c.store(t);
+    if !w.strategy.carried_regen.swap(true, Ordering::Relaxed) {
+        commit(w, &mut pending);
+    }
+    *queue.lock() = pending;
+    (c.efficiency, c.optional, c.supplied)
+}
+
 /// The first unsuppressed projector in the group commits pending
 /// repairs. Rebuild the target index after map edits without resetting
 /// the shared commit flag or dropping later submissions.
@@ -261,6 +303,8 @@ impl Turns {
             .pending
             .get_or_insert_with(|| std::mem::take(&mut *w.game_state.extras.pending_regen.lock()));
         let mut c = Cycle::get(&t);
+        c.scan = None;
+        c.revision = None;
         let cheat = w.wave_rules.read().team_rule(t.team).cheat;
         let work = c.consume(&mut t, power, dt, cheat);
         t.modifiers.power_ready = Some(c.supplied);
@@ -281,7 +325,7 @@ impl Turns {
         {
             *live = t;
         }
-        if !suppressed && !self.committed {
+        if !suppressed && !self.committed && !w.strategy.carried_regen.load(Ordering::Relaxed) {
             commit(w, pending);
             self.committed = true;
         }

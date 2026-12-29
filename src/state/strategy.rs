@@ -46,6 +46,9 @@ pub(crate) struct Strategy {
     /// Environment sampled once before the entity pass. Buildings in
     /// the same frame observe it even if the last weather entity expires.
     pub frame_environment: parking_lot::Mutex<Option<[f32; 7]>>,
+    /// A carried Regen Projector may have committed the shared repairs
+    /// before the first placed projector in the same simulation update.
+    pub carried_regen: std::sync::atomic::AtomicBool,
     pub frame_hostiles: parking_lot::Mutex<Option<u32>>,
     pub winner: parking_lot::Mutex<Option<u8>>,
     pub activity: parking_lot::Mutex<super::administration::hosting::Activity>,

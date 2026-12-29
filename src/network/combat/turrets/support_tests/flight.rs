@@ -25,11 +25,21 @@ fn block(b: &mut CarriedPayload) -> &mut DynamicTile {
 fn carried_support_and_launchers_use_their_live_position_and_grid() {
     let mut data = Vec::new();
     let mut activity = [0; 7];
-    for id in [245, 246, 247, 248, 249, 356, 359, 384, 385, 397, 426, 427] {
-        for mode in 0..3 {
+    for id in [
+        245, 246, 247, 248, 249, 252, 253, 254, 356, 359, 384, 385, 397, 426, 427,
+    ] {
+        let modes = if id == 253 { 4 } else { 3 };
+        for mode in 0..modes {
             let (mut w, _) = test_world();
             w.floors.fill(33);
             insert_wall_at_team(&w, TARGET, 349, 1, 10.);
+            // A placed Regen Projector runs after the hold. Only the first
+            // projector commits repairs, subsequent requests wait a tick.
+            let placed = (25 << 16) | 12;
+            if mode == 3 {
+                insert_wall_at_team(&w, placed, id, 1, crate::game::content::block_health(id));
+                set_liquid(&mut w.tiles.get_mut(&placed).unwrap(), 8, 10.);
+            }
             let mut patient = enemy_unit(43);
             patient.team = 1;
             patient.health = 1.;
@@ -53,6 +63,17 @@ fn carried_support_and_launchers_use_their_live_position_and_grid() {
                 t.inventory = s.items().map(|i| (i, 5)).collect();
                 crate::network::buildings::projector::initialize(t, &w.game_state);
             }
+            if id == 252 {
+                set_liquid(t, 9, 30.);
+            }
+            if id == 253 {
+                set_liquid(t, 8, 10.);
+                t.inventory = vec![(11, 2)];
+            }
+            if id == 254 {
+                set_liquid(t, 10, 15.);
+                crate::network::combat::shockwave::initialize(t, &w.game_state);
+            }
             if id == 397 {
                 set_liquid(t, 7, 50.);
             }
@@ -61,7 +82,17 @@ fn carried_support_and_launchers_use_their_live_position_and_grid() {
             let mut shot = None;
             for tick in 1..=480 {
                 *w.game_state.simulation_time.write() = (240 + tick) as f32;
-                let x = 80. + (tick % 168 - 84i32).abs() as f32;
+                // The cached RegenProjector list changes only after a map edit.
+                // Cross both range edges, then rescan at the new position.
+                if matches!(tick, 145 | 255) {
+                    w.navigation_revision
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                let x = if id == 253 {
+                    16. + (tick % 300 - 150i32).abs() as f32
+                } else {
+                    80. + (tick % 168 - 84i32).abs() as f32
+                };
                 let y = 104. + (tick % 64 - 32i32).abs() as f32;
                 data.write_f(x).unwrap();
                 data.write_f(y).unwrap();
@@ -94,8 +125,12 @@ fn carried_support_and_launchers_use_their_live_position_and_grid() {
                     }
                     .create(&w, &NOOP);
                 }
+                crate::network::economy::regen::begin(&w);
                 crate::network::combat::contacts::begin(&w);
                 flight::advance_hold(&w, &mut hold, (x, y, 90.), 1.);
+                if mode == 3 {
+                    crate::network::economy::regen::advance(&w, 1., &HashMap::from([(placed, 1.)]));
+                }
                 let t = block(&mut hold[0]);
                 let sample = t.modifiers.carried.unwrap_or_default();
                 data.write_b(sample.efficiency[0]).unwrap();
@@ -119,6 +154,13 @@ fn carried_support_and_launchers_use_their_live_position_and_grid() {
                 }
                 match id {
                     249 => stats.extend([force::radius(t), t.production_progress]),
+                    252 => stats.push(t.liquid_amount),
+                    253 => {
+                        stats.extend([t.transport_progress, t.production_progress, t.liquid_amount])
+                    }
+                    254 => {
+                        stats.extend([t.transport_progress, t.production_progress, t.liquid_amount])
+                    }
                     356 | 359 => stats.extend([
                         t.turret.as_ref().map_or(90., |s| s.rotation),
                         t.production_progress,
@@ -148,6 +190,6 @@ fn carried_support_and_launchers_use_their_live_position_and_grid() {
             }
         }
     }
-    assert_eq!(activity, [1787, 2236, 4281, 1407, 877, 1311, 2270]);
+    assert_eq!(activity, [3703, 2236, 4281, 1407, 877, 1311, 2270]);
     save("support-flight.bin", data);
 }

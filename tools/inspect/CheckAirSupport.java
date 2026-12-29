@@ -16,6 +16,8 @@ import mindustry.world.blocks.campaign.LaunchPad.LaunchPadBuild;
 import mindustry.world.blocks.defense.MendProjector.MendBuild;
 import mindustry.world.blocks.defense.OverdriveProjector.OverdriveBuild;
 import mindustry.world.blocks.defense.ForceProjector.ForceBuild;
+import mindustry.world.blocks.defense.ShockwaveTower.ShockwaveTowerBuild;
+import mindustry.world.blocks.defense.RegenProjector.RegenProjectorBuild;
 import mindustry.world.blocks.defense.turrets.BaseTurret.BaseTurretBuild;
 import mindustry.world.blocks.defense.turrets.PointDefenseTurret.PointDefenseBuild;
 import mindustry.world.blocks.payloads.BuildPayload;
@@ -52,6 +54,11 @@ public final class CheckAirSupport {
         duo.health=10;
         Team.sharded.data().buildingTree=new QuadTree<>(new Rect(0,0,320,320));
         Team.sharded.data().buildingTree.insert(duo);
+        var placed=Vars.world.tile(25,12);
+        if(mode==3){
+            placed.setBlock(Vars.content.block(id),Team.sharded,0);
+            placed.build.liquids.set(Vars.content.liquid(8),10);
+        }
         var ally=UnitTypes.dagger.create(Team.sharded);
         ally.id=43;
         ally.set(152,104);
@@ -75,6 +82,12 @@ public final class CheckAirSupport {
             var input=(ConsumeItems)b.block.findConsumer(c -> c instanceof ConsumeItems);
             for(var stack:input.items)b.items.add(stack.item,5);
         }
+        if(id==252)b.liquids.set(Vars.content.liquid(9),30);
+        if(id==253){
+            b.liquids.set(Vars.content.liquid(8),10);
+            b.items.add(Vars.content.item(11),2);
+        }
+        if(id==254)b.liquids.set(Vars.content.liquid(10),15);
         if(id==397)b.liquids.set(Vars.content.liquid(7),50);
         Bullet bullet=null;
         Time.clear();
@@ -82,6 +95,8 @@ public final class CheckAirSupport {
         Time.setInternalTime(240);
         for(tick=1;tick<=480;tick++){
             Time.update();
+            Vars.state.updateId++;
+            if(tick==145 || tick==255)Vars.world.tileChanges++;
             carrier.set(in.readFloat(),in.readFloat());
             carrier.vel.setZero();
             boolean pause=tick>=65 && tick<=170;
@@ -103,6 +118,10 @@ public final class CheckAirSupport {
             Groups.unit.updatePhysics();
             Groups.bullet.updatePhysics();
             carrier.update();
+            if(mode==3){
+                placed.build.power.status=1;
+                placed.build.update();
+            }
             compare("efficiency",in.readUnsignedByte(),(int)(255*b.efficiency));
             compare("optional",in.readUnsignedByte(),(int)(255*b.optionalEfficiency));
             check("duo",duo.health);
@@ -123,6 +142,16 @@ public final class CheckAirSupport {
             }else if(b instanceof ForceBuild f){
                 check("radius",f.realRadius());
                 check("buildup",f.buildup);
+            }else if(id==252){
+                check("nitrogen",b.liquids.currentAmount());
+            }else if(b instanceof RegenProjectorBuild r){
+                check("warmup",r.warmup);
+                check("optionalClock",r.optionalTimer);
+                check("regen",b.liquids.currentAmount());
+            }else if(b instanceof ShockwaveTowerBuild q){
+                check("heat",q.heat);
+                check("cycle",q.reloadCounter);
+                check("shock",b.liquids.currentAmount());
             }else if(b instanceof RepairPointBuild p){
                 check("repair",p.rotation);
             }else if(b instanceof BaseTurretBuild t){
@@ -146,6 +175,7 @@ public final class CheckAirSupport {
             for(int i=0;i<flags.length;i++)if(flags[i])activity[i]++;
             steps++;
         }
+        if(mode==3)placed.setAir();
         cell.setAir();
         cases++;
     }
@@ -157,7 +187,7 @@ public final class CheckAirSupport {
             in=stream;
             while(in.available()>0)run();
         }
-        if(cases!=36 || steps!=17280 || !Arrays.equals(activity,new int[]{1787,2236,4281,1407,877,1311,2270}) || !errors.isEmpty())
+        if(cases!=46 || steps!=22080 || !Arrays.equals(activity,new int[]{3703,2236,4281,1407,877,1311,2270}) || !errors.isEmpty())
             throw new AssertionError("air support "+errors+" activity="+Arrays.toString(activity));
         System.out.println("OK air support build="+Version.buildString()+" cases="+cases+" steps="+steps+" activity="+Arrays.toString(activity));
     }

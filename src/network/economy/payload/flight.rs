@@ -184,6 +184,14 @@ fn advance_build(
     } else if t.block == 249 {
         let (e, optional) = crate::network::combat::force::in_flight(w, out, t, dt, center);
         (e, optional, true)
+    } else if t.block == crate::game::building::REGEN.block {
+        let (e, extra, supplied) = crate::network::economy::regen::in_flight(w, t, dt, center);
+        power_ready = supplied;
+        (e, extra, true)
+    } else if t.block == crate::game::building::SHOCKWAVE.block {
+        let e = crate::network::combat::shockwave::in_flight(w, out, t, dt, center);
+        power_ready = crate::network::combat::shockwave::supplied(t);
+        (e, e, true)
     } else if matches!(t.block, 426 | 427) {
         let (e, active) = crate::network::buildings::landing::in_flight(w, t, dt, center);
         (e, e, active)
