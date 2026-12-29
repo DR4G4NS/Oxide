@@ -56,6 +56,12 @@ The physics pass records unit positions and displacements. Turrets use that disp
 
 Falling aircraft leave target selection on death but retain a slot in the unit group until impact. [The unit pass](src/network/combat/destruction/wrecks.rs) visits wrecks alongside command and logic controllers. When a body lands, the last member takes its slot and acts immediately. [CheckWreckCombat](tools/inspect/CheckWreckCombat.java) checks the resulting damage, shields, projectile order and random state through overlapping descents.
 
+[The unit group](src/state/physics/unit_group.rs) holds an ordered set
+of IDs with a cursor for command, logic and transport updates. Pickup can
+remove an earlier entry, giving the carrier a second turn and moving the
+last unit behind the cursor. A passenger released into a new slot can
+act before this tick ends. Each callback runs outside the group lock.
+
 [Falling bodies](src/network/combat/destruction/wrecks/checkpoint.rs)
 retain their inventory and payloads. An ordered snapshot combines them
 with the active group before native serialization and entity sync. Only

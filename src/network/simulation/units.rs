@@ -106,6 +106,16 @@ pub fn simulate_allied_units(
         let Some(mut snapshot) = world.enemies.get(&allied_id).map(|unit| unit.clone()) else {
             return;
         };
+        if snapshot.health > 0.
+            && !snapshot.payloads.is_empty()
+            && crate::network::economy::payload::flight::apply(world, &snapshot, delta_ticks)
+        {
+            changed = true;
+            let Some(body) = world.enemies.get(&allied_id) else {
+                return;
+            };
+            snapshot.payloads.clone_from(&body.payloads);
+        }
         if snapshot.entity_class == 39
             || snapshot.health <= 0.0
             || unit_is_player_controlled(world, allied_id)
@@ -164,17 +174,12 @@ pub fn simulate_allied_units(
             changed |= builder::update(world, out, &snapshot, controller, delta_ticks);
             return;
         }
-        // A transport command has already run its weapons and movement
-        // together with its pickup or drop.
-        if matches!(controller, 6..=9) && payload_capacity(snapshot.unit_type) > 0. {
-            return;
-        }
         // Steering, target selection and mounting share a single view
         // of the unit before aiming. Integrate each chassis only once.
         let combined_controller = world
             .unit_orders
             .get(&allied_id)
-            .map(|o| o.command == 1 || (matches!(o.command, 0 | 5) && o.target_kind <= 2))
+            .map(|o| o.command == 1 || (matches!(o.command, 0 | 5..=9) && o.target_kind <= 2))
             .unwrap_or_else(|| default_unit_command(snapshot.unit_type) <= 1);
         if combined_controller {
             changed |=

@@ -878,7 +878,7 @@ pub struct DynamicWorld {
     /// `EntityGroup` backing `Seq(ordered=false)`): add appends, remove is
     /// swap-remove. `ubind @UnitType` rebuilds `TeamData.unitCache` by
     /// iterating this sequence — not by unit id.
-    pub(crate) unit_group_order: parking_lot::Mutex<Vec<i32>>,
+    pub(crate) unit_group_order: parking_lot::Mutex<crate::state::physics::UnitGroup>,
     /// Decision timers, incoming damage and per-unit command memory.
     pub(crate) strategy: crate::state::strategy::Strategy,
     pub(crate) players: DashMap<i32, PlayerCombatState>,
@@ -1025,7 +1025,7 @@ impl DynamicWorld {
         if self.enemies.is_empty() {
             return Vec::new();
         }
-        let mut ids = self.unit_group_order.lock().clone();
+        let mut ids = self.unit_group_order.lock().snapshot();
         ids.retain(|id| self.enemies.contains_key(id));
         if ids.len() != self.enemies.len() {
             let known: std::collections::HashSet<_> = ids.iter().copied().collect();
@@ -1045,8 +1045,7 @@ impl DynamicWorld {
     /// `Unit.add` returns early when `added` is set).
     pub fn register_unit_group(&self, id: i32) {
         let mut order = self.unit_group_order.lock();
-        if !order.contains(&id) {
-            order.push(id);
+        if order.add(id) {
             self.strategy
                 .synced
                 .add(crate::state::strategy::sync::Member::Unit(id));
@@ -1191,8 +1190,7 @@ impl DynamicWorld {
 
     pub(crate) fn release_unit_slot(&self, id: i32) {
         let mut order = self.unit_group_order.lock();
-        if let Some(index) = order.iter().position(|&live| live == id) {
-            order.swap_remove(index);
+        if order.remove(id) {
             self.strategy
                 .synced
                 .remove(crate::state::strategy::sync::Member::Unit(id));

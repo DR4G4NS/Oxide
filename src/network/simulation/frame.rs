@@ -50,12 +50,11 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
     // before `Groups.build.update()`. Allied movement therefore uses
     // last tick's `ucontrol` / CommandAI orders; this tick's logic
     // processors assign the next tick's destination.
-    dirty |= crate::network::economy::payload::flight::tick(world, delta);
-
     if !editing {
-        dirty |= simulate_payload_carriers(world, out, delta);
+        dirty |= crate::network::economy::payload::flight::pilots(world, delta);
         dirty |= simulate_allied_units(world, out, delta);
     } else {
+        dirty |= crate::network::economy::payload::flight::tick(world, delta);
         // Core ships can still finish a descent while editing.
         dirty |= crate::network::combat::update_unit_group(world, out, delta, |_| {});
     }

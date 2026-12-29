@@ -98,7 +98,7 @@ impl DynamicWorld {
     }
 
     pub(crate) fn synced_with_avatars(&self, avatars: Vec<EnemyUnit>) -> Vec<EnemyUnit> {
-        let order = self.unit_group_order.lock().clone();
+        let order = self.unit_group_order.lock().snapshot();
         saved_bodies(&self.game_state, &self.enemies, order, None, avatars)
     }
 }

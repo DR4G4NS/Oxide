@@ -844,7 +844,7 @@ mod tests {
             unit_orders: DashMap::new(),
             next_player_unit_id: AtomicI32::new(2_500_000),
             next_enemy_id: AtomicI32::new(3_000_000).into(),
-            unit_group_order: parking_lot::Mutex::new(Vec::new()),
+            unit_group_order: Default::default(),
             strategy: Default::default(),
             projectiles: DashMap::new(),
             pending_projectiles: Default::default(),

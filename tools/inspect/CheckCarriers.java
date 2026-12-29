@@ -113,6 +113,7 @@ public final class CheckCarriers {
         }
         CheckArmedCargo.run(args[0]);
         CheckCargoResume.run(args[0]);
+        CheckBoarding.run(args[0]);
         System.out.println("OK carrier routes build="+Version.buildString()+" ticks="+ticks+" loaded="+loaded+" released="+released+" poses="+poses);
     }
 }

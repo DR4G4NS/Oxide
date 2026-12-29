@@ -213,7 +213,7 @@ fn scenario(
             impacted.push(id);
             data.write_i(id).unwrap();
         }
-        let group = w.unit_group_order.lock().clone();
+        let group = w.unit_group_order.lock().snapshot();
         data.write_b(group.len() as u8).unwrap();
         for id in &group {
             data.write_i(*id).unwrap();

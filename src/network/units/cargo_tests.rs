@@ -233,3 +233,4 @@ fn loop_unload_waits_for_clear_ground_then_advances_once() {
 }
 
 mod defense;
+mod slots;

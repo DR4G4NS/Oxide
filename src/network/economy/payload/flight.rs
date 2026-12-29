@@ -19,6 +19,11 @@ pub(crate) fn tick(w: &DynamicWorld, dt: f32) -> bool {
             changed |= apply(w, &u, dt);
         }
     }
+    changed | pilots(w, dt)
+}
+
+pub(crate) fn pilots(w: &DynamicWorld, dt: f32) -> bool {
+    let mut changed = false;
     let mut pilots: Vec<_> = w
         .players
         .iter()
@@ -50,7 +55,7 @@ fn same(a: &CarriedPayload, b: &CarriedPayload) -> bool {
     }
 }
 
-fn apply(w: &DynamicWorld, u: &EnemyUnit, dt: f32) -> bool {
+pub(crate) fn apply(w: &DynamicWorld, u: &EnemyUnit, dt: f32) -> bool {
     let mut next = u.payloads.clone();
     if !step(w, u, &mut next, dt) {
         return false;

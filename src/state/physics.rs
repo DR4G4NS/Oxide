@@ -1,4 +1,6 @@
 use crate::engine::arc_rand::ArcRand;
+mod unit_group;
+pub(crate) use unit_group::UnitGroup;
 
 /// The physics frame and its random streams are transient. Keep one
 /// independent draw sequence in each layer for perfectly stacked bodies.

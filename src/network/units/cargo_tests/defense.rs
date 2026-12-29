@@ -73,7 +73,6 @@ fn route(data: &mut Vec<u8>, version: SimulationVersion, kind: i16, command: u8,
             data.write_f(t.y).unwrap();
         }
         collision::sample_motion(&w, 1.);
-        simulate_payload_carriers(&w, &NOOP, 1.);
         simulate_allied_units(&w, &NOOP, 1.);
         focus::finish(&w, id, kind);
         let u = w.enemies.get(&id).unwrap().clone();

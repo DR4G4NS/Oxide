@@ -751,6 +751,12 @@ restarts preserve the operation through the 60-tick pickup cooldown.
 The JAR runs without interruption for all 1,210 comparisons.
 Run `cargo test --locked --lib looping_carriers -- --test-threads=1`.
 
+[CheckBoarding](tools/inspect/CheckBoarding.java) changes the creation order
+of the carrier, passenger and a third moving unit. Each JAR checks 720
+poses across 30 groups. The trace includes pickup, turns lost and repeated
+during removal and the passenger's first move after release.
+Run `cargo test --locked --lib boarding_swaps -- --test-threads=1`.
+
 ### Logic properties and live measurements
 
 [CheckLogicAccess](tools/inspect/CheckLogicAccess.java) sends all 77
@@ -867,7 +873,8 @@ controller state 48 times in these traces, including the first pending
 pickup of each flight. [CheckArmedMiners](tools/inspect/CheckArmedMiners.java)
 runs another 16 routes and 5,760 updates with a moving enemy. The two
 profiles match the JAR's 3,044 firing ticks and 224 complete sync records.
-MinerAI can fire while mining even with the hold-fire stance on CommandAI.
+The probe also injects a hold-fire bit into CommandAI. MinerAI keeps firing
+when it inherits that bit. The normal stance menu only offers mining choices.
 Run `cargo test --locked --lib miner_ -- --test-threads=1`.
 
 [CheckProperties](tools/inspect/CheckProperties.java) checks another 22,176

@@ -1302,7 +1302,7 @@ impl CorePersistenceSource for &DynamicWorld {
         Some(self)
     }
     fn unit_order(&self) -> Option<Vec<i32>> {
-        Some(self.unit_group_order.lock().clone())
+        Some(self.unit_group_order.lock().snapshot())
     }
     fn driver_bolts(&self) -> Vec<crate::network::combat::bolts::Saved> {
         crate::network::combat::bolts::capture(self)

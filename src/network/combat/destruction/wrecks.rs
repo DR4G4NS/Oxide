@@ -49,47 +49,44 @@ pub(crate) fn update_unit_group(
         .filter(|b| !editor || b.unit.spawned_by_core)
         .map(|b| b.unit.id)
         .collect();
-    if falling.is_empty() {
-        for id in world.active_unit_ids() {
-            live(id);
-        }
-        return false;
-    }
-    let mut order = world.unit_group_order.lock().clone();
-    // Keep every slot. Removing a core ship can swap a frozen aircraft
-    // into this slot without also advancing its descent.
-    let in_editor = editor.then(|| {
+    // Detached bodies come from fixtures and older snapshots. The live
+    // cursor never holds a lock over a callback. An earlier pickup or
+    // impact may move a later slot even when the carrier stays alive.
+    let registered = world.unit_group_order.lock().iter().len();
+    let mut missing = if registered == world.enemies.len()
+        && falling.is_empty()
+        && world.player_sessions.is_empty()
+    {
+        Vec::new()
+    } else {
+        world.enemies.iter().map(|e| *e.key()).collect::<Vec<_>>()
+    };
+    let detached = {
+        let mut group = world.unit_group_order.lock();
+        group.begin();
+        missing.retain(|id| !group.contains(id));
         falling
             .iter()
             .copied()
-            .collect::<std::collections::HashSet<_>>()
-    });
-    let known: std::collections::HashSet<_> = order.iter().copied().collect();
-    // Old saves, core ships and test worlds can lack a registered slot.
-    let detached = falling.into_iter().filter(|id| !known.contains(id));
+            .filter(|id| !group.contains(id))
+            .collect::<Vec<_>>()
+    };
     let mut changed = false;
     for id in detached {
         changed |= advance(world, out, dt, id);
     }
-    let untracked = world
-        .active_unit_ids()
-        .into_iter()
-        .filter(|id| !known.contains(id));
-    let mut index = 0;
-    while index < order.len() {
-        let id = order[index];
+    loop {
+        let Some(id) = world.unit_group_order.lock().next_turn() else {
+            break;
+        };
         if world.enemies.contains_key(&id) {
             live(id);
-        } else if in_editor.as_ref().is_none_or(|allow| allow.contains(&id))
-            && advance(world, out, dt, id)
-        {
-            changed = true;
-            order.swap_remove(index);
-            continue;
+        } else if !editor || falling.contains(&id) {
+            changed |= advance(world, out, dt, id);
         }
-        index += 1;
     }
-    for id in untracked {
+    missing.sort_unstable();
+    for id in missing {
         live(id);
     }
     if changed {
