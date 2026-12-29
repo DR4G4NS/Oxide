@@ -38,7 +38,13 @@ public final class CheckCargoSensors {
             b.getPayloads().add(Vars.content.unit(38),2);
             b.getPayloads().add(Vars.content.block(216),3);
         }
-        if(mode>=3)((PayloadDeconstructorBuild)b).deconstructing=p;
+        if(mode>=3){
+            var machine=(PayloadDeconstructorBuild)b;
+            machine.deconstructing=p;
+            machine.progress=0.375f;
+            machine.accum=new float[p.requirements().length];
+            java.util.Arrays.fill(machine.accum,0.5f);
+        }
         else if(b instanceof PayloadConveyorBuild belt)belt.item=p;
         else ((PayloadBlockBuild<Payload>)b).payload=p;
     }
@@ -75,6 +81,7 @@ public final class CheckCargoSensors {
             if(in.read()!=-1)throw new AssertionError("trailing cargo sensors");
         }
         if(errors!=0)throw new AssertionError("mismatches "+errors);
+        CheckLogicBuildingTake.check(Path.of(args[0]));
         System.out.println("OK cargo sensors build="+Version.buildString()+" cases=86 readings="+steps+" nulls="+empty);
     }
 }

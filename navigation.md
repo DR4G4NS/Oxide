@@ -1734,6 +1734,12 @@ receiver. A processor reads progress and payload count over 12,960 ticks.
 [CheckCargoSensors](tools/inspect/CheckCargoSensors.java) compares 602
 readings across carried, stored and dismantled cargo. An active work slot
 still answers content queries after the input slot has emptied.
+[CheckLogicBuildingTake](tools/inspect/CheckLogicBuildingTake.java)
+compares 688 pickup attempts with the same cargo arrangements and eight
+carriers. The JAR reads all 414 payloads in transit. It finds 304 loose
+loads and 110 whole buildings, including 12 deconstructors that retain
+the work piece, progress and fractional refunds. A smaller carrier leaves
+the busy machine and its contents in place.
 
 [CheckContainerRoute](tools/inspect/CheckContainerRoute.java) follows eight
 containers through both sizes of payload driver, a loader and an unloader.

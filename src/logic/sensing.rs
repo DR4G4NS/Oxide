@@ -7,7 +7,9 @@ use super::ops::{LAccess, LookupKind};
 use super::view::{SensorValue, WorldView};
 use crate::game::{content, unit_types::unit_stats};
 use crate::network::{
-    buildings::{construction::dynamic_at, snapshot::dynamic_tile_health},
+    buildings::{
+        construction::dynamic_at, payload::processing_payload, snapshot::dynamic_tile_health,
+    },
     core_inventory, economy,
     units::{self, StatusContainer},
     world::{CarriedPayload, DynamicTile, UnitAuthority},
@@ -292,7 +294,7 @@ impl WorldView<'_> {
                 let stats = content::block_stats(tile.block);
                 if let Some(p) = tile.payload.as_deref() {
                     let matches = payload_type(p) == *content;
-                    if buildings::processing_payload(&tile) {
+                    if processing_payload(&tile) {
                         return num(matches);
                     }
                     if matches {
@@ -652,8 +654,8 @@ impl WorldView<'_> {
                 units::controlling_session_for_building(self.world, tile.position).as_ref(),
             ),
 
-            PayloadCount if buildings::processing_payload(tile) => num(0),
-            PayloadType if buildings::processing_payload(tile) => NULL,
+            PayloadCount if processing_payload(tile) => num(0),
+            PayloadType if processing_payload(tile) => NULL,
             PayloadCount => num(tile.payload_inventory.iter().map(|&(_, n)| n).sum::<i32>()
                 + i32::from(tile.payload.is_some())),
             PayloadType => tile

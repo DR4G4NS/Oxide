@@ -7,13 +7,6 @@ use crate::network::{
     economy,
 };
 
-/// Deconstruction moves the payload into a dedicated work slot at the
-/// centre. The input is then empty, but a content sensor can still query
-/// the material being dismantled.
-pub(super) fn processing_payload(t: &DynamicTile) -> bool {
-    matches!(t.block, 404 | 405) && t.payload.is_some() && !Motion::get(t).inbound
-}
-
 pub(super) fn weapon(tile: &DynamicTile, item: LAccess) -> Option<SensorValue> {
     use LAccess::*;
     let stats = turrets::turret(tile.block)?;

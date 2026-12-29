@@ -61,6 +61,13 @@ pub struct Motion {
     pub(crate) command: Option<(f32, f32)>,
 }
 
+/// Deconstruction moves the payload into a dedicated work slot at the
+/// centre. The input is then empty, but a content sensor can still query
+/// the material being dismantled.
+pub(crate) fn processing_payload(t: &DynamicTile) -> bool {
+    matches!(t.block, 404 | 405) && t.payload.is_some() && !Motion::get(t).inbound
+}
+
 impl Motion {
     pub(crate) fn valid(&self, block: i16) -> bool {
         matches!(block, 402..=409 | 416 | 417)

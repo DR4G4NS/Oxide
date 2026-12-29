@@ -1034,6 +1034,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckPayloadTurns", f"OK payload turns build={target.build} layouts=72 steps=12960 send=9132 moving=7248 receive=2762 working=540")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "cargo_sensors_distinguish_inbound_stock_work_slots_and_assembler_counts",
+            "logic_pickup_respects_inbound_and_processing_slots",
         ], "CheckCargoSensors", f"OK cargo sensors build={target.build} cases=86 readings=602 nulls=311")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "payload_lines_follow_global_clock_through_turns_loops_and_sorted_splits",

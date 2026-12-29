@@ -12,7 +12,9 @@ use crate::logic::*;
 use crate::network::buildings::snapshot::{
     build_payload_version, encode_payload_build_sync, is_pickup_payload_supported,
 };
-use crate::network::buildings::{payload_conveyor, placement as building_placement};
+use crate::network::buildings::{
+    payload::processing_payload, payload_conveyor, placement as building_placement,
+};
 use crate::network::combat::unit_combat::unit_hit_size;
 use crate::network::economy::*;
 use crate::network::protocol::*;
@@ -590,10 +592,11 @@ pub(crate) fn apply_request_build_payload(
 /// Both first try the current load, then the building itself.
 fn take_building(world: &DynamicWorld, carrier: &EnemyUnit, tile: &DynamicTile) -> Option<Vec<u8>> {
     let position = tile.position;
-    if tile
-        .payload
-        .as_deref()
-        .is_some_and(|inner| cargo_fits(carrier.unit_type, &carrier.payloads, inner))
+    if !processing_payload(tile)
+        && tile
+            .payload
+            .as_deref()
+            .is_some_and(|inner| cargo_fits(carrier.unit_type, &carrier.payloads, inner))
     {
         let current = |t: &DynamicTile| {
             t.identity() == tile.identity() && t.block == tile.block && t.team == tile.team
@@ -601,7 +604,7 @@ fn take_building(world: &DynamicWorld, carrier: &EnemyUnit, tile: &DynamicTile) 
         let inner = world
             .tiles
             .get_mut(&position)
-            .filter(|t| current(t))?
+            .filter(|t| current(t) && !processing_payload(t))?
             .payload
             .take()?;
         if let Some(inner) = try_load(world, carrier, inner) {
