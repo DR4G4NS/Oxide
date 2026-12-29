@@ -115,6 +115,7 @@ pub(crate) fn integrate_world_velocity(
     if crate::game::unit_types::unit_stats(unit.unit_type).is_some_and(|s| s.bounded) {
         bounds(world, unit, delta_ticks);
     }
+    crate::network::combat::abilities::after_motion(world, out, unit);
     super::terrain::sample_chassis(world, out, unit, delta_ticks);
     crate::network::buildings::conveyor::push(world, unit, delta_ticks);
     if unit.elevation < 0.09

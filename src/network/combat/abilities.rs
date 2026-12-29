@@ -136,6 +136,7 @@ enum Pulse {
     #[default]
     Idle,
     Pending,
+    Motion,
     Applied,
 }
 
@@ -152,6 +153,14 @@ struct Target {
 impl Target {
     fn collect(world: &DynamicWorld, owner: &EnemyUnit, s: &FieldStats) -> Vec<Self> {
         let mut entries = nearby::allied_health(world, owner.team);
+        if s.kind == STATUS {
+            if let Some(entry) = entries
+                .iter_mut()
+                .find(|e| !e.value.core && e.value.id == owner.id)
+            {
+                (entry.x, entry.y) = (owner.x, owner.y);
+            }
+        }
         // Unit.update moves the emitter before its pulse. Allies after it
         // in Groups.unit have not moved yet. For the post-movement repair
         // and shield pass use their actual positions at the physics sample.
@@ -434,14 +443,21 @@ fn advance_field(world: &DynamicWorld, id: i32, s: &FieldStats, dt: f32, before_
 // Unit.update checks timed fields after motion, before the weapons on
 // that same unit. A successful pulse consumes sound pitch randomness,
 // so waiting for all weapons to fire also changes later shot angles.
-pub(crate) fn prepare_pulse(unit: &mut EnemyUnit) {
-    if fields(unit.unit_type)
-        .iter()
-        .any(|s| matches!(s.kind, REPAIR | SHIELD))
-    {
+pub(crate) fn prepare_pulse(unit: &mut EnemyUnit, live_delta: Option<f32>) {
+    use crate::game::abilities::{ENERGY, SUPPRESSION};
+    for s in fields(unit.unit_type) {
+        let pulse = match s.kind {
+            REPAIR | SHIELD => Pulse::Pending,
+            ENERGY | STATUS | SUPPRESSION
+                if live_delta.is_some_and(|dt| area::due(unit, s, dt)) =>
+            {
+                Pulse::Motion
+            }
+            _ => continue,
+        };
         unit.ability_runtime
             .get_or_insert_with(Default::default)
-            .pulse = Pulse::Pending;
+            .pulse = pulse;
     }
 }
 
@@ -504,14 +520,19 @@ pub(crate) fn finish_turn(world: &DynamicWorld, out: &dyn FrameEmit, id: i32, dt
 }
 
 fn update(world: &DynamicWorld, out: &dyn FrameEmit, id: i32, dt: f32, include_status: bool) {
-    let Some(kind) = world
-        .enemies
-        .get(&id)
-        .filter(|u| u.health > 0.)
-        .map(|u| u.unit_type)
-    else {
+    let Some((kind, fallback)) = world.enemies.get(&id).filter(|u| u.health > 0.).map(|u| {
+        let pending = u
+            .ability_runtime
+            .as_ref()
+            .is_some_and(|s| s.pulse == Pulse::Motion);
+        (u.unit_type, pending.then(|| u.clone()))
+    }) else {
         return;
     };
+    // A stationary unit can skip the velocity pass.
+    if let Some(mut owner) = fallback {
+        after_motion(world, out, &mut owner);
+    }
     if matches!(kind, 8 | 30 | 32) {
         let view = world.enemies.get(&id).map(|u| u.clone());
         if let Some(u) = view {
@@ -546,66 +567,9 @@ fn center(u: &EnemyUnit, s: &FieldStats) -> (f32, f32) {
     (u.x + (s.x * cos - s.y * sin), u.y + (s.x * sin + s.y * cos))
 }
 
-fn activations(world: &DynamicWorld, kind: u8, dt: f32) -> Vec<(EnemyUnit, &'static FieldStats)> {
-    use crate::game::abilities::{field, SUPPRESSION};
-    let mut result = vec![];
-    for id in world.updating_unit_ids() {
-        let Some(s) = world
-            .enemies
-            .get(&id)
-            .filter(|u| u.health > 0.)
-            .and_then(|u| field(u.unit_type, kind))
-        else {
-            continue;
-        };
-        let Some(mut u) = world.enemies.get_mut(&id).filter(|u| u.unit_type == s.unit) else {
-            continue;
-        };
-        // Suppression's reload describes effect duration. Its pulse period
-        // is the maximum delay, including on the slow Disrupt emitter.
-        let period = if kind == SUPPRESSION {
-            s.duration
-        } else {
-            s.reload
-        };
-        let timer = &mut u.ability_runtime.get_or_insert_with(Default::default).timer;
-        *timer += dt;
-        if *timer >= period {
-            *timer = 0.;
-            result.push((u.clone(), s));
-        }
-    }
-    result
-}
-
-pub(crate) fn suppress(world: &DynamicWorld, delta: f32) -> bool {
-    use crate::game::{abilities::SUPPRESSION, content::block_placement};
-    let dt = delta.max(0.);
-    let mut changed = !world.heal_suppression.is_empty();
-    world.heal_suppression.retain(|_, t| {
-        *t -= dt;
-        *t >= 0.
-    });
-    for (u, s) in activations(world, SUPPRESSION, dt) {
-        let (x, y) = center(&u, s);
-        let duration = s.reload + 1.;
-        super::targeting::visit_structures(world, |b| {
-            if b.block <= 0 || u.team == b.team || block_placement(b.block).privileged {
-                return;
-            }
-            let t = b.target();
-            if within(x, y, t.point.0, t.point.1, s.range + t.radius) {
-                world
-                    .heal_suppression
-                    .entry(b.pos)
-                    .and_modify(|time| *time = time.max(duration))
-                    .or_insert(duration);
-                changed = true;
-            }
-        });
-    }
-    changed
-}
+mod area;
+use area::activations;
+pub(crate) use area::{after_motion, decay, suppress};
 
 pub(crate) mod energy;
 

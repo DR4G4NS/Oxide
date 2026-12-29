@@ -290,12 +290,13 @@ pub(super) fn controlled_turn(
         changed |= crate::network::combat::avatar::update(world, out, &controller, delta_ticks);
         return changed;
     };
-    let Some(snapshot) = world.enemies.get(&unit_id).map(|unit| unit.clone()) else {
+    let Some(mut snapshot) = world.enemies.get(&unit_id).map(|unit| unit.clone()) else {
         return changed;
     };
     if snapshot.health <= 0.0 || player_team(world, &controller) != snapshot.team {
         return changed;
     }
+    crate::network::combat::abilities::after_motion(world, out, &mut snapshot);
     let valid = controller.mouse_x.is_finite() && controller.mouse_y.is_finite();
     // ClientSnapshot latches the trigger until the next control sample
     // or a change of owner. A paused simulation has no wall-clock lease.

@@ -15,88 +15,8 @@ pub use crate::network::combat::abilities::energy::advance as simulate_aegires_e
 
 pub use crate::network::combat::mounts::defense::update as simulate_enemy_point_defense;
 
-pub fn simulate_enemy_statuses(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    delta_ticks: f32,
-) -> bool {
-    let mut dead = Vec::new();
-    let mut unsupported = Vec::new();
-    let env = world.wave_rules.read().env;
-    let mut changed = false;
-    let mut active = world.updating_unit_ids();
-    let mut index = 0;
-    while index < active.len() {
-        let id = active[index];
-        index += 1;
-        let Some(mut unit) = world.enemies.get_mut(&id) else {
-            continue;
-        };
+pub use super::statuses::simulate_enemy_statuses;
 
-        changed |=
-            crate::network::units::tick_unit_statuses_with_floor(&mut unit, world, delta_ticks);
-        if unit.health <= 0.0 {
-            dead.push(id);
-            continue;
-        }
-        if crate::network::combat::limits::unsupported(unit.unit_type, env) {
-            // The walk sound precedes the environment check. Removed bodies
-            // will miss the normal chassis pass later in this update.
-            crate::network::units::terrain::sample_walk(world, &unit);
-            let landed = crate::game::unit_types::unit_stats(unit.unit_type)
-                .is_some_and(|s| unit.elevation - s.fall_speed * delta_ticks < 0.001);
-            drop(unit);
-            unsupported.push(crate::network::combat::limits::reject(
-                world,
-                out,
-                id,
-                landed,
-                delta_ticks,
-            ));
-            if landed {
-                index -= 1;
-                active.swap_remove(index);
-            }
-            continue;
-        }
-        if unit.spawned_by_core
-            && !crate::network::units::controller::unit_is_player_controlled(world, id)
-        {
-            // A native save can contain a core avatar whose player is no
-            // longer connected. UnitComp despawns it without kill effects.
-            drop(unit);
-            if world.enemies.remove(&id).is_some() {
-                world.unregister_unit_group(id);
-                // Groups.unit revisits this slot immediately after removal.
-                index -= 1;
-                active.swap_remove(index);
-                crate::network::units::detach_unit_control(world, id);
-                if let Ok(frame) = crate::network::economy::encode_unit_despawn_frame_legacy(id) {
-                    out.broadcast(frame);
-                }
-                changed = true;
-            }
-            continue;
-        }
-        abilities::prepare_pulse(&mut unit);
-        let kind = unit.unit_type;
-        let resumed = unit.restored_activity.as_ref().map(|_| unit.clone());
-        drop(unit);
-        if let Some(snapshot) = resumed {
-            changed |= crate::network::units::activity::advance(world, &snapshot, delta_ticks);
-        }
-        abilities::status_field(world, id, kind, delta_ticks);
-    }
-    changed |=
-        crate::network::combat::limits::environment(world, out, env, unsupported, delta_ticks);
-    for id in dead {
-        kill_enemy(world, out, id);
-    }
-    changed
-}
-
-/// P1-B2: official `StatusComp.update` for every live unit before movement
-/// and weapons (`Groups.unit.update` precedes `Groups.bullet.collide`).
 pub fn simulate_waves_and_enemies(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
@@ -155,8 +75,14 @@ fn run(
         spawn_wave(world, out);
     }
 
-    simulate_aegires_energy_fields(world, out, delta_ticks);
-    simulate_navanax_suppression(world, delta_ticks);
+    let mut statuses = if live {
+        abilities::decay(world, delta_ticks);
+        Some(super::statuses::StatusTicks::new(world, out, delta_ticks))
+    } else {
+        simulate_aegires_energy_fields(world, out, delta_ticks);
+        simulate_navanax_suppression(world, delta_ticks);
+        None
+    };
     let mut exploded = Vec::new();
     let mut lanes = aim::command::wave::Lanes::new(world);
     let mut pilots = std::collections::HashMap::new();
@@ -173,6 +99,9 @@ fn run(
     // A beam can destroy a unit immediately, while pickup swaps the final
     // body into its slot. A launcher appended here can still fly this tick.
     let mut turn = |id| {
+        if statuses.as_mut().is_some_and(|ticks| !ticks.turn(id, true)) {
+            return;
+        }
         let pilot = pilots.get(&id).and_then(|key| {
             world
                 .player_sessions
@@ -221,6 +150,9 @@ fn run(
     };
     if live {
         crate::network::combat::update_unit_group(world, out, delta_ticks, turn);
+        if let Some(statuses) = statuses {
+            statuses.finish();
+        }
     } else {
         for id in world.updating_unit_ids() {
             turn(id);

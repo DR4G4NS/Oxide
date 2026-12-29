@@ -196,22 +196,33 @@ fn attack(
 pub fn advance(world: &DynamicWorld, out: &dyn FrameEmit, dt: f32) -> bool {
     let mut changed = false;
     for (u, s) in activations(world, ENERGY, dt.max(0.)) {
-        let at = center(&u, s);
-        let multiplier = {
-            let rules = world.wave_rules.read();
-            rules.unit_damage_multiplier * rules.team_rule(u.team).unit_damage_multiplier
+        changed |= pulse(world, out, &u, s);
+    }
+    changed
+}
+
+pub(super) fn pulse(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    u: &EnemyUnit,
+    s: &FieldStats,
+) -> bool {
+    let mut changed = false;
+    let at = center(u, s);
+    let multiplier = {
+        let rules = world.wave_rules.read();
+        rules.unit_damage_multiplier * rules.team_rule(u.team).unit_damage_multiplier
+    };
+    let damage = s.amount * multiplier * effective_unit_damage_multiplier(u);
+    for target in targets(world, u, s, at) {
+        let actual = damage::first_absorber(world, u.team, at, target.point)
+            .and_then(|pos| targeting::at_tile(world, pos))
+            .map_or(target, Hit::from);
+        changed |= if actual.team == u.team {
+            heal(world, actual, s)
+        } else {
+            attack(world, out, actual, s, u.team, damage)
         };
-        let damage = s.amount * multiplier * effective_unit_damage_multiplier(&u);
-        for target in targets(world, &u, s, at) {
-            let actual = damage::first_absorber(world, u.team, at, target.point)
-                .and_then(|pos| targeting::at_tile(world, pos))
-                .map_or(target, Hit::from);
-            changed |= if actual.team == u.team {
-                heal(world, actual, s)
-            } else {
-                attack(world, out, actual, s, u.team, damage)
-            };
-        }
     }
     changed
 }

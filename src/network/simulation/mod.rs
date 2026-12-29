@@ -480,6 +480,7 @@ pub(crate) use logic::empty_logic_program;
 pub use logic::{
     simulate_logic, simulate_logic_control_leases, simulate_logic_fire, simulate_logic_mining,
 };
+mod statuses;
 pub(crate) mod teams;
 pub(crate) mod waves;
 pub use waves::{

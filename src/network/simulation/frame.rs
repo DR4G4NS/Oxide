@@ -45,7 +45,6 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
 
         Some(power)
     };
-    dirty |= simulate_all_unit_statuses(world, out, delta);
     // P1-06: Java `Logic.updateEntities` runs `Groups.unit.update()`
     // before `Groups.build.update()`. Allied movement therefore uses
     // last tick's `ucontrol` / CommandAI orders; this tick's logic
@@ -53,6 +52,7 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
     if !editing {
         dirty |= crate::network::economy::payload::flight::pilots(world, delta);
     } else {
+        dirty |= simulate_all_unit_statuses(world, out, delta);
         dirty |= crate::network::economy::payload::flight::tick(world, delta);
         // Core ships can still finish a descent while editing.
         dirty |= crate::network::combat::update_unit_group(world, out, delta, |_| {});

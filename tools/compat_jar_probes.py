@@ -887,6 +887,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckBarriers", f"OK barriers build={target.build} shots=61440 bodies=960 absorbed={10416 if args.previous else 10499} reflected=2384 pushed=200 safe=270")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "offensive_fields_follow_offsets_suppression_boundaries_and_energy_interception",
+            "area_fields_fire_between_motion_and_the_next_unit_turn",
         ], "CheckArea", f"OK area fields build={target.build} suppressed=10770 pulses=69 targets=105840 buildings=51840")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "unit_fields_track_individual_reload_attachment_range_and_smart_healing",
