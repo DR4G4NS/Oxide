@@ -147,6 +147,11 @@ fn power_node_reach_and_reconfiguration_follow_live_link_capacity() {
     let mut w = erekir_test_world();
     w.width = 600;
     w.height = 128;
+    let cells = (w.width * w.height) as usize;
+    w.base_blocks.resize(cells, 0);
+    w.base_centers.resize(cells, false);
+    w.floors.resize(cells, 0);
+    w.overlays.resize(cells, 0);
     let mut bytes = Vec::new();
     let mut samples = 0;
     for node in NODES {
