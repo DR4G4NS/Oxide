@@ -72,6 +72,8 @@ pub(crate) struct PathRequest {
     pub unreachable: bool,
     pub goal: (i32, i32),
     pub last_used: u64,
+    /// In 160.9 the first lookup after a retarget may use the old gradient.
+    pub previous_field: Option<usize>,
     pub began: f32,
     pub revision: u64,
     pub ray_cell: Option<usize>,

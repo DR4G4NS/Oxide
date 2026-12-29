@@ -1137,6 +1137,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "automatic_targeting_and_patrol_resume_on_the_same_frame",
         ], "CheckAttackOrders", f"OK pursuit build={target.build} routes=196 ticks=117600 rotations={167736 if args.previous else 167826}")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "repeated_retargets_around_a_barrier_follow_the_profile_path_cache",
+        ], "CheckRedirects", f"OK redirects build={target.build} routes=48 samples=6432")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "command_flow_around_barriers_matches_steering_and_order_completion",
             "logic_flow_follows_barriers_and_retains_its_destination",
         ], "CheckOrderFlow", f"OK control flow build={target.build} routes=393 ticks=280620 completed=227 retained=165")

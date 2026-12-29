@@ -273,6 +273,22 @@ distant request within the first 16 ms of allowed travel. The client
 flies to each seam before sending one mining request. It verifies three
 core transfers, more than 360 ticks and a periodic vault snapshot.
 
+[CheckRedirects](tools/inspect/CheckRedirects.java) samples 48 paths 134
+times each. Twelve unit types change targets around a barrier, including
+consecutive changes and formation offsets. The test runs one worker cycle
+between samples and controls the one-second recompute timeout. It compares
+movement permission, unreachable state, waypoints and the next obstructed
+tile. The 160.9 JAR uses the previous completed field for the first lookup
+after a replacement. The selected waypoint can persist until a tile
+boundary. The 160.5 JAR looks up the moving target during the cooldown
+and can wait if that field has expired. The desktop and dedicated JARs
+allow 6,048 moves on 160.9 and 4,608 on 160.5.
+
+[CheckOrderFlow](tools/inspect/CheckOrderFlow.java) follows 393 routes over
+280,620 ticks through the command and logic controllers. Run
+`cargo test --locked --lib terrain_tests -- --test-threads=1` to exercise
+the Rust side.
+
 ### Administration and sessions
 
 [CheckJoinPolicy](tools/inspect/CheckJoinPolicy.java) runs the upstream
