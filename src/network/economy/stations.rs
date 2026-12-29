@@ -290,6 +290,7 @@ pub(crate) fn requests_power(t: &DynamicTile) -> bool {
     Cycle::get(t).is_some_and(|c| !c.targets.is_empty() && c.supplied)
 }
 
+#[cfg(test)]
 pub(crate) fn advance(world: &DynamicWorld, dt: f32, power: &HashMap<i32, f32>) -> bool {
     let mut keys: Vec<_> = world
         .tiles
@@ -305,7 +306,7 @@ pub(crate) fn advance(world: &DynamicWorld, dt: f32, power: &HashMap<i32, f32>) 
         keys.sort_unstable_by_key(|&(g, k, _)| (group.slot(k, g).unwrap_or(usize::MAX), g, k));
     }
     for (generation, key, s) in keys {
-        let Some(mut t) = world
+        let Some(t) = world
             .tiles
             .get(&key)
             .filter(|t| t.block == s.block && t.generation == generation)
@@ -313,27 +314,38 @@ pub(crate) fn advance(world: &DynamicWorld, dt: f32, power: &HashMap<i32, f32>) 
         else {
             continue;
         };
-        t.power_stored = power.get(&key).copied().unwrap_or(0.).clamp(0., 1.);
-        let cheat = world.wave_rules.read().team_rule(t.team).cheat;
-        let mut c = Cycle::get(&t).cloned().unwrap_or_default();
-        c.consume(&mut t, s, dt, cheat);
-        if t.enabled || !block_stats(s.block).no_update_disabled {
-            if s.liquid < 0 {
-                c.beam(world, &mut t, s, dt);
-            } else {
-                c.tower(world, &t, s, dt);
-            }
-        }
-        t.building_data = Some(Box::new(BuildingData::Repair(c)));
-        if let Some(mut live) = world
-            .tiles
-            .get_mut(&key)
-            .filter(|b| b.generation == generation && b.block == s.block)
-        {
-            *live = t;
-        }
+        update(world, t, dt, power.get(&key).copied().unwrap_or(0.));
     }
     true
+}
+
+pub(crate) fn update(world: &DynamicWorld, mut t: DynamicTile, dt: f32, energy: f32) -> bool {
+    let Some(s) = repair_station(t.block) else {
+        return false;
+    };
+    let key = t.position;
+    let generation = t.generation;
+    t.power_stored = energy.clamp(0., 1.);
+    let cheat = world.wave_rules.read().team_rule(t.team).cheat;
+    let mut c = Cycle::get(&t).cloned().unwrap_or_default();
+    c.consume(&mut t, s, dt, cheat);
+    if t.enabled || !block_stats(s.block).no_update_disabled {
+        if s.liquid < 0 {
+            c.beam(world, &mut t, s, dt);
+        } else {
+            c.tower(world, &t, s, dt);
+        }
+    }
+    t.building_data = Some(Box::new(BuildingData::Repair(c)));
+    if let Some(mut live) = world
+        .tiles
+        .get_mut(&key)
+        .filter(|b| b.generation == generation && b.block == s.block)
+    {
+        *live = t;
+        return true;
+    }
+    false
 }
 
 pub(crate) fn write(

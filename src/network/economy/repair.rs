@@ -242,14 +242,23 @@ fn tick_assembler_drones(
     changed
 }
 
+#[cfg(test)]
 pub(crate) fn simulate_repair_and_cargo(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    dt: f32,
+    power: &HashMap<i32, f32>,
+) -> bool {
+    super::stations::advance(world, dt, power) | simulate_tethers(world, out, dt, power)
+}
+
+pub(crate) fn simulate_tethers(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
     delta_ticks: f32,
     power: &HashMap<i32, f32>,
 ) -> bool {
     let mut changed = false;
-    changed |= super::stations::advance(world, delta_ticks, power);
     changed |= crate::network::buildings::build_tower::advance(world, out, delta_ticks, power);
     changed |= crate::network::units::tether::prune(world, out);
     changed |= crate::network::buildings::dummy::advance(world, out, delta_ticks);

@@ -30,7 +30,6 @@ use crate::network::combat::kill_enemy;
 use crate::network::combat::point_hits_segment;
 use crate::network::combat::point_segment_distance;
 use crate::network::combat::projectile_direct_heal_percent;
-use crate::network::combat::shockwave::advance as simulate_shockwave_towers;
 use crate::network::combat::simulate_player_combat;
 use crate::network::combat::simulate_projectiles;
 use crate::network::combat::simulate_turrets;
@@ -58,8 +57,8 @@ use crate::network::economy::projectile_position;
 use crate::network::economy::simulate_auto_doors;
 use crate::network::economy::simulate_erekir_assemblers;
 use crate::network::economy::simulate_navanax_suppression;
-use crate::network::economy::simulate_repair_and_cargo;
 use crate::network::economy::simulate_shock_mines;
+use crate::network::economy::simulate_tethers;
 use crate::network::economy::spec::{
     angle_near, generator_fuel, inventory_add, inventory_count, inventory_remove, inventory_total,
     move_toward_angle, offset_position, storage_capacity, valid_mass_driver_link,

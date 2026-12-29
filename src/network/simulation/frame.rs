@@ -141,13 +141,12 @@ fn buildings_and_projectiles(
             out.broadcast(frame);
         }
     }
-    dirty |= simulate_repair_and_cargo(world, out, delta, power);
+    dirty |= simulate_tethers(world, out, delta, power);
     // Production samples the newly assigned formation after the drone update.
     dirty |= simulate_erekir_assemblers(world, out, delta, power);
     dirty |=
         crate::network::buildings::activity::simulate_active_buildings(world, out, delta, power);
     dirty |= crate::network::simulation::remaining::simulate_remaining(world, out, delta);
-    dirty |= simulate_shockwave_towers(world, out, delta, power);
     // P1-B2: Java runs `Groups.bullet.update/collide` after all unit
     // updates; bullet-applied statuses must not affect movement/weapons
     // until the following tick's StatusComp pass.

@@ -1636,6 +1636,12 @@ Each line starts with 282 graphite in the container. The loader contributes
 from firing. With steady power all eight routes deliver 300 and release the
 empty containers. The processor reads and drains each batch in one turn.
 
+[CheckStationTurns](tools/inspect/CheckStationTurns.java) places a world
+processor before, after or between three repair stations and a shockwave
+tower. It tracks a moving patient, power cuts, coolant use and recharge
+with an expiring slowdown over 3,840 updates. The building turn starts
+after the modifier clock advances.
+
 The production smoke also accepts `OXIDE_SMOKE_MAP_FILE=/absolute/path/to/map.msav`.
 It places its finite-input production fixture in a separate trial save under
 `target/`, preserving the supplied map and existing player saves. The air cycle

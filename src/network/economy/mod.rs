@@ -122,7 +122,9 @@ pub(crate) mod stations;
 pub(crate) mod strategic;
 pub(crate) use regen::REGEN_PROJECTOR_BLOCK;
 pub(crate) mod support;
+#[cfg(test)]
 pub(crate) use repair::simulate_repair_and_cargo;
+pub(crate) use repair::simulate_tethers;
 pub(crate) use support::PowerRole;
 pub(crate) use support::{
     block_can_emp_boost, block_is_suppressable, building_heal_suppressed, building_time_scale,

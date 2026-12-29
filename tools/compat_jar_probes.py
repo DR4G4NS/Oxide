@@ -1110,6 +1110,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "auto_door_toggles_follow_hitbox_edges_liftoff_and_elapsed_disabled_time",
         ], "CheckDoors", f"OK automatic doors build={target.build} cases=8 ticks=7680 "
             "states=46080 disabled=8460 opened=331 closed=323 active=15280 reads=768")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "repair_targets_and_shockwave_charging_share_the_processor_clock",
+        ], "CheckStationTurns", f"OK station turns build={target.build} cases=12 steps=3840 healed=3498 "
+            "active=[1929, 2835, 2790, 531]")
         fixture_probe(jar_path, tmp_path, "OXIDE_STATION_FIXTURES", [
             "repair_stations_track_moving_targets_scan_times_and_optional_coolant",
             "truncated_and_nonfinite_repair_headings_leave_the_live_beam_unchanged",
