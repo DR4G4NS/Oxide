@@ -80,6 +80,7 @@ public final class CheckMinerFlight {
             if(in.read()!=-1)throw new AssertionError("trailing mining state");
         }
         CheckArmedMiners.run(args[0]);
+        CheckMinerSchedule.run(args[0]);
         System.out.println("OK miner flight build="+Version.buildString()+" ticks=46080 delivered="+deliveries
             +" counters="+counters+" extracted="+produced+" deposited="+deposits);
     }

@@ -875,6 +875,9 @@ runs another 16 routes and 5,760 updates with a moving enemy. The two
 profiles match the JAR's 3,044 firing ticks and 224 complete sync records.
 The probe also injects a hold-fire bit into CommandAI. MinerAI keeps firing
 when it inherits that bit. The normal stance menu only offers mining choices.
+[CheckMinerSchedule](tools/inspect/CheckMinerSchedule.java) follows Quasar
+through eight starts and 3,848 item selections. The first switch from copper
+to titanium varies from 191 to 237 ticks. The next follows 240 ticks later.
 Run `cargo test --locked --lib miner_ -- --test-threads=1`.
 
 [CheckProperties](tools/inspect/CheckProperties.java) checks another 22,176
@@ -1368,6 +1371,8 @@ compares the 12 despawns across two saves and 576 clearance checks on
 three assemblers. [CheckUnitEntry](tools/inspect/CheckUnitEntry.java)
 distinguishes both origins in 26,448 attempts to enter a payload block.
 The JAR accepts 1,757. The routes to entry cover 1,907 movement steps.
+A second Rust pass supplies the receiver ID used by older saves and checks
+every byte of the movement trace against the snapped position order.
 Rust reloads the transport controller just after selecting the receiver.
 
 [CheckAssemblyCycle](tools/inspect/CheckAssemblyCycle.java) exercises all six

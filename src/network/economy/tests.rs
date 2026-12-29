@@ -11675,54 +11675,90 @@ fn command_stances_and_miner_targets_follow_live_ore_quadrants() {
 fn miner_ai_keeps_mount_timers_and_excludes_unmineable_or_covered_ore() {
     use crate::network::decoders::{apply_set_unit_command, apply_set_unit_stance};
     use crate::network::simulation::simulate_support_units;
-    let mut world = erekir_test_world();
-    world.overlays[0] = 167;
-    world.overlays[1] = 168;
-    world.overlays[2] = 171;
-    world.overlays[3] = 172;
-    *world.game_state.core_items.write() = vec![1; 22];
-    world.game_state.core_items.write()[0] = 0;
-    *world.game_state.simulation_time.write() = 1000.;
-    let mut unit = ground_unit_on_tile(88, 7, 0, 400.0, 1.0);
-    unit.team = 1;
-    unit.attack_reload = 8.0;
-    unit.tertiary_attack_reload = 3.0;
-    world.enemies.insert(88, unit);
-    assert!(apply_set_unit_command(&world, &[88], 4));
-    assert!(apply_set_unit_stance(&world, &[88], 8, true));
-    assert!(apply_set_unit_stance(&world, &[88], 14, true));
-    assert!(!apply_set_unit_stance(&world, &[88], 15, true));
-    assert!(!apply_set_unit_stance(&world, &[88], 11, true));
-    let out = DashMap::new();
-    assert!(simulate_support_units(&world, &out, 1.0));
-    assert_eq!(
-        world.mono_mining_targets.get(&88).unwrap().mine_tile,
-        Some(0)
-    );
-    world.game_state.core_items.write()[0] = 100;
-    for _ in 0..239 {
-        simulate_support_units(&world, &out, 1.0);
+    let mut selections = Vec::new();
+    // Quasar's delegated MinerAI draws the first interval from its own
+    // reset at t=1000. Subsequent rescans are exactly 240 ticks apart.
+    for (seed, change) in [217, 237, 226, 211, 230, 232, 191, 215]
+        .into_iter()
+        .enumerate()
+    {
+        let mut world = erekir_test_world();
+        world.overlays[0] = 167;
+        world.overlays[1] = 168;
+        world.overlays[2] = 171;
+        world.overlays[3] = 172;
+        *world.game_state.core_items.write() = vec![1; 22];
+        world.game_state.core_items.write()[0] = 0;
+        *world.game_state.simulation_time.write() = 1000.;
+        let mut unit = ground_unit_on_tile(88, 7, 0, 400.0, 1.0);
+        unit.team = 1;
+        unit.attack_reload = 8.0;
+        unit.tertiary_attack_reload = 3.0;
+        world.enemies.insert(88, unit);
+        assert!(apply_set_unit_command(&world, &[88], 4));
+        assert!(apply_set_unit_stance(&world, &[88], 8, true));
+        assert!(apply_set_unit_stance(&world, &[88], 14, true));
+        assert!(!apply_set_unit_stance(&world, &[88], 15, true));
+        assert!(!apply_set_unit_stance(&world, &[88], 11, true));
+        let out = DashMap::new();
+        world
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .rand
+            .set_seed(seed as i64 + 1);
+        for tick in 0..=480 {
+            *world.game_state.simulation_time.write() = 1000. + tick as f32;
+            if tick == 1 {
+                world.game_state.core_items.write()[0] = 100;
+            }
+            if tick == 241 {
+                world.game_state.core_items.write()[0] = 0;
+            }
+            let changed = simulate_support_units(&world, &out, 1.);
+            let target = world.mono_mining_targets.get(&88).unwrap();
+            if tick == 0 {
+                assert!(changed);
+                assert_eq!(target.mine_tile, Some(0));
+            }
+            assert_eq!(
+                target.item,
+                Some(if (change..change + 240).contains(&tick) {
+                    6
+                } else {
+                    0
+                }),
+                "seed={} tick={tick}",
+                seed + 1
+            );
+            selections.push(target.item.unwrap() as u8);
+        }
+        let unit = world.enemies.get(&88).unwrap().clone();
+        assert_eq!((unit.attack_reload, unit.tertiary_attack_reload), (8., 3.));
+        let pos = 2 << 16;
+        let block = DynamicTile {
+            position: pos,
+            block: 216,
+            occupied: vec![pos],
+            team: 1,
+            ..Default::default()
+        };
+        world.tiles.insert(pos, block);
+        crate::network::buildings::placement::after_placement(&world, pos, &[]);
+        assert!(!apply_set_unit_stance(&world, &[88], 14, false));
+        crate::network::buildings::placement::remove_building_from_world(&world, pos).unwrap();
+        assert!(apply_set_unit_stance(&world, &[88], 14, false));
+        assert!(apply_set_unit_command(&world, &[88], 0));
+        assert!(!world.mono_mining_targets.contains_key(&88));
     }
-    assert_eq!(world.mono_mining_targets.get(&88).unwrap().item, Some(0));
-    simulate_support_units(&world, &out, 1.0);
-    assert_eq!(world.mono_mining_targets.get(&88).unwrap().item, Some(6));
-    let unit = world.enemies.get(&88).unwrap().clone();
-    assert_eq!((unit.attack_reload, unit.tertiary_attack_reload), (8., 3.));
-    let pos = 2 << 16;
-    let block = DynamicTile {
-        position: pos,
-        block: 216,
-        occupied: vec![pos],
-        team: 1,
-        ..Default::default()
-    };
-    world.tiles.insert(pos, block);
-    crate::network::buildings::placement::after_placement(&world, pos, &[]);
-    assert!(!apply_set_unit_stance(&world, &[88], 14, false));
-    crate::network::buildings::placement::remove_building_from_world(&world, pos).unwrap();
-    assert!(apply_set_unit_stance(&world, &[88], 14, false));
-    assert!(apply_set_unit_command(&world, &[88], 0));
-    assert!(!world.mono_mining_targets.contains_key(&88));
+    if let Some(dir) = std::env::var_os("OXIDE_BUILDING_FIXTURES") {
+        std::fs::write(
+            std::path::Path::new(&dir).join("miner-scans.bin"),
+            selections,
+        )
+        .unwrap();
+    }
 }
 
 #[test]

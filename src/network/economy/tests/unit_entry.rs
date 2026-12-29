@@ -99,6 +99,17 @@ fn direct_entry_compares_every_payload_building_and_unit_at_range_boundaries() {
 }
 #[test]
 fn moving_entry_matches_flight_boost_and_direct_ground_approaches() {
+    let data = entry_routes(false);
+    let legacy = entry_routes(true);
+    assert!(
+        data == legacy,
+        "legacy receiver diverges from snapped position at byte {:?}",
+        data.iter().zip(&legacy).position(|(a, b)| a != b)
+    );
+    trace("entry-routes.bin", data);
+}
+
+fn entry_routes(legacy: bool) -> Vec<u8> {
     use crate::network::{
         decoders::{apply_command_units, CommandUnitsRequest},
         simulation::simulate_unit_elevation,
@@ -148,6 +159,12 @@ fn moving_entry_matches_flight_boost_and_direct_ground_approaches() {
             }
         ));
         assert_eq!(world.unit_orders.get(&id).unwrap().target_x, Some(160.));
+        if legacy {
+            // Checkpoints can still carry the friendly building ID.
+            let mut order = world.unit_orders.get_mut(&id).unwrap();
+            order.target_kind = 1;
+            order.target_id = pos;
+        }
         data.write_s(kind).unwrap();
         data.write_s(block).unwrap();
         data.write_i(id).unwrap();
@@ -190,6 +207,6 @@ fn moving_entry_matches_flight_boost_and_direct_ground_approaches() {
                 .map(|u| (u.x, u.y, u.velocity_x, u.velocity_y))
         );
     }
-    eprintln!("moving entry total={total}");
-    trace("entry-routes.bin", data);
+    assert_eq!(total, 1907);
+    data
 }

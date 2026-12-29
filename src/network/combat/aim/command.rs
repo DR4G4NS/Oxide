@@ -466,7 +466,15 @@ fn steer(
         dt,
     };
     let (scan, main) = search.scan(&mut tracking, &order);
-    let invalid = order.target_kind != 0 && attack.is_none();
+    // Older orders can name a friendly payload receiver by building ID.
+    // Treat it as a destination, like the snapped position sent by clients.
+    let receiver = order.command == 5
+        && order.target_kind == 1
+        && order.target_x.is_some()
+        && order.target_y.is_some()
+        && targeting::structure(world, ProjectileHit::Building(order.target_id))
+            .is_some_and(|b| b.team == u.team && b.health > 0.);
+    let invalid = order.target_kind != 0 && attack.is_none() && !receiver;
     if invalid
         || (order.target_x.is_none()
             && attack.is_none()
