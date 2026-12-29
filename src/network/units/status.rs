@@ -377,7 +377,7 @@ pub(crate) fn tick_after_motion(unit: &mut EnemyUnit, world: &DynamicWorld, dt: 
         if limited && unit_stats(unit.unit_type).is_some_and(|s| s.bounded) {
             let mut view = unit.clone();
             (view.x, view.y) = at;
-            super::bounds(world, &mut view, dt);
+            super::bound_chassis(world, &mut view, dt);
             at = (view.x, view.y);
         }
     }

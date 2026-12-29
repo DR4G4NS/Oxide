@@ -146,7 +146,7 @@ fn advance(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32, id: i32) -
     if stats.bounded {
         w.unit.velocity_x = w.vx;
         w.unit.velocity_y = w.vy;
-        crate::network::units::bounds(world, &mut w.unit, dt);
+        crate::network::units::bound_chassis(world, &mut w.unit, dt);
         w.vx = w.unit.velocity_x;
         w.vy = w.unit.velocity_y;
     }

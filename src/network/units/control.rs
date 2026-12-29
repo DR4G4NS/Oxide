@@ -113,7 +113,7 @@ pub(crate) fn integrate_world_velocity(
     );
     finish_velocity(unit, unit.unit_type, pos, delta_ticks, drag_multiplier);
     if crate::game::unit_types::unit_stats(unit.unit_type).is_some_and(|s| s.bounded) {
-        bounds(world, unit, delta_ticks);
+        bound_chassis(world, unit, delta_ticks);
     }
     crate::network::combat::abilities::after_motion(world, out, unit);
     super::terrain::sample_chassis(world, out, unit, delta_ticks);
@@ -152,7 +152,7 @@ pub(crate) fn bound_controlled(world: &DynamicWorld, session: &mut SessionPlayer
         (unit.x, unit.y) = before;
     }
     if limited && crate::game::unit_types::unit_stats(kind).is_some_and(|s| s.bounded) {
-        bounds(world, unit, dt);
+        bound_chassis(world, unit, dt);
     }
     if before == (unit.x, unit.y) && velocity == (unit.velocity_x, unit.velocity_y) {
         return false;
@@ -192,7 +192,7 @@ pub(crate) fn bound_controlled(world: &DynamicWorld, session: &mut SessionPlayer
 
 /// Units may fly one tile past the border. Apply the inward push before
 /// the controller chooses a new course and keep ground bodies on the map.
-pub(crate) fn bounds(world: &DynamicWorld, unit: &mut EnemyUnit, dt: f32) {
+pub(crate) fn bound_chassis(world: &DynamicWorld, unit: &mut EnemyUnit, dt: f32) {
     let rules = world.wave_rules.read();
     let (left, bottom, width, height) = if rules.limit_map_area && !rules.is_ai_team(unit.team) {
         (
