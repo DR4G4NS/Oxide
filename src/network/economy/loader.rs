@@ -10,7 +10,7 @@ use crate::network::{
 use std::collections::HashMap;
 
 const LOADER: i16 = 281;
-const MANIFOLD: i16 = 62;
+pub(super) const MANIFOLD: i16 = 62;
 const BUILD_TIME: f32 = 480.;
 
 fn input() -> (i16, f32) {
@@ -39,6 +39,36 @@ fn consume(tile: &mut DynamicTile, dt: f32, status: f32, cheat: bool) -> f32 {
         set_liquid(tile, liquid, left.max(0.));
     }
     efficiency
+}
+
+/// The native completion callback is addressed to a tile. The empty tile
+/// has no building to receive it, so progress stays full until placement.
+pub(super) fn in_flight(
+    w: &DynamicWorld,
+    t: &mut DynamicTile,
+    delta: f32,
+    room: bool,
+) -> (f32, bool) {
+    let cheat = w.wave_rules.read().team_rule(t.team).cheat;
+    let dt = delta * t.modifiers.time_scale;
+    let efficiency = consume(t, dt, t.power_stored, cheat);
+    t.building_data = Some(Box::new(BuildingData::CargoLoader { efficiency }));
+    if !t.enabled && crate::game::content::block_stats(t.block).no_update_disabled {
+        return (efficiency, false);
+    }
+    if t.stored_amount > 0 {
+        if w.enemies
+            .get(&t.stored_amount)
+            .is_some_and(|u| u.unit_type == MANIFOLD && u.team == t.team && u.health > 0.)
+        {
+            return (efficiency, false);
+        }
+        t.stored_amount = -1;
+    }
+    if room {
+        t.production_progress += dt * efficiency / BUILD_TIME;
+    }
+    (efficiency, room && t.production_progress >= 1.)
 }
 
 #[cfg(test)]

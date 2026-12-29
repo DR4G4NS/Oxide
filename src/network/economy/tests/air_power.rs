@@ -183,3 +183,4 @@ fn carried_grids_isolate_charge_production_and_consumption_across_sync() {
 mod empty;
 mod production;
 mod recycling;
+mod stocked;

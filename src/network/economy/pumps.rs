@@ -13,6 +13,11 @@ use crate::{
 
 fn output(w: &DynamicWorld, t: &DynamicTile) -> Option<(i16, f32)> {
     let stats = block_stats(t.block);
+    // A detached solid pump still runs the input clock. It has no
+    // footprint to supply its output or to drain the former floor.
+    if t.modifiers.carried.is_some() {
+        return (stats.pump_liquid >= 0).then_some((stats.pump_liquid, 0.));
+    }
     if stats.pump_liquid == -2 {
         return pump_floor_liquid(w, t);
     }
@@ -92,9 +97,9 @@ pub(super) fn feed(t: &mut DynamicTile, id: i16, offer: f32) -> f32 {
     accepted
 }
 
-pub(super) fn run(w: &DynamicWorld, t: &DynamicTile, delta: f32, power: f32) -> bool {
+pub(super) fn cycle(w: &DynamicWorld, t: &mut DynamicTile, delta: f32, power: f32) -> (f32, bool) {
     let Some(r) = recipe(t.block) else {
-        return false;
+        return (0., false);
     };
     let stats = block_stats(t.block);
     let spec = environment(t.block);
@@ -133,15 +138,8 @@ pub(super) fn run(w: &DynamicWorld, t: &DynamicTile, delta: f32, power: f32) -> 
         }) => (*efficiency, *warmup, *accumulator),
         _ => (-1., 0., 0.),
     };
-    let Some(mut pump) = w
-        .tiles
-        .get_mut(&t.position)
-        .filter(|b| b.identity() == t.identity())
-    else {
-        return false;
-    };
     if stats.has_power {
-        pump.power_stored = power.clamp(0., 1.);
+        t.power_stored = power.clamp(0., 1.);
     }
     let effective = dt * efficiency;
     let solid = stats.pump_liquid >= 0;
@@ -156,19 +154,19 @@ pub(super) fn run(w: &DynamicWorld, t: &DynamicTile, delta: f32, power: f32) -> 
         if !cheat {
             for &(liquid, rate) in &r.liquids {
                 let left = stored_liquid_amount(t, liquid) - rate * effective;
-                set_liquid(&mut pump, liquid, left.max(0.));
+                set_liquid(t, liquid, left.max(0.));
             }
         }
         if spec.item_time > 0. {
             if accumulator >= spec.item_time {
                 for &(item, n) in &r.items {
-                    inventory_remove(&mut pump.inventory, item, n);
+                    inventory_remove(&mut t.inventory, item, n);
                 }
                 accumulator -= spec.item_time;
             }
             accumulator += effective;
         }
-        set_liquid(&mut pump, id, stored + produced);
+        set_liquid(t, id, stored + produced);
     }
     let old_warmup = warmup;
     if t.enabled || !stats.no_update_disabled {
@@ -180,12 +178,15 @@ pub(super) fn run(w: &DynamicWorld, t: &DynamicTile, delta: f32, power: f32) -> 
             (warmup - r.warmup * delta).max(0.)
         };
     }
-    pump.building_data = Some(Box::new(BuildingData::Pump {
+    t.building_data = Some(Box::new(BuildingData::Pump {
         efficiency,
         warmup,
         accumulator,
     }));
-    efficiency > 0. || last != efficiency || old_warmup != warmup
+    (
+        efficiency,
+        efficiency > 0. || last != efficiency || old_warmup != warmup,
+    )
 }
 
 /// Selecting the last received liquid here can cause a pump to export its own fuel.

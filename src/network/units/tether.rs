@@ -144,21 +144,40 @@ pub(crate) fn prune(w: &DynamicWorld, out: &dyn FrameEmit) -> bool {
         {
             continue;
         }
-        if w.enemies
-            .remove_if(&id, |_, u| {
-                u.unit_type == kind
-                    && u.tether
-                        .as_ref()
-                        .is_some_and(|b| b.position == position && b.generation == generation)
-            })
-            .is_some()
-        {
-            w.unregister_unit_group(id);
-            if let Ok(frame) = encode_unit_despawn_frame_legacy(id) {
-                out.broadcast(frame);
-            }
-            changed = true;
-        }
+        changed |= retire(w, out, id, kind, position, generation);
     }
     changed
+}
+
+pub(super) fn leave_carrier(w: &DynamicWorld, out: &dyn FrameEmit, u: &EnemyUnit) -> bool {
+    let Some(link) = u.tether.as_deref() else {
+        return false;
+    };
+    retire(w, out, u.id, u.unit_type, link.position, link.generation)
+}
+
+fn retire(
+    w: &DynamicWorld,
+    out: &dyn FrameEmit,
+    id: i32,
+    kind: i16,
+    position: i32,
+    generation: Option<u64>,
+) -> bool {
+    if w.enemies
+        .remove_if(&id, |_, u| {
+            u.unit_type == kind
+                && u.tether
+                    .as_ref()
+                    .is_some_and(|b| b.position == position && b.generation == generation)
+        })
+        .is_some()
+    {
+        w.unregister_unit_group(id);
+        if let Ok(frame) = encode_unit_despawn_frame_legacy(id) {
+            out.broadcast(frame);
+        }
+        return true;
+    }
+    false
 }

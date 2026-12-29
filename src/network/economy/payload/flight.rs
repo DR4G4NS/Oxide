@@ -4,7 +4,7 @@ use super::edit_hold;
 use crate::network::{
     combat::avatar,
     economy::factories::production::airborne::Pending,
-    economy::{crafting, generators, power::carried},
+    economy::{crafting, drilling, generators, is_pump, power::carried, pumps, separation},
     outbound::FrameEmit,
     world::{CarriedPayload, DynamicWorld, EnemyUnit},
 };
@@ -195,6 +195,18 @@ fn advance_build(
     } else if matches!(t.block, 426 | 427) {
         let (e, active) = crate::network::buildings::landing::in_flight(w, t, dt, center);
         (e, e, active)
+    } else if drilling::handles(t.block) {
+        let (e, optional) = drilling::in_flight(w, t, dt);
+        (e, optional, true)
+    } else if matches!(t.block, 193 | 194) {
+        let (e, progress) = separation::in_flight(w, t, dt);
+        (e, e, progress)
+    } else if is_pump(t.block) {
+        let (e, progress) = pumps::cycle(w, t, dt, t.power_stored);
+        (e, e, progress)
+    } else if t.block == 281 {
+        let e = work.loader(w, t, dt, center);
+        (e, e, true)
     } else if crafting::handles(t.block) {
         let (e, progress) = crafting::in_flight(w, t, dt);
         (e, e, progress)

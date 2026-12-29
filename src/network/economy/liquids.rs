@@ -378,15 +378,20 @@ pub(crate) fn advance(
     let mut changed = false;
     let pump = is_pump(snapshot.block);
     if pump {
-        changed |= super::pumps::run(world, &snapshot, delta_ticks, power.unwrap_or(1.));
-        let Some(t) = world
+        changed |= super::pumps::cycle(world, &mut snapshot, delta_ticks, power.unwrap_or(1.)).1;
+        let Some(mut t) = world
             .tiles
-            .get(&key)
+            .get_mut(&key)
             .filter(|t| t.identity() == snapshot.identity())
         else {
-            return changed;
+            return false;
         };
-        snapshot = t.clone();
+        t.power_stored = snapshot.power_stored;
+        t.building_data.clone_from(&snapshot.building_data);
+        t.inventory.clone_from(&snapshot.inventory);
+        t.liquid_inventory.clone_from(&snapshot.liquid_inventory);
+        t.liquid_amount = snapshot.liquid_amount;
+        t.stored_liquid = snapshot.stored_liquid;
     }
     if snapshot.block == 298 {
         crate::network::buildings::duct::update_link(world, &snapshot);

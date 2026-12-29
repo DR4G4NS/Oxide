@@ -312,6 +312,11 @@ impl Turns {
         u: &EnemyUnit,
         dt: f32,
     ) -> bool {
+        // BuildingTetherc runs in this drone's own group slot. A loader
+        // being carried references the empty tile, which can never own it.
+        if tether::position(None, u) == crate::network::economy::payload::EMPTY_TILE {
+            return tether::leave_carrier(w, out, u);
+        }
         let home = match u.tether.as_deref() {
             Some(_) => w
                 .tiles

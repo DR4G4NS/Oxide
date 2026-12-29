@@ -1264,6 +1264,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_TETHER_FIXTURES", [
             "cargo_tether_consumption_and_spawn_records",
         ], "CheckTethers", f"OK tethers build={target.build} cases=10 ticks=12000 bodies=413 packets=17")
+        fixture_probe(jar_path, tmp_path, "OXIDE_TETHER_FIXTURES", [
+            "a_moving_loader_keeps_progress_and_retires_its_drone_in_group_order",
+        ], "CheckAirLoader", f"OK air loader build={target.build} cases=6 ticks=4320 pairs=1403")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "assembly_consumption_tracks_module_arrivals_and_processor_order",
         ], "CheckAssemblyTurns", f"OK assembly turns build={target.build} cases=36 steps=5184 "
@@ -1301,6 +1304,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "every_empty_carried_building_uses_its_own_consumption_and_flight_cycle",
         ], "CheckAirPower", f"OK air power build={target.build} layouts=67 states=169920 "
             "bodies=1888 charged=18411 discharged=2331")
+        fixture_probe(jar_path, tmp_path, "OXIDE_AIR_POWER_FIXTURES", [
+            "stocked_buildings_follow_carrier_power_liquids_and_optional_inputs",
+        ], "CheckAirIndustry", f"OK air industry build={target.build} cases=195 steps=46800 "
+            "active=19940 saves=780")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "command_cargo_circuits_move_board_unload_and_repeat",
             "armed_carriers_scan_hold_pursue_and_resume_while_following_cargo_routes",

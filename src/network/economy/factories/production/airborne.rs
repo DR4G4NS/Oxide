@@ -4,13 +4,17 @@
 use super::*;
 use crate::network::economy::payload::{launch_unit_payload, push_output};
 
-use crate::network::economy::payload::EMPTY_TILE;
+use crate::network::{
+    economy::{loader, payload::EMPTY_TILE},
+    units::{self, tether},
+};
 
 #[derive(Default)]
 pub(in crate::network::economy) struct Pending(Vec<Effect>);
 
 enum Effect {
     Created(u8, i16),
+    Manifold(Box<EnemyUnit>),
     Output {
         body: Box<EnemyUnit>,
         progress: f32,
@@ -40,6 +44,25 @@ impl Pending {
             }
         };
         (cycle.efficiency, changed)
+    }
+
+    pub(in crate::network::economy) fn loader(
+        &mut self,
+        w: &DynamicWorld,
+        t: &mut DynamicTile,
+        dt: f32,
+        center: (f32, f32),
+    ) -> f32 {
+        let room = self.room(w, t.team, loader::MANIFOLD);
+        let (e, spawn) = loader::in_flight(w, t, dt, room);
+        if spawn {
+            let spec = units::enemy_spec(loader::MANIFOLD).expect("cargo drone");
+            let mut unit = units::new_body(w, spec, t.team, center, 90., false);
+            unit.tether = tether::Binding::read(EMPTY_TILE, 0);
+            t.stored_amount = unit.id;
+            self.0.push(Effect::Manifold(Box::new(unit)));
+        }
+        e
     }
 
     fn depart(
@@ -86,7 +109,7 @@ impl Pending {
             && unit_is_grounded(unit.elevation);
         let spawn = distance <= PAYLOAD_AT_DEST
             && !self_overlap
-            && self.can_create(w, unit)
+            && self.room(w, unit.team, unit.unit_type)
             && payload_dump_world_clear(w, unit, unit.x, unit.y);
         if spawn {
             if !released && (unit.id <= 0 || w.enemies.contains_key(&unit.id)) {
@@ -103,7 +126,7 @@ impl Pending {
         true
     }
 
-    fn can_create(&self, w: &DynamicWorld, unit: &EnemyUnit) -> bool {
+    fn room(&self, w: &DynamicWorld, team: u8, kind: i16) -> bool {
         let earlier = self
             .0
             .iter()
@@ -113,11 +136,12 @@ impl Pending {
                     released: false,
                     spawn: true,
                     ..
-                } => body.team == unit.team && body.unit_type == unit.unit_type,
+                }
+                | Effect::Manifold(body) => body.team == team && body.unit_type == kind,
                 _ => false,
             })
             .count();
-        has_room_for(w, unit.team, unit.unit_type, earlier)
+        has_room_for(w, team, kind, earlier)
     }
 
     /// Publish only after the carrier still owns the same cargo. In
@@ -125,6 +149,13 @@ impl Pending {
     pub(in crate::network::economy) fn commit(self, w: &DynamicWorld, out: &dyn FrameEmit) {
         for effect in self.0 {
             let (mut unit, progress, released, spawn) = match effect {
+                Effect::Manifold(body) => {
+                    let id = body.id;
+                    w.enemies.insert(id, *body);
+                    w.register_unit_group(id);
+                    tether::announce(out, EMPTY_TILE, id);
+                    continue;
+                }
                 Effect::Created(team, kind) => {
                     crate::network::simulation::statistics::produced(w, team, kind);
                     continue;

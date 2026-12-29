@@ -29,9 +29,6 @@ pub(in crate::network::economy) fn ready(w: &DynamicWorld, t: &DynamicTile, dt: 
         return false;
     }
 
-    if crafting::handles(t.block) {
-        return crafting::supplied(t);
-    }
     let stats = block_stats(t.block);
     // A tower's optional coolant or phase fabric does not gate admission.
     // Apply the same mandatory input predicates as on the world graph.
@@ -60,6 +57,9 @@ pub(in crate::network::economy) fn active(w: &DynamicWorld, t: &DynamicTile) -> 
     }
     if crafting::handles(t.block) {
         return crafting::wants_output(w, t);
+    }
+    if matches!(t.block, 193 | 194) {
+        return super::super::separation::wants_output(t);
     }
     if drilling::handles(t.block) {
         return drilling::carried_demand(t);

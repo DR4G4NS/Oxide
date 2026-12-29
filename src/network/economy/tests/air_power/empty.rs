@@ -2,7 +2,7 @@
 use super::*;
 use crate::{game::content::block_placement, network::buildings::payload_production::fresh_build};
 
-fn record(data: &mut Vec<u8>, b: &CarriedPayload) {
+pub(super) fn record(data: &mut Vec<u8>, b: &CarriedPayload) {
     let mut wire = vec![];
     write_carried_payload(&mut wire, b).unwrap();
     data.write_i(wire.len() as i32).unwrap();

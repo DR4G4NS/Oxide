@@ -1764,6 +1764,14 @@ interruptions of the update rule. It compares power, mandatory input
 checks and both efficiency values for 17,016 steps. The JAR decodes and
 rewrites each of 3,545 snapshots before comparing the resulting bodies.
 
+[CheckAirIndustry](tools/inspect/CheckAirIndustry.java) supplies each
+of the 65 portable production recipes with and without onboard power
+and with restricted inputs. The two implementations compare all 22 item
+and 11 liquid slots, power requests and both efficiencies on 46,800
+steps. The JAR reads and writes 780 payloads. The real clients in
+`smoke_pilot.py --dock` see a separator start with ten units of slag
+and retain four products after the next periodic block snapshot.
+
 [CheckAirTurrets](tools/inspect/CheckAirTurrets.java) moves an Oct with a
 gun and a power source through 64 ammunition trials. It compares locks,
 rotation, efficiency, reload, queued shots, projectile counts and victim
@@ -1784,6 +1792,14 @@ Projector retains its targets until a map edit. With one projector in flight
 and another on the ground, only the first one commits the pending repairs
 within the same update. Pausing payload updates
 and disabling the building are separate cases.
+
+[CheckAirLoader](tools/inspect/CheckAirLoader.java) exercises six cargo
+loader flights with cap changes, bans, fuel interruptions and pauses.
+In 4,320 steps each JAR makes and retires 1,403 Manifolds. The test
+compares both reliable packet bodies after matching unit IDs. The spawn
+callback names the empty tile. The loader retains its completed clock
+and can make a new drone on the next tick. The new body leaves the group
+on its own turn because the tile cannot hold the tether.
 
 [CheckAirProduction](tools/inspect/CheckAirProduction.java) compares 30
 plans and upgrades from the 12 factories and reconstructors that fit in

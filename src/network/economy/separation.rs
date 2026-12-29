@@ -160,15 +160,15 @@ pub(super) fn requests_power(w: &DynamicWorld, t: &DynamicTile) -> bool {
                     .all(|&(id, _)| stored_liquid_amount(t, id) > 0.))
 }
 
-pub(super) fn step(w: &DynamicWorld, mut t: DynamicTile, delta: f32, power: f32) -> bool {
+fn cycle(w: &DynamicWorld, t: &mut DynamicTile, delta: f32, power: f32) -> (Separator, bool) {
     let r = recipe(t.block).expect("separator recipe");
-    let mut state = Separator::from_tile(&t);
+    let mut state = Separator::from_tile(t);
     let before = state;
     let dt = delta * t.modifiers.time_scale;
     let cheat = w.wave_rules.read().team_rule(t.team).cheat;
     let (liquid, rate) = r.liquids[0];
-    let available = stored_liquid_amount(&t, liquid);
-    let eff = if !requests_power(w, &t) {
+    let available = stored_liquid_amount(t, liquid);
+    let eff = if !requests_power(w, t) {
         0.
     } else if cheat {
         1.
@@ -179,7 +179,7 @@ pub(super) fn step(w: &DynamicWorld, mut t: DynamicTile, delta: f32, power: f32)
     };
     let effective = dt * eff;
     if eff > 0. && !cheat {
-        set_liquid(&mut t, liquid, (available - rate * effective).max(0.));
+        set_liquid(t, liquid, (available - rate * effective).max(0.));
     }
     state.efficiency = eff;
     state.clock += delta;
@@ -187,8 +187,8 @@ pub(super) fn step(w: &DynamicWorld, mut t: DynamicTile, delta: f32, power: f32)
     state.progress += 1. / r.separation * effective;
     let craft = state.progress >= 1.;
     let dump = state.clock >= r.dump_time / t.modifiers.time_scale;
-    let adj = if craft || dump && !t.inventory.is_empty() {
-        neighbors(w, &t)
+    let adj = if t.modifiers.carried.is_none() && (craft || dump && !t.inventory.is_empty()) {
+        neighbors(w, t)
     } else {
         vec![]
     };
@@ -202,7 +202,7 @@ pub(super) fn step(w: &DynamicWorld, mut t: DynamicTile, delta: f32, power: f32)
             // Record one output for offload, whether it stays here or goes
             // straight to a neighbour. A later dump is just a transfer.
             crate::network::simulation::campaign::produced(w, t.team, 0, selected, 1);
-            if state.offer(w, &t, &adj, Some(selected)).is_none() {
+            if state.offer(w, t, &adj, Some(selected)).is_none() {
                 inventory_add(&mut t.inventory, selected, 1);
             }
         }
@@ -210,10 +210,23 @@ pub(super) fn step(w: &DynamicWorld, mut t: DynamicTile, delta: f32, power: f32)
     let mut sent = false;
     if dump {
         state.clock = 0.;
-        if let Some(id) = state.offer(w, &t, &adj, None) {
+        if let Some(id) = state.offer(w, t, &adj, None) {
             sent = inventory_remove(&mut t.inventory, id, 1);
         }
     }
+    let changed =
+        sent || craft || before.warmup != state.warmup || eff > 0. || before.efficiency != eff;
+    (state, changed)
+}
+
+pub(super) fn in_flight(w: &DynamicWorld, t: &mut DynamicTile, delta: f32) -> (f32, bool) {
+    let (state, changed) = cycle(w, t, delta, t.power_stored);
+    state.store(t);
+    (state.efficiency, changed)
+}
+
+pub(super) fn step(w: &DynamicWorld, mut t: DynamicTile, delta: f32, power: f32) -> bool {
+    let (state, changed) = cycle(w, &mut t, delta, power);
     let Some(mut live) = w
         .tiles
         .get_mut(&t.position)
@@ -227,5 +240,5 @@ pub(super) fn step(w: &DynamicWorld, mut t: DynamicTile, delta: f32, power: f32)
     live.inventory = t.inventory;
     live.power_stored = power.clamp(0., 1.);
     state.store(&mut live);
-    sent || craft || before.warmup != state.warmup || eff > 0. || before.efficiency != eff
+    changed
 }

@@ -85,7 +85,10 @@ state and pending orphan removal. The payload step runs at the carrier's current
 during a fall. Building cargo is evaluated at impact.
 
 Portable buildings see their carrier's grid before their consumption
-update. The [Regen Projector](src/network/economy/regen.rs) remembers the
+update. [Drills](src/network/economy/drilling.rs), pumps and separators
+share their work and input clocks with the placed controllers. Empty
+proximity prevents automatic transfers to the old site. Detached
+extractors have no floor yield. The [Regen Projector](src/network/economy/regen.rs) remembers the
 position of its last target scan until a world edit. A projector in the
 unit group can commit pending repairs before the first placed projector
 runs. Subsequent submissions stay pending until the next simulation step.

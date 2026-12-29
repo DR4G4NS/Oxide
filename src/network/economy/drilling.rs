@@ -264,21 +264,20 @@ impl Output<'_> {
     }
 }
 
-pub(super) fn advance(w: &DynamicWorld, mut t: DynamicTile, delta: f32, status: f32) -> bool {
+fn cycle(w: &DynamicWorld, t: &mut DynamicTile, delta: f32, status: f32, site: Site) -> Cycle {
     let spec = drill(t.block).unwrap();
     let stats = block_stats(t.block);
-    let mut c = Cycle::get(&t).unwrap_or_default();
-    let site = Site::read(w, &t);
-    restore_stack(&mut t);
-    let wants = site.wants(&t, spec);
+    let mut c = Cycle::get(t).unwrap_or_default();
+    restore_stack(t);
+    let wants = site.wants(t, spec);
     let scale = t.modifiers.time_scale;
     let dt = delta * scale;
     let now = *w.game_state.simulation_time.read();
-    sample(w, &mut t, &mut c, dt, status, wants);
+    sample(w, t, &mut c, dt, status, wants);
     let boosted = 1. + (spec.boost - 1.) * c.optional;
     let mut output = Output {
         world: w,
-        adjacent: None,
+        adjacent: t.modifiers.carried.is_some().then(Vec::new),
     };
     let burst = matches!(t.block, 337 | 338);
     let dump = !matches!(site,Site::Ore{item:-1,..} if burst)
@@ -292,9 +291,9 @@ pub(super) fn advance(w: &DynamicWorld, mut t: DynamicTile, delta: f32, status: 
         Site::Ore { item, count } => {
             if dump {
                 if item >= 0 && inventory_count(&t.inventory, item) > 0 {
-                    output.dump(&mut t, &mut c, item);
+                    output.dump(t, &mut c, item);
                 } else {
-                    output.any(&mut t, &mut c);
+                    output.any(t, &mut c);
                 }
             }
             if item >= 0 {
@@ -333,7 +332,7 @@ pub(super) fn advance(w: &DynamicWorld, mut t: DynamicTile, delta: f32, status: 
                         // any excess in the output stack for subsequent dumps.
                         let routed = n.min(4096);
                         for _ in 0..routed {
-                            output.offload(&mut t, &mut c, item);
+                            output.offload(t, &mut c, item);
                         }
                         if n > routed {
                             let room = i32::MAX - inventory_total(&t.inventory);
@@ -367,7 +366,7 @@ pub(super) fn advance(w: &DynamicWorld, mut t: DynamicTile, delta: f32, status: 
                 t.transport_progress %= delay;
             }
             if dump {
-                output.any(&mut t, &mut c);
+                output.any(t, &mut c);
             }
         }
         Site::Wall(attr) => {
@@ -387,18 +386,30 @@ pub(super) fn advance(w: &DynamicWorld, mut t: DynamicTile, delta: f32, status: 
             if wants {
                 t.production_progress += dt * c.efficiency * speed;
                 if t.production_progress >= spec.base {
-                    output.offload(&mut t, &mut c, spec.output);
+                    output.offload(t, &mut c, spec.output);
                     t.production_progress %= spec.base;
                 }
             }
             if dump {
-                output.dump(&mut t, &mut c, spec.output);
+                output.dump(t, &mut c, spec.output);
             }
         }
     }
     if floor(t.block) && t.inventory.len() == 1 {
         (t.stored_item, t.stored_amount) = t.inventory.pop().unwrap();
     }
+    c
+}
+
+pub(super) fn in_flight(w: &DynamicWorld, t: &mut DynamicTile, delta: f32) -> (f32, f32) {
+    let c = cycle(w, t, delta, t.power_stored, Site::detached(t));
+    t.building_data = Some(Box::new(BuildingData::Drill(c)));
+    (c.efficiency, c.optional)
+}
+
+pub(super) fn advance(w: &DynamicWorld, mut t: DynamicTile, delta: f32, status: f32) -> bool {
+    let site = Site::read(w, &t);
+    let c = cycle(w, &mut t, delta, status, site);
     let Some(mut live) = w
         .tiles
         .get_mut(&t.position)
