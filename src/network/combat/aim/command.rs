@@ -363,7 +363,7 @@ fn pursue(world: &DynamicWorld, u: &EnemyUnit, order: &mut UnitOrder, lock: Opti
         ProjectileHit::Building(p) | ProjectileHit::Core(_, p) => (1, p),
     };
     let Some(mut o) = world.unit_orders.get_mut(&u.id).filter(|o| {
-        o.command == 0
+        matches!(o.command, 0 | 5..=9)
             && o.target_kind == 0
             && o.target_x == order.target_x
             && o.target_y == order.target_y
@@ -419,6 +419,14 @@ pub(in crate::network::combat) fn descending(
     steer(world, out, unit, order, dt, true);
 }
 
+fn finish(world: &DynamicWorld, out: &dyn FrameEmit, order: &UnitOrder) {
+    if order.command == 9 {
+        crate::network::simulation::payloads::transfer(world, out, order);
+    } else {
+        advance_unit_order(world, order.unit_id);
+    }
+}
+
 fn steer(
     world: &DynamicWorld,
     out: &dyn FrameEmit,
@@ -441,7 +449,9 @@ fn steer(
     let stepped = if descending {
         false
     } else {
-        waypoint::begin(world, out, u, dt);
+        if waypoint::prepare(world, out, u, &mut order, dt) {
+            return true;
+        }
         crate::network::units::terrain::resolve_footfalls(world, out, u.id, u.team, s)
     };
     let mut view = u.clone();
@@ -457,7 +467,11 @@ fn steer(
     };
     let (scan, main) = search.scan(&mut tracking, &order);
     let invalid = order.target_kind != 0 && attack.is_none();
-    if invalid || (order.target_x.is_none() && attack.is_none() && !order.queue.is_empty()) {
+    if invalid
+        || (order.target_x.is_none()
+            && attack.is_none()
+            && (!order.queue.is_empty() || order.command == 9))
+    {
         if invalid {
             // Never enqueue the former location of a destroyed attack
             // target as a new patrol waypoint.
@@ -466,11 +480,17 @@ fn steer(
                 .get_mut(&u.id)
                 .filter(|o| o.target_id == order.target_id && o.target_kind == order.target_kind)
             {
-                live.target_x = None;
-                live.target_y = None;
+                if live.command == 9 {
+                    // A loop can wait for cargo before advancing the queue.
+                    // The expired attack must still disappear this tick.
+                    crate::network::units::clear_order_active_target(&mut live);
+                } else {
+                    live.target_x = None;
+                    live.target_y = None;
+                }
             }
         }
-        advance_unit_order(world, u.id);
+        finish(world, out, &order);
         if let Some(live) = world.unit_orders.get(&u.id) {
             order = live.clone();
         }
@@ -493,7 +513,14 @@ fn steer(
         order.target_x.zip(order.target_y)
     };
     if let Some(shared) = destination {
-        let goal = formation::destination(world, u.id, shared);
+        let (goal, at_receiver, accepts) = if order.command == 5 {
+            waypoint::receiver(world, u, &order, shared)
+        } else {
+            (formation::destination(world, u.id, shared), false, false)
+        };
+        let waiting = at_receiver
+            || order.command == 5 && within(u.x, u.y, goal.0, goal.1, 4.)
+            || order.command == 9 && within(u.x, u.y, goal.0, goal.1, 10.);
         let engage = s.range - 10.;
         let within_target = |r| {
             attack.is_some_and(|t| within(view.x, view.y, t.target.point.0, t.target.point.1, r))
@@ -522,7 +549,14 @@ fn steer(
         let (point, moving, arrive, unreachable) = if grounded && engaged {
             (goal, true, order.queue.is_empty(), false)
         } else {
-            waypoint::route(world, u, &order, goal, shared, !patrol_stop && !centered)
+            waypoint::route(
+                world,
+                u,
+                &order,
+                goal,
+                if order.command == 5 { goal } else { shared },
+                !waiting && !patrol_stop && !centered,
+            )
         };
         let defending = crate::network::combat::rts::defense(world, &order);
         let rejected = grounded
@@ -550,7 +584,7 @@ fn steer(
                         radius,
                         smooth,
                         keep: false,
-                        arrive,
+                        arrive: arrive || order.command == 9,
                     },
                     dt,
                 );
@@ -582,8 +616,15 @@ fn steer(
             }
             let covered = matches!(defending, Some(Defense::Position(..)))
                 && within(u.x, u.y, goal.0, goal.1, engage * 0.9);
-            if covered || (attack.is_none() || reached) && waypoint::at_goal(u, goal, false) {
-                advance_unit_order(world, u.id);
+            let exact = order.command == 7 && order.queue.is_empty();
+            if (covered || (attack.is_none() || reached) && waypoint::at_goal(u, goal, exact))
+                && !(accepts && order.queue.is_empty())
+            {
+                // A loop drops cargo from the pose after wobble and facing.
+                if order.command == 9 && !descending {
+                    waypoint::commit(world, u);
+                }
+                finish(world, out, &order);
             }
         }
     } else if let Some(t) = main {

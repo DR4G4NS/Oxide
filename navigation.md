@@ -735,6 +735,14 @@ Run `cargo test --locked --lib oxynoe_ -- --test-threads=1`.
 The two clients in `smoke_pilot.py --dock` check the idle state through
 a periodic block snapshot of a turret with 121.25 health.
 
+[CheckArmedCargo](tools/inspect/CheckArmedCargo.java) replays all five
+transport commands on Mega, Quad, Oct, Quell and Disrupt. The 100 routes
+cover opening fire, holding fire, patrol and pursuit. The enemy leaves at
+tick 91. A looping aircraft can wait for cargo with no attack target.
+The probe compares 18,000 updates and 800 complete unit records in addition
+to the 24,000 transport steps in [CheckCarriers](tools/inspect/CheckCarriers.java).
+Run `cargo test --locked --lib units::cargo_tests -- --test-threads=1`.
+
 ### Logic properties and live measurements
 
 [CheckLogicAccess](tools/inspect/CheckLogicAccess.java) sends all 77

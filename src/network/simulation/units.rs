@@ -158,25 +158,25 @@ pub fn simulate_allied_units(
             changed |= builder::update(world, out, &snapshot, controller, delta_ticks);
             return;
         }
+        // A transport command has already run its weapons and movement
+        // together with its pickup or drop.
+        if matches!(controller, 6..=9) && payload_capacity(snapshot.unit_type) > 0. {
+            return;
+        }
         // Steering, target selection and mounting share a single view
         // of the unit before aiming. Integrate each chassis only once.
         let combined_controller = world
             .unit_orders
             .get(&allied_id)
-            .map(|o| o.command == 1 || (o.command == 0 && o.target_kind <= 2))
+            .map(|o| o.command == 1 || (matches!(o.command, 0 | 5) && o.target_kind <= 2))
             .unwrap_or_else(|| default_unit_command(snapshot.unit_type) <= 1);
         if combined_controller {
             changed |=
                 crate::network::units::unit_orders::drive_order(world, out, &snapshot, delta_ticks);
             return;
         }
-        // Cargo commands already integrated velocity before the load/drop pass.
-        let carrier_motion = world
-            .unit_orders
-            .get(&allied_id)
-            .is_some_and(|o| matches!(o.command, 6..=9));
-        let ordered_movement = carrier_motion
-            || crate::network::units::unit_orders::drive_order(world, out, &snapshot, delta_ticks);
+        let ordered_movement =
+            crate::network::units::unit_orders::drive_order(world, out, &snapshot, delta_ticks);
         if ordered_movement {
             changed = true;
             if let Some(current) = world.enemies.get(&allied_id) {

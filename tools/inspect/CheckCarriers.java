@@ -111,6 +111,7 @@ public final class CheckCarriers {
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"carriers.bin"))))){
             while(in.available()>0)trace(in);
         }
+        CheckArmedCargo.run(args[0]);
         System.out.println("OK carrier routes build="+Version.buildString()+" ticks="+ticks+" loaded="+loaded+" released="+released+" poses="+poses);
     }
 }

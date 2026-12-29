@@ -178,7 +178,14 @@ fn moving_entry_matches_flight_boost_and_direct_ground_approaches() {
                 data.write_f(v).unwrap();
             }
         }
-        assert!(transferred, "unit {kind} -> {block}");
+        assert!(
+            transferred,
+            "unit {kind} start={start} -> {block} last={:?}",
+            world
+                .enemies
+                .get(&id)
+                .map(|u| (u.x, u.y, u.velocity_x, u.velocity_y))
+        );
     }
     eprintln!("moving entry total={total}");
     trace("entry-routes.bin", data);

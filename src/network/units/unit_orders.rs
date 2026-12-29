@@ -203,11 +203,7 @@ pub(crate) fn drive_order(
             delta_ticks,
         );
     }
-    if order.command == 5 && order.target_kind <= 1 {
-        waypoint::enter(world, out, snapshot, &order, delta_ticks);
-        return true;
-    }
-    order.command == 0
+    matches!(order.command, 0 | 5..=9)
         && order.target_kind <= 2
         && crate::network::combat::aim::command::drive(world, out, snapshot, order, delta_ticks)
 }

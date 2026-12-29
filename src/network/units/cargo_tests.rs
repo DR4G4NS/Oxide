@@ -231,3 +231,5 @@ fn loop_unload_waits_for_clear_ground_then_advances_once() {
     assert_eq!(order.queue.len(), 1);
     assert_eq!((order.queue[0].x, order.queue[0].y), (128., 128.));
 }
+
+mod defense;
