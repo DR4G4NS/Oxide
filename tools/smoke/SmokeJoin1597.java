@@ -499,6 +499,52 @@ public final class SmokeJoin1597 {
     /** Compare the complete official Rules serializer output to the live
      * client state. Build expectations from the map tags, not the server's
      * top-level live rules, so preset and global override ordering matters. */
+    private static final class FogTrace extends ArcNetProvider.PacketSerializer {
+        final int count;
+        final CountDownLatch samples = new CountDownLatch(3);
+        volatile int length;
+        volatile boolean loaded;
+
+        FogTrace(int count) { this.count = count; }
+
+        @Override public Object read(ByteBuffer data) {
+            int start = data.position();
+            Object packet = super.read(data);
+            if (packet instanceof mindustry.gen.HiddenSnapshotCallPacket) {
+                length = data.position() - start;
+            }
+            return packet;
+        }
+
+        void initial() {
+            if (!Vars.state.rules.fog) throw new AssertionError("missing fog");
+            for (int i = 0; i < count; i++) {
+                if (mindustry.gen.Groups.unit.getByID(200000 - i * 7) != null)
+                    throw new AssertionError("hidden enemy in initial world");
+            }
+            loaded = true;
+        }
+
+        void observe(mindustry.gen.HiddenSnapshotCallPacket packet) {
+            if (!loaded || samples.getCount() == 0) return;
+            packet.handled();
+            if (packet.ids.size != count || length < 24000 || length > ArcNetProvider.clientReadBufferSize)
+                throw new AssertionError("fog ids=" + packet.ids.size + " length=" + length);
+            for (int i = 0; i < count; i++) {
+                if (packet.ids.get(i) != 200000 - i * 7)
+                    throw new AssertionError("fog order " + i + " got " + packet.ids.get(i));
+            }
+            samples.countDown();
+        }
+
+        void check(Client client) throws Exception {
+            if (!samples.await(10, TimeUnit.SECONDS) || !client.isConnected())
+                throw new AssertionError("missing fog samples=" + samples.getCount());
+            System.out.println("SMOKE_OK fog client=" + Version.buildString() + " hidden=" + count
+                + " packets=3 size=" + length);
+        }
+    }
+
     private static final class RuleTrace extends ArcNetProvider.PacketSerializer {
         int maxWire, maxPayload;
 
@@ -1965,6 +2011,7 @@ public final class SmokeJoin1597 {
         String role = args.length > 1 ? args[1] : "";
         Cargo cargo=role.equals("cargo")||role.equals("cargo-export")||role.equals("cargo-import")?new Cargo(args):null;
         CampaignTrace campaign=role.startsWith("campaign-")?new CampaignTrace(args[2].equals("restart")):null;
+        FogTrace fog = role.startsWith("fog-") ? new FogTrace(Integer.parseInt(args[2])) : null;
         boolean returning = role.startsWith("return-");
         ResumeTrace resume=role.startsWith("resume-")?new ResumeTrace():null;
         if (role.isEmpty()) wallY = 104;
@@ -2007,7 +2054,7 @@ public final class SmokeJoin1597 {
             ? new RuleTrace(args) : null;
         Version.init();
         if(campaign!=null)arc.Core.files=new arc.mock.MockFiles();
-        String name = campaign!=null || resume != null || mixed || contest != null || pilot != null || trace != null || operator != null || blocked || returning ? "oxide-" + Version.buildString() : "smoke-join";
+        String name = fog != null || campaign!=null || resume != null || mixed || contest != null || pilot != null || trace != null || operator != null || blocked || returning ? "oxide-" + Version.buildString() : "smoke-join";
         Vars.headless = true;
         arc.Core.app = new arc.mock.MockApplication();
         arc.Core.settings = new arc.Settings();
@@ -2025,7 +2072,7 @@ public final class SmokeJoin1597 {
         mindustry.gen.Groups.init();
         Vars.indexer = new mindustry.ai.BlockIndexer();
         if(campaign!=null || resume!=null || pilot!=null && pilot.rounds)Vars.logic=new mindustry.core.Logic();
-        if(cargo!=null||campaign!=null||pilot!=null){
+        if(fog!=null||cargo!=null||campaign!=null||pilot!=null){
             Vars.fogControl=new mindustry.game.FogControl();
         }
         arc.Core.audio = new arc.mock.MockAudio();
@@ -2043,7 +2090,7 @@ public final class SmokeJoin1597 {
                 + " description=" + listing.description);
         }
         Client client = new Client(16384, ArcNetProvider.clientReadBufferSize,
-            trace == null ? new ArcNetProvider.PacketSerializer() : trace);
+            fog != null ? fog : trace != null ? trace : new ArcNetProvider.PacketSerializer());
         CountDownLatch joinedTraffic = new CountDownLatch(3);
         CountDownLatch statusReplies = new CountDownLatch(2);
         AtomicInteger tcpAck = new AtomicInteger(-1);
@@ -2245,6 +2292,7 @@ public final class SmokeJoin1597 {
                         }
                         if (router != null) router.predict(connection);
                         if(cargo!=null)return;
+                        if (fog != null) { fog.initial(); return; }
                         if(campaign!=null){campaign.loaded();return;}
                         if(resume!=null){
                             resume.loaded();
@@ -2296,6 +2344,8 @@ public final class SmokeJoin1597 {
                 } else if (trace != null && object instanceof mindustry.gen.SetRulesCallPacket rpc) {
                     rpc.handled();
                     trace.check(rpc.rules);
+                } else if (fog != null && object instanceof mindustry.gen.HiddenSnapshotCallPacket hidden) {
+                    fog.observe(hidden);
                 } else if (pilot != null && pilot.lifecycle(object)) {
                     return;
                 } else if (object instanceof PlayerSpawnCallPacket spawn) {
@@ -2306,7 +2356,7 @@ public final class SmokeJoin1597 {
                     }
                 } else if (object instanceof EntitySnapshotCallPacket packet) {
                     joinedTraffic.countDown();
-                    if (trace != null || campaign!=null) return;
+                    if (trace != null || campaign!=null || fog!=null) return;
                     var entities = pendingEntities==null ? new Entities() : pendingEntities;
                     pendingEntities=null;
                     entities.append(packet);
@@ -2587,6 +2637,10 @@ public final class SmokeJoin1597 {
                         + " confirmed=" + confirmed.get()
                         + " missingPostJoinPackets=" + joinedTraffic.getCount()
                         + " protocolError=" + client.getLastProtocolError());
+            }
+            if (fog != null) {
+                fog.check(client);
+                return;
             }
             if(role.equals("endpoint")){
                 if(!listing.name.equals(args[2]) || !client.isConnected() || !confirmed.get())

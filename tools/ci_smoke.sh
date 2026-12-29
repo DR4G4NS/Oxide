@@ -8,11 +8,18 @@ unset MINDUSTRY_GITHUB_TOKEN
 export MINDUSTRY_CURRENT_JAR="$current" MINDUSTRY_PREVIOUS_JAR="$previous"
 export OXIDE_SMOKE_PROFILE=debug
 
+# Compile the three Java entry points once per JAR, scoped to this invocation.
+classes="$(mktemp -d)"
+trap 'rm -rf -- "$classes"' EXIT
+export OXIDE_SMOKE_CLASSES="$classes"
+
 case "${1:-}" in
     shared)
         OXIDE_SMOKE_MAP_FILE=third_party/mindustry-maps/frontier.msav \
             bash tools/smoke/smoke_join_1597.sh 6600
         python3 tools/smoke/smoke_rules.py
+        python3 tools/smoke/smoke_fog.py 6636
+        python3 tools/smoke/smoke_fog.py 6637 --simulation-version 160.5
         python3 tools/smoke/smoke_votes.py 6615
         python3 tools/smoke/smoke_shutdown.py
         OXIDE_SMOKE_SCENARIO=survival-cycle bash tools/smoke/smoke_unit_payload_1597.sh 6599
@@ -31,11 +38,6 @@ case "${1:-}" in
         exit 2
         ;;
 esac
-
-# Compile the three Java entry points once per JAR, scoped to this invocation.
-classes="$(mktemp -d)"
-trap 'rm -rf -- "$classes"' EXIT
-export OXIDE_SMOKE_CLASSES="$classes"
 
 # The previous client must also be able to join the default simulation.
 port=6597

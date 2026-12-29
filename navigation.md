@@ -1411,6 +1411,15 @@ and reads the Rust packet before and after unordered removals. The local
 7,000 and 8,191 cases check splitting when the wire or serializer limit
 would otherwise be exceeded.
 
+[CheckArmySave](tools/inspect/CheckArmySave.java) opens the MSAV exported
+after a JSON restart in a fresh JVM. It checks all 6,220 Daggers in group
+order, including IDs, type, team, position and index lookups. Run
+`python3 tools/smoke/smoke_fog.py 6636` and repeat with
+`--simulation-version 160.5` to check both clients on each simulation.
+Each client sees an empty opposing roster on entry, then three consecutive
+24,987-byte hidden lists in the expected order. The server writes all
+6,220 IDs on shutdown.
+
 Use `cargo test --locked --lib periodic_sync -- --test-threads=1` to check
 expiry, fog isolation and population boundaries. A turret release in the
 middle of a shared deadline invalidates both cached control and frames
