@@ -1656,7 +1656,9 @@ Manifold loader, all three repair blocks and the shockwave tower.
 [CheckAssemblyTurns](tools/inspect/CheckAssemblyTurns.java) compares all
 six assembly plans. Each receives a final wall, directly or through a
 module. Six placement orders per plan cover consumption, processor reads,
-progress and the next random value across 5,184 updates.
+progress and the next random value across 5,184 updates. In the mixed-client
+game the final carbide wall brings a ship assembler to 26 pieces. Both
+clients wait for power and a drone working on the Disrupt plan.
 
 The production smoke also accepts `OXIDE_SMOKE_MAP_FILE=/absolute/path/to/map.msav`.
 It places its finite-input production fixture in a separate trial save under

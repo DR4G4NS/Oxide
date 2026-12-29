@@ -1064,7 +1064,7 @@ public final class SmokeJoin1597 {
         static final int heater = 115 << 16 | 83, landing = 107 << 16 | 83;
         static final int gun = 145 << 16 | 100;
         static final int barrier = 164 << 16 | 100, scanner = 166 << 16 | 102;
-        int percent, repaired, operating, active, stock, progress, production, salvage, shipped, poweredStations;
+        int percent, repaired, operating, active, stock, progress, production, salvage, shipped, poweredStations, shipyard;
         float radarHealth, wallHealth;
         static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked, factory, upgrade, dryTank, bank, board, half, heater, landing, gun, barrier, scanner};
         int mirrored, energy, temperature, arrivals, landed;
@@ -1307,6 +1307,9 @@ public final class SmokeJoin1597 {
                         lastReading = reading;
                         logicSamples++;
                         if (elapsed - correctedAt > 360 && reading > firstReading) {
+                            shipyard = build.items.get(mindustry.content.Items.tungsten);
+                            if (shipyard!=28)
+                                throw new AssertionError("assembly stock, fuel and progress " + shipyard);
                             poweredStations = build.items.get(mindustry.content.Items.phaseFabric);
                             if (poweredStations!=5)
                                 throw new AssertionError("powered stations " + poweredStations);
@@ -1489,6 +1492,8 @@ public final class SmokeJoin1597 {
             System.out.println("SMOKE_OK mass driver client=" + Version.buildString() + " cargo=35/18"
                 + " senderSnapshots=" + sent + " receiverSnapshots=" + delivered + " ticks=" + elapsed);
             if (energy != Math.round(charge)) throw new AssertionError("battery " + charge + " meter " + energy);
+            System.out.println("SMOKE_OK shipyard client=" + Version.buildString() + " checks=" + shipyard
+                + " ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK station client=" + Version.buildString() + " powered=" + poweredStations
                 + " ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK cargo client=" + Version.buildString() + " salvage=" + salvage

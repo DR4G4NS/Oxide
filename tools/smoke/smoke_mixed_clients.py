@@ -240,6 +240,16 @@ getblock building turret 129 65
 getblock building tower 132 70
 getblock building wave 138 70
 getblock building hangar 144 70
+getblock building shipyard 82 64
+sensor total shipyard @payloadCount
+sensor value shipyard @efficiency
+op max fueled fueled value
+sensor fraction shipyard @progress
+op greaterThan worked fraction 0
+op max assembled assembled worked
+op add total total fueled
+op add total total assembled
+setprop @tungsten store total
 sensor value point @efficiency
 op max a a value
 sensor value turret @efficiency
@@ -278,6 +288,21 @@ end"""
         pos = (139 << 16) | 62
         world["tiles"].append(dict(tile, position=pos, block=443, occupied=[pos], inventory=[],
                                    power_links=[], enabled=True, health=10., config=processor_config(meters)))
+        # The module contributes the final carbide wall. Wait for a
+        # drone to take its slot and start the Disrupt plan.
+        panel = dict(tile, position=0, block=243, occupied=[], inventory=[],
+                     power_links=[], config=[0], health=10., enabled=True)
+        for x, block in [(82, 394), (100, 396)]:
+            pos = (x << 16) | 64
+            cells = [pos + (i << 16) + j for i in range(-2, 3) for j in range(-2, 3)]
+            supply = (dict(payload_inventory=[[50, 6], [243, 19]], stored_liquid=10, liquid_amount=100.,
+                           liquid_inventory=[[10, 100.]]) if block == 394
+                      else dict(payload=dict(tile=panel, version=0, sync=[])))
+            world["tiles"].append(dict(tile, position=pos, block=block, occupied=cells,
+                                       rotation=0 if block == 394 else 2, enabled=True, inventory=[],
+                                       config=[0], power_links=[pos-5], health=100., **supply))
+            world["tiles"].append(dict(tile, position=pos-5, block=410, occupied=[pos-5], enabled=True,
+                                       config=[0], inventory=[], power_links=[pos], health=10.))
         # A non-campaign landing pad can receive a shipment without a
         # sector queue. Keep the batch isolated so reads see all 100 items.
         pos = (107 << 16) | 83
@@ -457,6 +482,8 @@ end"""
                         or f"SMOKE_OK mixed client={build} " not in text
                         or f"place=true idle=true break=true mode={args.mode} firingBuilder=true chat=true predictedShot=true duplicateCalls=0" not in text):
                     raise RuntimeError(f"missing success marker for {build}")
+                if args.mode == "survival" and f"SMOKE_OK shipyard client={build} checks=28 " not in text:
+                    raise RuntimeError(f"missing shipyard readings for {build}")
                 if args.mode == "survival" and f"SMOKE_OK station client={build} powered=5 " not in text:
                     raise RuntimeError(f"missing station readings for {build}")
                 if args.mode == "survival" and f"SMOKE_OK cargo client={build} salvage=1 shipped=300 " not in text:
