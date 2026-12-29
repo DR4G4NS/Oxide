@@ -93,10 +93,14 @@ getblock building furnace 115 88
 getblock building bank 116 88
 setprop @coal furnace 1
 getblock building board 116 93
+getblock building half 115 93
+printchar 55357
+printflush half
+read first half 0
 print "hp {0} / {1} "
 format 7
 format 8
-printchar 55357
+printchar first
 printchar 56832
 printflush board
 sensor water tank @water
@@ -105,10 +109,11 @@ setprop @silicon store rounded
 sensor joules bank @powerNetStored
 op add energy joules 0.5
 setprop @graphite store energy
-jump 18 always 0 0"""
-        pos = (116 << 16) | 93
-        world["tiles"].append(dict(tile, position=pos, block=430, occupied=[pos],
-                                   config=[0], enabled=True, inventory=[], power_links=[], health=10.0))
+jump 22 always 0 0"""
+        for x in (115, 116):
+            pos = (x << 16) | 93
+            world["tiles"].append(dict(tile, position=pos, block=430, occupied=[pos],
+                                       config=[0], enabled=True, inventory=[], power_links=[], health=10.0))
         # One coal burns for 120 ticks. Compare the settled battery charge
         # with the graph reading delivered by the periodic vault snapshot.
         for x, block in [(115, 308), (116, 306)]:
@@ -237,7 +242,7 @@ jump 18 always 0 0"""
                         or f"SMOKE_OK mixed client={build} " not in text
                         or f"place=true idle=true break=true mode={args.mode} firingBuilder=true chat=true predictedShot=true duplicateCalls=0" not in text):
                     raise RuntimeError(f"missing success marker for {build}")
-                if args.mode == "survival" and f"SMOKE_OK formatted client={build} units=11 " not in text:
+                if args.mode == "survival" and f"SMOKE_OK formatted client={build} units=11 high=55357 " not in text:
                     raise RuntimeError(f"missing formatted processor message for {build}")
                 if args.mode == "survival" and f"SMOKE_OK generator client={build} coal=1 " not in text:
                     raise RuntimeError(f"missing paired battery readings for {build}")

@@ -1060,8 +1060,8 @@ public final class SmokeJoin1597 {
         static final int direct = 36 << 16 | 100, linked = 46 << 16 | 101;
         static final int factory = 104 << 16 | 110, upgrade = 110 << 16 | 110;
         static final int dryTank = 117 << 16 | 91, logicVault = 118 << 16 | 98;
-        static final int bank = 116 << 16 | 88, board = 116 << 16 | 93;
-        static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked, factory, upgrade, dryTank, bank, board};
+        static final int bank = 116 << 16 | 88, board = 116 << 16 | 93, half = 115 << 16 | 93;
+        static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked, factory, upgrade, dryTank, bank, board, half};
         int mirrored, energy;
         float charge;
         float filled;
@@ -1223,6 +1223,13 @@ public final class SmokeJoin1597 {
                     var build = block.newBuilding().create(block, mindustry.game.Team.sharded);
                     build.readSync(arc.util.io.Reads.get(in), build.version());
                     int x = pos >> 16;
+                    if (pos == half && elapsed - correctedAt > 360) {
+                        if (!(build instanceof mindustry.world.blocks.logic.MessageBlock.MessageBuild b)
+                                || b.message.length() != 1 || b.message.charAt(0) != 55357)
+                            throw new AssertionError("incomplete pair was lost");
+                        flow |= 4096;
+                        continue;
+                    }
                     if (pos == board && elapsed - correctedAt > 360) {
                         if (!(build instanceof mindustry.world.blocks.logic.MessageBlock.MessageBuild b)
                                 || !"hp 7 / 8 \ud83d\ude00".contentEquals(b.message))
@@ -1410,7 +1417,7 @@ public final class SmokeJoin1597 {
             System.out.println("SMOKE_OK mass driver client=" + Version.buildString() + " cargo=35/18"
                 + " senderSnapshots=" + sent + " receiverSnapshots=" + delivered + " ticks=" + elapsed);
             if (energy != Math.round(charge)) throw new AssertionError("battery " + charge + " meter " + energy);
-            System.out.println("SMOKE_OK formatted client=" + Version.buildString() + " units=11 ticks=" + (elapsed - correctedAt));
+            System.out.println("SMOKE_OK formatted client=" + Version.buildString() + " units=11 high=55357 ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK generator client=" + Version.buildString() + " coal=1 charge=" + charge
                 + " meter=" + energy + " ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK conduit client=" + Version.buildString() + " mirrored=" + mirrored
