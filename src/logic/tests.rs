@@ -16,6 +16,7 @@ mod roster;
 mod source;
 mod spawn;
 mod statements;
+mod targets;
 mod terrain_save;
 use super::view::{mathf_range_from_unit, spawn_world_position, SPAWN_POSITION_JITTER};
 use super::*;

@@ -609,6 +609,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "logic_movement_mining_boost_and_aim_survive_interleaved_orders",
             "logic_mono_keeps_mining_in_flight_for_480_ticks",
+            "targetp_tracks_core_ships_and_keeps_object_targets_until_replaced",
         ], "CheckLogicOrders", "OK LogicAI flight+mining ticks=480")
         fixture_probe(jar_path, tmp_path, "OXIDE_TERRAIN_FIXTURES", [
             "terrain_movement_matches_all_entities_and_elevation_thresholds",

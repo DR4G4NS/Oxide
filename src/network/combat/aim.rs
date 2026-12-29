@@ -70,13 +70,7 @@ pub(crate) fn firing(
         })
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Target {
-    pub point: Point,
-    pub velocity: Point,
-    pub radius: f32,
-    pub elevation: f32,
-}
+pub(crate) use crate::state::weapons::Target;
 
 impl Target {
     pub fn flying(self) -> bool {
@@ -248,23 +242,40 @@ pub(crate) fn drive(
     let Some(first) = weapons.first() else {
         return Result::default();
     };
-    if order.target.is_none() && !world.game_state.extras.weapons.contains_key(&unit.id) {
+    if order.target.is_none()
+        && !order.logic
+        && !world.game_state.extras.weapons.contains_key(&unit.id)
+    {
         return Result::default();
     }
     let mut shooter = unit.clone();
-    let first_aim = order.command(world, unit, first);
-    let turn = order.target.is_some_and(|t| {
-        if order.logic {
-            order.shoot && stats.omni_movement && !first.ignore_rotation
-        } else {
+    let request = order.command(world, unit, first).map(|c| c.aim);
+    let look = if order.logic {
+        // targetp may clear the target while still asking the chassis to
+        // turn toward the first mount. Its aim survives the target change.
+        (order.shoot && stats.omni_movement && !first.ignore_rotation).then(|| {
+            request.unwrap_or_else(|| {
+                world
+                    .game_state
+                    .extras
+                    .weapons
+                    .get(&unit.id)
+                    .and_then(|a| a.mounts.first().map(|m| m.command.aim))
+                    .unwrap_or_default()
+            })
+        })
+    } else {
+        request.filter(|_| {
             (stats.omni_movement || stats.mech)
                 && !stats.circle_target
                 && stats.face_target
-                && t.within((unit.x, unit.y), stats.max_range)
-        }
-    });
-    if let Some(cmd) = first_aim.filter(|_| turn) {
-        let angle = arc_angle(cmd.aim.0 - unit.x, cmd.aim.1 - unit.y);
+                && order
+                    .target
+                    .is_some_and(|t| t.within((unit.x, unit.y), stats.max_range))
+        })
+    };
+    if let Some((x, y)) = look {
+        let angle = arc_angle(x - unit.x, y - unit.y);
         let amount = stats.rotate_speed * delta * unit.status_aggregate().speed;
         shooter.rotation = mounts::turn(unit.rotation, angle, amount);
         if let Some(mut current) = world.enemies.get_mut(&unit.id) {

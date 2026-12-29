@@ -195,10 +195,8 @@ pub(crate) struct LocatedTarget {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LogicAim {
-    pub x: f32,
-    pub y: f32,
     pub unit: Option<i32>,
-    pub building: Option<i32>,
+    pub target: Option<super::weapons::Target>,
     pub shoot: bool,
 }
 

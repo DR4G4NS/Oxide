@@ -712,6 +712,14 @@ in firing range. A boosting Nova can still turn to face that target while
 its weapons are disabled. Run
 `cargo test --locked --lib mount_lead_and_range -- --test-threads=1`.
 
+[CheckLogicTargets](tools/inspect/CheckLogicTargets.java) sends
+`ucontrol targetp` for six piloted ship types, a second unit, a processor
+and null. It compares 11,664 sensor values before the instruction, after
+the instruction and after the next weapon update. An existing target
+reference keeps its last position and velocity after removal. Clearing
+the reference stops the trigger on the weapon update. Run
+`cargo test --locked --lib targetp_tracks_core_ships -- --test-threads=1`.
+
 ### Logic properties and live measurements
 
 [CheckLogicAccess](tools/inspect/CheckLogicAccess.java) sends all 77

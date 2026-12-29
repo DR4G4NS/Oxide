@@ -108,6 +108,7 @@ public final class CheckLogicOrders {
         nova.elevation=1;
         compare("Nova boost speed",1.1f,nova.speed());
         flight(dir);
+        CheckLogicTargets.compare(dir);
         System.out.println("OK LogicAI flight+mining ticks=480");
     }
 }

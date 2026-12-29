@@ -173,10 +173,8 @@ pub fn simulate_logic_fire(
             return None;
         }
         Some(LogicAim {
-            x: order.target_x?,
-            y: order.target_y?,
+            target: Some(Target::position(order.target_x?, order.target_y?)),
             unit: (order.target_id >= 0).then_some(order.target_id),
-            building: None,
             shoot: order.target_kind == 7,
         })
     }) else {
@@ -185,11 +183,21 @@ pub fn simulate_logic_fire(
     };
     use crate::network::combat::aim::{drive, Orders, Target};
     let target = if let Some(id) = aim.unit {
-        Target::lookup(world, id)
-    } else if let Some(pos) = aim.building {
-        Some(Target::building(world, pos, aim.x, aim.y))
+        // Existing object references still have a position after removal.
+        // Do not acquire a new entity when the allocator later reuses its ID.
+        let current = Target::lookup(world, id);
+        if let Some(mut control) = controls.get_mut(&snapshot.id) {
+            if let Some(active) = control.aim.as_mut().filter(|a| a.unit == Some(id)) {
+                if current.is_some() {
+                    active.target = current;
+                } else {
+                    active.unit = None;
+                }
+            }
+        }
+        current.or(aim.target)
     } else {
-        Some(Target::position(aim.x, aim.y))
+        aim.target
     };
     let order = Orders {
         target,

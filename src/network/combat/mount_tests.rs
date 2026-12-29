@@ -543,10 +543,8 @@ fn mount_lead_and_range_under_logic_control_match_moving_and_point_targets() {
                             .or_default();
                         c.boost = boost;
                         c.aim = Some(LogicAim {
-                            x: point.0,
-                            y: point.1,
+                            target: Some(super::aim::Target::position(point.0, point.1)),
                             unit: body.then_some(313),
-                            building: None,
                             shoot,
                         });
                     }

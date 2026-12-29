@@ -472,39 +472,25 @@ impl<'a> WorldView<'a> {
         }
     }
 
-    /// Official `ucontrol targetp` (desktop 159.7 LExecutor.java:387-391):
-    /// `ai.mainTarget = p1.obj() instanceof Teamc ? t : null`,
-    /// `ai.aimControl = targetp`, `ai.shoot = p2.bool()`. The port
-    /// materializes objects from live tables: a Unit object is tracked by id
-    /// (its CURRENT position is re-read on every fire tick), a Building
-    /// object aims at its static center. Anything else (numbers, strings,
-    /// null, a dead unit) is mainTarget=null, which ends manual aiming.
+    /// Assign the requested object. The previous trigger remains visible
+    /// to later instructions until the unit updates its weapons.
     pub fn ucontrol_targetp(&self, state: &ExecutorState, target: &LObject, shoot: bool) {
+        use crate::{network::combat::aim::Target, state::game_state::LogicAim};
         let Some(unit_id) = state.bound_unit else {
             return;
         };
-        use crate::state::game_state::LogicAim;
-        let aim = match *target {
-            LObject::Unit(id) => self.world.enemies.get(&id).map(|u| LogicAim {
-                x: u.x,
-                y: u.y,
-                unit: Some(id),
-                building: None,
-                shoot,
-            }),
+        let (unit, target) = match *target {
+            LObject::Unit(id) => (Some(id), Target::lookup(self.world, id)),
             LObject::Building(pos) => {
                 let block =
                     crate::network::buildings::construction::effective_block(self.world, pos);
                 let (x, y) = crate::network::economy::building_center(pos, block);
-                (block > 0).then_some(LogicAim {
-                    x,
-                    y,
-                    unit: None,
-                    building: Some(pos),
-                    shoot,
-                })
+                (
+                    None,
+                    (block > 0).then(|| Target::building(self.world, pos, x, y)),
+                )
             }
-            _ => None,
+            _ => (None, None),
         };
         let mut controller = self
             .world
@@ -513,10 +499,11 @@ impl<'a> WorldView<'a> {
             .logic_controls
             .entry(unit_id)
             .or_default();
-        controller.aim = aim;
-        if aim.is_none() {
-            controller.shooting = false;
-        }
+        controller.aim = Some(LogicAim {
+            unit,
+            target,
+            shoot,
+        });
     }
 
     /// Official `ucontrol payDrop` (desktop 159.7 LExecutor.java:404-410):
@@ -738,10 +725,11 @@ impl<'a> WorldView<'a> {
                 .entry(id)
                 .or_default()
                 .aim = Some(crate::state::game_state::LogicAim {
-                x: x as f32 * 8.0,
-                y: y as f32 * 8.0,
+                target: Some(crate::network::combat::aim::Target::position(
+                    x as f32 * 8.0,
+                    y as f32 * 8.0,
+                )),
                 unit: None,
-                building: None,
                 shoot,
             });
         }
