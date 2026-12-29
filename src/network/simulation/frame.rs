@@ -12,7 +12,12 @@ pub(crate) struct Step {
 }
 
 pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> Step {
-    let editing = world.wave_rules.read().editor;
+    // Logic samples this permission before any objective or processor can
+    // change it. The resulting wave and core topology are checked last.
+    let (editing, check_outcome) = {
+        let r = world.wave_rules.read();
+        (r.editor, !r.editor && r.can_game_over)
+    };
     let mut dirty = world.persistence_dirty.swap(false, Ordering::Relaxed);
     crate::logic::roster::begin(world);
     let initial_hostiles = hostile_unit_count(world);
@@ -32,8 +37,8 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
         None
     } else {
         dirty |= weather::schedule(world, delta);
-        dirty |= objectives::advance(world, out, delta);
         dirty |= teams::update(world, out);
+        dirty |= objectives::advance(world, out, delta);
         dirty |= crate::network::economy::generators::run(world, out, delta);
         dirty |= simulate_reactors_with_network(world, out, delta);
         let power = update_power_network(world, delta);
@@ -103,7 +108,9 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
     campaign::discoveries(world, out);
     *world.strategy.frame_hostiles.lock() = None;
     crate::logic::roster::end(world);
-    outcome::check(world, out, Some(initial_hostiles));
+    if check_outcome {
+        outcome::finish(world, out, Some(initial_hostiles));
+    }
     for (position, _) in health_updates {
         world.strategy.health.mark_building(position);
     }

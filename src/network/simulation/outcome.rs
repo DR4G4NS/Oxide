@@ -48,18 +48,27 @@ fn attack_winner(world: &DynamicWorld, pvp: bool, player: u8, enemy: u8) -> Opti
 /// sampled at the start of this frame. Damage outside a frame may also
 /// end the round but must never trigger a wave-count victory.
 pub(crate) fn check(world: &DynamicWorld, out: &dyn FrameEmit, hostiles: Option<u32>) {
-    let state = &world.game_state;
-    // A projectile may drop several cores in a single update. Only the
-    // final topology decides the winner; direct calls outside a tick
-    // have no pending entity work.
-    if state.game_over.load(Ordering::Acquire) || world.strategy.frame_hostiles.lock().is_some() {
+    // Damage inside a frame is settled after all entities finish. A
+    // paused check or a direct call samples the current permission.
+    if world.strategy.frame_hostiles.lock().is_some() {
         return;
     }
-    let (team, enemy, attack, pvp, campaign, waves, cleared) = {
+    {
         let r = world.wave_rules.read();
         if r.editor || !r.can_game_over {
             return;
         }
+    }
+    finish(world, out, hostiles);
+}
+
+pub(super) fn finish(world: &DynamicWorld, out: &dyn FrameEmit, hostiles: Option<u32>) {
+    let state = &world.game_state;
+    if state.game_over.load(Ordering::Acquire) {
+        return;
+    }
+    let (team, enemy, attack, pvp, campaign, waves, cleared) = {
+        let r = world.wave_rules.read();
         let cleared = r.waves_enabled
             && hostiles == Some(0)
             && r.win_wave > 0

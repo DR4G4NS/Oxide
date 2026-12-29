@@ -1641,6 +1641,12 @@ exercise attacker attribution and delivery of the queued packet once.
 The core-loss client test also follows an independent outpost from Malis
 to Crux by applying both calls and reloading the world.
 
+[CheckObjectiveTurns](tools/inspect/CheckObjectiveTurns.java) runs 288 live
+updates on two teams and all six core types. Team supplies and prebuild ships
+can complete an objective in the same tick. A completion script that changes
+`canGameOver` affects the next tick's check. The 96 scenarios compare the
+order of 360 spawn, completion and game-over calls, inventory and counts.
+
 [CheckRoundState](tools/inspect/CheckRoundState.java) compares the active
 [rules and roster](src/network/units/team_tests/rounds.rs) in 328 paused
 state checks against `Logic.update`. This covers 140 game overs, 48 captures,

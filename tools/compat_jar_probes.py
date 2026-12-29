@@ -698,6 +698,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "json_keeps_the_attacker_and_delayed_packet_while_msav_keeps_only_the_current_building",
         ], "CheckCoreCapture", f"OK core capture build={target.build} layouts=96 samples=774 destroyed=168 published=138 saves=1")
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
+            "objective_scripts_see_filled_cores_and_prebuild_before_the_round_check",
+        ], "CheckObjectiveTurns", f"OK objective turns build={target.build} cases=96 ticks=288 first=216 immediate=48 second=96 calls=360")
+        fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
             "server_outcomes_use_live_rules_and_distinguish_sector_capture_from_game_over",
             "captured_sectors_retire_unstaffed_ai_teams_during_their_own_update",
         ], "CheckRoundState", f"OK round state build={target.build} sectors=95 steps=328 winners=140 captures=48 secondPhase=16")

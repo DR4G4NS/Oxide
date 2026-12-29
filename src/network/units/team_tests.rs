@@ -2,6 +2,7 @@
 mod editor;
 mod occupation;
 mod rounds;
+mod timing;
 use super::{authority_tests::authority_world, wave_tests::place, *};
 use crate::{
     engine::typeio::TeamBlockPlan,
