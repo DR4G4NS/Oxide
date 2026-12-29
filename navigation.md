@@ -828,6 +828,11 @@ random state and 232 foot positions. [CheckFootfalls](tools/inspect/CheckFootfal
 follows four kinds of walkers for 7,800 ticks, including their first
 steps after unloading. The comparison covers 258 damage events and 719
 pieces of scenery removed.
+[CheckDropCaps](tools/inspect/CheckDropCaps.java) compares the order and
+bytes of the three calls when a team exceeds its cap during transport.
+It checks counts before the drop, after re-entry and after processing
+the removal queue. The 192 drops cover 23 deferred removals and nine
+blocked releases, plus full teams, exemptions, editor mode and PvP.
 Run `cargo test --locked --lib economy::tests::discharge -- --test-threads=1`.
 
 [CheckPayloadLoaders](tools/inspect/CheckPayloadLoaders.java) now follows

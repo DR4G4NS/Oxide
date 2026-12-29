@@ -135,7 +135,9 @@ pub(super) fn drop_passenger(
         })
     {
         if let Some(attempt) = drop_last(world, u) {
-            out.broadcast(attempt.frame);
+            for frame in attempt.frames {
+                out.broadcast(frame);
+            }
         }
     }
 }

@@ -1203,7 +1203,7 @@ mod tests {
                             .pop()
                             .unwrap()
                     } else {
-                        logic_unit_drop_payload(&w, 10).unwrap()
+                        logic_unit_drop_payload(&w, 10).unwrap().pop().unwrap()
                     };
                     bytes.write_s(block).unwrap();
                     let dropped = w.enemies.get(&10).unwrap().payloads.is_empty();

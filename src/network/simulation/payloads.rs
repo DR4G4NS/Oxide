@@ -170,7 +170,9 @@ fn unload_one(
     let Some(attempt) = crate::network::economy::payload::drop_last(world, carrier) else {
         return false;
     };
-    out.broadcast(attempt.frame);
+    for frame in attempt.frames {
+        out.broadcast(frame);
+    }
     if let Some(changes) = attempt.placement {
         let actor_id = world
             .player_sessions

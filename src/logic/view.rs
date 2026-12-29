@@ -530,10 +530,12 @@ impl<'a> WorldView<'a> {
         if !transfer_timeout_done(self.world, state, unit_id) {
             return;
         }
-        let frame = crate::network::economy::logic_unit_drop_payload(self.world, unit_id);
-        if let Some(frame) = frame {
+        if let Some(frames) = crate::network::economy::logic_unit_drop_payload(self.world, unit_id)
+        {
             update_transfer_timeout(self.world, state, unit_id);
-            self.out.broadcast(frame);
+            for frame in frames {
+                self.out.broadcast(frame);
+            }
         }
     }
 

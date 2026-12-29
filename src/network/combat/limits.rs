@@ -139,10 +139,34 @@ pub(crate) fn environment(
     finish(w, out, unsupported)
 }
 
-fn notify(out: &dyn FrameEmit, reason: u8, id: i32) {
+/// PayloadComp removes the passenger from the supply count before
+/// Unit.add restores it. A full team may unload. An intervening rule
+/// change can leave this type over the new limit.
+pub(crate) fn passenger(w: &DynamicWorld, id: i32) -> Option<Vec<u8>> {
+    let (team, kind) = w
+        .enemies
+        .get(&id)
+        .filter(|u| !u.spawned_by_core && u.health > 0.)
+        .map(|u| (u.team, u.unit_type))?;
+    if !unit_type_use_unit_cap(kind) || w.wave_rules.read().editor {
+        return None;
+    }
+    let cap = team_unit_cap(w, team);
+    if cap == i32::MAX || team_unit_count(w, team, kind) <= cap as usize {
+        return None;
+    }
+    w.game_state.extras.pending_cap_deaths.lock().push(id);
+    notification(UNIT_CAP_DEATH_PACKET_ID, id).ok()
+}
+
+fn notification(reason: u8, id: i32) -> std::io::Result<Vec<u8>> {
     let mut reference = [2; 5];
     reference[1..].copy_from_slice(&id.to_be_bytes());
-    if let Ok(frame) = frame_generated_packet(reason, &reference, false) {
+    frame_generated_packet(reason, &reference, false)
+}
+
+fn notify(out: &dyn FrameEmit, reason: u8, id: i32) {
+    if let Ok(frame) = notification(reason, id) {
         out.broadcast(frame);
     }
 }

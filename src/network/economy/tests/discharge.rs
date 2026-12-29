@@ -166,7 +166,7 @@ fn oct_drops_restore_foot_positions_and_keep_the_passengers_velocity() {
                 .lock()
                 .rand
                 .set_seed(seed);
-            assert!(payload::drop_passenger(&world, &oct, passenger));
+            assert!(payload::drop_passenger(&world, &oct, passenger).is_some());
             let body = world.enemies.iter().next().unwrap().clone();
             assert_ne!(body.id, 251);
             assert_eq!(

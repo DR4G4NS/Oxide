@@ -256,5 +256,6 @@ public final class CheckPayloadDump {
         checkCarrier();
         discharge(Path.of(args[0]));
         drops(Path.of(args[0]));
+        CheckDropCaps.compare(Path.of(args[0]));
     }
 }

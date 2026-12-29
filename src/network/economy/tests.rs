@@ -1,6 +1,7 @@
 mod campaign;
 mod discharge;
 mod disposal;
+mod drop_caps;
 #[path = "fire_tests.rs"]
 mod fire_tests;
 mod map_records;

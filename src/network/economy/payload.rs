@@ -796,11 +796,11 @@ pub(crate) fn drop_passenger(
     world: &DynamicWorld,
     carrier: &EnemyUnit,
     mut unit: EnemyUnit,
-) -> bool {
+) -> Option<i32> {
     let (dx, dy) = payload_unit_drop_jitter(world);
     let (x, y) = (carrier.x + dx, carrier.y + dy);
     if !crate::network::combat::collision_position_passable(world, &unit, x, y) {
-        return false;
+        return None;
     }
     let size = crate::game::content::unit_movement(unit.unit_type).hit_size * 0.7;
     let overlap = world
@@ -815,7 +815,7 @@ pub(crate) fn drop_passenger(
         .take(2)
         .count();
     if overlap > 1 {
-        return false;
+        return None;
     }
 
     unit.id = world.next_entity_id();
@@ -832,10 +832,11 @@ pub(crate) fn drop_passenger(
     crate::network::units::initial_legs(world, &unit, true);
     world.register_unit_group(unit.id);
     world.unit_orders.insert(unit.id, order);
-    world.enemies.insert(unit.id, unit);
+    let id = unit.id;
+    world.enemies.insert(id, unit);
     // Keep the next passenger's offset in sync with the headless drop sound.
     world.game_state.extras.destruction.lock().rand.next_float();
-    true
+    Some(id)
 }
 
 /// P0-10: `InputHandler.requestDropPayload` — clamp to 4 tiles, never reject
@@ -869,14 +870,11 @@ pub(crate) fn apply_request_drop_payload(
     // clamped click position, also when landing on a payload acceptor.
     carrier.x = cx;
     carrier.y = cy;
-    drop_last(world, &carrier)
-        .map(|result| result.frame)
-        .into_iter()
-        .collect()
+    drop_last(world, &carrier).map_or_else(Vec::new, |result| result.frames)
 }
 
 pub(crate) struct DropAttempt {
-    pub frame: Vec<u8>,
+    pub frames: Vec<Vec<u8>>,
     pub dropped: bool,
     pub placement: Option<building_placement::PlacementChanges>,
 }
@@ -887,12 +885,16 @@ pub(crate) fn drop_last(world: &DynamicWorld, carrier: &EnemyUnit) -> Option<Dro
     let payload = carrier.payloads.last()?;
     let frame = encode_payload_dropped_frame(carrier.id, carrier.x, carrier.y).ok()?;
     let mut placement = None;
+    let mut released = None;
     let dropped = if insert_into_payload_conveyor(world, carrier, payload) {
         world.game_state.extras.destruction.lock().rand.next_float();
         true
     } else {
         match payload {
-            CarriedPayload::Unit(unit) => drop_passenger(world, carrier, unit.clone()),
+            CarriedPayload::Unit(unit) => {
+                released = drop_passenger(world, carrier, unit.clone());
+                released.is_some()
+            }
             CarriedPayload::Build(build) => {
                 placement = drop_carried_build(world, carrier, build.clone());
                 placement.is_some()
@@ -902,20 +904,32 @@ pub(crate) fn drop_last(world: &DynamicWorld, carrier: &EnemyUnit) -> Option<Dro
     if dropped {
         edit_hold(world, carrier, |hold| hold.pop().is_some());
     }
+    // The nested cap rejection is sent before the outer payloadDropped
+    // call. Resolve it after the hold edit so the passenger counts once.
+    let mut frames = Vec::new();
+    if let Some(notice) =
+        released.and_then(|id| crate::network::combat::limits::passenger(world, id))
+    {
+        frames.push(notice);
+    }
+    frames.push(frame);
     Some(DropAttempt {
-        frame,
+        frames,
         dropped,
         placement,
     })
 }
 
 /// ucontrol payDrop uses the carrier's current position.
-pub(crate) fn logic_unit_drop_payload(world: &DynamicWorld, carrier_id: i32) -> Option<Vec<u8>> {
+pub(crate) fn logic_unit_drop_payload(
+    world: &DynamicWorld,
+    carrier_id: i32,
+) -> Option<Vec<Vec<u8>>> {
     let carrier = world.enemies.get(&carrier_id)?.clone();
     if payload_capacity(carrier.unit_type) <= 0. {
         return None;
     }
-    drop_last(world, &carrier).map(|result| result.frame)
+    drop_last(world, &carrier).map(|result| result.frames)
 }
 
 /// ucontrol payTake units branch (desktop 159.7 LExecutor.java:416-422):
