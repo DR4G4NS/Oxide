@@ -128,6 +128,25 @@ def main():
         world["tiles"].append(dict(tower, position=press, occupied=cells, block=398,
                                    payload=held(181, inventory=[[5, 6]])))
 
+        # Wait for the Mender to prove the peers have joined and the
+        # operator has enabled the cargo. Remove a different occupied
+        # conveyor. Its passenger should leave with its checkpoint ID.
+        exit_lane=(85<<16)|110
+        cells=[(x<<16)|y for x in range(84,87) for y in range(109,112)]
+        guest=dict(template, id=3005740, unit_type=15, entity_class=3, x=668., y=880.,
+                   elevation=1., health=70., move_speed=2.7)
+        world["tiles"].append(dict(tower, position=exit_lane, occupied=cells, block=398,
+                                   enabled=False, payload=guest))
+        release = b"""getblock building repair 131 120
+sensor hp repair @health
+jump 0 lessThanEq hp 100
+setblock block @air 85 110 @derelict 0
+stop"""
+        config = zlib.compress(struct.pack(">Bi", 1, len(release)) + release + bytes(4))
+        control = (88 << 16) | 110
+        world["tiles"].append(dict(tower, block=443, position=control, occupied=[control], health=10.,
+                                   config=list(struct.pack(">Bi",14,len(config))+config)))
+
         # This loaded Duo was placed in the editor. It cannot fire until
         # the Incite takes it along and the operator unfreezes the holds.
         cargo_site = (48 << 16) | 100
@@ -332,6 +351,9 @@ stop"""
                             raise RuntimeError(f"missing pilot gun or transport on {build}")
                         if "AIR_READY" not in text or "copper=6" not in text:
                             raise RuntimeError(f"missing airborne refund on {build}")
+                        release = re.search(r"passenger=3005740 visible=(\d+)", text)
+                        if not release or int(release[1]) <= 360:
+                            raise RuntimeError(f"missing live passenger on {build}")
                         if "lineGraphite=3" not in text:
                             raise RuntimeError(f"missing conveyor production on {build}")
                         if "separator=4" not in text:

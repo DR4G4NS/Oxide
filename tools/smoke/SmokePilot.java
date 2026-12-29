@@ -212,6 +212,10 @@ final class SmokePilot {
     private float activeAt=-1;
     private int multiPacket,product;
     private boolean mobileRepair,mobileDamage,lateGun,latePress;
+    private static final int PASSENGER=3005740;
+    private float releasedAt=-1;
+    private int releaseBlocks;
+    private boolean latePassenger,releasePacket;
     private boolean lateProduct,lateBatch;
     private boolean observedIdle;
     private float first=Float.NaN,elapsed;
@@ -254,10 +258,25 @@ final class SmokePilot {
         if(problem!=null||!done.getAsBoolean())throw new AssertionError(me+" awaiting "+stage+
             " last="+last+" claimed="+claimed+" removed="+removed+" rebuilt="+rebuilt+
             " waiting="+waiting+" spawns="+spawns+" replacement="+replacement+
-            " pickup="+readyToFire+"/"+liveAmmo+"/"+lateBelts+" airborne="+mobileRepair+"/"+mobileDamage+"/"+lateGun+" press="+latePress+" cargo="+lateScrap+"/"+lateProduct+"/"+lateBatch+
+            " pickup="+readyToFire+"/"+liveAmmo+"/"+lateBelts+" airborne="+mobileRepair+"/"+mobileDamage+"/"+lateGun+" exit="+releasePacket+"/"+releasedAt+"/"+latePassenger+" press="+latePress+" cargo="+lateScrap+"/"+lateProduct+"/"+lateBatch+
             " samples="+rainSamples+"/"+flameSamples+"/"+fireHits+"/"+armedMining+" last="+guardState,problem);
     }
     synchronized boolean lifecycle(Object packet) {
+        if(dock && ready && packet instanceof UnitSpawnCallPacket spawn){
+            try{
+                boolean known=Groups.unit.getByID(PASSENGER)!=null;
+                spawn.handled();
+                spawn.handleClient();
+                Unit guest=Groups.unit.getByID(PASSENGER);
+                if(!known && guest!=null){
+                    if(guest.type!=mindustry.content.UnitTypes.flare || guest.team.id!=1 || releasePacket)
+                        throw new AssertionError("invalid passenger notification "+guest);
+                    releasePacket=true;
+                }
+            }catch(Throwable e){problem=e;}
+            notifyAll();
+            return true;
+        }
         if(environment!=null && ready){
             try{
                 if(environment.message(packet)){notifyAll();return true;}
@@ -553,6 +572,16 @@ final class SmokePilot {
             if(environment!=null){environment.observe(entities);return;}
             if(dock){
                 if(entities.fragments>1)multiPacket++;
+                for(var u:entities.units.values()){
+                    if(u.type!=mindustry.content.UnitTypes.flare)continue;
+                    if(u.id!=PASSENGER || u.team.id!=1 || !readyToFire)
+                        throw new AssertionError("unexpected unloaded Flare "+u);
+                    if(releasedAt<0){
+                        releasedAt=elapsed;
+                        releaseBlocks=blocks;
+                    }
+                    if(elapsed-releasedAt>361)latePassenger=true;
+                }
                 var air=entities.units.get(3005705);
                 if(air!=null){
                     if(!(air instanceof Payloadc carrier) || carrier.payloads().size!=8 ||
@@ -962,7 +991,8 @@ final class SmokePilot {
             until("docked across a normal sync",()->elapsed>361 && blocks>0 && post>10 &&
                 observedIdle && plasmaBlocks>0 && plasmaSamples>=10 && armedMining>=10 &&
                 lateBelts && liveAmmo<20 && blocks>priorBlocks &&
-                mobileRepair && mobileDamage && lateGun && latePress && lateBatch && multiPacket>0 && lateProduct && lateScrap && lateRain && lateFire && lateDamage && rainSamples>=10 && flameSamples>=10 && fireHits>=10);
+                mobileRepair && mobileDamage && lateGun && latePress && releasePacket && latePassenger && blocks>releaseBlocks &&
+                lateBatch && multiPacket>0 && lateProduct && lateScrap && lateRain && lateFire && lateDamage && rainSamples>=10 && flameSamples>=10 && fireHits>=10);
             meet("checked");
             if(!client.isConnected()||spawns!=0||waiting!=0||problem!=null)
                 throw new AssertionError("unexpected launch while docking",problem);
@@ -971,6 +1001,7 @@ final class SmokePilot {
                 " plasma="+plasmaSamples+" hp=121.25 miningFire="+armedMining+
                 " rain="+rainSamples+" flames="+flameSamples+" hits="+fireHits+" copper=6 splitFrames="+multiPacket+
                 " belt=2 stack=4 ammo="+liveAmmo+" active="+(int)(elapsed-activeAt)+" snapshots="+(blocks-priorBlocks)+
+                " passenger="+PASSENGER+" visible="+(int)(elapsed-releasedAt)+
                 " lineGraphite=3 separator=4 factory="+product+" outputs=1 mobileRepair="+mobileRepair+" mobileDamage="+mobileDamage);
             return;
         }

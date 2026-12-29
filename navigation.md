@@ -1112,6 +1112,10 @@ old footprint still exists, the next random draw and all 192 successful
 spawn packets. Ordinary conveyor exits and removal keep the passenger ID.
 A conflicting or missing ID in an older save is reassigned. A building
 pickup keeps the passenger inside.
+In `smoke_pilot.py --dock` a processor removes a conveyor after the
+carrier starts repairing a Duo. Both clients handle the Flare's spawn
+packet and see its original ID for over 360 ticks across a subsequent
+periodic block snapshot.
 [CheckCarriedActivity](tools/inspect/CheckCarriedActivity.java) follows
 63 passengers across pickup, 252 in-flight records and release. The
 comparison includes four mining targets and 171 mount cooldowns. On
