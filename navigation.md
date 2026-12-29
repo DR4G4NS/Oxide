@@ -2019,6 +2019,15 @@ each vanilla planet. Run `python3 tools/smoke/smoke_rules.py` for real client
 joins, hot edits, discovery, reconnects, a saved world and a fresh match with
 the same administration data.
 
+[CheckTeamEdits](tools/inspect/CheckTeamEdits.java) compares all 24 fields
+of each of 256 teams in the five presets. It checks 125 assignments,
+including explicit and absent team zero, changes to team 255 and complete
+clears. The 2,334,720 comparisons cover map defaults, the live packet, a
+reload and a fresh match with the saved override. `rules add teams`
+replaces the table. The shorthand `rules teams` and older administration
+files still patch the supplied fields. New full assignments add a
+`replace_team_rules` flag to the existing admin file.
+
 [CheckLogicRules](tools/inspect/CheckLogicRules.java) exercises all
 31 `setrule` options in 317 privileged programs. It compares the live
 rules, wave and countdown, the save projection and the presence of

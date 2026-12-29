@@ -322,6 +322,15 @@ server unlocks. Only fresh maps infer Erekir from the scorching environment.
 Discovery advertises the effective rules and mode name. Map rotation keeps the
 configured preset. PvP auto-pause counts confirmed players on active teams.
 
+[Live edits](src/network/runtime/rules.rs) validate and encode a candidate
+before storing the override and broadcasting the frame. Team assignment
+replaces the complete table. The administration file records that choice
+in `replace_team_rules`. Pre-0.5 files and `rules teams` apply a partial
+update. Team zero gets ordinary defaults when explicitly present, including
+an empty object. An absent team zero disables both placement checks and
+core protection. Map fields for removed teams cannot reappear when the
+wire document is rebuilt.
+
 [Waves](src/network/combat/enemy/deployment.rs) read spawn overlays in
 map order. Active enemy cores supply separate attack origins when
 `wavesSpawnAtCores` is on. Those origins follow live ownership and the

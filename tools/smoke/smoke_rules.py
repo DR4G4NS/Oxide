@@ -158,6 +158,10 @@ def operator_changes():
         ("winWave", 55), ("waveSpacing", 5400), ("initialWaveSpacing", 7500),
         ("possessionAllowed", False), ("logicUnitBuild", True),
         ("loadout", [{"item": "lead", "amount": 44}]),
+        ("teams", {"0": {"checkPlacement": False}, "1": {"buildSpeedMultiplier": 1.5,
+                   "infiniteResources": True}, "255": {"protectCores": False}}),
+        ("teams", {"0": {}, "1": {"unitCostMultiplier": 0.75}}),
+        ("teams", {}),
         ("teams", {"1": {"buildSpeedMultiplier": 1.5, "infiniteResources": True}}),
         ("bannedUnits", ["dagger"]), ("bannedBlocks", ["copper-wall"]),
         ("spawns", []),
@@ -174,7 +178,7 @@ def operator_changes():
         ("disableOutsideArea", False), ("limitMapArea", True),
         ("limitMapArea", False), ("disableOutsideArea", True),
         ("pvpAutoPause", False), ("allowLogicData", True),
-        ("modeName", "Expedición Ω"), ("mission", "Mantén el sector"),
+        ("modeName", "Expedición Ω"), ("mission", "Mantén  el sector"),
         ("alwaysPlayMusic", True), ("ambientMusic", ["game1", "game2"]),
         ("darkMusic", ["boss1"]), ("disableMusic", True),
         ("backgroundOffsetX", -0.25), ("backgroundOffsetY", 0.5),
@@ -190,6 +194,11 @@ def operator_changes():
     ):
         overrides[key] = value
         yield f"rules add {key} {json.dumps(value)}", state()
+    # Patch just one field, then switch back to full table replacement.
+    overrides["teams"]["1"]["unitCostMultiplier"] = 1.25
+    yield "rules teams {1:{unitCostMultiplier:1.25}}", state()
+    overrides["teams"] = {"1": {"unitCostMultiplier": 1.5}, "128": {"checkPlacement": False}}
+    yield "rules add teams {1:{unitCostMultiplier:1.5},128:{checkPlacement:false}}", state()
     # The original Oxide two-argument syntax remains available.
     overrides["winWave"] = 60
     yield "rules winWave 60", state()

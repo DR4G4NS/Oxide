@@ -5,6 +5,7 @@ mod metadata;
 pub(crate) mod objectives;
 pub(crate) mod procedural;
 mod spawns;
+mod teams;
 use crate::network::combat::enemy::spawn_wave;
 use crate::network::world::*;
 use serde_json;
@@ -585,8 +586,8 @@ pub(crate) fn status_effect_id_by_name(name: &str) -> i16 {
         .unwrap_or(-1)
 }
 
-/// Official `Rules.TeamRule` (Rules.java:343) subset that affects server
-/// authority: per-team multipliers, build gates and core protection.
+/// The 24 fields in the official TeamRule, including AI, production,
+/// combat multipliers, placement checks and core protection.
 /// Fields absent from the map JSON keep their official defaults.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TeamRule {
@@ -979,32 +980,7 @@ impl WaveRules {
                     })
                     .collect::<Result<_, &'static str>>()?
             }
-            "teams" => {
-                let mut updated = self.team_rules.clone();
-                for (id, fields) in value.as_object().ok_or("expected team rules")? {
-                    let id = id.parse::<u8>().map_err(|_| "invalid team ID")?;
-                    let mut merged = serde_json::Map::new();
-                    overlay_team_rule(&mut merged, self.team_rule(id));
-                    for (field, input) in fields.as_object().ok_or("invalid team rule")? {
-                        let Some(current) = merged.get_mut(field) else {
-                            return Err("unknown team rule");
-                        };
-                        let valid = if current.is_boolean() {
-                            input.is_boolean()
-                        } else if current.is_i64() {
-                            input.as_i64().is_some_and(|n| i32::try_from(n).is_ok())
-                        } else {
-                            input.as_f64().is_some_and(|n| (n as f32).is_finite())
-                        };
-                        if !valid {
-                            return Err("invalid team rule value");
-                        }
-                        *current = input.clone();
-                    }
-                    updated.insert(id, TeamRule::from_json(&serde_json::Value::Object(merged)));
-                }
-                self.team_rules = updated;
-            }
+            "teams" => self.assign_teams(value, false)?,
             "planet" => self.planet = metadata::planet(value)?,
             _ => self.details.set(key, value)?,
         }
@@ -1497,6 +1473,13 @@ fn overlay_team_rules(root: &mut serde_json::Map<String, serde_json::Value>, rul
         Some(serde_json::Value::Object(map)) => map,
         _ => serde_json::Map::new(),
     };
+    // Keep extensions on surviving team objects. A full assignment can
+    // remove a team, in which case the original map must not recreate it.
+    teams.retain(|name, _| {
+        name.parse::<u8>()
+            .ok()
+            .is_none_or(|id| rules.team_rules.contains_key(&id))
+    });
     let mut ids: Vec<u8> = rules.team_rules.keys().copied().collect();
     ids.sort_unstable();
     for id in ids {

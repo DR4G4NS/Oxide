@@ -2030,6 +2030,8 @@ pub enum RuntimeCommand {
     SetMode {
         mode: String,
     },
+    /// Oxide's legacy `rules teams` patch, distinct from `rules add teams`.
+    PatchTeams(serde_json::Value),
     /// An absent value removes the override for subsequent plays.
     SetRule {
         key: String,

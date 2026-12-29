@@ -84,7 +84,10 @@ struct PersistedAdminData {
     #[serde(default = "default_snapshot_interval")]
     snapshot_interval: i32,
     #[serde(default)]
-    rules_overrides: HashMap<String, serde_json::Value>,
+    rules_overrides: BTreeMap<String, serde_json::Value>,
+    // Older files apply partial team edits over the current map.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    replace_team_rules: bool,
     #[serde(default = "default_shuffle_mode")]
     shuffle_mode: String,
     /// M4: kick cooldowns persisted as millis-since-epoch deadlines
@@ -115,6 +118,13 @@ fn default_autosave_interval_secs() -> u32 {
 /// (ServerControl.java gameOverListener).
 fn default_round_wait_ticks() -> u32 {
     720
+}
+
+/// Keep the override and its interpretation in the same snapshot.
+#[derive(Clone, Default)]
+pub(crate) struct RuleOverrides {
+    pub(crate) values: BTreeMap<String, serde_json::Value>,
+    pub(crate) replace_teams: bool,
 }
 
 /// Admin policy and blacklist/whitelist manager with JSON persistence.
@@ -177,7 +187,7 @@ pub struct Administration {
     snapshot_interval: tokio::sync::watch::Sender<i32>,
     /// Global rule overrides applied on world load regardless of map
     /// (official `rules` command backed by `Core.settings` "globalrules").
-    rules_overrides: Arc<RwLock<HashMap<String, serde_json::Value>>>,
+    rules_overrides: Arc<RwLock<RuleOverrides>>,
     /// Per-IP kick cooldowns (official `Administration.kickedIPs`):
     /// reconnects before the stored instant are rejected with recentKick.
     /// M4: per-UUID kick cooldowns (official `PlayerInfo.lastKicked`),
@@ -266,7 +276,7 @@ impl Administration {
             map_index: Arc::new(RwLock::new(0)),
             round_wait_ticks: Arc::new(RwLock::new(720)),
             snapshot_interval: tokio::sync::watch::Sender::new(default_snapshot_interval()),
-            rules_overrides: Arc::new(RwLock::new(HashMap::new())),
+            rules_overrides: Default::default(),
             action_filters: Arc::new(RwLock::new(Vec::new())),
             interact_rates: Arc::new(DashMap::new()),
             kicked_ips: Arc::new(DashMap::new()),
@@ -946,11 +956,26 @@ impl Administration {
     /// be rebuilt from `rules_overrides_snapshot()` on world load so the
     /// override applies "regardless of map" (listener.rs wiring).
     pub fn apply_rules_override(&self, key: &str, value: serde_json::Value) -> Result<(), String> {
+        self.store_override(key, value, false)
+    }
+
+    pub(crate) fn store_override(
+        &self,
+        key: &str,
+        value: serde_json::Value,
+        patch_teams: bool,
+    ) -> Result<(), String> {
         let key = key.trim();
         if key.is_empty() {
             return Err("rule name must not be empty".to_string());
         }
-        self.rules_overrides.write().insert(key.to_string(), value);
+        {
+            let mut current = self.rules_overrides.write();
+            if key == "teams" {
+                current.replace_teams = !patch_teams;
+            }
+            current.values.insert(key.to_string(), value);
+        }
         self.persist_quiet();
         info!(target: "admin", "Rules override set: {}", key);
         Ok(())
@@ -958,7 +983,13 @@ impl Administration {
 
     /// Remove a single rule without writing an intermediate empty ruleset.
     pub fn remove_rules_override(&self, key: &str) -> bool {
-        let removed = self.rules_overrides.write().remove(key).is_some();
+        let removed = {
+            let mut current = self.rules_overrides.write();
+            if key == "teams" {
+                current.replace_teams = false;
+            }
+            current.values.remove(key).is_some()
+        };
         if removed {
             self.persist_quiet();
         }
@@ -967,7 +998,7 @@ impl Administration {
 
     /// Removes every global rule override.
     pub fn clear_rules_overrides(&self) {
-        self.rules_overrides.write().clear();
+        *self.rules_overrides.write() = RuleOverrides::default();
         self.persist_quiet();
         info!(target: "admin", "All rules overrides cleared");
     }
@@ -975,14 +1006,11 @@ impl Administration {
     /// Sorted snapshot of the current rules overrides (never holds the map
     /// guard across the caller's use).
     pub fn rules_overrides_snapshot(&self) -> Vec<(String, serde_json::Value)> {
-        let mut values: Vec<_> = self
-            .rules_overrides
-            .read()
-            .iter()
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect();
-        values.sort_by(|left, right| left.0.cmp(&right.0));
-        values
+        self.stored_rules().values.into_iter().collect()
+    }
+
+    pub(crate) fn stored_rules(&self) -> RuleOverrides {
+        self.rules_overrides.read().clone()
     }
 
     // --- persistence ---
@@ -1070,7 +1098,10 @@ impl Administration {
         *self.map_index.write() = data.map_index;
         *self.round_wait_ticks.write() = data.round_wait_ticks;
         self.snapshot_interval.send_replace(data.snapshot_interval);
-        *self.rules_overrides.write() = data.rules_overrides;
+        *self.rules_overrides.write() = RuleOverrides {
+            values: data.rules_overrides,
+            replace_teams: data.replace_team_rules,
+        };
         *self.shuffle_mode.write() = data.shuffle_mode;
         // M4: restore kick cooldowns (persisted as millis-since-epoch
         // deadlines; remaining wall time is reconstructed).
@@ -1108,6 +1139,7 @@ impl Administration {
         // before the snapshot so an older join cannot overwrite a newer one.
         let _save = self.save_lock.lock();
         // Snapshot every DashSet before serializing (anti-deadlock rule).
+        let rules = self.stored_rules();
         let data = PersistedAdminData {
             banned_ips: self.banned_ips_list(),
             banned_uuids: self.banned_uuids_list(),
@@ -1133,7 +1165,8 @@ impl Administration {
             map_index: self.map_index(),
             round_wait_ticks: self.round_wait_ticks(),
             snapshot_interval: self.snapshot_interval(),
-            rules_overrides: self.rules_overrides.read().clone(),
+            rules_overrides: rules.values,
+            replace_team_rules: rules.replace_teams,
             shuffle_mode: self.shuffle_mode(),
             kicked_ips: {
                 let now = std::time::SystemTime::now()

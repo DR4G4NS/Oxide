@@ -173,8 +173,14 @@ pub(crate) fn apply_global_rules(
     rules: &mut WaveRules,
     admin: &crate::state::administration::Administration,
 ) {
-    for (key, value) in admin.rules_overrides_snapshot() {
-        if let Err(error) = rules.set_global_rule(&key, &value) {
+    let overrides = admin.stored_rules();
+    for (key, value) in overrides.values {
+        let result = if key == "teams" && !overrides.replace_teams {
+            rules.assign_teams(&value, true)
+        } else {
+            rules.set_global_rule(&key, &value)
+        };
+        if let Err(error) = result {
             warn!("Ignored global rule '{key}': {error}");
         }
     }

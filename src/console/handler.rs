@@ -21,6 +21,21 @@ macro_rules! println {
     };
 }
 
+fn rule_value(raw: &str) -> serde_json::Value {
+    if let Ok(value) = serde_json::from_str(raw) {
+        return value;
+    }
+    if raw.starts_with(['{', '[']) {
+        if let Ok(value) = serde_json::from_str(&crate::engine::arc_json::arc_json_to_strict(raw)) {
+            return value;
+        }
+    }
+    if raw.eq_ignore_ascii_case("true") || raw.eq_ignore_ascii_case("false") {
+        return serde_json::Value::Bool(raw.eq_ignore_ascii_case("true"));
+    }
+    serde_json::Value::String(raw.to_owned())
+}
+
 pub struct ConsoleHandler {
     pub state: GameState,
     pub admin: Administration,
@@ -416,6 +431,10 @@ impl ConsoleHandler {
             ServerCommand::Rules { key, value } => {
                 self.rules_command(key.as_deref(), value.as_deref());
             }
+            ServerCommand::PatchTeams(raw) => {
+                self.network
+                    .send(RuntimeCommand::PatchTeams(rule_value(&raw)));
+            }
             ServerCommand::QueueMap(name) => {
                 let query = name.replace('_', " ");
                 let map = available_maps(MapFilter::All)
@@ -500,15 +519,7 @@ impl ConsoleHandler {
                 });
             }
             (Some(key), Some(raw_value)) => {
-                let value = serde_json::from_str(raw_value).unwrap_or_else(|_| {
-                    if raw_value.eq_ignore_ascii_case("true") {
-                        serde_json::Value::Bool(true)
-                    } else if raw_value.eq_ignore_ascii_case("false") {
-                        serde_json::Value::Bool(false)
-                    } else {
-                        serde_json::Value::String(raw_value.to_string())
-                    }
-                });
+                let value = rule_value(raw_value);
                 self.network.send(RuntimeCommand::SetRule {
                     key: key.to_string(),
                     value: Some(value),
@@ -1170,6 +1181,37 @@ mod tests {
         let (tx, rx) = mpsc::unbounded_channel();
         let network = NetworkControl { sender: tx };
         (ConsoleHandler::new(state, admin, tick_engine, network), rx)
+    }
+
+    #[tokio::test]
+    async fn rules_parse_arc_objects_without_losing_string_whitespace() {
+        let (handler, mut rx) = harness("rule-edits");
+        for cmd in [
+            "rules add teams {0:{},255:{checkPlacement:false}}",
+            r#"rules teams {"2":{"cheat":true}}"#,
+            r#"rules add tags {region:"Río  del  Sur"}"#,
+            "rules add mission Protect  this  team",
+        ] {
+            handler
+                .handle_command(ServerCommand::parse(cmd).unwrap())
+                .await;
+        }
+        assert!(
+            matches!(rx.try_recv().unwrap(), RuntimeCommand::SetRule{key,value:Some(v)}
+            if key=="teams" && v==serde_json::json!({"0":{},"255":{"checkPlacement":false}}))
+        );
+        assert!(
+            matches!(rx.try_recv().unwrap(), RuntimeCommand::PatchTeams(v) if v["2"]["cheat"]==true)
+        );
+        assert!(
+            matches!(rx.try_recv().unwrap(), RuntimeCommand::SetRule{key,value:Some(v)}
+            if key=="tags" && v["region"]=="Río  del  Sur")
+        );
+        assert!(
+            matches!(rx.try_recv().unwrap(), RuntimeCommand::SetRule{key,value:Some(v)}
+            if key=="mission" && v=="Protect  this  team")
+        );
+        assert!(rx.try_recv().is_err());
     }
 
     #[tokio::test]

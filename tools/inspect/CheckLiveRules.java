@@ -34,7 +34,7 @@ public final class CheckLiveRules {
         throw new AssertionError(key + " JAR=" + wanted + " Rust=" + actual);
     }
 
-    private static Rules hosted(String input, Gamemode mode) {
+    static Rules hosted(String input, Gamemode mode) {
         Vars.state.rules = new Rules();
         var map = new mindustry.maps.Map(null, 32, 32, StringMap.of("rules", input), false, 1);
         var rules = map.applyRules(mode);
@@ -120,6 +120,7 @@ public final class CheckLiveRules {
         }
         int messageCount = messages(Path.of(args[0]));
         CheckLogicRules.check(Path.of(args[0]));
+        CheckTeamEdits.check(Path.of(args[0]));
         System.out.println("OK live rules build=" + Version.buildString() + " maps=" + fields.size()
             + " frames=" + fields.size() + " reloads=" + fields.size() + " planets=" + Vars.content.planets().size
             + " messages=" + messageCount);

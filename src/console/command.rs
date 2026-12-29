@@ -74,6 +74,8 @@ pub enum ServerCommand {
         key: Option<String>,
         value: Option<String>,
     },
+    /// The original two-argument Oxide command patches individual fields.
+    PatchTeams(String),
     /// `nextmap` — immediately rotates to the next map in the rotation.
     NextMap,
     Campaign(crate::state::CampaignCommand),
@@ -165,6 +167,14 @@ pub enum NameBanAction {
 pub enum BanListAction {
     Add(String),
     Remove(String),
+}
+
+/// Leave spaces inside rule values intact, including nested strings.
+fn rule_tail(mut line: &str, prefix: &[&str]) -> String {
+    for token in prefix {
+        line = line[token.len()..].trim_start();
+    }
+    line.to_owned()
 }
 
 fn parse_u32(text: &str) -> Option<u32> {
@@ -596,12 +606,13 @@ impl ServerCommand {
                 }),
                 ["add", key, value @ ..] if !value.is_empty() => Some(ServerCommand::Rules {
                     key: Some((*key).to_string()),
-                    value: Some(value.join(" ")),
+                    value: Some(rule_tail(trimmed, &parts[..3])),
                 }),
                 ["add", ..] => None,
-                [key, value @ ..] => Some(ServerCommand::Rules {
+                ["teams", ..] => Some(Self::PatchTeams(rule_tail(trimmed, &parts[..2]))),
+                [key, ..] => Some(ServerCommand::Rules {
                     key: Some((*key).to_string()),
-                    value: Some(value.join(" ")),
+                    value: Some(rule_tail(trimmed, &parts[..2])),
                 }),
             },
             "nextmap" if args.is_empty() => Some(Self::NextMap),
@@ -735,6 +746,32 @@ mod tests {
                 mode: "attack".into(),
             })
         );
+    }
+
+    #[test]
+    fn rule_assignment_keeps_spaces_and_distinguishes_team_patches() {
+        let raw = r#"{1:{cheat:true}}"#;
+        assert_eq!(
+            ServerCommand::parse(&format!("rules teams {raw}")),
+            Some(ServerCommand::PatchTeams(raw.into()))
+        );
+        for (input, key, value) in [
+            ("rules add teams {1:{cheat:true}}", "teams", raw),
+            (
+                r#"rules    add   tags   {"a b":"one  two"}"#,
+                "tags",
+                r#"{"a b":"one  two"}"#,
+            ),
+            ("rules   mission   Aim  here", "mission", "Aim  here"),
+        ] {
+            assert_eq!(
+                ServerCommand::parse(input),
+                Some(ServerCommand::Rules {
+                    key: Some(key.into()),
+                    value: Some(value.into())
+                })
+            );
+        }
     }
 
     #[test]

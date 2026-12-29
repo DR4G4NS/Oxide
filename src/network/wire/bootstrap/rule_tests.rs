@@ -1,6 +1,8 @@
 use super::*;
 use serde_json::{json, Value};
 
+mod teams;
+
 #[test]
 fn stock_map_names_resolve_the_same_bytes_with_or_without_the_extension() {
     let mut paths = vec![PathBuf::from("third_party/mindustry-maps/archipelago.msav")];

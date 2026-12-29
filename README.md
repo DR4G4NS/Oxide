@@ -103,6 +103,7 @@ The server runs without a JVM. For autonomous base construction, place the selec
 | `host <map> <mode>`, `nextmap <map>` | Start a fresh match immediately or choose the next round |
 | `mode sandbox`, `mode survival` | Change the active mode. Attack, PvP and editor presets are available too |
 | `rules add coreCapture true` | Give a destroyed core to its last attacking team. An unclaimed core becomes derelict. |
+| `rules add teams {1:{buildSpeedMultiplier:1.5}}` | Replace all team overrides. Use `rules teams {1:{buildSpeedMultiplier:1.5}}` to patch just this field. Older admin files still apply patches. |
 | `pause on`, `pause off`, `runwave` | Pause, resume or start a wave |
 | `save before`, `load before` | Write or restore an Oxide JSON slot |
 | `save-msav before`, `load-msav before` | Export or resume a native Mindustry match |
@@ -281,6 +282,7 @@ El servidor funciona sin una JVM. Para que la IA pueda usar los diseños origina
 | `host <mapa> <modo>`, `nextmap <mapa>` | Empezar una partida ahora o elegir el mapa de la próxima ronda |
 | `mode sandbox`, `mode survival` | Cambiar de modo. También se admiten `attack`, `pvp` y `editor` |
 | `rules add coreCapture true` | Entregar el núcleo destruido al último equipo atacante. Sin atacante, el núcleo queda neutral. |
+| `rules add teams {1:{buildSpeedMultiplier:1.5}}` | Sustituir todas las reglas de equipo. Para cambiar solo este campo, usa `rules teams {1:{buildSpeedMultiplier:1.5}}`. Los archivos de administración antiguos conservan los cambios parciales. |
 | `pause on`, `pause off`, `runwave` | Pausar, reanudar o lanzar una oleada |
 | `save antes`, `load antes` | Guardar o restaurar un punto de control de Oxide |
 | `save-msav antes`, `load-msav antes` | Exportar o reanudar una partida nativa de Mindustry |

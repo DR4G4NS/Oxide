@@ -98,10 +98,20 @@ fn global_rule_errors_do_not_partially_mutate_the_simulation() {
         assert_eq!(rules, before);
     }
     rules
-        .set_global_rule("teams", &json!({"1":{"infiniteResources":true}}))
+        .assign_teams(&json!({"1":{"infiniteResources":true}}), true)
         .unwrap();
     assert!(rules.team_rule(1).infinite_resources);
     assert_eq!(rules.team_rule(1).build_speed_multiplier, 1.75);
+    rules
+        .set_global_rule("teams", &json!({"1":{"infiniteResources":true}}))
+        .unwrap();
+    assert!(rules.team_rule(1).infinite_resources);
+    assert_eq!(rules.team_rule(1).build_speed_multiplier, 1.);
+    let before = rules.clone();
+    assert!(rules
+        .assign_teams(&json!({"1":{"cheat":true},"2":{"rtsMinSquad":1.75}}), true)
+        .is_err());
+    assert_eq!(rules, before);
 }
 
 #[test]
