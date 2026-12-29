@@ -234,3 +234,60 @@ fn named_slots_use_their_own_dimensions_and_require_an_identified_base_to_switch
     assert_eq!(layers(&store.load()), second);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn only_operator_pauses_survive_a_new_world_and_failed_hosts_do_not_resume_play() {
+    use crate::network::{session, simulation::update_pvp_auto_pause};
+    let dir = directory();
+    let save = dir.join("world.json");
+    let admin = Administration::with_file(dir.join("admin.json"));
+    let raw = source("[]");
+    let peers = DashMap::new();
+    let store = WorldStore::new(boot(&save, &raw));
+    let install = |bytes: &[u8], mode| {
+        switch_match(
+            &store,
+            &peers,
+            HostMapSource::Msav(bytes.to_vec()),
+            "springs".into(),
+            Some(mode),
+            Some(&admin),
+            None,
+        )
+    };
+    let state = store.load().game_state.clone();
+    for stop in [false, true] {
+        for pause in ["waiting", "empty", "manual"] {
+            install(&raw, GameMode::Pvp).unwrap();
+            let world = store.load();
+            match pause {
+                "waiting" => {
+                    update_pvp_auto_pause(&world);
+                    assert!(state.pvp_auto_paused.load(Ordering::Relaxed));
+                }
+                "empty" => {
+                    world.strategy.activity.lock().empty_pause = true;
+                    state.is_paused.store(true, Ordering::Relaxed);
+                }
+                _ => state.is_paused.store(true, Ordering::Relaxed),
+            }
+            assert!(install(&[0], GameMode::Survival).is_err());
+            assert!(state.is_paused.load(Ordering::Relaxed));
+            if stop {
+                session::stop_hosting(&world, &peers, &admin);
+                update_pvp_auto_pause(&world);
+                assert!(!state.is_hosting.load(Ordering::Relaxed));
+                assert_eq!(state.is_paused.load(Ordering::Relaxed), pause == "manual");
+            }
+            install(&raw, GameMode::Survival).unwrap();
+            assert!(!state.pvp_auto_paused.load(Ordering::Relaxed));
+            assert_eq!(
+                state.is_active(),
+                pause != "manual",
+                "stop={stop} pause={pause}"
+            );
+            state.is_paused.store(false, Ordering::Relaxed);
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

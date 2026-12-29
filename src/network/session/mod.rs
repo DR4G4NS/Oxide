@@ -75,6 +75,7 @@ pub(crate) fn stop_hosting(
     admin: &Administration,
 ) -> usize {
     world.game_state.stop_hosting();
+    crate::network::simulation::release_round_pause(world);
     for connection in connections.iter() {
         connection.disconnect(KickReason::ServerClose);
     }

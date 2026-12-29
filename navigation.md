@@ -304,7 +304,10 @@ The process started with `--port 0` keeps its selected port. Without the
 CLI option, a saved edit takes effect on the new bind. The dedicated JAR
 oracle records the successive ports passed to the network provider.
 `CheckDiscovery` also queries the same provider three times on each side
-of a rebind. The per-address window survives the socket change. Repeat with
+of a rebind. The per-address window survives the socket change.
+The server commands and the Rust smoke test open Glacier in PvP, wait for
+the two-team pause, stop and launch Maze in survival. Oxide also checks
+that an explicit pause survives a hot map switch. Repeat with
 `--simulation-version 160.5` for the earlier simulation.
 
 ### Player and unit movement

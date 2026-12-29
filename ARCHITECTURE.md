@@ -442,6 +442,9 @@ the lock and waits for socket owners before replying. A blocked download
 gets five seconds to finish. When stopped, a command that can resume play
 must acquire TCP and UDP on the selected port before consuming the map
 queue. Only a successful world transition starts the listeners again.
+The previous round owns automatic pauses for an empty room or missing PvP
+teams. Stopping the host or publishing a replacement releases both. An
+explicit pause survives a hot switch. A paused host still owns its sockets.
 
 1. A packet has a fixed ID, direction, variant, priority, and transport. Do not reuse an S→C layout for C→S.
 2. IDs come from the target JAR registry (`compat/<build>/packets.json`). Never from local enum order.

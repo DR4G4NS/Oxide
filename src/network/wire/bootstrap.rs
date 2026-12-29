@@ -910,11 +910,7 @@ fn commit_round(
     *epoch = None;
     let world = {
         let mut live = store.current.write();
-        // A new world resets the dedicated server's empty-room marker.
-        // A manual pause still belongs to the operator across a hot reload.
-        if old_world.strategy.activity.lock().empty_pause {
-            previous.is_paused.store(false, Ordering::Relaxed);
-        }
+        crate::network::simulation::release_round_pause(old_world);
         publish_round(&mut world, previous);
         world
             .game_state

@@ -552,7 +552,7 @@ impl ConsoleHandler {
 
     fn status(&self, last_status_sample: &mut Instant, last_status_ticks: &mut u64) {
         let total_ticks = self.tick_engine.total_ticks.load(Ordering::Relaxed);
-        let is_active = self.state.is_active();
+        let hosting = self.state.is_hosting.load(Ordering::Acquire);
         let map = self.state.map_name.read().clone();
         let players = self.state.players_count.load(Ordering::Relaxed);
         let limit = self.admin.get_player_limit();
@@ -576,7 +576,7 @@ impl ConsoleHandler {
         };
 
         println!("--- Server Status ---");
-        println!("Status: {}", if is_active { "HOSTING" } else { "STOPPED" });
+        println!("Status: {}", if hosting { "HOSTING" } else { "STOPPED" });
         println!("Paused: {}", self.state.is_paused.load(Ordering::Relaxed));
         println!("Map: {}", map);
         println!("Game Mode: {:?}", mode);

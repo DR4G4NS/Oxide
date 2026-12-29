@@ -111,7 +111,20 @@ public final class CheckMapRotation {
         require(key(Vars.maps.getNextMap(Gamemode.pvp, Vars.state.map)).equals("debrisField"), "pending override");
         require(Vars.maps.getNextMap(Gamemode.pvp, Vars.state.map) == null, "override consumed twice");
         require(bindings.equals(List.of(6567, 7012, 7013)), "new game ports " + bindings);
-        System.out.println("OK hosting stop=2 serverClose=2 host=2 shuffle=2 override=1 ports=" + bindings);
+        console.handleMessage("stop");
+        console.handleMessage("host glacier pvp");
+        CheckCampaign.stopPathfinder();
+        require(Vars.state.rules.pvp && Vars.netServer.isWaitingForPlayers(), "PvP waiting");
+        Vars.netServer.update();
+        require(Vars.state.isPaused() && Vars.state.isGame(), "PvP automatically paused");
+        console.handleMessage("stop");
+        require(Vars.state.isMenu() && !Vars.netServer.isWaitingForPlayers(), "stopped PvP");
+        console.handleMessage("host maze survival");
+        CheckCampaign.stopPathfinder();
+        Vars.netServer.update();
+        require(!Vars.netServer.isWaitingForPlayers() && Vars.state.isPlaying(), "survival resumed");
+        require(bindings.equals(List.of(6567, 7012, 7013, 7013, 7013)), "unchanged port " + bindings);
+        System.out.println("OK hosting stop=4 initialKicks=2 host=4 shuffle=2 override=1 pvpResume=1 ports=" + bindings);
     }
 
     public static void main(String[] args) throws Exception {

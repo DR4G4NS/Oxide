@@ -71,6 +71,51 @@ def stopped(address, send, save):
         probe.bind(address)
 
 
+def pvp_transition(binary, trial, jar, build):
+    log = trial / "pvp.log"
+    command = [binary, "--no-tui", "--bind", "127.0.0.1", "--port", "0",
+               "--campaign-jar", jar, "--simulation-version", build,
+               "--save-file", trial / "pvp.json"]
+    with running(command, log, console=True) as server:
+        wait_ready(server, log, "Headless Console Ready")
+
+        def send(line):
+            server.stdin.write((line + "\n").encode())
+            server.stdin.flush()
+
+        reports = 0
+
+        def status(expected, paused, after=-1):
+            nonlocal reports
+            for _ in range(40):
+                send("status")
+                reports += 1
+                wait_ready(server, log, "Total Ticks Processed:", occurrence=reports)
+                last = log.read_text().rsplit("--- Server Status ---", 1)[-1]
+                ticks = int(re.search(r"Total Ticks Processed: (\d+)", last)[1])
+                if (f"Status: {expected}" in last and f"Paused: {paused}" in last and ticks > after):
+                    return ticks
+            raise AssertionError(last[:750])
+
+        send("host glacier pvp")
+        wait_ready(server, log, "Hot map swap complete: 'glacier' [Pvp]")
+        status("HOSTING", "true")
+        send("stop")
+        wait_ready(server, log, "Stopped server")
+        before = status("STOPPED", "false")
+        send("host maze survival")
+        wait_ready(server, log, "Hot map swap complete: 'maze' [Survival]")
+        status("HOSTING", "false", before)
+        send("pause on")
+        wait_ready(server, log, "Console paused the game")
+        send("host archipelago survival")
+        wait_ready(server, log, "Hot map swap complete: 'archipelago' [Survival]")
+        status("HOSTING", "true")
+        send("exit")
+        if server.wait(timeout=20):
+            raise RuntimeError(log.read_text()[-800:])
+
+
 def exercise(binary, trial, jar, build):
     local = trial / "maps/local"
     local.mkdir(parents=True)
@@ -162,8 +207,9 @@ def exercise(binary, trial, jar, build):
     if (failed.returncode == 0 or b"original map bytes" not in failed.stdout
             or save.read_bytes() != original):
         raise RuntimeError("damaged match base did not protect the last valid save")
+    pvp_transition(binary, trial, jar, build)
     print(f"SMOKE_OK rotation build={build} defaults=18 custom=1 swaps=5 listings=10 "
-          "stop=2 occupied=2 reopened=2 slots=2 restarts=3 corrupt=1", flush=True)
+          "stop=2 occupied=2 reopened=2 slots=2 restarts=3 corrupt=1 pvpResume=1 manualPause=1", flush=True)
 
 
 def main():

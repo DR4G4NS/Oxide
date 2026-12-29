@@ -414,7 +414,10 @@ pub fn simulation_delta_from_elapsed(elapsed: f64) -> f32 {
 
 pub fn update_pvp_auto_pause(world: &DynamicWorld) {
     let state = &world.game_state;
-    if !world.wave_rules.read().pvp || !state.pvp_auto_pause.load(Ordering::Relaxed) {
+    if !state.is_hosting.load(Ordering::Acquire)
+        || !world.wave_rules.read().pvp
+        || !state.pvp_auto_pause.load(Ordering::Relaxed)
+    {
         // Disabling auto-pause leaves the current pause and its owner intact.
         return;
     }
@@ -450,6 +453,17 @@ pub fn update_pvp_auto_pause(world: &DynamicWorld) {
             state.is_paused.store(false, Ordering::Relaxed);
             state.pvp_auto_paused.store(false, Ordering::Relaxed);
         }
+    }
+}
+
+/// Only an operator pause carries over to the next match. Both automatic
+/// pause owners belong to this world, even when the next host is also PvP.
+pub(crate) fn release_round_pause(world: &DynamicWorld) {
+    let state = &world.game_state;
+    let waiting = state.pvp_auto_paused.swap(false, Ordering::Relaxed);
+    let empty = std::mem::take(&mut world.strategy.activity.lock().empty_pause);
+    if waiting || empty {
+        state.is_paused.store(false, Ordering::Relaxed);
     }
 }
 
