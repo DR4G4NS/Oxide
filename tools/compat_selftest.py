@@ -840,6 +840,58 @@ def test_transports() -> None:
             check(name, False)
 
 
+def test_paired_gates() -> None:
+    """Fail the shared job if either release fails, without stopping its peer."""
+    import os
+    import subprocess
+    import compat_jar_probes as probes
+
+    with patch.dict(os.environ, OXIDE_FIXTURE_RUNNER="/bin/runner", OXIDE_FIXTURE_LOCK="/tmp/lock"):
+        check("paired exports and readbacks stay serial", probes.fixture_command("trial") ==
+              ["flock", "/tmp/lock", "/bin/runner", "trial", "--test-threads=1"])
+
+    # The runner script uses GNU tar and flock on ubuntu-latest.
+    if not sys.platform.startswith("linux"):
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        tools = root / "tools"
+        tools.mkdir()
+        shutil.copy(REPO_ROOT / "tools/ci_jar_pair.sh", tools)
+        (tools / "fetch_current_mindustry.py").write_text(
+            'import sys\nprint(("server" if "--server" in sys.argv else "desktop") + '
+            '("-old" if "--previous" in sys.argv else "-new"))\n')
+        (tools / "compat_jar_gate.sh").write_text("""set -eu
+test -z "${MINDUSTRY_GITHUB_TOKEN:-}"
+if [[ $1 == --previous ]]; then
+    shift
+    profile=previous
+    test "$MINDUSTRY_PREVIOUS_JAR" == desktop-old
+    test "$2" == server-old
+else
+    profile=current
+    test "$MINDUSTRY_CURRENT_JAR" == desktop-new
+    test "$2" == server-new
+fi
+test "$1/$3/$4" == --server-jar/--shard/maps
+printf '%s\\n' "$PWD" "$OXIDE_FIXTURE_LOCK" > "$RESULTS/$profile"
+test "$FAIL_PROFILE" != "$profile"
+""")
+        subprocess.run(["git", "init", "-q"], check=True, cwd=root)
+        subprocess.run(["git", "add", "tools"], check=True, cwd=root)
+        for failed in ("none", "current", "previous"):
+            results = root / failed
+            results.mkdir()
+            env = dict(os.environ, FAIL_PROFILE=failed, RESULTS=str(results),
+                       MINDUSTRY_GITHUB_TOKEN="test", OXIDE_FIXTURE_RUNNER=sys.executable)
+            run = subprocess.run(["bash", "tools/ci_jar_pair.sh", "maps"], env=env,
+                                 cwd=root, capture_output=True, text=True, timeout=30)
+            first = (results / "current").read_text().splitlines()
+            second = (results / "previous").read_text().splitlines()
+            check(f"isolated paired gates with failure in {failed}", first[0] != second[0]
+                  and first[1] == second[1] and run.returncode == int(failed != "none"), run.stderr)
+
+
 def test_jar_shards() -> None:
     """Replay only the registry. The JAR gate still runs every actual export."""
     import contextlib
@@ -888,6 +940,7 @@ def main() -> int:
     print("== compat self-tests ==")
     test_supported_clients()
     test_smoke_cache()
+    test_paired_gates()
     test_jar_shards()
     test_transports()
     test_classifier()

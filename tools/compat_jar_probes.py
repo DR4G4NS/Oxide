@@ -65,7 +65,11 @@ def fixture_command(test: str) -> list[str]:
     # Each CI worker receives the same libtest executable from this run.
     runner = os.environ.get("OXIDE_FIXTURE_RUNNER")
     if runner:
-        return [runner, test, "--test-threads=1"]
+        command = [runner, test, "--test-threads=1"]
+        # The two gates can overlap JVM work. Only one Rust test may
+        # execute at a time on a shared worker, including save readbacks.
+        lock = os.environ.get("OXIDE_FIXTURE_LOCK")
+        return ["flock", lock, *command] if lock else command
     return ["cargo", "test", "--lib", test, "--", "--test-threads=1"]
 
 
