@@ -180,6 +180,18 @@ public final class SmokeJoin1597 {
             if (player == null || player.unit() == null) return null;
             return units.get(player.unit().id);
         }
+
+        // Groups.sync can put a replacement after its owner. A forward
+        // reference is legal once, and only with a matching live controller.
+        Unit ownedShip(Player player, boolean first) {
+            var ref = shipRefs.get(player.id);
+            var body = units.get(ref);
+            if (body == null || !(controllers.get(ref) instanceof Player pilot) || pilot.id != player.id ||
+                (player.unit() == null ? !first : ship(player) != body))
+                throw new AssertionError("invalid ownership player=" + player.id + " unit=" + ref +
+                    " controller=" + controllers.get(ref) + " first=" + first);
+            return body;
+        }
     }
 
     /** Read the same per-team modules the original client receives while paused. */

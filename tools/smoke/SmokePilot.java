@@ -51,6 +51,7 @@ final class SmokePilot {
     private static final class Environment {
         final Set<Integer> players=new TreeSet<>(), before=new TreeSet<>(), rejected=new TreeSet<>(),
             removed=new TreeSet<>(), respawned=new TreeSet<>(), after=new TreeSet<>();
+        final java.util.Map<Integer,Integer> pilots=new java.util.HashMap<>();
         int changes, initial, waiting, returned;
         static final int flare=3005205, oct=3005207;
         final int[] descent={0,0};
@@ -138,19 +139,24 @@ final class SmokePilot {
             if(!players.isEmpty() && !frame.players.keySet().equals(players))
                 throw new AssertionError("players changed");
             if(changes==1 && frame.units.isEmpty()){
-                for(var p:frame.players.values())if(p.unit()!=null)throw new AssertionError("dangling player unit");
+                for(var p:frame.players.values())if(p.unit()!=null || frame.shipRefs.containsKey(p.id))
+                    throw new AssertionError("dangling player unit");
                 waiting++;
                 return;
             }
             if(changes==1 && waiting>0)throw new AssertionError("ship in unsupported environment");
+            if(changes==2 && !java.util.Collections.disjoint(frame.units.keySet(),before))
+                throw new AssertionError("old ship returned "+frame.units.keySet());
             if(changes==1 || frame.units.size()!=2){
-                if(frame.units.size()>2)throw new AssertionError("duplicate ship");
+                if(frame.units.size()>2 || returned>0)throw new AssertionError("unexpected fleet "+frame.units);
                 return;
             }
             var seen=new TreeSet<Integer>();
             for(var player:frame.players.values()){
-                var ship=frame.ship(player);
-                if(ship==null||!seen.add(ship.id)||!ship.spawnedByCore||
+                var ship=frame.ownedShip(player,changes==0?initial==0:returned==0);
+                if(changes==2 && pilots.computeIfAbsent(player.id,k->ship.id)!=ship.id)
+                    throw new AssertionError("reassigned replacement for "+player.id);
+                if(!seen.add(ship.id)||!ship.spawnedByCore||
                    ship.type!=((CoreBlock)Vars.world.tile(CORE).block()).unitType||ship.health!=ship.type.health)
                     throw new AssertionError("unexpected ship "+ship);
             }
@@ -476,16 +482,8 @@ final class SmokePilot {
             var ship=entities.ship(player);
             var current=player.unit();
             if((select || dock) && claimed && !(current instanceof BlockUnitc)){
-                // Selection can append the new hull after its Player. Check both
-                // wire references on that very frame and require normal resolution
-                // on all later snapshots. A truly empty frame is always a failure.
-                var ref=entities.shipRefs.get(watch);
-                var body=entities.units.get(ref);
-                if(body==null || body.id==original || !(entities.controllers.get(ref) instanceof Player pilot) ||
-                    pilot.id!=watch || (current==null ? replacement!=0 : ship!=body))
-                    throw new AssertionError("invalid ownership player="+watch+" unit="+ref+" controller="+entities.controllers.get(ref));
-                ship=body;
-                current=body;
+                current=ship=entities.ownedShip(player,replacement==0);
+                if(ship.id==original)throw new AssertionError("retired ship "+ship.id);
             }
             if(rounds && round>0){
                 if(ship==null && current==null && seen==0){
