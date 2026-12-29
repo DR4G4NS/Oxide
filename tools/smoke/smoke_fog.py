@@ -21,6 +21,14 @@ def main():
     world.update(version=15, core_health=6000., wave_time=10000.,
                  rules_json=json.dumps(dict(fog=True, staticFog=True, waves=True,
                                             canGameOver=False, unitCap=10000)))
+    # Simulate previous visitors reusing the same socket across logins.
+    # None may acquire a live avatar when the two clients arrive.
+    history = {f"visitor-{i:05}": i for i in range(1025)}
+    world["players"] = [
+        dict(uuid=key, player_id=1111111, unit_id=2111111, flag=value, team=1,
+             x=320., y=800., health=220., shield=0., core_kind=37)
+        for key, value in history.items()
+    ]
     count = 6220
     world["enemies"] = [
         dict(sample, team=2, id=200000 - i * 7, x=1800. + (i % 70) * 8, y=1200. + (i // 70) * 8)
@@ -50,7 +58,10 @@ def main():
             restored = json.loads(save.read_text())
             if [unit["id"] for unit in restored["enemies"]] != [200000 - i * 7 for i in range(count)]:
                 raise RuntimeError("unit order changed during shutdown")
-            print(f"SMOKE_OK fog checkpoint units={count} version={restored['version']}")
+            flags = {p["uuid"]: p["flag"] for p in restored["players"] if p["uuid"] in history}
+            if flags != history or len(restored["players"]) != len(history) + len(clients):
+                raise RuntimeError("disconnected or live profiles lost during shutdown")
+            print(f"SMOKE_OK fog checkpoint units={count} visitors={len(flags)} version={restored['version']}")
     except Exception:
         for path in trial.glob("*.log"):
             print(path, path.read_text()[-1700:])

@@ -1418,7 +1418,10 @@ order, including IDs, type, team, position and index lookups. Run
 `--simulation-version 160.5` to check both clients on each simulation.
 Each client sees an empty opposing roster on entry, then three consecutive
 24,987-byte hidden lists in the expected order. The server writes all
-6,220 IDs on shutdown.
+6,220 IDs on shutdown, together with the two new visitors and 1,025
+previously saved profiles. [Profile tests](src/network/wire/bootstrap/checkpoint/tests/profiles.rs)
+check the same historical profiles after a map change and cold restart. They
+also verify that a rejected write leaves the last readable file intact.
 
 Use `cargo test --locked --lib periodic_sync -- --test-threads=1` to check
 expiry, fog isolation and population boundaries. A turret release in the

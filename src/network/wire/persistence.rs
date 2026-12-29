@@ -362,6 +362,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         terrain,
     ) = match saved {
         PersistedWorldCompat::Current(mut saved) => {
+            check_checkpoint_limits(&saved)?;
             saved.campaign.validate()?;
             if let Some(id) = saved.campaign.active.as_deref() {
                 let rules = parse_wave_rules(&saved.rules_json);
@@ -416,7 +417,6 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 || saved
                     .timer_time
                     .is_some_and(|v| !v.is_finite() || v < 0. || v > saved.simulation_time)
-                || saved.logic_flags.len() > 4096
                 || saved
                     .logic_flags
                     .iter()
@@ -427,13 +427,11 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                             .iter()
                             .any(|entry| saved.enemies.iter().any(|u| u.id == entry.entity_id))
                 })
-                || saved.fires.len() > 65536
                 || saved.fires.iter().any(|(position, fire)| {
                     !fire.valid()
                         || !(0..map_width).contains(&(position >> 16))
                         || !(0..map_height).contains(&i32::from(*position as i16))
                 })
-                || saved.puddles.len() > 65536
                 || saved.puddles.iter().any(|puddle| {
                     !puddle.amount.is_finite()
                         || !(0.0..=70.0).contains(&puddle.amount)
@@ -443,7 +441,6 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                             .is_some_and(|(x, y)| !x.is_finite() || !y.is_finite())
                         || puddle.entity_id < 0
                 })
-                || saved.rules_json.len() > 1_048_576
                 || saved.entity_groups.as_ref().is_some_and(|g| !g.valid())
             {
                 return Err(Error::new(
@@ -847,7 +844,6 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         }
     }
     info!("Loaded {} persisted dynamic tiles", tiles.len());
-    check_unit_count(saved_enemies.len())?;
     let mut airborne: HashMap<_, _> = falls.iter().map(|f| (f.id, f)).collect();
     if airborne.len() != falls.len()
         || pending_cap_deaths
@@ -932,12 +928,6 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         }
     }
     info!("Loaded {} persisted enemies", enemies.len());
-    if saved_players.len() > 1024 {
-        return Err(Error::new(
-            ErrorKind::InvalidData,
-            "too many persisted player profiles",
-        ));
-    }
     let mut player_uuids = HashSet::new();
     let mut players = Vec::with_capacity(saved_players.len());
     let max_core_health = (339..=344)
@@ -1548,12 +1538,25 @@ impl SavePermit {
     }
 }
 
-fn check_unit_count(count: usize) -> std::io::Result<()> {
-    if count > crate::state::MAX_WORLD_ENTITIES {
-        return Err(Error::new(
-            ErrorKind::InvalidData,
-            "too many persisted enemies",
-        ));
+// Keep the read and commit limits together. In particular, profiles are a
+// history of visitors across map changes, independent of the online limit.
+fn check_checkpoint_limits(saved: &PersistedWorld) -> std::io::Result<()> {
+    use crate::{network::units::rules::objectives::MAX_FLAGS, state::MAX_WORLD_ENTITIES};
+    for (count, limit, name) in [
+        (saved.enemies.len(), MAX_WORLD_ENTITIES, "enemies"),
+        (saved.players.len(), MAX_WORLD_ENTITIES, "player profiles"),
+        (saved.launches.len(), MAX_WORLD_ENTITIES, "launches"),
+        (saved.fires.len(), 65_536, "fires"),
+        (saved.puddles.len(), 65_536, "puddles"),
+        (saved.logic_flags.len(), MAX_FLAGS, "logic flags"),
+        (saved.rules_json.len(), 1_048_576, "rule bytes"),
+    ] {
+        if count > limit {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                format!("too many persisted {name} ({count}, limit {limit})"),
+            ));
+        }
     }
     Ok(())
 }
@@ -1563,8 +1566,7 @@ fn persist_checked(
     saved: &PersistedWorld,
     permit: Option<&SavePermit>,
 ) -> std::io::Result<u64> {
-    // Never replace the last checkpoint with a roster we cannot resume.
-    check_unit_count(saved.enemies.len())?;
+    check_checkpoint_limits(saved)?;
     let bytes = serde_json::to_vec_pretty(saved).map_err(Error::other)?;
     write_atomic(path, &bytes, permit)
 }

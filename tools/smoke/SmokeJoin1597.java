@@ -518,6 +518,9 @@ public final class SmokeJoin1597 {
 
         void initial() {
             if (!Vars.state.rules.fog) throw new AssertionError("missing fog");
+            if (mindustry.gen.Groups.player.getByID(1111111) != null
+                || mindustry.gen.Groups.unit.getByID(2111111) != null)
+                throw new AssertionError("disconnected visitor still on map");
             for (int i = 0; i < count; i++) {
                 if (mindustry.gen.Groups.unit.getByID(200000 - i * 7) != null)
                     throw new AssertionError("hidden enemy in initial world");

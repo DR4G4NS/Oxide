@@ -117,7 +117,7 @@ Use `reloadmaps` to rebuild the rotation. Bare `nextmap` advances it immediately
 
 With `--save-file world-delta.json`, the example slots are `world-delta-before.json` and `world-delta-before.msav`. JSON readers accept existing Oxide revisions 1–15 and write revision 15. Native exports use Mindustry Save13. **Back up the original map, checkpoint and `admin-data.json` before upgrading.** Use `--map-file` to start from a map and `load-msav` to resume a running match with its saved rules and clocks.
 
-A JSON checkpoint supports up to 50,000 top-level units. An older Oxide build with a 4,096-unit limit cannot reopen larger rosters. MSAV and the initial network transfer count units, fires, puddles, weather and launch payloads together against the same 50,000-entity limit. A failed save leaves the previous file in place.
+A JSON checkpoint supports up to 50,000 top-level units and 50,000 player profiles. Profiles include past visitors. Older Oxide builds cannot reopen saves with more than 4,096 units or 1,024 profiles. MSAV and the initial network transfer count units, fires, puddles, weather and launch payloads together against the same 50,000-entity limit. A failed save leaves the previous file in place.
 
 Native rotation is off by default. When enabled, the first active frame after loading can save immediately. Choose an exact file from `saves` with `load-msav auto/<filename>.msav`. Both official builds select the **oldest** modification time for `loadautosave`, with ties possible after rounding. Oxide preserves that choice and uses the older JSON slot `autosave1` for managed campaigns or when no native autosave exists. See the [recovery checks](navigation.md#administration-and-sessions).
 
@@ -298,7 +298,7 @@ Usa `reloadmaps` para actualizar la rotación. `nextmap` sin argumentos cambia d
 
 Con `--save-file world-delta.json`, estos ejemplos crean `world-delta-antes.json` y `world-delta-antes.msav`. Oxide lee las revisiones JSON 1 a 15 y escribe la 15. La exportación nativa usa Save13. Usa `--map-file` para empezar desde el mapa y `load-msav` para recuperar una partida en marcha, con sus reglas y temporizadores.
 
-El guardado JSON admite hasta 50.000 unidades de primer nivel. Las versiones anteriores de Oxide con un límite de 4.096 unidades no pueden abrir listas mayores. En MSAV y en la transferencia inicial del mundo, las unidades, los incendios, los charcos, el clima y las cargas en vuelo comparten el límite de 50.000 entidades. Si falla el guardado, se conserva el archivo anterior.
+El guardado JSON admite hasta 50.000 unidades de primer nivel y 50.000 perfiles de jugador. Los perfiles incluyen a los visitantes anteriores. Las versiones antiguas de Oxide no pueden abrir guardados con más de 4.096 unidades o 1.024 perfiles. En MSAV y en la transferencia inicial del mundo, las unidades, los incendios, los charcos, el clima y las cargas en vuelo comparten el límite de 50.000 entidades. Si falla el guardado, se conserva el archivo anterior.
 
 La rotación nativa viene desactivada. Al activarla, la primera actualización tras la carga ya puede guardar. Para elegir un archivo de `saves`, usa `load-msav auto/<archivo>.msav`. En ambas versiones oficiales, `loadautosave` selecciona la fecha de modificación **más antigua**, con posibles empates por redondeo. Oxide conserva esa selección. En campañas gestionadas o si faltan guardados automáticos nativos, recurre al archivo JSON `autosave1`. Consulta las [pruebas de recuperación](navigation.md#administration-and-sessions).
 

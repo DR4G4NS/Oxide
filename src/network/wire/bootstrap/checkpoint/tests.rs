@@ -502,3 +502,4 @@ fn imported_weather_cannot_alias_fresh_puddles_players_or_core_ships() {
 mod airborne;
 mod armies;
 mod identity;
+mod profiles;
