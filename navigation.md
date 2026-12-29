@@ -1629,6 +1629,13 @@ receiver. A processor reads progress and payload count over 12,960 ticks.
 readings across carried, stored and dismantled cargo. An active work slot
 still answers content queries after the input slot has emptied.
 
+[CheckContainerRoute](tools/inspect/CheckContainerRoute.java) follows eight
+containers through both sizes of payload driver, a loader and an unloader.
+Each line starts with 282 graphite in the container. The loader contributes
+18. After 540 ticks, intermittent power still prevents the large drivers
+from firing. With steady power all eight routes deliver 300 and release the
+empty containers. The processor reads and drains each batch in one turn.
+
 The production smoke also accepts `OXIDE_SMOKE_MAP_FILE=/absolute/path/to/map.msav`.
 It places its finite-input production fixture in a separate trial save under
 `target/`, preserving the supplied map and existing player saves. The air cycle

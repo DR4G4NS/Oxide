@@ -202,7 +202,7 @@ pub(crate) fn advance(
     order.sort_unstable();
     let mut changed = false;
     for (generation, pos) in order {
-        let Some(mut t) = world
+        let Some(t) = world
             .tiles
             .get(&pos)
             .filter(|q| q.generation == generation && matches!(q.block, 402 | 403))
@@ -210,34 +210,43 @@ pub(crate) fn advance(
         else {
             continue;
         };
-        super::payload_production::update_storage_payload(world, &mut t);
-        let mut state = Motion::get(&t).launcher.unwrap_or_default();
-        let output = state.tick(
-            world,
-            &mut t,
-            dt,
-            power.get(&pos).copied().unwrap_or_default(),
-        );
-        let mut motion = Motion::get(&t);
-        motion.launcher = Some(state);
-        let delta = t.modifiers.time_scale * dt;
-        if let Some(mut live) = world
-            .tiles
-            .get_mut(&pos)
-            .filter(|b| b.identity() == t.identity() && b.block == t.block && b.team == t.team)
-        {
-            changed |= live.payload.is_some()
-                || live.payload_rotation != t.payload_rotation
-                || live.config != t.config
-                || Motion::get(&live) != motion;
-            live.config = t.config;
-            live.payload_rotation = t.payload_rotation;
-            live.payload = t.payload;
-            motion.store(&mut live);
-        }
-        if output {
-            changed |= move_out_payload(world, out, pos, delta);
-        }
+        let energy = power.get(&t.position).copied().unwrap_or_default();
+        changed |= update(world, out, t, dt, energy);
+    }
+    changed
+}
+
+pub(super) fn update(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    mut t: DynamicTile,
+    dt: f32,
+    energy: f32,
+) -> bool {
+    let mut changed = false;
+    let pos = t.position;
+    super::payload_production::update_storage_payload(world, &mut t);
+    let mut state = Motion::get(&t).launcher.unwrap_or_default();
+    let output = state.tick(world, &mut t, dt, energy);
+    let mut motion = Motion::get(&t);
+    motion.launcher = Some(state);
+    let delta = t.modifiers.time_scale * dt;
+    if let Some(mut live) = world
+        .tiles
+        .get_mut(&pos)
+        .filter(|b| b.identity() == t.identity() && b.block == t.block && b.team == t.team)
+    {
+        changed |= live.payload.is_some()
+            || live.payload_rotation != t.payload_rotation
+            || live.config != t.config
+            || Motion::get(&live) != motion;
+        live.config = t.config;
+        live.payload_rotation = t.payload_rotation;
+        live.payload = t.payload;
+        motion.store(&mut live);
+    }
+    if output {
+        changed |= move_out_payload(world, out, pos, delta);
     }
     changed
 }

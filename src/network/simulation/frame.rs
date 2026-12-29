@@ -141,8 +141,6 @@ fn buildings_and_projectiles(
             out.broadcast(frame);
         }
     }
-    dirty |= simulate_payload_mass_drivers(world, out, delta, power);
-    dirty |= simulate_payload_loaders(world, out, delta, power);
     dirty |= simulate_repair_and_cargo(world, out, delta, power);
     // Production samples the newly assigned formation after the drone update.
     dirty |= simulate_erekir_assemblers(world, out, delta, power);

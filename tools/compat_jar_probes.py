@@ -990,6 +990,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "mass_driver_bolts_hit_air_ground_and_shields_or_deliver_once",
         ], "CheckDrivers", f"OK mass drivers build={target.build} ticks=4320 bodies=14400 shots=31")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "containers_load_cross_both_payload_driver_sizes_and_return_empty_after_unloading",
+        ], "CheckContainerRoute", f"OK container routes build={target.build} steps=8640 received=2400 "
+            "locations=[164, 2090, 285, 871, 120]")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "both_payload_drivers_track_queues_charge_alignment_and_recoil",
         ], "CheckPayloadDrivers", f"OK payload drivers build={target.build} ticks=8640 bodies=28800 delivered=33")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [

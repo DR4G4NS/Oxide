@@ -185,7 +185,7 @@ fn has_turn(block: i16) -> bool {
         || crate::game::building::projector(block).is_some()
         || matches!(block, 244 | 251 | 253 | 255 | 256 | 271)
         || crate::network::economy::is_unit_payload_block(block)
-        || matches!(block, 398..=401 | 404..=407 | 416 | 417 | 426..=428)
+        || matches!(block, 398..=409 | 416 | 417 | 426..=428)
         || heat::handles(block)
         || generators::building_turn(block)
         || liquids::handles(block)
@@ -247,6 +247,10 @@ pub(crate) fn simulate_active_buildings(
             } else if matches!(tile.block, 398..=401) {
                 passengers = true;
                 super::payload_conveyor::update(world, out, tile.identity(), delta)
+            } else if matches!(tile.block, 402 | 403) {
+                super::payload_driver::update(world, out, tile, delta, energy.unwrap_or(0.))
+            } else if matches!(tile.block, 408 | 409) {
+                super::payload_loader::update(world, out, tile, delta, energy.unwrap_or(0.))
             } else if matches!(tile.block, 404 | 405) {
                 super::payload_production::recycle(world, out, tile, delta, power)
             } else if matches!(tile.block, 406 | 407) {
