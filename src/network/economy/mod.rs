@@ -114,15 +114,17 @@ mod repair;
 pub(crate) use doors::advance as simulate_auto_doors;
 pub(crate) mod stations;
 pub(crate) mod strategic;
-pub(crate) use regen::{advance as simulate_regen_projectors, REGEN_PROJECTOR_BLOCK};
-mod support;
+pub(crate) use regen::REGEN_PROJECTOR_BLOCK;
+pub(crate) mod support;
 pub(crate) use repair::simulate_repair_and_cargo;
 pub(crate) use support::PowerRole;
 pub(crate) use support::{
     block_can_emp_boost, block_is_suppressable, building_heal_suppressed, building_time_scale,
     lerp_delta, projectile_building_hit, projectile_position, segment_intersects_circle,
-    simulate_navanax_suppression, simulate_radars, simulate_shield_walls, simulate_shock_mines,
+    simulate_navanax_suppression, simulate_shock_mines,
 };
+#[cfg(test)]
+pub(crate) use support::{simulate_radars, simulate_shield_walls};
 pub(crate) use support::{
     CYANOGEN_LIQUID, FORCE_PROJECTOR_BLOCK, SHOCKWAVE_TOWER_BLOCK, SHOCK_MINE_BLOCK,
 };

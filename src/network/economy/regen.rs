@@ -236,6 +236,63 @@ fn commit(w: &DynamicWorld, pending: &mut HashMap<i32, f32>) {
     }
 }
 
+/// The first unsuppressed projector in the group commits pending
+/// repairs. Rebuild the target index after map edits without resetting
+/// the shared commit flag or dropping later submissions.
+#[derive(Default)]
+pub(crate) struct Turns {
+    scans: HashMap<u8, Targets>,
+    revision: u64,
+    pending: Option<HashMap<i32, f32>>,
+    committed: bool,
+}
+
+impl Turns {
+    pub(crate) fn update(&mut self, w: &DynamicWorld, mut t: DynamicTile, dt: f32, power: f32) {
+        let (key, generation) = (t.position, t.generation);
+        let revision = w
+            .navigation_revision
+            .load(std::sync::atomic::Ordering::Relaxed);
+        if revision != self.revision {
+            self.scans.clear();
+            self.revision = revision;
+        }
+        let pending = self
+            .pending
+            .get_or_insert_with(|| std::mem::take(&mut *w.game_state.extras.pending_regen.lock()));
+        let mut c = Cycle::get(&t);
+        let cheat = w.wave_rules.read().team_rule(t.team).cheat;
+        let work = c.consume(&mut t, power, dt, cheat);
+        let suppressed = building_heal_suppressed(w, key, t.block);
+        if suppressed {
+            effect(w, 0.03, dt);
+        } else {
+            self.scans
+                .entry(t.team)
+                .or_insert_with(|| Targets::new(w, t.team))
+                .submit(w, &mut t, &mut c, work, dt, pending);
+        }
+        c.store(&mut t);
+        if let Some(mut live) = w
+            .tiles
+            .get_mut(&key)
+            .filter(|a| a.generation == generation && a.block == SPEC.block)
+        {
+            *live = t;
+        }
+        if !suppressed && !self.committed {
+            commit(w, pending);
+            self.committed = true;
+        }
+    }
+    pub(crate) fn finish(self, w: &DynamicWorld) {
+        if let Some(pending) = self.pending {
+            *w.game_state.extras.pending_regen.lock() = pending;
+        }
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn advance(w: &DynamicWorld, dt: f32, power: &HashMap<i32, f32>) -> bool {
     let mut keys: Vec<_> = w
         .tiles
@@ -248,11 +305,9 @@ pub(crate) fn advance(w: &DynamicWorld, dt: f32, power: &HashMap<i32, f32>) -> b
         return false;
     }
     keys.sort_unstable();
-    let mut scans = HashMap::new();
-    let mut committed = false;
-    let mut pending = std::mem::take(&mut *w.game_state.extras.pending_regen.lock());
+    let mut turns = Turns::default();
     for (generation, key) in keys {
-        let Some(mut t) = w
+        let Some(t) = w
             .tiles
             .get(&key)
             .filter(|t| t.generation == generation && t.block == SPEC.block)
@@ -260,37 +315,9 @@ pub(crate) fn advance(w: &DynamicWorld, dt: f32, power: &HashMap<i32, f32>) -> b
         else {
             continue;
         };
-        let mut c = Cycle::get(&t);
-        let cheat = w.wave_rules.read().team_rule(t.team).cheat;
-        let work = c.consume(
-            &mut t,
-            power.get(&key).copied().unwrap_or_default(),
-            dt,
-            cheat,
-        );
-        let suppressed = building_heal_suppressed(w, key, t.block);
-        if suppressed {
-            effect(w, 0.03, dt);
-        } else {
-            scans
-                .entry(t.team)
-                .or_insert_with(|| Targets::new(w, t.team))
-                .submit(w, &mut t, &mut c, work, dt, &mut pending);
-        }
-        c.store(&mut t);
-        if let Some(mut live) = w
-            .tiles
-            .get_mut(&key)
-            .filter(|a| a.generation == generation && a.block == SPEC.block)
-        {
-            *live = t;
-        }
-        if !suppressed && !committed {
-            commit(w, &mut pending);
-            committed = true;
-        }
+        turns.update(w, t, dt, power.get(&key).copied().unwrap_or_default());
     }
-    *w.game_state.extras.pending_regen.lock() = pending;
+    turns.finish(w);
     true
 }
 

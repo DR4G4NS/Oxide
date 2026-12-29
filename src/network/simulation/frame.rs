@@ -127,7 +127,6 @@ fn buildings_and_projectiles(
     power: &Power,
 ) -> bool {
     let mut dirty = false;
-    dirty |= crate::network::economy::simulate_shield_walls(world, delta, power);
     crate::network::economy::liquids::refresh_spread_masks(world);
     // P1: authoritative puddles (evaporation/spread/reactions) —
     // classId 13 writeSync is emitted separately; this tick is the
@@ -154,8 +153,6 @@ fn buildings_and_projectiles(
     dirty |= simulate_repair_and_cargo(world, out, delta, power);
     // Production samples the newly assigned formation after the drone update.
     dirty |= simulate_erekir_assemblers(world, out, delta, power);
-    dirty |= simulate_radars(world, delta, power);
-    dirty |= simulate_regen_projectors(world, delta, power);
     dirty |=
         crate::network::buildings::activity::simulate_active_buildings(world, out, delta, power);
     dirty |= crate::network::simulation::remaining::simulate_remaining(world, out, delta);

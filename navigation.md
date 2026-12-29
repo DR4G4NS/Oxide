@@ -123,6 +123,12 @@ OXIDE_EXHAUSTIVE_CHECKPOINTS=1 bash tools/compat_jar_gate.sh --shard maps --serv
 OXIDE_EXHAUSTIVE_CHECKPOINTS=1 bash tools/compat_jar_gate.sh --previous --shard maps --server-jar .cache/mindustry/server-160.5.jar
 ```
 
+[CheckSupportTurns](tools/inspect/CheckSupportTurns.java) puts two regen
+projectors, a shield wall, a radar and a world processor in different
+orders. The test checks 3,840 updates including hydrogen use, repairs,
+power interruptions, shield recovery, fog radius changes and the
+processor's health and efficiency readings.
+
 [CheckProjectorTurns](tools/inspect/CheckProjectorTurns.java) changes
 the construction order of four pulse sources, a Duo, an idle belt and
 a world processor across 32 layouts and 7,680 frames. Both JARs check

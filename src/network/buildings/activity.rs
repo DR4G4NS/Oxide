@@ -171,7 +171,7 @@ fn has_turn(block: i16) -> bool {
     combat_turret(block)
         || block == FORCE.block
         || crate::game::building::projector(block).is_some()
-        || matches!(block, 255 | 256)
+        || matches!(block, 244 | 251 | 253 | 255 | 256)
         || matches!(block, 426..=428)
         || heat::handles(block)
         || generators::building_turn(block)
@@ -191,6 +191,7 @@ pub(crate) fn simulate_active_buildings(
     let programs = crate::network::simulation::logic::building_turns(world);
     let mut defend = defense_driver(world, out, delta);
     let mut thermal = heat::Turns::default();
+    let mut regen = crate::network::economy::regen::Turns::default();
     let mut pads = super::landing::Turns::default();
     let changed = walk(
         world,
@@ -220,6 +221,17 @@ pub(crate) fn simulate_active_buildings(
                     energy.unwrap_or(0.),
                 );
                 true
+            } else if matches!(tile.block, 244 | 251) {
+                crate::network::economy::support::update_sensor(
+                    world,
+                    tile.position,
+                    tile.generation,
+                    delta,
+                    energy.unwrap_or(0.),
+                )
+            } else if tile.block == crate::network::economy::REGEN_PROJECTOR_BLOCK {
+                regen.update(world, tile, delta, energy.unwrap_or(0.));
+                true
             } else if matches!(tile.block, 426..=428) {
                 pads.update(world, out, &tile, delta, energy.unwrap_or(0.))
             } else if heat::handles(tile.block) {
@@ -236,6 +248,7 @@ pub(crate) fn simulate_active_buildings(
             changed || updated
         },
     );
+    regen.finish(world);
     pads.finish(world);
     changed
 }

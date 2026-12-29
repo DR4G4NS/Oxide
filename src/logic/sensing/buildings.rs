@@ -72,6 +72,7 @@ pub(super) fn progress(t: &DynamicTile) -> SensorValue {
 pub(super) fn efficiency(t: &DynamicTile) -> f32 {
     match t.block {
         198 | 209 => economy::disposal::sample(t).map_or(0., |s| s.1),
+        244 | 251 => t.transport_progress,
         245..=248 => Projector::of(t).consumption.map_or(0., |v| v.0),
         393..=395 => economy::assembly::sample(t),
         402..=409 | 416 | 417 => Motion::get(t).sample.unwrap_or(0.),
