@@ -184,7 +184,11 @@ once per building update, even with a variable delta. [Item updates](src/network
 read the tile at its turn. A delivery can wake a sleeping belt and append
 it to the current frame. Removing an idle belt moves the group's last
 member into its slot. Both operations can change which producer fills a
-core first. No tile guard or group lock crosses an update callback.
+core first. Removal at or before the current slot also moves the cursor
+back one step. New instances registered during the pass can run immediately.
+To prevent a nonterminating sequence of world edits, Oxide allows up to
+one extra visit per map cell beyond the initial group size. No tile guard
+or group lock crosses an update callback.
 
 [Plan previews](src/network/wire/previews.rs) follow the wall clock while
 paused. The server commits an incoming group on the first sync at least

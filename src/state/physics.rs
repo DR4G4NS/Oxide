@@ -63,6 +63,9 @@ pub(crate) struct BulletFrame {
 #[derive(Debug, Default)]
 pub(crate) struct BuildingGroup {
     entries: Vec<(i32, u64)>,
+    // The next slot to visit. Removals can occur in callbacks, after
+    // the mutex has been released.
+    cursor: usize,
     slots: std::collections::HashMap<i32, usize>,
     initialized: bool,
     idle: std::collections::HashMap<i32, f32>,
@@ -80,6 +83,9 @@ impl BuildingGroup {
         self.idle.remove(&pos);
         self.slots.remove(&pos);
         self.entries.swap_remove(index);
+        if index < self.cursor {
+            self.cursor -= 1;
+        }
         if let Some(&(moved, _)) = self.entries.get(index) {
             self.slots.insert(moved, index);
         }
@@ -129,6 +135,7 @@ impl BuildingGroup {
         live: &std::collections::HashMap<i32, (u64, i16)>,
         idle: &std::collections::HashMap<i32, bool>,
     ) {
+        self.cursor = 0;
         self.reconcile(live);
         if !self.sleeping.is_empty() {
             let mut ready: Vec<_> = self
@@ -144,13 +151,15 @@ impl BuildingGroup {
         }
     }
 
-    pub fn at(&self, index: usize) -> Option<(i32, u64)> {
-        self.entries.get(index).copied()
+    pub fn next_update(&mut self) -> Option<(usize, i32, u64)> {
+        let index = self.cursor;
+        let &(position, age) = self.entries.get(index)?;
+        self.cursor += 1;
+        Some((index, position, age))
     }
 
-    /// Return true when the next member has taken this slot. Visiting a
-    /// receiver before its sender can start a sleep even if the receiver
-    /// rejoins the group later in the very same update.
+    /// Visiting a receiver before its sender can start a sleep even
+    /// when the receiver rejoins the group during the same update.
     pub fn observe(
         &mut self,
         index: usize,
@@ -159,8 +168,8 @@ impl BuildingGroup {
         inactive: Option<bool>,
         delta: f32,
     ) -> bool {
-        if self.at(index) != Some((pos, generation)) {
-            return true;
+        if self.entries.get(index) != Some(&(pos, generation)) {
+            return false;
         }
         match inactive {
             Some(true) => {
@@ -169,7 +178,6 @@ impl BuildingGroup {
                 if *clock >= 60. {
                     self.retire(pos, generation);
                     self.sleeping.insert(pos, generation);
-                    return true;
                 }
             }
             Some(false) => {
@@ -177,7 +185,7 @@ impl BuildingGroup {
             }
             None => {}
         }
-        false
+        true
     }
 
     /// Cover bulk loads and changes made outside normal placement, such

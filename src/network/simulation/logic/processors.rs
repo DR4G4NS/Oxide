@@ -236,10 +236,12 @@ impl BuildingTurn {
     }
 }
 
-pub(crate) fn building_turns(world: &DynamicWorld) -> std::collections::HashMap<i32, BuildingTurn> {
+pub(crate) fn building_turns(
+    world: &DynamicWorld,
+) -> std::collections::HashMap<(i32, u64), BuildingTurn> {
     prepare(world)
         .into_iter()
-        .map(|t| (t.position, t))
+        .map(|t| ((t.position, t.generation), t))
         .collect()
 }
 

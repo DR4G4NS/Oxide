@@ -683,7 +683,10 @@ logic or world processor alongside an item source, a belt and a vault.
 Four placement orders include a map load and a sleeping belt that changes
 the active order. The 24 traces compare 13,824 variable readings, the
 instruction budget, belt state, vault contents and group slots across
-3,456 updates. In survival, both [real clients](tools/smoke/smoke_mixed_clients.py)
+3,456 updates. [CheckLogicEdits](tools/inspect/CheckLogicEdits.java)
+then visits 36 layouts in which a processor replaces or removes a building.
+The first active update repeats five programs and advances all twelve new
+belts. In survival, both [real clients](tools/smoke/smoke_mixed_clients.py)
 read a second vault through periodic snapshots. Lead tracks the processor's
 last copper reading while it switches the belt on and off.
 

@@ -58,13 +58,13 @@ pub(crate) fn advance(
     include: impl Fn(i16) -> bool,
     update: impl FnMut(DynamicTile) -> bool,
 ) -> bool {
-    walk(w, delta, |_, block| include(block), update)
+    walk(w, delta, |_, _, block| include(block), update)
 }
 
 fn walk(
     w: &DynamicWorld,
     delta: f32,
-    include: impl Fn(i32, i16) -> bool,
+    include: impl Fn(i32, u64, i16) -> bool,
     mut update: impl FnMut(DynamicTile) -> bool,
 ) -> bool {
     use crate::game::content::block_stats;
@@ -84,18 +84,33 @@ fn walk(
         })
         .collect();
     group.lock().prepare(&live, &activity);
-    let mut index = 0;
     let mut changed = false;
-    loop {
-        let next = group.lock().at(index);
-        let Some((pos, age)) = next else { break };
-        let Some(&(generation, block)) = live.get(&pos) else {
-            index += 1;
-            continue;
+    // A world processor can repeatedly replace earlier members and
+    // revisit itself. Bound the extra work to a full map of new slots.
+    let limit = live
+        .len()
+        .saturating_add((w.width as usize).saturating_mul(w.height as usize));
+    for _ in 0..limit {
+        let next = group.lock().next_update();
+        let Some((index, pos, age)) = next else { break };
+        let original = live.get(&pos).filter(|(generation, _)| *generation == age);
+        let block = match original {
+            Some(&(_, block)) => block,
+            None => {
+                // An earlier callback placed this building inside the pass.
+                let Some(block) = w
+                    .tiles
+                    .get(&pos)
+                    .filter(|t| t.generation == age && !t.modifiers.editor_placed)
+                    .map(|t| t.block)
+                else {
+                    continue;
+                };
+                block
+            }
         };
-        let run = include(pos, block);
-        if generation != age || (!run && !activity.contains_key(&pos)) {
-            index += 1;
+        let run = include(pos, age, block);
+        if !run && original.is_some() && !activity.contains_key(&pos) {
             continue;
         }
         let Some(t) = w
@@ -103,7 +118,6 @@ fn walk(
             .get(&pos)
             .filter(|t| t.generation == age && t.block == block)
         else {
-            index += 1;
             continue;
         };
         // Sleep only if the belt was empty on entry. Sending its last
@@ -111,9 +125,8 @@ fn walk(
         let inactive = idle(&t);
         let tile = run.then(|| t.clone());
         drop(t);
-        let swapped = group.lock().observe(index, pos, age, inactive, delta);
-        if !swapped {
-            index += 1;
+        if !group.lock().observe(index, pos, age, inactive, delta) {
+            continue;
         }
         if let Some(tile) = tile {
             changed |= update(tile);
@@ -137,15 +150,15 @@ pub(crate) fn simulate_active_buildings(
     walk(
         world,
         delta,
-        |pos, block| {
-            programs.contains_key(&pos)
+        |pos, age, block| {
+            programs.contains_key(&(pos, age))
                 || combat_turret(block)
                 || block == FORCE.block
                 || matches!(block, 255 | 256)
                 || Update::for_block(block).is_some()
         },
         |tile| {
-            if let Some(turn) = programs.get(&tile.position) {
+            if let Some(turn) = programs.get(&(tile.position, tile.generation)) {
                 return turn.run(world, out, delta);
             }
             let energy = power.get(&tile.position).copied();
