@@ -331,7 +331,7 @@ pub(crate) fn simulate_active_buildings(
                     }
                     changed
                 }
-                Turn::BuildTower => super::build_tower::tick(world, out, &tile, delta, energy),
+                Turn::BuildTower => super::build_tower::live_turn(world, out, &tile, delta, energy),
                 Turn::Regen => {
                     regen.update(world, tile, delta, energy);
                     true

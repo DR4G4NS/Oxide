@@ -556,12 +556,28 @@ impl Tower {
     }
 }
 
-pub(crate) fn tick(
+pub(super) fn live_turn(
     w: &DynamicWorld,
     out: &dyn FrameEmit,
     t: &DynamicTile,
     dt: f32,
     power: f32,
+) -> bool {
+    let controller = controlling_session_for_building(w, t.position);
+    let mut changed = tick(w, out, t, dt, power, controller.is_some());
+    if let Some(pilot) = controller {
+        changed |= super::construction::player_turn(w, out, &pilot, dt);
+    }
+    changed
+}
+
+fn tick(
+    w: &DynamicWorld,
+    out: &dyn FrameEmit,
+    t: &DynamicTile,
+    dt: f32,
+    power: f32,
+    controlled: bool,
 ) -> bool {
     let Some(stats) = unit_stats(BUILDER) else {
         return false;
@@ -607,7 +623,7 @@ pub(crate) fn tick(
     s.warmup += (goal - s.warmup) * (0.1 * dt).clamp(0., 1.);
     s.multiplier = potential * t.modifiers.time_scale;
     let mut changed = before != after;
-    if controlling_session_for_building(w, t.position).is_some() {
+    if controlled {
         // The player queue owns work credit while possessed.
         s.following = None;
         s.blueprint = None;
@@ -660,6 +676,7 @@ pub(crate) fn advance(
                 &t,
                 dt.max(0.),
                 power.get(&key).copied().unwrap_or(0.),
+                controlling_session_for_building(w, t.position).is_some(),
             );
         }
     }

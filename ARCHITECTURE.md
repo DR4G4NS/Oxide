@@ -156,6 +156,14 @@ this per-instance flag. MSAV loads rebuild membership under the file's
 rules, before applying host overrides. Network delivery and periodic
 saves stay in the scheduler.
 
+A connected builder spends its [plan queue](src/network/buildings/construction/queue.rs)
+in the turn of the controlled unit. The physical unit order decides which
+site can charge a scarce material. A piloted build tower runs in the
+building group after its power and nitrogen update. The construction lock
+covers a single queue and its ledger changes. Release it before resuming
+the group cursor. Detached work from older saves and outstanding help are
+settled before the power and building passes.
+
 [Terrain changes](src/network/buildings/construction/terrain.rs) go through
 the same live ore and spawn indexes for builders and world processors.
 A floor placed with an editor plan retains its overlay. A processor

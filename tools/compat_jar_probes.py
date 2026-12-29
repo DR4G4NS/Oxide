@@ -415,6 +415,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "construction_solidity_includes_the_previous_block_while_units_cross_a_site",
         ], "CheckPartialBuild", "OK partial build ticks=481 remote break and resources campaign=5 refundSamples=1205")
         fixture_probe(jar_path, tmp_path, "OXIDE_CLIENT_FIXTURES", [
+            "live_processors_observe_the_players_build_turn_and_its_cost",
+        ], "CheckBuilderTurns", f"OK player build turns build={target.build} ticks=540 active=540 "
+           "breaking=120 pairs=1152 complete=12 split=124")
+        fixture_probe(jar_path, tmp_path, "OXIDE_CLIENT_FIXTURES", [
             "joining_replays_autonomous_sites_and_actual_builder_refs_before_snapshot",
         ], "CheckBuilderReplay", f"OK builder replay build={target.build} packets=7 sites=5")
         fixture_probe(jar_path, tmp_path, "OXIDE_ASSEMBLER_FIXTURE_DIR", [

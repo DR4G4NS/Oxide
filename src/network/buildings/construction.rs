@@ -6,6 +6,7 @@ pub(crate) mod cores;
 mod dismantle;
 mod player;
 mod queue;
+pub(crate) use queue::player_turn;
 pub(crate) mod replacement;
 mod resources;
 pub(crate) mod sites;
@@ -1545,14 +1546,27 @@ pub(crate) fn simulate_constructions(
     out: &dyn crate::network::outbound::FrameEmit,
     delta_ticks: f32,
 ) -> bool {
-    // Player queues can create a site in this same update. Skip both
-    // the rules clone and shard iterators only when neither can run.
-    let queued = !world.strategy.player_plans.is_empty();
-    if !queued && world.pending_builds.is_empty() {
+    let mut changed = false;
+    if !world.strategy.player_plans.is_empty() {
+        changed |= queue::advance(world, out, delta_ticks);
+    }
+    changed |= advance_sites(world, out, delta_ticks);
+    changed
+}
+
+/// Detached builders from older checkpoints and accumulated assistance.
+/// Live player queues have already spent their credit in the unit group.
+/// A possessed build tower works later, in its own building turn.
+pub(crate) fn advance_sites(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    delta_ticks: f32,
+) -> bool {
+    if world.pending_builds.is_empty() {
         return false;
     }
     let rules = world.wave_rules.read().clone();
-    let mut changed = queued && queue::advance(world, out, &rules, delta_ticks);
+    let mut changed = false;
     let keys: Vec<i32> = world
         .pending_builds
         .iter()

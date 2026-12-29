@@ -117,6 +117,7 @@ fn run(
             // The payload component runs for possessed carriers too.
             super::units::allied_turn(world, out, delta_ticks, id, pilot.is_some());
             if let Some(p) = pilot {
+                crate::network::buildings::construction::player_turn(world, out, &p, delta_ticks);
                 super::units::controlled_turn(world, out, delta_ticks, p);
                 true
             } else {

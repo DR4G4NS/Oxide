@@ -189,12 +189,7 @@ fn step(
 
 /// Run from the construction phase with the persistence lock held. Drop
 /// all map guards before resolving actors, sites, or applying a finish.
-pub(super) fn advance(
-    world: &DynamicWorld,
-    out: &dyn FrameEmit,
-    rules: &WaveRules,
-    delta: f32,
-) -> bool {
+pub(super) fn advance(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
     let mut ids: Vec<_> = world
         .strategy
         .player_plans
@@ -204,80 +199,111 @@ pub(super) fn advance(
     ids.sort_unstable();
     let mut changed = false;
     for id in ids {
-        let Some(mut queue) = world.strategy.player_plans.get(&id).map(|q| q.clone()) else {
-            continue;
+        changed |= advance_one(world, out, delta, id);
+    }
+    changed
+}
+
+/// Advance only the current physical builder. A concurrent transfer
+/// between the unit and building groups must not spend the new owner's
+/// credit through an old reference.
+pub(crate) fn player_turn(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    actor: &SessionPlayer,
+    delta: f32,
+) -> bool {
+    let id = actor.unit_id;
+    if !world.strategy.player_plans.contains_key(&id) {
+        return false;
+    }
+    let _construction = world.persistence_lock.lock();
+    if !world
+        .strategy
+        .player_plans
+        .get(&id)
+        .is_some_and(|q| q.player == actor.id && q.body == session_builder_ref(actor))
+    {
+        return false;
+    }
+    advance_one(world, out, delta, id)
+}
+
+fn advance_one(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32, id: i32) -> bool {
+    let mut changed = false;
+    let Some(mut queue) = world.strategy.player_plans.get(&id).map(|q| q.clone()) else {
+        return false;
+    };
+    let Some(mut actor) = world.player_sessions.get(&id).map(|s| s.clone()) else {
+        crate::network::buildings::plans::detach_player_plans(world, id, queue.player);
+        return false;
+    };
+    let team = player_team(world, &actor);
+    if queue.player != actor.id
+        || queue.body != session_builder_ref(&actor)
+        || queue.team != team
+        || actor
+            .controlled_unit
+            .building_position()
+            .is_some_and(|pos| {
+                crate::network::buildings::build_tower::pilot(world, pos, &actor).is_none()
+            })
+        || (actor.controlled_unit == ControlledUnit::Core
+            && world.players.get(&id).is_some_and(|s| s.dead))
+    {
+        crate::network::buildings::plans::detach_player_plans(world, id, queue.player);
+        return false;
+    }
+    let Some(body) = player::Builder::resolve(world, &actor, team) else {
+        return false;
+    };
+    queue.plans.retain(|p| replacement::pending(world, team, p));
+    actor.active_plans.retain(|key| {
+        queue
+            .plans
+            .iter()
+            .any(|p| *key == (p.breaking, p.position, p.block))
+    });
+    if queue.updating {
+        queue.credit += delta;
+        queue.credit = if queue.credit.is_finite() {
+            queue.credit.min(10.)
+        } else {
+            0.
         };
-        let Some(mut actor) = world.player_sessions.get(&id).map(|s| s.clone()) else {
-            crate::network::buildings::plans::detach_player_plans(world, id, queue.player);
-            continue;
-        };
-        let team = player_team(world, &actor);
-        if queue.player != actor.id
-            || queue.body != session_builder_ref(&actor)
-            || queue.team != team
-            || actor
-                .controlled_unit
-                .building_position()
-                .is_some_and(|pos| {
-                    crate::network::buildings::build_tower::pilot(world, pos, &actor).is_none()
-                })
-            || (actor.controlled_unit == ControlledUnit::Core
-                && world.players.get(&id).is_some_and(|s| s.dead))
+    }
+    if queue.updating && !queue.plans.is_empty() {
+        let rules = world.wave_rules.read().clone();
+        let unlimited = construction_is_instant(world);
+        let instant = unlimited && rules.instant_build;
+        let turns = if instant { queue.plans.len() } else { 10 };
+        if unlimited || rules.team_rule(team).infinite_resources || world.cores.contains_key(&team)
         {
-            crate::network::buildings::plans::detach_player_plans(world, id, queue.player);
-            continue;
-        }
-        let Some(body) = player::Builder::resolve(world, &actor, team) else {
-            continue;
-        };
-        queue.plans.retain(|p| replacement::pending(world, team, p));
-        actor.active_plans.retain(|key| {
-            queue
-                .plans
-                .iter()
-                .any(|p| *key == (p.breaking, p.position, p.block))
-        });
-        if queue.updating {
-            queue.credit += delta;
-            queue.credit = if queue.credit.is_finite() {
-                queue.credit.min(10.)
-            } else {
-                0.
-            };
-            let unlimited = construction_is_instant(world);
-            let instant = unlimited && rules.instant_build;
-            let turns = if instant { queue.plans.len() } else { 10 };
-            if !queue.plans.is_empty()
-                && (unlimited
-                    || rules.team_rule(team).infinite_resources
-                    || world.cores.contains_key(&team))
-            {
-                for _ in 0..turns {
-                    if queue.plans.is_empty() || (!instant && queue.credit < 1.) {
+            for _ in 0..turns {
+                if queue.plans.is_empty() || (!instant && queue.credit < 1.) {
+                    break;
+                }
+                queue.credit -= 1.;
+                match step(world, out, &rules, &mut actor, &mut queue, body) {
+                    Ok(result) => changed |= result,
+                    Err(error) => {
+                        warn!("Could not apply builder {} plan: {}", actor.id, error);
                         break;
-                    }
-                    queue.credit -= 1.;
-                    match step(world, out, rules, &mut actor, &mut queue, body) {
-                        Ok(result) => changed |= result,
-                        Err(error) => {
-                            warn!("Could not apply builder {} plan: {}", actor.id, error);
-                            break;
-                        }
                     }
                 }
             }
         }
-        sync_unit_build_plans(world, &actor, &queue.plans, queue.updating);
-        if let Some(mut session) = world
-            .player_sessions
-            .get_mut(&id)
-            .filter(|s| s.id == actor.id)
-        {
-            session.active_plans = actor.active_plans;
-        }
-        if let Some(mut row) = world.strategy.player_plans.get_mut(&id) {
-            *row = queue;
-        }
+    }
+    sync_unit_build_plans(world, &actor, &queue.plans, queue.updating);
+    if let Some(mut session) = world
+        .player_sessions
+        .get_mut(&id)
+        .filter(|s| s.id == actor.id)
+    {
+        session.active_plans = actor.active_plans;
+    }
+    if let Some(mut row) = world.strategy.player_plans.get_mut(&id) {
+        *row = queue;
     }
     changed
 }

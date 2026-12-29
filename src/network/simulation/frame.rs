@@ -75,6 +75,18 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
     };
     dirty |= enemy_dirty;
 
+    // Share the construction lock with plan receipt and save capture
+    // without holding it over movement, power or building updates.
+    {
+        let _construction = world.persistence_lock.lock();
+        dirty |= if editing {
+            simulate_constructions(world, out, delta)
+        } else {
+            crate::network::buildings::construction::advance_sites(world, out, delta)
+        };
+        dirty |= simulate_breaks(world, out, delta);
+    }
+
     // PowerGraphUpdater runs between units and buildings. Production and
     // consumer admission come from the preceding building pass.
     let power = (!editing).then(|| crate::network::economy::advance_grid(world, delta));
@@ -96,13 +108,6 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
         crate::network::combat::finish_player_combat(world, out, delta, false)
     };
 
-    // Share the construction lock with plan receipt and save capture
-    // without holding it over movement, power or building updates.
-    {
-        let _construction = world.persistence_lock.lock();
-        dirty |= simulate_constructions(world, out, delta);
-        dirty |= simulate_breaks(world, out, delta);
-    }
     dirty |= simulate_unit_elevation(world, delta);
     campaign::discoveries(world, out);
     crate::logic::roster::end(world);

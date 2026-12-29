@@ -1168,6 +1168,16 @@ more than the remaining bill. The compared wall leaves 88 metaglass and
 world processors before and after the site. Both read its planned block
 and progress. Only the earlier processor sees the active demolition in
 48 of 96 updates.
+
+[CheckBuilderTurns](tools/inspect/CheckBuilderTurns.java) runs an Alpha
+and a world processor in a survival match. Across 540 updates it compares
+demolition, progress and both material counts against core inventory.
+Six additional runs share one copper between two pilots. They alternate
+between separate walls and one site, change arrival order and remove a
+third unit to exercise the group swap. A controlled build tower takes
+its turn between two processors. The observations differ on 124 of 160
+ticks with no power, half power and full power in rotation.
+Run `cargo test --locked --lib live_processors_observe -- --test-threads=1`.
 [CheckSiteVersions](tools/inspect/CheckSiteVersions.java) reads 1,596
 revision 0 and 1 records covering 266 target buildings. It compares
 modern save and sync bytes, including 532 null and 84 empty arrays.
