@@ -252,6 +252,7 @@ impl DiscoveryWindow {
 pub struct NetworkListener {
     pub port: u16,
     bind_address: IpAddr,
+    port_updates: bool,
     pub state: GameState,
     pub admin: Administration,
     pub server_info: ServerInfo,
@@ -271,6 +272,7 @@ impl NetworkListener {
         let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
         Self {
             port,
+            port_updates: false,
             bind_address: IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
             state,
             server_info: ServerInfo::from(&admin),
@@ -301,6 +303,13 @@ impl NetworkListener {
     /// steps at this rate with delta = 60/tps game ticks per tick.
     pub fn with_tps(mut self, tps: u32) -> Self {
         self.tps = tps.max(1);
+        self
+    }
+
+    /// Follow console port edits when opening a new hosting session.
+    /// A caller that supplies a fixed port keeps it by default.
+    pub fn with_port_updates(mut self, enabled: bool) -> Self {
+        self.port_updates = enabled;
         self
     }
 
@@ -375,7 +384,8 @@ impl NetworkListener {
             info.build,
             info.version_type.clone(),
         );
-        let service = hosting::Service::new(bound, &store, &connections, &self.admin);
+        let service =
+            hosting::Service::new(bound, &store, &connections, &self.admin, self.port_updates);
         crate::network::runtime::spawn_host_commands(
             store.clone(),
             connections.clone(),

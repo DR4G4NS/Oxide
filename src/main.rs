@@ -164,6 +164,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let net_listener = NetworkListener::new(port, state.clone(), admin.clone())
         .with_bind_address(config.bind)
+        .with_port_updates(ServerConfig::use_configured_port(&args))
         .with_save_path(config.save_file)
         .with_map_path(config.map_file)
         .with_tps(config.tps);

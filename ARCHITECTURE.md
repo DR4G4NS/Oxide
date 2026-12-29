@@ -431,8 +431,8 @@ and construction state.
 its local address and actual port for UDP. Only an ephemeral request
 retries on UDP conflicts. An explicit IPv6 binding accepts IPv6 only.
 The separate LAN discovery receiver is active on wildcard IPv4 hosts
-unless the game socket already occupies the multicast port. The saved
-port is read once at startup. The console then runs a snapshot of
+unless the game socket already occupies the multicast port. With no CLI override, the server reads the saved
+port at startup and whenever it binds a new pair after `stop`. The console then runs a snapshot of
 `startCommands`, including any changes for the following boot.
 
 The [hosting service](src/network/listener/hosting.rs) owns the bound pair,

@@ -101,6 +101,25 @@ public final class CheckDiscovery {
         return replies;
     }
 
+    static int reopened() throws Exception {
+        var local=new InetSocketAddress("127.0.0.1",0);
+        var provider=new ArcNetProvider();
+        var server=(Server)CheckRegistry.field(provider,"server");
+        int[] replies={0};
+        try {
+            // The same provider survives stop/host. Call its registered
+            // handler directly to avoid counting receiver thread startup.
+            server.setMulticast("227.2.7.7",0);
+            for(int phase=0;phase<2;phase++){
+                server.bind(local,local);
+                var handler=(arc.net.ServerDiscoveryHandler)CheckRegistry.field(server,"discoveryHandler");
+                for(int i=0;i<3;i++) handler.onDiscoverReceived(local.getAddress(), buffer -> replies[0]++);
+                server.close();
+            }
+        } finally {server.close();provider.dispose();}
+        return replies[0];
+    }
+
     public static void main(String[] args)throws Exception{
         Version.init();
         CheckPathfinder.init(32,32);
@@ -111,6 +130,8 @@ public final class CheckDiscovery {
             if(in.read()!=-1)throw new AssertionError("trailing listings");
         }
         int replies=transport();
-        System.out.println("OK discovery build="+Version.buildString()+" listings="+cases+" cutMaps="+cuts+" datagrams="+replies);
+        int after=reopened();
+        if(after!=replies) throw new AssertionError("discovery after rebind "+after+" versus "+replies);
+        System.out.println("OK discovery build="+Version.buildString()+" listings="+cases+" cutMaps="+cuts+" datagrams="+replies+" rebound="+after);
     }
 }

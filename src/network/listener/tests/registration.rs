@@ -148,8 +148,9 @@ async fn hosting_releases_tcp_and_udp_before_reusing_the_selected_port() {
         let connections = Arc::new(connections);
         let bound = Bound::bind_game_port(bind.parse().unwrap()).await.unwrap();
         let address = bound.address;
-        let mut host = Service::new(bound, &store, &connections, &admin);
-        for _ in 0..3 {
+        let mut host = Service::new(bound, &store, &connections, &admin, false);
+        let window = host.discovery.clone();
+        for visit in 1..=3 {
             assert!(host
                 .reserve_game_port(&RuntimeCommand::NextMap)
                 .await
@@ -165,7 +166,10 @@ async fn hosting_releases_tcp_and_udp_before_reusing_the_selected_port() {
             let id = i32::from_be_bytes(greeting[4..].try_into().unwrap());
             let client = UdpSocket::bind(bind).await.unwrap();
             client.connect(address).await.unwrap();
+            // Keep this check independent of scheduling across three binds.
+            window.lock().started = std::time::Instant::now();
             send_registration_and_query(&client, id).await;
+            assert_eq!(window.lock().replies.get(&address.ip()), Some(&visit));
             timeout(Duration::from_secs(2), pending.read_exact(&mut greeting))
                 .await
                 .unwrap()
@@ -204,5 +208,38 @@ async fn hosting_releases_tcp_and_udp_before_reusing_the_selected_port() {
             host.listen(rebound, &store, &connections, &admin);
         }
         host.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn configured_game_port_changes_only_when_reopening_without_an_override() {
+    use super::super::hosting::{Bound, Service};
+    use crate::network::world::RuntimeCommand;
+    for follow in [false, true] {
+        let save = Path::new("target").join(format!("port-setting-{}.json", rand::random::<u64>()));
+        let admin = Administration::with_file(save.clone());
+        let (world, connections, _, _) = legacy_weapons_test_world();
+        let store = WorldStore::new(world);
+        let connections = Arc::new(connections);
+        let ephemeral = "127.0.0.1:0".parse().unwrap();
+        let first = Bound::bind_game_port(ephemeral).await.unwrap();
+        let explicit = first.address;
+        let mut host = Service::new(first, &store, &connections, &admin, follow);
+        let alternate = Bound::bind_game_port(ephemeral).await.unwrap();
+        let configured = alternate.address;
+        admin
+            .set_hosting("port", &configured.port().to_string())
+            .unwrap();
+        let command = RuntimeCommand::HostMap {
+            map: "maze".into(),
+            mode: "survival".into(),
+        };
+        assert!(host.reserve_game_port(&command).await.unwrap().is_none());
+        assert!(Bound::bind_game_port(explicit).await.is_err());
+        host.stop().await;
+        drop(alternate);
+        let next = host.reserve_game_port(&command).await.unwrap().unwrap();
+        assert_eq!(next.address, if follow { configured } else { explicit });
+        std::fs::remove_file(save).unwrap();
     }
 }

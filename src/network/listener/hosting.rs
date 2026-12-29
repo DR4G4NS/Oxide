@@ -43,6 +43,10 @@ struct Running {
 pub(crate) struct Service {
     address: SocketAddr,
     running: Option<Running>,
+    port_settings: Option<Administration>,
+    // ArcNetProvider outlives the sockets it binds. A quick stop/host
+    // pair does not grant a second discovery quota in the same window.
+    pub(super) discovery: Arc<parking_lot::Mutex<super::DiscoveryWindow>>,
 }
 
 impl Service {
@@ -51,10 +55,13 @@ impl Service {
         store: &WorldStore,
         connections: &Arc<DashMap<i32, PendingConnection>>,
         admin: &Administration,
+        port_updates: bool,
     ) -> Self {
         let mut service = Self {
             address: bound.address,
             running: None,
+            port_settings: port_updates.then(|| admin.clone()),
+            discovery: Arc::new(parking_lot::Mutex::new(super::DiscoveryWindow::new())),
         };
         service.listen(bound, store, connections, admin);
         service
@@ -79,7 +86,11 @@ impl Service {
         {
             return Ok(None);
         }
-        Bound::bind_game_port(self.address).await.map(Some)
+        let mut address = self.address;
+        if let Some(admin) = &self.port_settings {
+            address.set_port(admin.hosting().port);
+        }
+        Bound::bind_game_port(address).await.map(Some)
     }
 
     pub(crate) fn listen(
@@ -96,7 +107,7 @@ impl Service {
             datagrams,
         } = bound;
         let state = store.load().game_state.clone();
-        let quota = Arc::new(parking_lot::Mutex::new(super::DiscoveryWindow::new()));
+        let quota = self.discovery.clone();
         let packets = NetworkListener::spawn_udp(
             state.clone(),
             admin.clone(),

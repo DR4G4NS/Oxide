@@ -136,11 +136,15 @@ impl ServerConfig {
         admin
     }
 
+    pub fn use_configured_port(args: &clap::ArgMatches) -> bool {
+        args.value_source("port") != Some(clap::parser::ValueSource::CommandLine)
+    }
+
     pub fn game_port(&self, args: &clap::ArgMatches, admin: &Administration) -> u16 {
-        if args.value_source("port") == Some(clap::parser::ValueSource::CommandLine) {
-            self.port
-        } else {
+        if Self::use_configured_port(args) {
             admin.hosting().port
+        } else {
+            self.port
         }
     }
 

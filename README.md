@@ -60,7 +60,7 @@ cargo run --release --locked -- --no-tui --port 6567 --save-file world-delta.jso
 
 Wait for `Headless Console Ready`. In either client, open **Play → Join Game → Add Server** and enter `127.0.0.1:6567`. For other machines, use the host's address and allow **TCP and UDP** on the same port. Type `status` and `players` in the server console to confirm the join.
 
-The default game address is `0.0.0.0`. For local use, choose `--bind 127.0.0.1` or `--bind ::1`. Both disable LAN multicast. `config port 7123` sets the port for the next boot. An explicit `--port` takes precedence for one process. With `--port 0`, direct connections use the port printed at startup. For automatic discovery, choose a port from 1 to 32767 because the official client reads a signed number.
+The default game address is `0.0.0.0`. For local use, choose `--bind 127.0.0.1` or `--bind ::1`. Both disable LAN multicast. `config port 7123` sets the port for the next startup or for a new game after `stop`. An explicit `--port` takes precedence for one process. With `--port 0`, direct connections use the port printed at startup. For automatic discovery, choose a port from 1 to 32767 because the official client reads a signed number.
 
 The launcher selects the dashboard for an interactive terminal. Use `--tui` to force it, `--no-tui` for the line console and `--help` to inspect the available options. Unattended runs continue after standard input closes. Use `--start-paused` to let players join a saved match before the first simulation step, then enter `pause off` to resume.
 
@@ -123,7 +123,7 @@ A new JSON slot can restore a different map, including its dimensions and preset
 
 After a rotation, restart with the same `--save-file` and map catalog. Revision 15 records the preset, byte count and CRC32 of the base MSAV. Keep the original file for `--map-file`. A native resume or a hot switch to an external file stores its base next to the checkpoint in `match-bases/`. **Keep this directory with the JSON slots**, including older slots. Oxide leaves these copies in place. Older binaries ignore the new field and may require manual map selection.
 
-`stop` closes player connections and releases TCP and UDP. The next `host`, `nextmap` or restore tries to bind the same game port, including the one chosen for `--port 0`. If either protocol is busy, the world and the queued map stay unchanged.
+`stop` closes player connections and releases TCP and UDP. The next `host`, `nextmap` or restore binds the configured port. An explicit `--port` keeps the same endpoint, including the one chosen for `--port 0`. If either protocol is busy, the world and the queued map stay unchanged.
 
 If `unitPayloadUpdate` is enabled, a factory carried by an Oct can still hold a reference to a unit it has already released. Use JSON to keep that reference across restarts. Both official builds and Oxide read the passenger and the active unit separately from MSAV. Raising the cap after a native reload can release a second unit.
 
@@ -258,7 +258,7 @@ cargo run --release --locked -- --no-tui --port 6567 --save-file world-delta.jso
 
 Cuando aparezca `Headless Console Ready`, abre **Jugar → Unirse a partida → Añadir servidor** e introduce `127.0.0.1:6567`. Para jugar desde otro equipo, usa la dirección del anfitrión y habilita **TCP y UDP** en el mismo puerto. Comprueba las conexiones con `status` y `players`.
 
-El servidor usa `0.0.0.0` por defecto. Para uso local elige `--bind 127.0.0.1` o `--bind ::1`. Ambas opciones desactivan el descubrimiento multidifusión en la LAN. `config port 7123` fija el puerto para el próximo arranque y `--port` lo sustituye solo para esa ejecución. Con `--port 0` usa el puerto que se imprime al arrancar para las conexiones directas. Para el descubrimiento automático elige entre 1 y 32767 porque el cliente oficial interpreta el número con signo.
+El servidor usa `0.0.0.0` por defecto. Para uso local elige `--bind 127.0.0.1` o `--bind ::1`. Ambas opciones desactivan el descubrimiento multidifusión en la LAN. `config port 7123` fija el puerto para el próximo arranque o para volver a alojar una partida tras `stop`. La opción `--port` tiene prioridad durante esa ejecución. Con `--port 0` usa el puerto que se imprime al arrancar para las conexiones directas. Para el descubrimiento automático elige entre 1 y 32767 porque el cliente oficial interpreta el número con signo.
 
 En una terminal interactiva, el panel se abre de forma automática. `--no-tui` selecciona la consola de texto y `--tui` fuerza el panel. Puedes consultar todas las opciones con `--help`. El servidor sigue activo si se cierra la entrada estándar. Usa `--start-paused` para que los jugadores entren en una partida guardada antes del primer paso de simulación y escribe `pause off` para reanudar.
 
@@ -316,7 +316,7 @@ Una ranura JSON nueva puede recuperar otro mapa con sus dimensiones y modo. `loa
 
 Después de una rotación, reinicia con el mismo `--save-file` y catálogo de mapas. La revisión 15 registra el modo, el número de bytes y el CRC32 del MSAV base. Conserva el archivo original para `--map-file`. Al reanudar un MSAV o cambiar en caliente a un archivo externo, Oxide guarda su base junto al JSON en `match-bases/`. **Conserva este directorio con las partidas JSON**, incluidas las antiguas. Oxide mantiene esas copias. Los binarios anteriores ignoran el nuevo campo y pueden necesitar que elijas el mapa manualmente.
 
-`stop` cierra las conexiones y libera TCP y UDP. El próximo `host`, `nextmap` o comando de carga intenta abrir el mismo puerto de juego, incluido el elegido con `--port 0`. Si uno de los dos protocolos está ocupado, se conservan la partida y el siguiente mapa de la cola.
+`stop` cierra las conexiones y libera TCP y UDP. El próximo `host`, `nextmap` o comando de carga intenta abrir el puerto configurado. Si indicaste `--port`, se mantiene ese puerto, incluido el asignado con `--port 0`. Si uno de los dos protocolos está ocupado, se conservan la partida y el siguiente mapa de la cola.
 
 Con `unitPayloadUpdate`, una fábrica transportada por un Oct puede seguir haciendo referencia a una unidad que ya soltó. Usa JSON para conservar ese vínculo al reiniciar. Al cargar un MSAV, Oxide y las dos versiones oficiales leen por separado al pasajero y a la unidad activa. Si subes el límite de unidades después de cargarlo, puede salir una segunda unidad.
 

@@ -299,7 +299,12 @@ Run `python3 tools/smoke/smoke_endpoints.py 6639` on a host with both
 loopbacks to verify the game sockets with both clients. This starts on a
 system-selected IPv4 port, saves the next port and command list, then
 restarts on IPv6. Each client checks the advertisement, ArcNet registration,
-world transfer and confirmed population. Repeat with
+world transfer and confirmed population before and after `stop` and `host`.
+The process started with `--port 0` keeps its selected port. Without the
+CLI option, a saved edit takes effect on the new bind. The dedicated JAR
+oracle records the successive ports passed to the network provider.
+`CheckDiscovery` also queries the same provider three times on each side
+of a rebind. The per-address window survives the socket change. Repeat with
 `--simulation-version 160.5` for the earlier simulation.
 
 ### Player and unit movement

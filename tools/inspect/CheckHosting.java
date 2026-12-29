@@ -22,6 +22,7 @@ public final class CheckHosting {
     static Object server;
     static Field pause;
     static int saves, restores, steps, opens;
+    static boolean observeHostPort;
     static int logs,socketReplies,settings,startupPort;
     static void settings(Path root) throws Exception {
         try(var in=new DataInputStream(Files.newInputStream(root.resolve("settings.bin")))){
@@ -143,7 +144,13 @@ public final class CheckHosting {
         mods=new mindustry.mod.Mods();
         state.map=new mindustry.maps.Map(customMapDirectory.child("test file.msav"),40,40,
             arc.struct.StringMap.of("name","checking"),false,1);
-        netServer=new mindustry.core.NetServer(){public void openServer(){opens++;}};
+        netServer=new mindustry.core.NetServer(){
+            @Override public void openServer(){
+                opens++;
+                // Only the final host commands have the recording provider.
+                if(observeHostPort) super.openServer();
+            }
+        };
         eq("pause default",false,Config.autoPause.bool());
         eq("enabled default",false,Config.autosave.bool());
         eq("spacing default",300,Config.autosaveSpacing.num());
@@ -266,6 +273,7 @@ public final class CheckHosting {
         localSocket();
         settings(root);
         int wave = state.wave;
+        observeHostPort=true;
         if(commands!=null) CheckMapRotation.commands(commands);
         System.out.println("OK hosting build="+Version.buildString()+" steps="+steps+" saves="+saves+
             " restores="+restores+" wave="+wave+" serverCommands="+opens+" startupPort="+startupPort+" logEntries="+logs+" replies="+socketReplies+" settings="+settings);
