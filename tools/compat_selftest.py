@@ -854,7 +854,8 @@ def test_jar_shards() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         jar = Path(tmp) / "catalog.zip"
         with zipfile.ZipFile(jar, "w") as output:
-            output.writestr("maps/default/canyon.msav", b"")
+            for name in ("canyon", "fortress", "shattered"):
+                output.writestr(f"maps/default/{name}.msav", b"")
         server = Path(tmp) / "server.jar"
 
         def registry(shard, previous):
