@@ -4,7 +4,7 @@
 use super::*;
 use crate::network::economy::payload::{launch_unit_payload, push_output};
 
-const EMPTY: i32 = (32747 << 16) | 32747;
+use crate::network::economy::payload::EMPTY_TILE;
 
 #[derive(Default)]
 pub(in crate::network::economy) struct Pending(Vec<Effect>);
@@ -166,13 +166,13 @@ impl Pending {
                 }
             } else {
                 let factory = DynamicTile {
-                    position: EMPTY,
+                    position: EMPTY_TILE,
                     team: unit.team,
                     ..Default::default()
                 };
                 insert_released_unit(w, out, &factory, unit);
             }
-            if let Ok(frame) = encode_unit_block_spawn_frame(EMPTY) {
+            if let Ok(frame) = encode_unit_block_spawn_frame(EMPTY_TILE) {
                 out.broadcast(frame);
             }
         }

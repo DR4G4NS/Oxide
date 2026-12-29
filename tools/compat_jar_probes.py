@@ -1290,6 +1290,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "core_pickups_power_only_the_pilots_hold_and_keep_charge_after_landing",
             "in_flight_deconstruction_follows_the_carrier_grid_and_update_rule",
             "carried_unit_blocks_retain_the_live_output_without_repeating_the_body",
+            "every_empty_carried_building_uses_its_own_consumption_and_flight_cycle",
         ], "CheckAirPower", f"OK air power build={target.build} layouts=67 states=169920 "
             "bodies=1888 charged=18411 discharged=2331")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [

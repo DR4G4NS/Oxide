@@ -90,6 +90,17 @@ enum Site {
     Beam(Vec<(i32, i16)>),
 }
 impl Site {
+    /// No deposit lies under a detached drill, even when its former
+    /// position has ore. Burst and wall drills still test output space.
+    fn detached(t: &DynamicTile) -> Self {
+        if erekir_drill_spec(t.block).is_some() {
+            Self::Beam(Vec::new())
+        } else if floor(t.block) {
+            Self::Ore { item: -1, count: 0 }
+        } else {
+            Self::Wall(0.)
+        }
+    }
     fn read(w: &DynamicWorld, t: &DynamicTile) -> Self {
         if let Some(spec) = erekir_drill_spec(t.block) {
             Self::Beam(beam_drill_facing(w, t, &spec))
@@ -125,6 +136,9 @@ pub(super) fn ready_for_power(t: &DynamicTile, delta: f32) -> bool {
         && recipe(t.block).unwrap().liquids.iter().all(|&(id, rate)| {
             dt > 0.00000001 && stored_liquid_amount(t, id) > rate * dt * 0.0000001
         })
+}
+pub(super) fn carried_demand(t: &DynamicTile) -> bool {
+    t.enabled && Site::detached(t).wants(t, drill(t.block).unwrap())
 }
 pub(super) fn wants_output(w: &DynamicWorld, t: &DynamicTile) -> bool {
     Site::read(w, t).wants(t, drill(t.block).unwrap())

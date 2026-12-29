@@ -317,6 +317,41 @@ fn reserve(t: &mut DynamicTile, attempts: usize) -> DynamicTile {
     batch
 }
 
+fn release(world: &DynamicWorld, team: u8, at: (f32, f32), mut cargo: Vec<(i16, i32)>) {
+    cargo.retain(|(_, n)| *n > 0);
+    cargo.sort_unstable_by_key(|(item, _)| *item);
+    // Launch sound pitch shares the random stream.
+    world.game_state.extras.destruction.lock().rand.next_float();
+    crate::network::simulation::campaign::add_launch(
+        world,
+        crate::state::launch::Flight {
+            id: world.next_entity_id(),
+            team,
+            cargo,
+            at,
+            lifetime: 120.,
+            elapsed: 0.,
+            smoke_at: 0.,
+        },
+    );
+}
+
+pub(crate) fn in_flight(
+    world: &DynamicWorld,
+    t: &mut DynamicTile,
+    dt: f32,
+    at: (f32, f32),
+) -> (f32, bool) {
+    let Some(spec) = pad(t.block) else {
+        return (0., false);
+    };
+    let (busy, cargo) = launch(t, spec, dt, t.power_stored);
+    if !cargo.is_empty() {
+        release(world, t.team, at, cargo);
+    }
+    (sample(t, t.power_stored), busy)
+}
+
 /// The first LandingPadBuild in Groups.build resolves the previous
 /// frame's requests. Later pads may append new requests for the next one.
 #[derive(Default)]
@@ -360,22 +395,11 @@ impl Turns {
             if !payload.is_empty() {
                 let team = live.team;
                 drop(live);
-                let mut cargo = payload;
-                cargo.retain(|(_, n)| *n > 0);
-                cargo.sort_unstable_by_key(|(item, _)| *item);
-                // Launch sound pitch shares the random stream.
-                world.game_state.extras.destruction.lock().rand.next_float();
-                crate::network::simulation::campaign::add_launch(
+                release(
                     world,
-                    crate::state::launch::Flight {
-                        id: world.next_entity_id(),
-                        team,
-                        cargo,
-                        at: super::construction::building_world_center(pos, block),
-                        lifetime: 120.,
-                        elapsed: 0.,
-                        smoke_at: 0.,
-                    },
+                    team,
+                    super::construction::building_world_center(pos, block),
+                    payload,
                 );
             }
             return busy;

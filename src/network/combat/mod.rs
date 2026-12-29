@@ -55,7 +55,7 @@ pub(crate) mod rts;
 mod targeting;
 mod turrets;
 pub(crate) use turrets::{
-    defense_driver, projectile_direct_heal_percent, projectile_splash_heal_percent,
+    carried_turret, defense_driver, projectile_direct_heal_percent, projectile_splash_heal_percent,
     simulate_turrets,
 };
 pub(crate) mod abilities;

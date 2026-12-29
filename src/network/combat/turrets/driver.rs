@@ -56,7 +56,7 @@ pub(super) enum Phase {
 pub(super) fn step(
     world: &DynamicWorld,
     out: &dyn FrameEmit,
-    mut tile: DynamicTile,
+    tile: DynamicTile,
     delta: f32,
     phase: Phase,
 ) -> bool {
@@ -66,8 +66,76 @@ pub(super) fn step(
     if delta <= 0.0 || !delta.is_finite() {
         return false;
     }
-    let cheat = world.wave_rules.read().team_rule(tile.team).cheat;
     let origin = building_world_center(tile.position, tile.block);
+    drive(world, out, tile, stats, delta, phase, origin).save()
+}
+
+/// An airborne turret uses the carrier's position. Its former cell cannot
+/// supply heat, manual fire or a replacement building's stored state.
+pub(crate) fn carried_turret(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    tile: &mut DynamicTile,
+    stats: &'static TurretStats,
+    delta: f32,
+    center: Point,
+) -> (f32, f32) {
+    let power = tile.power_stored;
+    carried_step(
+        world,
+        out,
+        tile,
+        stats,
+        delta,
+        center,
+        Phase::Building(power),
+    )
+}
+
+pub(super) fn carried_step(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    tile: &mut DynamicTile,
+    stats: &'static TurretStats,
+    delta: f32,
+    center: Point,
+    phase: Phase,
+) -> (f32, f32) {
+    let position = tile.position;
+    tile.position = crate::network::economy::payload::EMPTY_TILE;
+    let gun = drive(
+        world,
+        out,
+        std::mem::take(tile),
+        stats,
+        delta,
+        phase,
+        center,
+    );
+    let sample = (
+        gun.efficiency,
+        gun.tile
+            .turret
+            .as_ref()
+            .unwrap()
+            .control
+            .optional_efficiency,
+    );
+    *tile = gun.tile;
+    tile.position = position;
+    sample
+}
+
+fn drive<'a>(
+    world: &'a DynamicWorld,
+    out: &'a dyn FrameEmit,
+    mut tile: DynamicTile,
+    stats: &'static TurretStats,
+    delta: f32,
+    phase: Phase,
+    origin: Point,
+) -> Gun<'a> {
+    let cheat = world.wave_rules.read().team_rule(tile.team).cheat;
     let scaled = delta * tile.modifiers.time_scale;
     let state = store::ensure(&mut tile, stats);
     let rotation = state.rotation;
@@ -94,15 +162,15 @@ pub(super) fn step(
     }
     gun.control.potential = gun.potential;
     gun.control.efficiency = gun.efficiency;
-    gun.save()
+    let state = store::ensure(&mut gun.tile, gun.stats);
+    state.rotation = gun.rotation;
+    state.last_length = gun.last_length;
+    state.control = std::mem::take(&mut gun.control);
+    gun
 }
 
 impl Gun<'_> {
-    fn save(mut self) -> bool {
-        let state = store::ensure(&mut self.tile, self.stats);
-        state.rotation = self.rotation;
-        state.last_length = self.last_length;
-        state.control = self.control;
+    fn save(self) -> bool {
         let Some(mut live) = self.world.tiles.get_mut(&self.tile.position) else {
             return false;
         };
@@ -171,6 +239,10 @@ impl Gun<'_> {
         if self.stats.power > 0.0 {
             self.tile.power_stored = power.clamp(0.0, 1.0);
         }
+        // Building.rotation stores the previous heading in quarter turns.
+        if crate::game::content::block_placement(self.tile.block).rotate {
+            self.tile.rotation = ((self.rotation / 90.0 + 0.5).floor() as i32).rem_euclid(4) as u8;
+        }
         if !self.tile.enabled {
             self.efficiency = 0.0;
             self.potential = 0.0;
@@ -192,10 +264,6 @@ impl Gun<'_> {
         }
         if self.stats.heat > 0.0 {
             self.control.heat = erekir_heat_at(self.world, self.tile.position);
-        }
-        // Building.rotation stores the previous heading in quarter turns.
-        if crate::game::content::block_placement(self.tile.block).rotate {
-            self.tile.rotation = ((self.rotation / 90.0 + 0.5).floor() as i32).rem_euclid(4) as u8;
         }
         let ammo = self.loaded();
         self.reload(ammo);

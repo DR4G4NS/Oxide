@@ -13,7 +13,7 @@ use crate::network::{
         snapshot::{dynamic_tile_health, is_core_block},
     },
     combat::heal_core_at,
-    world::{team_core_snapshot, DynamicWorld},
+    world::{team_core_snapshot, DynamicTile, DynamicWorld},
 };
 #[cfg(test)]
 use std::collections::HashMap;
@@ -137,8 +137,20 @@ fn pulse(
         .tiles
         .get_mut(&key)
         .filter(|t| t.block == spec.block)?;
+    sample(world, &mut tile, spec, delta, power, now, suppressed)
+}
+
+fn sample(
+    world: &DynamicWorld,
+    tile: &mut DynamicTile,
+    spec: &ProjectorStats,
+    delta: f32,
+    power: f32,
+    now: f32,
+    suppressed: bool,
+) -> Option<Pulse> {
     let cheat = world.wave_rules.read().team_rule(tile.team).cheat;
-    state::initialize(&mut tile, &world.game_state);
+    state::initialize(tile, &world.game_state);
     if suppressed {
         let mut source = world.game_state.extras.destruction.lock();
         if f64::from(source.rand.next_float()) < 0.03 * f64::from(delta) {
@@ -146,14 +158,39 @@ fn pulse(
             source.rand.next_float();
         }
     }
-    let (phase, efficiency) = state::update(&mut tile, spec, delta, power, now, cheat, suppressed)?;
+    let (phase, efficiency) = state::update(tile, spec, delta, power, now, cheat, suppressed)?;
     Some(Pulse {
-        at: building_world_center(key, spec.block),
+        at: building_world_center(tile.position, spec.block),
         team: tile.team,
         range: spec.range + phase * spec.phase_range_boost,
         efficiency,
         strength: spec.strength + phase * spec.phase_boost,
     })
+}
+
+pub(crate) fn in_flight(
+    w: &DynamicWorld,
+    t: &mut DynamicTile,
+    spec: &ProjectorStats,
+    delta: f32,
+    center: (f32, f32),
+) -> (f32, f32) {
+    let now = *w.game_state.simulation_time.read();
+    if let Some(mut p) = sample(w, t, spec, delta, t.power_stored, now, false) {
+        p.at = center;
+        p.fire(w, spec);
+    }
+    state::Projector::of(t).consumption.unwrap_or_default()
+}
+
+impl Pulse {
+    fn fire(&self, w: &DynamicWorld, spec: &ProjectorStats) {
+        if spec.mender {
+            self.mend(w);
+        } else {
+            self.boost(w, spec.reload + 1.);
+        }
+    }
 }
 
 /// Run the pulse immediately, so subsequent buildings observe it in
@@ -166,11 +203,7 @@ pub(crate) fn advance(
     power: f32,
 ) {
     if let Some(p) = pulse(world, key, spec, delta, power) {
-        if spec.mender {
-            p.mend(world);
-        } else {
-            p.boost(world, spec.reload + 1.);
-        }
+        p.fire(world, spec);
     }
 }
 

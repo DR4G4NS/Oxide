@@ -65,7 +65,10 @@ fn same(a: &CarriedPayload, b: &CarriedPayload) -> bool {
 pub(crate) fn apply(w: &DynamicWorld, out: &dyn FrameEmit, u: &EnemyUnit, dt: f32) -> bool {
     let mut next = u.payloads.clone();
     let mut work = Pending::default();
-    if !step(w, &mut work, u, &mut next, dt) {
+    // VelComp runs before PayloadComp and the controller turns afterward.
+    let (x, y) =
+        crate::network::units::collision::slide(w, u, u.velocity_x * dt, u.velocity_y * dt);
+    if !prepare(w, out, &mut work, &mut next, (x, y, u.rotation), dt) {
         return false;
     }
     // Power and production can query world state. Revalidate after those
@@ -82,20 +85,6 @@ pub(crate) fn apply(w: &DynamicWorld, out: &dyn FrameEmit, u: &EnemyUnit, dt: f3
         work.commit(w, out);
     }
     committed
-}
-
-fn step(
-    w: &DynamicWorld,
-    work: &mut Pending,
-    u: &EnemyUnit,
-    hold: &mut Vec<CarriedPayload>,
-    dt: f32,
-) -> bool {
-    // VelComp runs before PayloadComp and the controller turns afterward.
-    // Sample that pose without applying movement twice or boarding early.
-    let (x, y) =
-        crate::network::units::collision::slide(w, u, u.velocity_x * dt, u.velocity_y * dt);
-    prepare(w, work, hold, (x, y, u.rotation), dt)
 }
 
 #[cfg(test)]
@@ -118,13 +107,14 @@ pub(crate) fn update(
     dt: f32,
 ) -> bool {
     let mut work = Pending::default();
-    let changed = prepare(w, &mut work, hold, pose, dt);
+    let changed = prepare(w, out, &mut work, hold, pose, dt);
     work.commit(w, out);
     changed
 }
 
 fn prepare(
     w: &DynamicWorld,
+    out: &dyn FrameEmit,
     work: &mut Pending,
     hold: &mut Vec<CarriedPayload>,
     (x, y, rotation): (f32, f32, f32),
@@ -142,7 +132,7 @@ fn prepare(
                 let t = &mut b.tile;
                 let before = t.modifiers;
                 t.modifiers.update(dt);
-                let Some(progress) = advance_build(w, work, t, dt, (x, y)) else {
+                let Some(progress) = advance_build(w, out, work, t, dt, (x, y)) else {
                     changed = true;
                     return false;
                 };
@@ -160,6 +150,7 @@ fn prepare(
 
 fn advance_build(
     w: &DynamicWorld,
+    out: &dyn FrameEmit,
     work: &mut Pending,
     t: &mut crate::network::world::DynamicTile,
     dt: f32,
@@ -169,14 +160,30 @@ fn advance_build(
     let stats = block_stats(t.block);
     if !stats.has_power && !crafting::handles(t.block) {
         crate::network::buildings::payload_production::observe_tank(w, t);
-        return Some(false);
     }
     t.modifiers.carried.get_or_insert_default();
     let machine = super::is_unit_payload_block(t.block);
-    let power_ready = carried::ready(w, t, dt);
+    let mut power_ready = carried::ready(w, t, dt);
     let (eff, optional, progress) = if machine {
         let (e, progress) = work.step(w, t, dt, center);
         (e, e, progress)
+    } else if let Some(spec) = crate::game::turrets::turret(t.block) {
+        let (e, optional) = crate::network::combat::carried_turret(w, out, t, spec, dt, center);
+        (e, optional, true)
+    } else if let Some(spec) = crate::game::building::projector(t.block) {
+        let (e, optional) = crate::network::economy::projectors::in_flight(w, t, spec, dt, center);
+        (e, optional, true)
+    } else if let Some(spec) = crate::game::building::repair_station(t.block) {
+        let (e, optional, supplied) =
+            crate::network::economy::stations::sample(w, t, spec, dt, center);
+        power_ready = supplied;
+        (e, optional, true)
+    } else if t.block == 249 {
+        let (e, optional) = crate::network::combat::force::in_flight(w, out, t, dt, center);
+        (e, optional, true)
+    } else if matches!(t.block, 426 | 427) {
+        let (e, active) = crate::network::buildings::landing::in_flight(w, t, dt, center);
+        (e, e, active)
     } else if crafting::handles(t.block) {
         let (e, progress) = crafting::in_flight(w, t, dt);
         (e, e, progress)
@@ -201,21 +208,28 @@ fn advance_build(
             progress,
         )
     } else {
-        let e = if !t.enabled || !power_ready {
+        let e = if !t.enabled || !power_ready || !carried::active(w, t) {
             0.
         } else if stats.unbuffered_consumer {
-            if carried::active(w, t) {
-                t.power_stored
-            } else {
-                0.
-            }
+            t.power_stored
         } else {
             1.
         };
-        let advanced = matches!(t.block, 404 | 405)
-            && crate::network::buildings::payload_production::recycle_step(
-                w, t, dt, e, center, None,
-            );
+        let advanced = if matches!(t.block, 398..=401) && t.enabled {
+            let time = *w.game_state.simulation_time.read();
+            let progress = time % crate::game::building::payload(t.block).unwrap().move_time;
+            let changed = progress != t.payload_progress;
+            t.payload_progress = progress;
+            changed
+        } else if t.block == 418 {
+            crate::network::economy::update_heat_source(t, dt);
+            true
+        } else {
+            matches!(t.block, 404 | 405)
+                && crate::network::buildings::payload_production::recycle_step(
+                    w, t, dt, e, center, None,
+                )
+        };
         (e, e, advanced)
     };
     let efficiency = [eff, optional].map(|e| (e.clamp(0., 1.) * 255.) as u8);

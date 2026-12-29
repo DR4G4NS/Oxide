@@ -3,6 +3,9 @@
 
 pub(crate) mod flight;
 
+/// Detached buildings use the global empty tile, 20 below Short.MAX_VALUE.
+pub(crate) const EMPTY_TILE: i32 = (32747 << 16) | 32747;
+
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::Ordering;

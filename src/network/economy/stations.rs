@@ -103,9 +103,9 @@ impl Cycle {
         }
     }
 
-    fn select(&mut self, w: &DynamicWorld, t: &DynamicTile, s: &RepairStats) {
+    fn select(&mut self, w: &DynamicWorld, t: &DynamicTile, s: &RepairStats, center: (f32, f32)) {
         self.targets.clear();
-        let (x, y) = building_world_center(t.position, t.block);
+        let (x, y) = center;
         let entries = nearby::allied_health(w, t.team);
         let mut best = f32::INFINITY;
         for u in nearby::order(w, entries) {
@@ -183,8 +183,15 @@ impl Cycle {
         }
     }
 
-    fn beam(&mut self, w: &DynamicWorld, t: &mut DynamicTile, s: &RepairStats, dt: f32) {
-        let (x, y) = building_world_center(t.position, t.block);
+    fn beam(
+        &mut self,
+        w: &DynamicWorld,
+        t: &mut DynamicTile,
+        s: &RepairStats,
+        dt: f32,
+        center: (f32, f32),
+    ) {
+        let (x, y) = center;
         let aim = self.targets.first().and_then(|u| {
             let (tx, ty) = u.injured(w)?;
             let (dx, dy) = (tx - x, ty - y);
@@ -219,19 +226,26 @@ impl Cycle {
         let now = *w.game_state.simulation_time.read();
         if now - self.scan >= s.refresh || now < self.scan {
             self.scan = now;
-            self.select(w, t, s);
+            self.select(w, t, s, center);
         }
     }
 
-    fn tower(&mut self, w: &DynamicWorld, t: &DynamicTile, s: &RepairStats, dt: f32) {
+    fn tower(
+        &mut self,
+        w: &DynamicWorld,
+        t: &DynamicTile,
+        s: &RepairStats,
+        dt: f32,
+        center: (f32, f32),
+    ) {
         if self.potential > 0. {
             self.scan += dt;
             if self.scan >= s.refresh {
                 self.scan = 0.;
-                self.select(w, t, s);
+                self.select(w, t, s, center);
             }
         }
-        if building_heal_suppressed(w, t.position, t.block) {
+        if t.modifiers.carried.is_none() && building_heal_suppressed(w, t.position, t.block) {
             self.strength = 0.;
             return;
         }
@@ -319,6 +333,29 @@ pub(crate) fn advance(world: &DynamicWorld, dt: f32, power: &HashMap<i32, f32>) 
     true
 }
 
+pub(crate) fn sample(
+    world: &DynamicWorld,
+    t: &mut DynamicTile,
+    s: &RepairStats,
+    dt: f32,
+    center: (f32, f32),
+) -> (f32, f32, bool) {
+    let cheat = world.wave_rules.read().team_rule(t.team).cheat;
+    let mut c = Cycle::get(t).cloned().unwrap_or_default();
+    c.consume(t, s, dt, cheat);
+    t.modifiers.power_ready = Some(c.supplied);
+    if t.enabled || !block_stats(s.block).no_update_disabled {
+        if s.liquid < 0 {
+            c.beam(world, t, s, dt, center);
+        } else {
+            c.tower(world, t, s, dt, center);
+        }
+    }
+    let sample = (c.efficiency, c.optional, c.supplied);
+    t.building_data = Some(Box::new(BuildingData::Repair(c)));
+    sample
+}
+
 pub(crate) fn update(world: &DynamicWorld, mut t: DynamicTile, dt: f32, energy: f32) -> bool {
     let Some(s) = repair_station(t.block) else {
         return false;
@@ -326,18 +363,8 @@ pub(crate) fn update(world: &DynamicWorld, mut t: DynamicTile, dt: f32, energy: 
     let key = t.position;
     let generation = t.generation;
     t.power_stored = energy.clamp(0., 1.);
-    let cheat = world.wave_rules.read().team_rule(t.team).cheat;
-    let mut c = Cycle::get(&t).cloned().unwrap_or_default();
-    c.consume(&mut t, s, dt, cheat);
-    t.modifiers.power_ready = Some(c.supplied);
-    if t.enabled || !block_stats(s.block).no_update_disabled {
-        if s.liquid < 0 {
-            c.beam(world, &mut t, s, dt);
-        } else {
-            c.tower(world, &t, s, dt);
-        }
-    }
-    t.building_data = Some(Box::new(BuildingData::Repair(c)));
+    let center = building_world_center(t.position, t.block);
+    sample(world, &mut t, s, dt, center);
     if let Some(mut live) = world
         .tiles
         .get_mut(&key)

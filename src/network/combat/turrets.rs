@@ -4,6 +4,7 @@ use super::*;
 use crate::network::world::*;
 mod defense;
 mod driver;
+pub(crate) use driver::carried_turret;
 pub(crate) fn projectile_direct_heal_percent(bullet_id: i16) -> Option<f32> {
     let b = crate::game::bullet_catalog::bullet_stats(bullet_id)?;
     (b.heal_percent > 0.0 && crate::game::bullet_catalog::bullet_collision(bullet_id).team)

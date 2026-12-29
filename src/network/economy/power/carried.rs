@@ -28,13 +28,19 @@ pub(in crate::network::economy) fn ready(w: &DynamicWorld, t: &DynamicTile, dt: 
     if !t.enabled {
         return false;
     }
-    if is_unit_payload_block(t.block) {
-        return super::inputs_ready(w, t, dt);
-    }
+
     if crafting::handles(t.block) {
         return crafting::supplied(t);
     }
     let stats = block_stats(t.block);
+    // A tower's optional coolant or phase fabric does not gate admission.
+    // Apply the same mandatory input predicates as on the world graph.
+    if crate::game::building::repair_station(t.block).is_some() {
+        return super::super::stations::supplied(t);
+    }
+    if stats.unbuffered_consumer || crate::game::turrets::turret(t.block).is_some() {
+        return super::inputs_ready(w, t, dt);
+    }
     (stats.item_filter == 0
         || t.inventory
             .iter()
@@ -55,7 +61,16 @@ pub(in crate::network::economy) fn active(w: &DynamicWorld, t: &DynamicTile) -> 
     if crafting::handles(t.block) {
         return crafting::wants_output(w, t);
     }
-    if drilling::handles(t.block) || is_pump(t.block) {
+    if drilling::handles(t.block) {
+        return drilling::carried_demand(t);
+    }
+    if is_pump(t.block) {
+        let stats = block_stats(t.block);
+        return t.enabled
+            && stats.pump_liquid >= 0
+            && super::stored_liquid_amount(t, stats.pump_liquid) < stats.liquid_capacity - 0.01;
+    }
+    if matches!(t.block, 262 | 293) {
         return false;
     }
     super::should_consume_power(w, t)
@@ -135,6 +150,7 @@ pub(in crate::network::economy) fn distribute(
             if let CarriedPayload::Build(b) = &mut hold[index as usize] {
                 if level != battery_status(&b.tile) {
                     read_battery(&mut b.tile, level);
+                    b.tile.modifiers.carried.get_or_insert_default();
                     b.sync.clear();
                     changed = true;
                 }
@@ -154,6 +170,9 @@ pub(in crate::network::economy) fn distribute(
         };
         if b.tile.power_stored != next {
             b.tile.power_stored = next;
+            // Power may change even when unitPayloadUpdate is off. Preserve
+            // the previous efficiency bytes, including a never-run module.
+            b.tile.modifiers.carried.get_or_insert_default();
             b.sync.clear();
             changed = true;
         }

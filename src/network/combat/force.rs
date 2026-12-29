@@ -220,7 +220,13 @@ impl Shield {
         false
     }
 
-    fn intercept(&self, world: &DynamicWorld, out: &dyn FrameEmit, shots: &[nearby::Entry<i32>]) {
+    fn intercept(
+        &self,
+        world: &DynamicWorld,
+        out: &dyn FrameEmit,
+        shots: &[nearby::Entry<i32>],
+        mut apply: impl FnMut(f32),
+    ) {
         if world.projectiles.is_empty() {
             return;
         }
@@ -240,7 +246,7 @@ impl Shield {
             }
             // Hit pitch consumes RNG on a headless server.
             world.game_state.extras.destruction.lock().rand.next_float();
-            self.hit(world, damage);
+            apply(damage);
         }
     }
 }
@@ -323,9 +329,32 @@ pub(super) fn step(
         return false;
     }
     if active {
-        shield.intercept(w, out, shots);
+        shield.intercept(w, out, shots, |damage| {
+            shield.hit(w, damage);
+        });
     }
     true
+}
+
+/// Intercept at the carrier's current position and put damage back on
+/// this payload, which has no entry in the tile table.
+pub(crate) fn in_flight(
+    w: &DynamicWorld,
+    out: &dyn FrameEmit,
+    t: &mut DynamicTile,
+    dt: f32,
+    center: (f32, f32),
+) -> (f32, f32) {
+    advance_cycle(w, t, dt, t.power_stored);
+    let shield = Shield {
+        center,
+        ..Shield::of(t)
+    };
+    if !force_broken(t) && shield.radius > 0. && !w.projectiles.is_empty() {
+        let shots = super::contacts::order(w);
+        shield.intercept(w, out, &shots, |damage| t.production_progress += damage);
+    }
+    sample(t, t.power_stored)
 }
 
 pub(crate) mod base;
