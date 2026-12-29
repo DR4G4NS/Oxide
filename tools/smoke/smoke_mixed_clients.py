@@ -92,13 +92,23 @@ control enabled faucet 1 0 0 0
 getblock building furnace 115 88
 getblock building bank 116 88
 setprop @coal furnace 1
+getblock building board 116 93
+print "hp {0} / {1} "
+format 7
+format 8
+printchar 55357
+printchar 56832
+printflush board
 sensor water tank @water
 op add rounded water 0.5
 setprop @silicon store rounded
 sensor joules bank @powerNetStored
 op add energy joules 0.5
 setprop @graphite store energy
-jump 11 always 0 0"""
+jump 18 always 0 0"""
+        pos = (116 << 16) | 93
+        world["tiles"].append(dict(tile, position=pos, block=430, occupied=[pos],
+                                   config=[0], enabled=True, inventory=[], power_links=[], health=10.0))
         # One coal burns for 120 ticks. Compare the settled battery charge
         # with the graph reading delivered by the periodic vault snapshot.
         for x, block in [(115, 308), (116, 306)]:
@@ -227,6 +237,8 @@ jump 11 always 0 0"""
                         or f"SMOKE_OK mixed client={build} " not in text
                         or f"place=true idle=true break=true mode={args.mode} firingBuilder=true chat=true predictedShot=true duplicateCalls=0" not in text):
                     raise RuntimeError(f"missing success marker for {build}")
+                if args.mode == "survival" and f"SMOKE_OK formatted client={build} units=11 " not in text:
+                    raise RuntimeError(f"missing formatted processor message for {build}")
                 if args.mode == "survival" and f"SMOKE_OK generator client={build} coal=1 " not in text:
                     raise RuntimeError(f"missing paired battery readings for {build}")
                 if args.mode == "survival" and f"SMOKE_OK conduit client={build} mirrored=120 " not in text:
