@@ -54,7 +54,14 @@ pub(crate) fn firing(
         .weapons
         .get(&u.id)
         .filter(|w| w.kind == u.unit_type)
-        .is_some_and(|w| w.mounts.iter().any(|m| m.command.shoot))
+        .is_some_and(|w| {
+            // Repair beams and point defense run independently of
+            // AIController. They cannot reveal the chassis in fog.
+            w.mounts
+                .iter()
+                .zip(weapon_mounts(w.kind))
+                .any(|(m, spec)| spec.controllable && m.command.shoot)
+        })
 }
 
 #[derive(Clone, Copy, Debug)]

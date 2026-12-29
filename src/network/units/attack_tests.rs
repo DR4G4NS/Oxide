@@ -176,7 +176,9 @@ fn compare(version: SimulationVersion, automatic: bool) {
                 if s.can_boost {
                     crate::network::simulation::simulate_unit_elevation(&world, 1.);
                 }
-                let u = world.enemies.get(&id).unwrap();
+                super::wave_tests::focus::finish(&world, id, kind);
+                let u = world.enemies.get(&id).unwrap().clone();
+                super::wave_tests::focus::write_pose(&mut data, &world, &u, tick);
                 let o = world.unit_orders.get(&id).unwrap();
                 if automatic {
                     data.write_b(o.queue.len() as u8).unwrap();

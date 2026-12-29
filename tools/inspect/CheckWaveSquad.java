@@ -138,6 +138,8 @@ public final class CheckWaveSquad {
             ticks++;
             if(!gone){
                 body(in,"ship",u);
+                String sync=CheckUnitFocus.compare(in,u,tick);
+                if(diff==null)diff=sync;
                 var ai=(AIController)u.controller();
                 check("target",in.readInt(),CheckWaveAI.key((Teamc)target.get(ai)));
                 check("following",in.readInt(),ai instanceof FlyingFollowAI f?CheckWaveAI.key(f.following):-1);
@@ -228,6 +230,6 @@ public final class CheckWaveSquad {
         }
         if(errors!=0)throw new AssertionError(errors+" formation routes differ");
         System.out.println("OK formations build="+Version.buildString()+" routes="+routes+" ticks="+ticks
-            +" missiles="+carriers+" damage="+damage+" heals="+heals+" unloaded="+drops+" shoreline=84");
+            +" missiles="+carriers+" damage="+damage+" heals="+heals+" unloaded="+drops+" shoreline=84 sync="+CheckUnitFocus.samples);
     }
 }

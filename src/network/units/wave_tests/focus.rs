@@ -73,3 +73,32 @@ pub(super) fn check_sensors(world: &DynamicWorld, id: i32, firing: bool, point: 
         );
     }
 }
+
+/// Sample the first two unit updates and a pair of frames each second.
+pub(in crate::network::units) fn write_pose(
+    data: &mut Vec<u8>,
+    world: &DynamicWorld,
+    u: &EnemyUnit,
+    tick: i32,
+) {
+    if tick > 2 && tick % 30 != 0 {
+        return;
+    }
+    let mut bytes = Vec::new();
+    crate::network::wire::encode::write_unit_sync(&mut bytes, Some(world), u, 0., 0., None, None)
+        .unwrap();
+    data.write_s(i16::try_from(bytes.len()).unwrap()).unwrap();
+    data.extend_from_slice(&bytes);
+}
+
+/// The isolated controller traces have no general projectile or support
+/// pass. Complete the timed shields and the autonomous plasma weapons at
+/// their normal boundaries, independently of the main target.
+pub(in crate::network::units) fn finish(world: &DynamicWorld, id: i32, kind: i16) {
+    if crate::game::abilities::field(kind, crate::game::abilities::SHIELD).is_some() {
+        crate::network::combat::abilities::finish_turn(world, &NOOP, id, 1.);
+    }
+    if kind == 34 {
+        mounts::plasma::update(world, &NOOP, 1.);
+    }
+}

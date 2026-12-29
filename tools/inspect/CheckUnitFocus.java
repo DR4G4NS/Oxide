@@ -7,8 +7,24 @@ import mindustry.core.Version;
 import mindustry.game.*;
 import mindustry.gen.*;
 
-/** Compare the complete unit record before the first AI or player update. */
+/** Compare entire unit records at spawn and during controller updates. */
 public final class CheckUnitFocus {
+    static int samples;
+    static String compare(DataInputStream in, Unit unit, int tick) throws IOException {
+        if(tick>2 && tick%30!=0)return null;
+        int length=in.readUnsignedShort();
+        byte[] rust=in.readNBytes(length);
+        if(rust.length!=length)throw new EOFException();
+        var bytes=new ByteArrayOutputStream();
+        unit.writeSync(Writes.get(new DataOutputStream(bytes)));
+        byte[] jar=bytes.toByteArray();
+        int first=Arrays.mismatch(rust,jar);
+        samples++;
+        if(first==-1)return null;
+        var hex=HexFormat.of();
+        return "sync byte="+first+" Rust="+hex.formatHex(rust)+" JAR="+hex.formatHex(jar);
+    }
+
     static void verify(Path dir) throws IOException {
         int cases=0, detached=0, errors=0;
         Set<String> seen=new HashSet<>();

@@ -165,6 +165,17 @@ fn trace(
             for v in [u.x, u.y, u.velocity_x, u.velocity_y, u.rotation] {
                 data.write_f(v).unwrap();
             }
+            focus::write_pose(data, &world, &u, tick);
+            if kind == 30 && scenario == 1 && tick == 1 {
+                // A repair beam alone cannot reveal Retusa to enemies.
+                assert!(
+                    world.game_state.extras.weapons.get(&id).unwrap().mounts[0]
+                        .command
+                        .shoot
+                );
+                assert!(!crate::network::combat::aim::firing(&world, &u, None));
+                focus::check_sensors(&world, id, false, (0., 0.));
+            }
             let state = world.game_state.extras.weapons.get(&id).unwrap();
             data.write_i(target_key(state.tracking.main.map(|t| t.hit)))
                 .unwrap();

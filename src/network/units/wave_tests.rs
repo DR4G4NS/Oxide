@@ -152,6 +152,11 @@ fn compare(version: SimulationVersion) {
             for m in &mut state.mounts {
                 m.reload = 1_000_000.;
             }
+            if kind == 34 {
+                for plasma in &mut world.enemies.get_mut(&id).unwrap().navanax_lasers {
+                    plasma.reload = 1_000_000.;
+                }
+            }
             world.game_state.extras.weapons.insert(id, state);
             let mobile = matches!(mode, 1 | 2 | 4);
             let mut other = -1;
@@ -243,6 +248,7 @@ fn compare(version: SimulationVersion) {
                 if pulse {
                     crate::network::combat::enemy::apply_enemy_support_abilities(&world, &NOOP, 1.);
                 }
+                focus::finish(&world, id, kind);
                 let u = world.enemies.get(&id).unwrap().clone();
                 let point = crate::network::combat::aim::focus(&world, id, None);
                 let firing = crate::network::wire::visibility::firing(&world, &u, None);
@@ -261,6 +267,7 @@ fn compare(version: SimulationVersion) {
                     assert!(v.is_finite());
                     frames.write_f(v).unwrap();
                 }
+                focus::write_pose(&mut frames, &world, &u, tick);
                 let state = world.game_state.extras.weapons.get(&id).unwrap();
                 frames
                     .write_i(target_key(state.tracking.main.map(|t| t.hit)))
@@ -528,6 +535,6 @@ fn wave_controller_replacement_discards_escort_but_keeps_gun_state() {
     assert_eq!(state.mounts[0].reload, 21.);
 }
 
-mod focus;
+pub(super) mod focus;
 mod formation;
 mod naval;

@@ -90,6 +90,7 @@ public final class CheckWaveAI {
         if(!field.hasTargets() || !field.hasCompleteWeights())throw new AssertionError("incomplete field");
         if(live)Vars.world.setGenerating(false);
         routes++;
+        boolean reported=false;
         for(int t=1;t<=duration;t++){
             Time.delta=1f;
             Time.update();
@@ -129,6 +130,8 @@ public final class CheckWaveAI {
                 if(actual!=values[j] && diff==null)
                     diff="value "+j+" Oxide="+actual+" JAR="+values[j]+" "+java.util.Arrays.toString(values);
             }
+            String sync=CheckUnitFocus.compare(in,u,t);
+            if(diff==null)diff=sync;
             int main=in.readInt(),leader=in.readInt();
             boolean explode=in.readBoolean();
             boolean suicide=ai instanceof SuicideAI && u.mounts[0].shoot;
@@ -159,11 +162,10 @@ public final class CheckWaveAI {
                 float next=in.readFloat(),sample=arc.math.Mathf.rand.nextFloat();
                 if(diff==null && next!=sample)diff="next draw Oxide="+next+" JAR="+sample;
             }
-            if(diff!=null){
+            if(diff!=null && !reported){
                 System.err.println(u.type+" #"+mode+" t="+t+" "+diff);
-                in.skipNBytes((duration-t)*(42L+mounts.length*14L+(other==-1?0:8)+(pools==null?0:20)));
                 errors++;
-                break;
+                reported=true;
             }
         }
         if(pools!=null)for(Tile tile:pools)Puddles.get(tile).remove();
@@ -190,6 +192,6 @@ public final class CheckWaveAI {
             while(in.available()>0)trace(in);
         }
         if(errors>0)throw new AssertionError(errors+" routes differ out of "+routes);
-        System.out.println("OK wave AI build="+Version.buildString()+" routes="+routes+" ticks="+ticks+" shots="+shots+" triggers="+triggers+" crawler-steps="+crawling+" consumed-pool-samples="+drained+" weapon-sensors="+(3*ticks));
+        System.out.println("OK wave AI build="+Version.buildString()+" routes="+routes+" ticks="+ticks+" shots="+shots+" triggers="+triggers+" crawler-steps="+crawling+" consumed-pool-samples="+drained+" weapon-sensors="+(3*ticks)+" sync="+CheckUnitFocus.samples);
     }
 }
