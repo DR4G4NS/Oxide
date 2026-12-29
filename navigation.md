@@ -1519,6 +1519,19 @@ objectives over 1,920 ticks with 16 complete block snapshots. The
 per-tick refund samples across five sets of campaign unlocks, including a
 material discovered while reversing a build. Regenerate the node table with `InspectCampaign research`.
 
+[CheckResearchTree](tools/inspect/CheckResearchTree.java) starts with Ground
+Zero, continues on Onset and checks all 375 nodes after each action. The
+inputs are 46 visits, their captures, item and liquid discoveries and
+1,027 payments (5,238,101 items). Each JAR applies its own automatic
+unlocks and the dialog's spend operation. The [Rust replay](src/state/campaign/research/progression.rs)
+reloads the ledger after every capture and the first partial payment of
+each project. The comparison checks all 282 paid projects, including
+the remaining credit per resource. The 433,875 node checks cover locks,
+parents, objectives and sector shields. The fixture supplies the capture
+and production events directly. It tests progression independently of
+the battle and transport simulations.
+Run `cargo test --locked --lib campaign_research_progresses -- --test-threads=1`.
+
 [CheckResourceEvents](tools/inspect/CheckResourceEvents.java) checks all 22 items
 and 11 liquids on both planets, with an enemy producer and in a standalone
 game. It compares production totals, both types of research objective, the

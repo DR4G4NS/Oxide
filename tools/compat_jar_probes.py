@@ -669,6 +669,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "planet_difficulties_and_rule_packets_match_official_campaign_options",
             "only_campaign_owners_discover_produced_items_and_dumped_liquids",
         ], "CheckCampaign", f"OK campaign build={target.build} presets=285 maps=95 caps=570 packets=375 payments=8 items=326 completions=6 production=1920 syncs=16 options=640")
+        fixture_probe(jar_path, tmp_path, "OXIDE_TREE_FIXTURES", [
+            "campaign_research_progresses_through_both_planets_with_partial_payments",
+        ], "CheckResearchTree", f"OK research tree build={target.build} visits=46 captures=46 projects=282 payments=1027 items=5238101 checks=433875")
         fixture_probe(jar_path, tmp_path, "OXIDE_SECTOR_REVISITS", [
             "archived_sectors_reapply_planet_rules_and_restore_authoritative_wave_metadata",
         ], "CheckSectorResume", f"OK sector resume build={target.build} cases=388 visits=776 enemyCores=97")

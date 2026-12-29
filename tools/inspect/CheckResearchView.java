@@ -49,6 +49,13 @@ public final class CheckResearchView extends ResearchDialog {
     public static Control controls() throws Exception { return shell(Control.class); }
     public static Saves saves() throws Exception { return shell(Saves.class); }
 
+    public void spend(TechNode project) {
+        lastNode=project.rootNode;
+        rebuildItems();
+        if(!view.canSpend(project)) throw new AssertionError("disabled "+project.content);
+        view.spend(project);
+    }
+
     public boolean pay(TechNode project, Sector first, Sector second) throws Exception {
         lastNode=project.rootNode;
         rebuildItems();

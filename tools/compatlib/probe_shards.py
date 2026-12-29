@@ -24,7 +24,7 @@ COST = {
     "CheckWreckCombat": 10, "CheckPrebuild": 9, "CheckSkirmish": 9,
     "CheckPlayerSites": 9, "CheckPayloadProduction": 8, "CheckBeltMotion": 7,
     "CheckDrills": 7, "CheckCoreStorage": 7, "CheckPathfinder": 6,
-    "CheckCoreBuilders": 6, "CheckCampaign": 6,
+    "CheckCoreBuilders": 6, "CheckCampaign": 6, "CheckResearchTree": 6,
 }
 
 

@@ -155,3 +155,6 @@ impl Campaign {
         })
     }
 }
+
+#[cfg(test)]
+mod progression;
