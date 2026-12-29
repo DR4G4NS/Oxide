@@ -114,6 +114,14 @@ op mul percent speed 100
 setprop @metaglass store percent
 sensor repaired gun @health
 setprop @sand store repaired
+getblock building scanner 166 102
+getblock building barrier 164 100
+getblock building tower 168 100
+setprop @hydrogen tower 10
+sensor walluse barrier @efficiency
+sensor radaruse scanner @efficiency
+op add total walluse radaruse
+setprop @pyratite store total
 sensor landed dock @copper
 setprop @titanium store landed
 sensor heat plant @heat
@@ -146,6 +154,19 @@ jump 27 always 0 0"""
             world["tiles"].append(dict(tile, position=pos, block=block, occupied=cells,
                                        inventory=[], power_links=links, config=[0],
                                        enabled=True, health=70.0 if block == 349 else 10.0))
+        # The radar and wall share a supply and a regeneration field.
+        # Hydrogen arrives through the processor after both peers join.
+        node = (166 << 16) | 97
+        barrier = (164 << 16) | 100
+        scanner = (166 << 16) | 102
+        tower = (168 << 16) | 100
+        for pos, block, side in [(barrier, 244, 2), (scanner, 251, 1), (tower, 253, 3), (node, 410, 1)]:
+            start = -((side - 1) // 2)
+            cells = [pos + ((start+i) << 16) + start+j for i in range(side) for j in range(side)]
+            links = [barrier, scanner, tower] if pos == node else [node]
+            world["tiles"].append(dict(tile, position=pos, block=block, occupied=cells,
+                                       inventory=[], power_links=links, config=[0], enabled=True,
+                                       health=30.0 if pos == scanner else 300.0 if pos == barrier else 10.0))
         # One heat source, two redirectors, a three-way split and the
         # atmospheric concentrator. The vault reports its received heat.
         for x, y, block, side in [(115, 83, 418, 1), (116, 82, 207, 2), (119, 83, 206, 3),
@@ -287,6 +308,8 @@ jump 27 always 0 0"""
                         or f"SMOKE_OK mixed client={build} " not in text
                         or f"place=true idle=true break=true mode={args.mode} firingBuilder=true chat=true predictedShot=true duplicateCalls=0" not in text):
                     raise RuntimeError(f"missing success marker for {build}")
+                if args.mode == "survival" and f"SMOKE_OK support client={build} efficiency=2 " not in text:
+                    raise RuntimeError(f"missing regeneration or efficiency readings for {build}")
                 if args.mode == "survival" and f"SMOKE_OK projector client={build} speed=150 " not in text:
                     raise RuntimeError(f"missing overdrive and repair readings for {build}")
                 if args.mode == "survival" and f"SMOKE_OK landing client={build} calls=1 copper=100 " not in text:

@@ -1063,8 +1063,10 @@ public final class SmokeJoin1597 {
         static final int bank = 116 << 16 | 88, board = 116 << 16 | 93, half = 115 << 16 | 93;
         static final int heater = 115 << 16 | 83, landing = 107 << 16 | 83;
         static final int gun = 145 << 16 | 100;
-        int percent, repaired;
-        static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked, factory, upgrade, dryTank, bank, board, half, heater, landing, gun};
+        static final int barrier = 164 << 16 | 100, scanner = 166 << 16 | 102;
+        int percent, repaired, operating;
+        float radarHealth, wallHealth;
+        static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked, factory, upgrade, dryTank, bank, board, half, heater, landing, gun, barrier, scanner};
         int mirrored, energy, temperature, arrivals, landed;
         float charge;
         float filled;
@@ -1231,6 +1233,22 @@ public final class SmokeJoin1597 {
                     var build = block.newBuilding().create(block, mindustry.game.Team.sharded);
                     build.readSync(arc.util.io.Reads.get(in), build.version());
                     int x = pos >> 16;
+                    if (pos == barrier && elapsed - correctedAt > 360) {
+                        if (!(build instanceof mindustry.world.blocks.defense.ShieldWall.ShieldWallBuild wall)
+                                || !(wall.shield>0 && wall.health>300))
+                            throw new AssertionError("wall recovery " + build.health);
+                        wallHealth = wall.health;
+                        flow |= 65536;
+                        continue;
+                    }
+                    if (pos == scanner && elapsed - correctedAt > 360) {
+                        if (!(build instanceof mindustry.world.blocks.defense.Radar.RadarBuild radar)
+                                || !(radar.progress>0 && radar.health>30))
+                            throw new AssertionError("radar recovery " + build.health);
+                        radarHealth = radar.health;
+                        flow |= 131072;
+                        continue;
+                    }
                     if (pos == gun && elapsed - correctedAt > 360) {
                         if (block.id != 349 || build.timeScale()!=1.5f || !(build.health > 70 && build.health<=build.maxHealth))
                             throw new AssertionError("target speed " + build.timeScale() + " health " + build.health);
@@ -1289,6 +1307,8 @@ public final class SmokeJoin1597 {
                         lastReading = reading;
                         logicSamples++;
                         if (elapsed - correctedAt > 360 && reading > firstReading) {
+                            operating = build.items.get(mindustry.content.Items.pyratite);
+                            if (operating!=2) throw new AssertionError("wall + radar efficiency " + operating);
                             percent = build.items.get(mindustry.content.Items.metaglass);
                             repaired = build.items.get(mindustry.content.Items.sand);
                             if (percent!=150 || repaired<=70)
@@ -1453,6 +1473,8 @@ public final class SmokeJoin1597 {
             System.out.println("SMOKE_OK mass driver client=" + Version.buildString() + " cargo=35/18"
                 + " senderSnapshots=" + sent + " receiverSnapshots=" + delivered + " ticks=" + elapsed);
             if (energy != Math.round(charge)) throw new AssertionError("battery " + charge + " meter " + energy);
+            System.out.println("SMOKE_OK support client=" + Version.buildString() + " efficiency=" + operating
+                + " radar=" + radarHealth + " wall=" + wallHealth + " ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK projector client=" + Version.buildString() + " speed=" + percent
                 + " health=" + repaired + " ticks=" + (elapsed - correctedAt));
             if (arrivals != 1) throw new AssertionError("landing calls " + arrivals);
