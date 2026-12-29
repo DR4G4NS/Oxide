@@ -663,6 +663,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_RULE_FIXTURES", [
             "manifest_rules_survive_map_set_rules_and_checkpoint",
             "team_edits_cover_every_field_and_replace_the_whole_table",
+            "large_rule_packets_check_serialized_and_decoded_lengths_separately",
             "headless_messages_and_clientdata_obey_processor_privileges_and_compilation_rules",
             "processor_rules_use_runtime_content_and_persist_without_rebroadcasting",
         ], "CheckLiveRules", f"OK live rules build={target.build} maps=118 frames=118 reloads=118 planets=7 messages=250")

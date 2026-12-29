@@ -1,6 +1,7 @@
 use super::*;
 use serde_json::{json, Value};
 
+mod sizes;
 mod teams;
 
 #[test]

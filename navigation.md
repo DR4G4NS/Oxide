@@ -267,6 +267,16 @@ Run
 `cargo test --locked --lib session::ingress -- --test-threads=1`
 for datagram isolation, packet direction and input limits.
 
+[CheckPacketSizes](tools/inspect/CheckPacketSizes.java) tests ten `SetRules`
+bodies on both sides of the ArcNet limits. The writer can compress up to
+32,767 payload bytes. The client's 25,000-byte read buffer covers the packet
+header and the compressed body, excluding the TCP length. Both JARs read
+the eight accepted packets and reject writes of 32,768 and 32,769 bytes.
+For the inverse case, run
+`cargo test --locked --lib lz4_expansion -- --test-threads=1`.
+An incompressible payload can grow beyond the wire budget even if it fit
+originally. The codec checks the size before writing any bytes.
+
 [CheckDiscovery](tools/inspect/CheckDiscovery.java) compares 35 listings in
 all five modes, including ports 32767, 32768 and 65535. Both JARs read
 the advertised port as a signed short. On the game port, each response ends after the advertised
@@ -2031,8 +2041,12 @@ replaces the table. The shorthand `rules teams` and older administration
 files still patch the supplied fields. New full assignments add a
 `replace_team_rules` flag to the existing admin file. Later shorthand edits
 preserve earlier fields, including across a process restart. Both real clients
-follow 67 states in [smoke_rules.py](tools/smoke/smoke_rules.py) before
-rejoining and reading the saved settings on fresh maps.
+follow 70 states in [smoke_rules.py](tools/smoke/smoke_rules.py) before
+rejoining, resuming the checkpoint and starting a fresh match. The ArcNet
+reader measures two peaks in separate steps. A 19,000-character tag
+produces a 20,895-byte packet. The full table and 3,000 supplementary
+characters produce a decoded payload of 28,307 bytes. The test checks
+the two size ranges so changes to the compressor can alter the exact peaks.
 
 [CheckLogicRules](tools/inspect/CheckLogicRules.java) exercises all
 31 `setrule` options in 317 privileged programs. It compares the live

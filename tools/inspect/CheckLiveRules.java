@@ -121,6 +121,7 @@ public final class CheckLiveRules {
         int messageCount = messages(Path.of(args[0]));
         CheckLogicRules.check(Path.of(args[0]));
         CheckTeamEdits.check(Path.of(args[0]));
+        CheckPacketSizes.check(Path.of(args[0]));
         System.out.println("OK live rules build=" + Version.buildString() + " maps=" + fields.size()
             + " frames=" + fields.size() + " reloads=" + fields.size() + " planets=" + Vars.content.planets().size
             + " messages=" + messageCount);

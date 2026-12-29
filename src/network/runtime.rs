@@ -851,6 +851,40 @@ mod tests {
     }
 
     #[test]
+    fn rejected_serialization_leaves_the_previous_live_and_saved_rule() {
+        use crate::network::outbound::capture::CapturedPackets;
+        use crate::state::administration::Administration;
+        use rand::{distributions::Alphanumeric, Rng, SeedableRng};
+        use serde_json::json;
+
+        let path =
+            std::env::temp_dir().join(format!("oxide-frame-{:016x}.json", rand::random::<u64>()));
+        let admin = Administration::with_file(path.clone());
+        let out = CapturedPackets::default();
+        let mut world = test_world();
+        world.network_template = Arc::new(include_bytes!("../dummy_world.dat").to_vec());
+        let set = |s: &str| rules::change(&world, &admin, &out, "mission", Some(json!(s)), false);
+        set("orbit");
+        let before = world.wave_rules.read().clone();
+        let saved = std::fs::read(&path).unwrap();
+        let dense: String = rand::rngs::StdRng::seed_from_u64(1609)
+            .sample_iter(Alphanumeric)
+            .take(26_000)
+            .map(char::from)
+            .collect();
+        for mission in [dense, "🪐".repeat(8192)] {
+            world.persistence_dirty.store(false, Ordering::Relaxed);
+            set(&mission);
+            assert_eq!(out.0.lock().len(), 1);
+            assert_eq!(*world.wave_rules.read(), before);
+            assert!(!world.persistence_dirty.load(Ordering::Relaxed));
+            assert_eq!(admin.stored_rules().values["mission"], "orbit");
+            assert_eq!(std::fs::read(&path).unwrap(), saved);
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn rule_storage_failure_keeps_the_last_override_and_sends_no_frame() {
         use crate::network::outbound::capture::CapturedPackets;
         use crate::state::administration::Administration;

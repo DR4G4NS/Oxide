@@ -193,11 +193,14 @@ pub fn decompress_lz4(
 }
 
 pub const FRAMEWORK_MESSAGE_ID: i8 = -2;
-/// Mindustry creates its ArcNet server with a 32 KiB TCP read buffer, but the
-/// official client object-read cap is 25_000 bytes (`clientReadBufferSize`).
+/// ArcNet client read buffer. TcpConnection counts the packet header
+/// and the on-wire body, excluding the outer TCP length.
 pub const MAX_PACKET_SIZE: usize = 25_000;
 pub const PACKET_HEADER_SIZE: usize = 4;
 pub const MAX_PAYLOAD_SIZE: usize = MAX_PACKET_SIZE - PACKET_HEADER_SIZE;
+/// PacketSerializer uses a separate 32 KiB scratch buffer. Its writer
+/// stores the position in a signed short before deciding to compress.
+const MAX_SERIALIZER_PAYLOAD: usize = i16::MAX as usize;
 /// `ArcNetProvider.PacketSerializer`: payloads shorter than this skip LZ4
 /// (`length < 36 || pack instanceof StreamChunk`).
 pub const PACKET_COMPRESS_MIN_BYTES: usize = 36;
@@ -220,25 +223,28 @@ pub fn read_packet<R: Read>(mut r: R) -> std::io::Result<Vec<u8>> {
 
     let packet_id = id;
     let uncompressed_len = r.read_us()? as usize;
-    if uncompressed_len > MAX_PACKET_SIZE {
-        error!(
-            "Packet payload size {} exceeds maximum limit of {}",
-            uncompressed_len, MAX_PACKET_SIZE
-        );
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!(
-                "Packet payload size {} exceeds maximum limit of {}",
-                uncompressed_len, MAX_PACKET_SIZE
-            ),
+    let compressed = r.read_b()? != 0;
+    let limit = if compressed {
+        MAX_SERIALIZER_PAYLOAD
+    } else {
+        MAX_PAYLOAD_SIZE
+    };
+    if uncompressed_len > limit {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            format!("packet declares {uncompressed_len} bytes, limit is {limit}"),
         ));
     }
 
-    let compressed = r.read_b()? != 0;
-
-    // Read all remaining bytes in the packet frame
     let mut payload = Vec::new();
-    r.read_to_end(&mut payload)?;
+    r.take((MAX_PAYLOAD_SIZE + 1) as u64)
+        .read_to_end(&mut payload)?;
+    if payload.len() > MAX_PAYLOAD_SIZE {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "serialized packet too large",
+        ));
+    }
     trace!(
         "Read packet payload: id={}, uncompressed_len={}, compressed={}, payload_len={}",
         packet_id,
@@ -251,18 +257,17 @@ pub fn read_packet<R: Read>(mut r: R) -> std::io::Result<Vec<u8>> {
         decompress_lz4(&payload, uncompressed_len)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?
     } else {
-        if payload.len() != uncompressed_len {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                format!(
-                    "Uncompressed packet payload size {} does not match expected length {}",
-                    payload.len(),
-                    uncompressed_len
-                ),
-            ));
-        }
         payload
     };
+    if decompressed.len() != uncompressed_len {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            format!(
+                "packet decoded to {} bytes, expected {uncompressed_len}",
+                decompressed.len()
+            ),
+        ));
+    }
 
     let mut final_buf = vec![packet_id];
     final_buf.extend(decompressed);
@@ -275,34 +280,32 @@ pub fn write_packet<W: Write>(
     payload: &[u8],
     compress: bool,
 ) -> std::io::Result<()> {
-    if payload.len() > MAX_PAYLOAD_SIZE || payload.len() > u16::MAX as usize {
+    if payload.len() > MAX_SERIALIZER_PAYLOAD {
         return Err(Error::new(
             ErrorKind::InvalidInput,
             format!("packet payload is too large: {} bytes", payload.len()),
         ));
     }
-    w.write_b(packet_id)?;
-    if compress {
-        let compressed = compress_lz4(payload);
-        w.write_us(payload.len() as u16)?;
-        w.write_b(1)?;
-        w.write_all(&compressed)?;
-        trace!(
-            "Wrote compressed packet: id={}, orig_len={}, comp_len={}",
-            packet_id,
-            payload.len(),
-            compressed.len()
-        );
-    } else {
-        w.write_us(payload.len() as u16)?;
-        w.write_b(0)?;
-        w.write_all(payload)?;
-        trace!(
-            "Wrote uncompressed packet: id={}, len={}",
-            packet_id,
-            payload.len()
-        );
+    let encoded = compress.then(|| compress_lz4(payload));
+    let body = encoded.as_deref().unwrap_or(payload);
+    // LZ4 can grow the input. Reject before writing even the header.
+    if body.len() > MAX_PAYLOAD_SIZE {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            format!("serialized packet body is too large: {} bytes", body.len()),
+        ));
     }
+    w.write_b(packet_id)?;
+    w.write_us(payload.len() as u16)?;
+    w.write_b(u8::from(compress))?;
+    w.write_all(body)?;
+    trace!(
+        "Wrote packet: id={}, compressed={}, orig_len={}, body_len={}",
+        packet_id,
+        compress,
+        payload.len(),
+        body.len()
+    );
     Ok(())
 }
 
@@ -433,6 +436,34 @@ mod tests {
             cur.read_typeio_string().unwrap().as_deref(),
             Some("test 😀")
         );
+    }
+
+    #[test]
+    fn lz4_expansion_and_bad_declared_lengths_never_escape_the_packet_budget() {
+        use rand::{rngs::StdRng, RngCore, SeedableRng};
+
+        let mut body = vec![0; MAX_PAYLOAD_SIZE];
+        StdRng::seed_from_u64(0x1609).fill_bytes(&mut body);
+        assert!(compress_lz4(&body).len() > MAX_PAYLOAD_SIZE);
+        let mut frame = Vec::new();
+        assert!(write_packet(&mut frame, 3, &body, true).is_err());
+        assert!(frame.is_empty());
+        write_tcp_packet(&mut frame, 3, &body, false).unwrap();
+        assert_eq!(frame.len(), MAX_PACKET_SIZE + 2);
+        assert_eq!(&read_tcp_packet(&frame[..]).unwrap()[1..], body.as_slice());
+
+        let mut short = Vec::new();
+        write_packet(&mut short, 3, &[2; 128], true).unwrap();
+        for size in [127u16, 129, 32_768] {
+            short[1..3].copy_from_slice(&size.to_be_bytes());
+            assert_eq!(
+                read_packet(&short[..]).unwrap_err().kind(),
+                ErrorKind::InvalidData
+            );
+        }
+        short[1..3].copy_from_slice(&128u16.to_be_bytes());
+        short.resize(MAX_PACKET_SIZE + 1, 0);
+        assert!(read_packet(&short[..]).is_err());
     }
 
     #[test]

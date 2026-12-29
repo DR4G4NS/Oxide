@@ -446,6 +446,9 @@ port is read once at startup. The console then runs a snapshot of
    samples taken before it existed stay on the player. Its first control
    packet can aim the mounts even if the client's unit ID still differs.
 8. The [RPC manifest](compat/160.9/rpc.json) records all 166 generated remote calls, including numbered variants. [Transport](src/network/outbound.rs) uses the 51 UDP flags in [the registry](src/network/protocol.rs) for live replies and broadcasts. UDP carries the serializer body only. A failed datagram falls back to framed TCP. Initial join replay and critical construction transfers stay ordered on TCP.
+   The [packet codec](src/network/codec.rs) checks the serialized object
+   against the 25,000-byte ArcNet client buffer. It accounts for LZ4 expansion
+   independently of the writer's 32,767-byte payload limit.
 9. [Ingress](src/network/session/ingress.rs) checks registered packet directions before decompression. A client sending a server-only packet loses the TCP connection. ArcNet discards an invalid UDP datagram separately. Before the first confirmation only six high-priority types reach the session. For an unregistered ID the server records the ID, peer, phase and length. By default TCP closes and UDP drops only the offending datagram. The existing `config strict false` setting preserves the previous log-and-continue policy for well-formed unknown packets. ArcNet reserves byte 254 for five framework messages with exact lengths.
    [Item requests](src/network/wire/transfer/actions.rs) resolve the building
    origin and check interaction range before consulting the action filter.
