@@ -100,8 +100,8 @@ impl SavedGroups {
                 .iter()
                 .all(|&m| belongs(m) && !matches!(m, Member::Player(_)) && seen.insert(m))
         };
-        self.all.len() <= HAZARDS + 50_000
-            && self.sync.len() <= HAZARDS + 4096
+        self.all.len() <= HAZARDS + crate::state::MAX_WORLD_ENTITIES
+            && self.sync.len() <= HAZARDS + crate::state::MAX_WORLD_ENTITIES
             && valid(&self.all, Member::world)
             && valid(&self.sync, Member::sync)
     }

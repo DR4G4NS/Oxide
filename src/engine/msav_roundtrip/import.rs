@@ -35,7 +35,7 @@ fn records(section: &world_stream::MsavWorldEntitySection) -> Result<Vec<Record>
     }
     let mut cursor = Cursor::new(bytes);
     let count = cursor.read_i32::<BigEndian>()?;
-    if !(0..=50_000).contains(&count) {
+    if !(0..=crate::state::MAX_WORLD_ENTITIES as i32).contains(&count) {
         return Err(Error::new(
             ErrorKind::InvalidData,
             "invalid world entity count",

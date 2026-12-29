@@ -37,7 +37,8 @@ impl Flight {
 
     pub fn valid_group(entries: &[Self]) -> bool {
         let mut ids = HashSet::new();
-        entries.len() <= 50_000 && entries.iter().all(|e| e.valid() && ids.insert(e.id))
+        entries.len() <= crate::state::MAX_WORLD_ENTITIES
+            && entries.iter().all(|e| e.valid() && ids.insert(e.id))
     }
 
     /// Sample the visual timer before advancing the lifetime. Its two

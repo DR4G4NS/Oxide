@@ -847,12 +847,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         }
     }
     info!("Loaded {} persisted dynamic tiles", tiles.len());
-    if saved_enemies.len() > 4096 {
-        return Err(Error::new(
-            ErrorKind::InvalidData,
-            "too many persisted enemies",
-        ));
-    }
+    check_unit_count(saved_enemies.len())?;
     let mut airborne: HashMap<_, _> = falls.iter().map(|f| (f.id, f)).collect();
     if airborne.len() != falls.len()
         || pending_cap_deaths
@@ -1553,11 +1548,23 @@ impl SavePermit {
     }
 }
 
+fn check_unit_count(count: usize) -> std::io::Result<()> {
+    if count > crate::state::MAX_WORLD_ENTITIES {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "too many persisted enemies",
+        ));
+    }
+    Ok(())
+}
+
 fn persist_checked(
     path: &Path,
     saved: &PersistedWorld,
     permit: Option<&SavePermit>,
 ) -> std::io::Result<u64> {
+    // Never replace the last checkpoint with a roster we cannot resume.
+    check_unit_count(saved.enemies.len())?;
     let bytes = serde_json::to_vec_pretty(saved).map_err(Error::other)?;
     write_atomic(path, &bytes, permit)
 }

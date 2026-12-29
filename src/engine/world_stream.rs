@@ -867,7 +867,7 @@ fn locate_trailing_sections(world: &[u8], map_end: usize) -> std::io::Result<Net
         skip_team_blocks(&mut cursor)?;
         plans = start..cursor.position() as usize;
         let entities = cursor.read_i32::<BigEndian>()?;
-        if !(0..=50_000).contains(&entities) {
+        if !(0..=crate::state::MAX_WORLD_ENTITIES as i32).contains(&entities) {
             return Err(Error::new(
                 ErrorKind::InvalidData,
                 "invalid network entity count",

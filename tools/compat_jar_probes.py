@@ -474,6 +474,11 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "world_transfer_contains_visible_units_hazards_and_weather_before_the_first_snapshot",
         ], "CheckJoinEntities", f"OK join entities build={target.build} worlds=5 units=80 "
            "types=68 blocks=2 hazards=10 weather=5")
+        # Load the native map in a fresh JVM, before any synthetic client
+        # map can leave simulated spawn points in the global pathfinder.
+        fixture_probe(jar_path, tmp_path, "OXIDE_FOG_FIXTURES", [
+            "large_armies_keep_unit_order_across_json_and_native_restart",
+        ], "CheckArmySave", f"OK saved army build={target.build} units=6220")
         fixture_probe(jar_path, tmp_path, "OXIDE_FOG_FIXTURES", [
             "fog_wire_scouts_and_player_cross_sight_and_shoot_in_darkness",
             "periodic_sync_chunks_complete_entities_and_keeps_arcnet_lengths",

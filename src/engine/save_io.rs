@@ -1029,7 +1029,7 @@ fn write_world_entities(
     let units = enemy_units.iter().filter(|unit| !unit.block_unit());
     let count =
         units.clone().count() + puddles.len() + fires.len() + weather.len() + launches.len();
-    if count > 50_000 {
+    if count > crate::state::MAX_WORLD_ENTITIES {
         return Err(Error::new(
             ErrorKind::InvalidData,
             "world entity count exceeds the supported limit",
