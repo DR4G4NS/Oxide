@@ -172,7 +172,20 @@ op max production production both
 setprop @surge-alloy store production
 getblock building gun 145 100
 sensor speed gun @timescale
-op mul percent speed 100
+op equal accelerated speed 1.5
+op equal normal speed 1
+op or validSpeed normal accelerated
+op equal invalidSpeed validSpeed 0
+op or badSpeed badSpeed invalidSpeed
+op mul peakTick accelerated @tick
+op max lastPeak lastPeak peakTick
+op sub age @tick lastPeak
+op lessThan recent age 8
+op max peakSpeed speed 1
+op mul recentBoost recent 1.5
+op max peakSpeed peakSpeed recentBoost
+op mul percent peakSpeed 100
+op add percent percent badSpeed
 setprop @metaglass store percent
 sensor repaired gun @health
 setprop @sand store repaired
@@ -392,6 +405,9 @@ end"""
         world["tiles"].append(dict(tile, position=pos, block=428, occupied=cells,
                                    config=[5, 0, 0, 0], enabled=True,
                                    inventory=[], power_links=[], health=10.0))
+        # Record the peak speed in the last eight ticks. Fractional deltas can
+        # put a sample between boost expiry and the next pulse. Any reading
+        # outside {1, 1.5} latches an error for both observers.
         # A damaged, empty Duo within both pulses. Outside the range of
         # the other lines so the shipment and heat meters run independently.
         node = (144 << 16) | 97

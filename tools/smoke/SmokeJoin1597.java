@@ -1816,6 +1816,7 @@ public final class SmokeJoin1597 {
      * before the older client is allowed to break the completed wall. */
     private static final class Mixed {
         final CountDownLatch building = new CountDownLatch(1), chat = new CountDownLatch(1);
+        final CountDownLatch aimed = new CountDownLatch(1);
         final CountDownLatch ready = new CountDownLatch(1), builderReleased = new CountDownLatch(1);
         final CountDownLatch preview = new CountDownLatch(1);
         int previewGroup = -1, chunks;
@@ -1862,19 +1863,31 @@ public final class SmokeJoin1597 {
                 for(var m:unit.mounts)last+=" mount="+m.shoot+","+m.aimX+","+m.aimY;
                 if(!player.typing || player.selectedBlock!=Vars.content.block(216) || player.selectedRotation!=3
                     || player.mouseX!=400f || player.mouseY!=800f || !unit.isShooting
-                    || unit.aimX!=400f || unit.aimY!=800f || unit.updateBuilding==sandbox || unit.plans.isEmpty()) return;
+                    || unit.aimX!=400f || unit.aimY!=800f || unit.plans.isEmpty()) return;
                 var plan=unit.plans.first();
                 if(plan.breaking || plan.block.id!=216 || plan.x!=45 || plan.y!=100) return;
                 for(var mount:unit.mounts) if(mount.shoot && mount.aimX==400f && mount.aimY==800f){
                     if (!predicts(unit, mount.weapon.bullet.id)) continue;
+                    if (!unit.updateBuilding) aimed.countDown();
+                    if (unit.updateBuilding==sandbox) return;
                     firingUnit=id;
                     building.countDown();
                     return;
                 }
             } catch(Throwable error){
                 failure=error;
+                aimed.countDown();
                 building.countDown();
             }
+        }
+
+        ClientSnapshotCallPacket input(Client client, int id, boolean active) {
+            var input=snapshot(client, id, 1);
+            input.building=active;
+            input.shooting=true;
+            input.chatting=true;
+            input.selectedRotation=3;
+            return input;
         }
 
         // Two fragments from each version should reach only the peer,
@@ -2740,34 +2753,34 @@ public final class SmokeJoin1597 {
                 if (Vars.state.rules.infiniteResources!=sandbox) throw new AssertionError("unexpected game mode");
                 peers.sendPreview(client, builder);
                 System.out.println("MIXED_READY " + Version.buildString());
+                int expected = 1;
                 if (builder) {
-                    // Let the remote body finish its initial turn before the
-                    // short-lived construction queue. A lone input after the
-                    // handshake can leave its heading outside the firing cone.
-                    for (int id = 1; id <= 5; id++) {
-                        client.sendUDP(snapshot(client, id, 0));
-                        Thread.sleep(80);
-                    }
-                    var input=snapshot(client, 6, 1);
-                    // Sandbox completes a wall in one tick. Keep the plan
-                    // queued until both peers acknowledge the firing builder.
-                    input.building=!sandbox;
-                    input.shooting=true;
-                    input.chatting=true;
-                    input.selectedRotation=3;
-                    client.sendUDP(input);
                     var chat=new SendChatMessageCallPacket();
                     chat.message=Mixed.text;
                     client.sendTCP(chat);
-                    if(sandbox){
-                        peers.verify();
-                        if(!peers.ready.await(15,TimeUnit.SECONDS))throw new AssertionError("peer was not ready");
-                        input.building=true;
-                        input.snapshotID=7;
-                        client.sendUDP(input);
+                    // Keep submitting real snapshots while the body turns.
+                    // A fixed number of inputs can expire between two server
+                    // frames and leave the heading outside Gamma's firing cone.
+                    int id=0;
+                    long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(15);
+                    while(peers.aimed.getCount()!=0 || peers.ready.getCount()!=0
+                            || peers.preview.getCount()!=0) {
+                        if(peers.failure!=null || System.nanoTime()>=deadline)
+                            throw new AssertionError("builder not ready: aim="+peers.aimed.getCount()
+                                +" peer="+peers.ready.getCount()+" preview="+peers.previewGroup+" "+peers.last,peers.failure);
+                        client.sendUDP(peers.input(client,++id,false));
+                        Thread.sleep(80);
                     }
-                } else if(sandbox){
-                    peers.verify();
+                    client.sendUDP(peers.input(client,++id,true));
+                    expected=id+1;
+                } else {
+                    if(!peers.chat.await(30,TimeUnit.SECONDS) || !peers.aimed.await(15,TimeUnit.SECONDS)
+                            || peers.failure!=null)
+                        throw new AssertionError("missing aim before construction: "+peers.last,peers.failure);
+                    // The server publishes previews every half second. Both
+                    // peers must stay in the roster until both deliveries.
+                    if(!peers.preview.await(10,TimeUnit.SECONDS) || peers.failure!=null)
+                        throw new AssertionError("missing builder preview "+peers.previewGroup,peers.failure);
                     var ready=new SendChatMessageCallPacket();
                     ready.message="ready-to-build";
                     client.sendTCP(ready);
@@ -2780,7 +2793,7 @@ public final class SmokeJoin1597 {
                 // Release the build button and clear the plan before the second
                 // player starts a conflicting order on this tile. Both clients
                 // must see this transition, whichever unit updates first.
-                if (builder) client.sendUDP(snapshot(client, 8, 0));
+                if (builder) client.sendUDP(snapshot(client, expected, 0));
                 if (!peers.builderReleased.await(10, TimeUnit.SECONDS) || peers.failure!=null) {
                     throw new AssertionError("missing idle builder after placement" + peers.lastBuilder
                             + " readings=" + peers.readings + " together=" + peers.together,
@@ -2796,7 +2809,6 @@ public final class SmokeJoin1597 {
                     throw new AssertionError("missing team preview group " + peers.previewGroup, peers.failure);
                 System.out.println("SMOKE_OK preview client=" + Version.buildString() + " records=80 batches=75/5");
                 client.sendTCP(new mindustry.gen.RequestDebugStatusCallPacket());
-                int expected = builder ? 8 : 1;
                 if (!statusReplies.await(4, TimeUnit.SECONDS) || tcpAck.get() != expected || udpAck.get() != expected)
                     throw new AssertionError("status replies TCP=" + tcpAck + " UDP=" + udpAck + " expected=" + expected);
                 if (diagnostics.get() != 2 || streams.get() != 1)

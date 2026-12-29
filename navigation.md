@@ -131,10 +131,15 @@ processor's health and efficiency readings.
 
 [CheckProjectorTurns](tools/inspect/CheckProjectorTurns.java) changes
 the construction order of four pulse sources, a Duo, an idle belt and
-a world processor across 32 layouts and 7,680 frames. Both JARs check
+a world processor across 32 layouts and 8,160 frames. Both JARs check
 the processor's readings, health, speed, membership in the active group
 and the duration of each boost or slowdown. An empty belt can receive a
 boost while asleep. Its duration starts ticking when the belt wakes.
+At a delta of 1.11 ticks, the Duo reverts to 100% between pulses
+in four layouts. Both profiles check that exact frame.
+The mixed-client processor records the peak over eight ticks and flags
+any speed outside 100% and 150%. Both clients must read 150% through
+a periodic block snapshot after more than 360 ticks.
 
 [CheckProjectors](tools/inspect/CheckProjectors.java) starts with twenty
 damaged targets restored in Rust from revision 14 `base_building_health`
@@ -509,7 +514,10 @@ adds late fragments before and after the first poll, replaces a partial
 batch, exceeds the 1,000-plan group limit and changes teams. Reproduce
 with `cargo test --locked --lib preview_batches -- --test-threads=1`.
 The mixed clients each submit two 40-plan fragments and check receipt of
-the other player's plans in batches of 75 and five.
+the other player's plans in batches of 75 and five. Construction starts
+when both clients have decoded the previews and can predict a shot from
+the queued builder. In survival both peers also have to predict the shot
+with construction active, then see the builder release the plan.
 
 [CheckPlanDirections](tools/inspect/CheckPlanDirections.java) reads 3,634
 plans from 182 client snapshots and checks their encoding in a Mega

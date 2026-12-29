@@ -19,7 +19,7 @@ import mindustry.world.consumers.ConsumeItems;
 /** Observe real building callbacks and the processor on either side of a pulse. */
 public final class CheckProjectorTurns {
     static final Map<String, Integer> errors = new LinkedHashMap<>();
-    static int trial, tick, sleeping, paused, accelerated, repaired, frames;
+    static int trial, tick, sleeping, paused, accelerated, repaired, frames, gaps;
     static void check(String field, float rust, float actual) {
         if (Float.floatToIntBits(rust)!=Float.floatToIntBits(actual) && errors.merge(field,1,Integer::sum)<=2)
             System.err.println("trial="+trial+" tick="+tick+" "+field+" Rust="+rust+" JAR="+actual);
@@ -59,13 +59,15 @@ public final class CheckProjectorTurns {
         var duration=Building.class.getDeclaredField("timeScaleDuration");
         duration.setAccessible(true);
         Time.setInternalTime(0);
-        for (tick=0; tick<240; tick++) {
+        int durationTicks=in.readShort();
+        if (durationTicks!=(blocks[0]==247?300:240)) throw new AssertionError("frame count");
+        for (tick=0; tick<durationTicks; tick++) {
             Time.delta=in.readFloat();
             Time.update();
             Vars.state.updateId++;
             source.power.status=tick<80?0:1;
             source.enabled=tick<108 || tick>=116;
-            if (tick==80 || tick==151) {
+            if (tick==80 || tick==151 || tick==240) {
                 if (source instanceof MendProjector.MendBuild m) {
                     m.charge=((MendProjector)m.block).reload-0.25f;
                     m.heat=1;
@@ -86,6 +88,7 @@ public final class CheckProjectorTurns {
                 check("speed-"+i,in.readFloat(),t.timeScale());
                 check("duration-"+i,in.readFloat(),Math.max(0,duration.getFloat(t)));
                 check("active-"+i,in.readBoolean()?1:0,t.isAdded()?1:0);
+                if (tick>=244 && i==1 && t.timeScale()==1) gaps++;
                 if (!t.isAdded()) sleeping++;
                 if (!t.isAdded() && t.timeScale()>1) paused++;
                 if (t.timeScale()>1) accelerated++;
@@ -108,6 +111,6 @@ public final class CheckProjectorTurns {
         }
         if (!errors.isEmpty()) throw new AssertionError(errors);
         System.out.println("OK projector turns build="+Version.buildString()+" cases="+trial+" frames="+frames+
-            " sleeping="+sleeping+" paused="+paused+" accelerated="+accelerated+" repaired="+repaired);
+            " sleeping="+sleeping+" paused="+paused+" accelerated="+accelerated+" repaired="+repaired+" gaps="+gaps);
     }
 }

@@ -30,6 +30,7 @@ fn projector_pulses_apply_at_their_own_turn_and_preserve_sleeping_belts() {
     let mut trace = Vec::new();
     trace.write_utf(PROGRAM).unwrap();
     let mut totals = [0; 4];
+    let mut gaps = 0;
     for block in 245..=248 {
         let spec = projector(block).unwrap();
         for varying in [false, true] {
@@ -76,8 +77,14 @@ fn projector_pulses_apply_at_their_own_turn_and_preserve_sleeping_belts() {
                 world.tiles.get_mut(&POS[1]).unwrap().health = 70.;
                 world.tiles.get_mut(&POS[2]).unwrap().health = 25.;
                 let group = &world.game_state.extras.buildings;
-                for tick in 0..240 {
-                    let dt = if varying {
+                // A 1.11-tick delta crosses the 61-tick expiry just before
+                // the next 60-tick charge completes (55 * 1.11 = 61.05).
+                let duration = if block == 247 { 300 } else { 240 };
+                trace.write_s(duration).unwrap();
+                for tick in 0..duration as usize {
+                    let dt = if tick >= 240 {
+                        1.11
+                    } else if varying {
                         [0.25, 1.75, 1., 2.][tick % 4]
                     } else {
                         1.
@@ -88,7 +95,7 @@ fn projector_pulses_apply_at_their_own_turn_and_preserve_sleeping_belts() {
                     {
                         let mut root = world.tiles.get_mut(&POS[0]).unwrap();
                         root.enabled = !(108..116).contains(&tick);
-                        if matches!(tick, 80 | 151) {
+                        if matches!(tick, 80 | 151 | 240) {
                             let Some(BuildingData::Projector(p)) =
                                 root.building_data.as_deref_mut()
                             else {
@@ -123,6 +130,9 @@ fn projector_pulses_apply_at_their_own_turn_and_preserve_sleeping_belts() {
                         trace.write_f(t.modifiers.time_scale).unwrap();
                         trace.write_f(t.modifiers.remaining_ticks).unwrap();
                         trace.write_bool(active).unwrap();
+                        if tick >= 244 && i == 1 && t.modifiers.time_scale == 1. {
+                            gaps += 1;
+                        }
                         totals[0] += i32::from(!active);
                         totals[1] += i32::from(!active && t.modifiers.time_scale > 1.);
                         totals[2] += i32::from(t.modifiers.time_scale > 1.);
@@ -132,7 +142,8 @@ fn projector_pulses_apply_at_their_own_turn_and_preserve_sleeping_belts() {
             }
         }
     }
-    assert_eq!(totals, [3136, 560, 4404, 5120]);
+    assert_eq!(totals, [3136, 560, 5352, 5120]);
+    assert_eq!(gaps, 4);
     if let Some(dir) = std::env::var_os("OXIDE_BUILDING_FIXTURES") {
         std::fs::write(
             std::path::Path::new(&dir).join("projector-turns.bin"),
