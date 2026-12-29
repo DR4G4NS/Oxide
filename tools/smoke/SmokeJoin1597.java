@@ -128,6 +128,8 @@ public final class SmokeJoin1597 {
         final java.util.Map<Integer,mindustry.entities.units.UnitController> controllers = new java.util.HashMap<>();
         final java.util.Map<Integer,Player> players = new java.util.LinkedHashMap<>();
 
+        final java.util.Map<Integer,Integer> shipRefs = new java.util.HashMap<>();
+
         Entities(EntitySnapshotCallPacket packet) {
             try {
                 packet.handled();
@@ -160,6 +162,12 @@ public final class SmokeJoin1597 {
                             mindustry.gen.Groups.unit.add(unit);
                     } else if (entity instanceof Player player) {
                         if (players.put(id, player) != null) throw new AssertionError("duplicate player " + id);
+                        // readUnit resolves immediately. Preserve the original reference
+                        // as well when the unit comes later in Groups.sync. The last
+                        // fields are the TypeIO unit, x and y on both supported builds.
+                        var body = java.nio.ByteBuffer.wrap(packet.data);
+                        int ref = packet.data.length - in.available() - 13;
+                        if (body.get(ref) == 2) shipRefs.put(id, body.getInt(ref + 1));
                     }
                 }
                 if (in.available() != 0) throw new AssertionError("trailing sync bytes " + in.available());

@@ -1222,6 +1222,12 @@ outbound calls, the previous unit, the new avatar or the carried body and
 its offset. The 1,296 attempts include team, range, environment and possession
 checks. The Rust test is
 `cargo test --locked --lib selecting_a_core_or_entering -- --test-threads=1`.
+Run `python3 tools/smoke/smoke_pilot.py 6627 --select` and
+`python3 tools/smoke/smoke_pilot.py 6624 --dock` to observe the change
+from both clients across a periodic block snapshot. A Player may precede
+its new hull in the first entity batch. The probe checks the raw unit ID
+and its matching controller in that batch and requires the next snapshots
+to resolve the same hull through the client's unit registry.
 
 ## Client prediction
 

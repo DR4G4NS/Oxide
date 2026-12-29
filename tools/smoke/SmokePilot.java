@@ -475,6 +475,18 @@ final class SmokePilot {
             if(player==null)return;
             var ship=entities.ship(player);
             var current=player.unit();
+            if((select || dock) && claimed && !(current instanceof BlockUnitc)){
+                // Selection can append the new hull after its Player. Check both
+                // wire references on that very frame and require normal resolution
+                // on all later snapshots. A truly empty frame is always a failure.
+                var ref=entities.shipRefs.get(watch);
+                var body=entities.units.get(ref);
+                if(body==null || body.id==original || !(entities.controllers.get(ref) instanceof Player pilot) ||
+                    pilot.id!=watch || (current==null ? replacement!=0 : ship!=body))
+                    throw new AssertionError("invalid ownership player="+watch+" unit="+ref+" controller="+entities.controllers.get(ref));
+                ship=body;
+                current=body;
+            }
             if(rounds && round>0){
                 if(ship==null && current==null && seen==0){
                     if(player.team().id!=expected)throw new AssertionError("wrong team before spawn");
@@ -740,7 +752,8 @@ final class SmokePilot {
             until("selected core across a normal sync",()->elapsed>361 && blocks>0 && post>10);
             meet("checked");
             if(!client.isConnected()||spawns!=1||selections!=1||waiting!=0||problem!=null)
-                throw new AssertionError("invalid core selection",problem);
+                throw new AssertionError("invalid core selection spawns="+spawns+" selections="+selections+
+                    " waiting="+waiting+" link="+replacement+" last="+last,problem);
             System.out.println("SMOKE_OK select client="+Version.buildString()+" owner="+pilot+
                 " old="+original+" new="+replacement+" alpha ticks="+(int)elapsed+" blocks="+blocks+" spawns="+spawns);
             return;
