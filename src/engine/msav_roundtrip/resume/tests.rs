@@ -204,8 +204,7 @@ fn tick_tags_round_via_the_same_decimal_reader_as_logic_constants() {
             v.tick
         });
         let decimal = crate::engine::arc_number::parse(tag).unwrap_or(f64::NAN);
-        out.extend_from_slice(&(tag.len() as u16).to_be_bytes());
-        out.extend_from_slice(tag.as_bytes());
+        crate::network::codec::Writes::write_utf(&mut out, tag).unwrap();
         out.extend_from_slice(&from_map.to_be_bytes());
         out.extend_from_slice(&decimal.to_be_bytes());
         from_map
@@ -251,6 +250,18 @@ fn tick_tags_round_via_the_same_decimal_reader_as_logic_constants() {
         "",
         "5.2e20",
         "3.2e-40",
+        "４０１",
+        "+١.２٥e+２",
+        "𝟙",
+        "४२.৫৬f",
+        "0.12345678901234567٩0",
+        "0.123456789012345678٩",
+        "999999999999999999.０１２３４５６７８９",
+        "1e-२",
+        "-۰.۰",
+        "۰xFF",
+        "９223372036854775808",
+        "++.２",
     ] {
         sample(s);
     }

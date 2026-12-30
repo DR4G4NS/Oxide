@@ -598,7 +598,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckBindings", f"OK unit bindings build={target.build} steps=3520 selected=2115 disabled=1013 edits=184 ticks=1920 reloads=52 links=236 buildings=8")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "assembler_source_limits_literal_bits_and_control_flow_follow_each_step",
-        ], "CheckLogicSource", f"OK logic source build={target.build} programs=1558 rejected=18 steps=2745")
+        ], "CheckLogicSource", f"OK logic source build={target.build} programs=1586 rejected=21 steps=2776")
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "processor_print_and_format_preserve_utf16_units_between_instructions",
         ], "CheckLogicText", f"OK logic text build={target.build} programs=205 steps=764 units=81943 partial=53")
@@ -677,6 +677,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_TIME_FIXTURES", [
             "logic_globals_and_simulation_timers_share_fractional_steps_after_load",
             "tick_tags_round_via_the_same_decimal_reader_as_logic_constants",
+            "decimal_commands_and_radices_consume_individual_utf16_units",
             "processors_share_the_logic_random_stream_sent_in_state_snapshots",
         ], "CheckTime", f"OK clock build={target.build} frames=16384 globals=81920 draws=4096 snapshots=64")
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [

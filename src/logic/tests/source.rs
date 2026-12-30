@@ -79,6 +79,18 @@ set value "other;#""###.into(),7),
         ("noop;".repeat(999)+"set value 1;set value 2",1002),
         ("noop;".repeat(1000)+"jump missing always 0 0",2),
     ];
+    for text in [
+        r#"set value "\u０３Ａ９\u０３ａ９""#,
+        r#"set value "\u٠٢٤۶""#,
+        r#"set value "\u0𝟘0""#,
+        "jump -2147483648 always 0 0",
+        "jump 𝟙 always 0 0",
+    ] {
+        cases.push((text.into(), 1));
+    }
+    for page in ["０２", "+٠२", "-２"] {
+        cases.push((format!("jump {page} always 0 0;set value 5;set value 8"), 3));
+    }
     for i in [-5, -1, 0, 1, 2, 3, 4, 99, 1000] {
         cases.push((
             format!("op add value value 1;jump {i} always 0 0;set value 9"),
@@ -105,6 +117,26 @@ set value "other;#""###.into(),7),
         "π",
         "@degToRad",
         "@radToDeg",
+        "１",
+        "+１",
+        "١٢.٣",
+        "१e۲",
+        "1e-२",
+        "+.۴",
+        "1٢٣.4",
+        "0.12345678901234567٩0",
+        "0.123456789012345678٩",
+        "0xＦF",
+        "0x００００００００００００００００１",
+        "0x0ＦＦＦＦＦＦＦＦＦＦＦＦＦＦＦＦ",
+        "-0x１ａ",
+        "0b١٠١",
+        "0b𝟙",
+        "%ＦＦＤＡ１０",
+        "%０１０２0３０４",
+        "%-1+aff",
+        "%𝟙ffff",
+        "%0𝟙fff",
         "0x8000000000000000",
         "0xffffffffffffffff",
         "-0xffffffffffffffff",
@@ -229,7 +261,7 @@ set value "other;#""###.into(),7),
             }
         }
     }
-    assert_eq!(counts, [1558, 18, 2745]);
+    assert_eq!(counts, [1586, 21, 2776]);
     if let Some(dir) = std::env::var_os("OXIDE_BUILDING_FIXTURES") {
         std::fs::write(std::path::Path::new(&dir).join("source.bin"), data).unwrap();
     }

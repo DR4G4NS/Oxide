@@ -460,7 +460,7 @@ fn is_structural_or_client_noop(name: &str) -> bool {
 impl Assembler {
     /// Resolves a jump target token: numeric instruction index or named label.
     fn resolve_label(&self, token: &str) -> i32 {
-        parse_i32(token)
+        crate::engine::arc_number::index(token)
             .or_else(|| self.labels.get(token).copied())
             .unwrap_or(-1)
     }
@@ -1708,27 +1708,53 @@ fn parse_cond(token: &str) -> Option<Cond> {
     })
 }
 
+fn color_literal(hex: &str) -> Option<f64> {
+    use crate::engine::arc_number::digit;
+
+    // Channels occupy exactly two UTF-16 units. An invalid pair gives
+    // zero for just that channel, even when it spans a surrogate pair.
+    let mut units = hex.encode_utf16();
+    let mut packed = 0u32;
+    for shift in [24, 16, 8, 0] {
+        let Some(first) = units.next() else {
+            return (shift == 0).then(|| f64::from_bits(u64::from(packed | 255)));
+        };
+        let second = units.next()?;
+        let channel = (|| {
+            let low = digit(char::from_u32(u32::from(second))?, 16)?;
+            Some(match char::from_u32(u32::from(first))? {
+                '+' => low,
+                '-' => low.wrapping_neg(),
+                high => digit(high, 16)? * 16 + low,
+            })
+        })()
+        .unwrap_or(0);
+        packed |= channel << shift;
+    }
+    units
+        .next()
+        .is_none()
+        .then(|| f64::from_bits(u64::from(packed)))
+}
+
 fn parse_number(token: &str) -> Option<f64> {
     if token.starts_with("@color") || token.starts_with("%[") {
         return source::color(token);
     }
     if let Some(hex) = token.strip_prefix('%') {
-        if !matches!(hex.len(), 6 | 8) || !hex.is_ascii() {
-            return None;
-        }
-        let mut color = [255; 4];
-        for (channel, pair) in color.iter_mut().zip(hex.as_bytes().as_chunks::<2>().0) {
-            *channel = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).unwrap_or(0);
-        }
-        return Some(f64::from_bits(u64::from(u32::from_be_bytes(color))));
+        return color_literal(hex);
     }
     let unsigned = token.strip_prefix(['+', '-']).unwrap_or(token);
-    for (prefix, radix) in [("0b", 2), ("0x", 16)] {
+    for (prefix, shift) in [("0b", 1), ("0x", 4)] {
         if let Some(body) = unsigned.strip_prefix(prefix) {
-            if body.starts_with(['+', '-']) {
+            let significant = body.trim_start_matches('0');
+            if body.is_empty() || significant.chars().count() > 64 / shift {
                 return None;
             }
-            let value = u64::from_str_radix(body, radix).ok()? as i64;
+            let value = significant.chars().try_fold(0_u64, |value, c| {
+                let digit = crate::engine::arc_number::digit(c, 1 << shift)?;
+                Some((value << shift) | u64::from(digit))
+            })? as i64;
             return Some(if token.starts_with('-') {
                 value.wrapping_neg()
             } else {
@@ -1742,10 +1768,6 @@ fn parse_number(token: &str) -> Option<f64> {
     }
     let value = crate::engine::arc_number::parse(token)?;
     (!value.is_nan()).then_some(if value.is_finite() { value } else { 0. })
-}
-
-fn parse_i32(token: &str) -> Option<i32> {
-    token.parse::<i32>().ok()
 }
 
 fn parse_status_clear(token: &str) -> Option<bool> {

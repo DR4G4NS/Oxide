@@ -28,7 +28,7 @@ fn quoted(input: &mut Input<'_>) -> Result<String, &'static str> {
                     for _ in 0..4 {
                         let digit = input
                             .next()
-                            .and_then(|ch| ch.to_digit(16))
+                            .and_then(|ch| crate::engine::arc_number::digit(ch, 16))
                             .ok_or("invalid Unicode escape")?;
                         word = (word << 4) | digit as u16;
                     }
@@ -171,7 +171,7 @@ pub(super) fn read(
         let words = &statement.tokens;
         if words[0] == "jump"
             && words.len() >= 2
-            && words[1].parse::<i32>().is_err()
+            && crate::engine::arc_number::index(&words[1]).is_none()
             && !labels.contains_key(&words[1])
         {
             return Err(format!(

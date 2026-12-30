@@ -71,6 +71,23 @@ public final class CheckTime {
         }
     }
 
+    private static void digits(Path root) throws Exception {
+        int checked = 0;
+        try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(root.resolve("digits.bin"))))) {
+            for (int radix : new int[]{2, 10, 16}) {
+                for (int value = 0; value <= Character.MAX_VALUE; value++) {
+                    int expected = arc.util.Strings.parseInt(String.valueOf((char)value), radix, -1);
+                    int actual = in.readByte();
+                    if (actual != expected) throw new AssertionError("base " + radix + " code unit " + value +
+                        " Rust=" + actual + " JAR=" + expected);
+                    checked++;
+                }
+            }
+            if (in.read() != -1) throw new AssertionError("extra digits");
+        }
+        System.out.println("OK Arc digits=" + checked);
+    }
+
     private static void decimals(Path root) throws Exception {
         int read = 0, ticks = 0, literals = 0;
         var tags = new arc.struct.StringMap();
@@ -92,7 +109,7 @@ public final class CheckTime {
                 read++;
             }
         }
-        if (read != 8225 || ticks != 0 || literals != 0)
+        if (read != 8237 || ticks != 0 || literals != 0)
             throw new AssertionError("tested=" + read + " clock differences=" + ticks + " decimal differences=" + literals);
         System.out.println("OK decimal clocks=" + read + " literals=" + read);
     }
@@ -136,6 +153,7 @@ public final class CheckTime {
         }
         random(Path.of(args[0]));
         decimals(Path.of(args[0]));
+        digits(Path.of(args[0]));
         System.out.println("OK clock build=" + Version.buildString() + " frames=" + frames + " globals=" + frames * names.length
             + " draws=4096 snapshots=64");
     }

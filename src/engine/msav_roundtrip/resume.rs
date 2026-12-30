@@ -115,11 +115,7 @@ impl Round {
                     }),
             }
         };
-        let wave = get("wave")
-            .unwrap_or("0")
-            .parse::<u32>()
-            .ok()
-            .filter(|&v| v <= i32::MAX as u32)
+        let wave = crate::engine::arc_number::nonnegative(get("wave").unwrap_or("0"))
             .ok_or_else(|| Error::new(ErrorKind::InvalidData, "invalid MSAV wave"))?;
         let mode = if rules.pvp {
             GameMode::Pvp
