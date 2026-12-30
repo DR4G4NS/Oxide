@@ -487,6 +487,16 @@ shares unchanged branches between relays. A JSON save writes each shared
 branch once. The decoder accepts only backward references with decreasing
 split bits, bounding the depth by the width of a packed position.
 
+Generic crafters use one cursor for a finished item and the periodic
+transfer of an item from storage. They share the world's ordered
+[neighbour lists](src/network/economy/heat/contacts.rs) with the heat
+simulation. The first scan orders existing buildings by identity, then
+new neighbours append in placement order. A replacement triggers a fresh
+scan before it joins. Every transfer still checks the live footprint and
+team. Non-thermal crafters use the optional `terrain.heat.outputs` array,
+so older readers can continue to validate the original `sites` array.
+Loading an older checkpoint rebuilds missing lists.
+
 A [JSON checkpoint](src/network/buildings/activity/checkpoint.rs) stores
 the resulting order, sleeping positions and partial idle timers when
 the default registration order would lose state. Saving reconciles a
@@ -989,7 +999,7 @@ Enforced by `tools/dashmap_guard` (DM001–DM005) and `tools/architecture_guard.
 
 - `DynamicTile.config` still shares a physical type with legacy tails.
 - `listener` / `economy` remain large; extraction belongs in an explicit architecture task.
-- A router between existing neighbours can choose a different port than the reference JVM. See [gaps.md](gaps.md).
+- A router or crafter between existing neighbours can choose a different port than the reference JVM. See [gaps.md](gaps.md).
 - Product gaps (Erekir, units, projectiles, AI): [README.md](README.md).
 
 ## Minimum evidence for a wire change

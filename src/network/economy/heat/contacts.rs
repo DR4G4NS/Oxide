@@ -9,6 +9,12 @@ use crate::{game::content::block_stats, network::world::BuildingIdentity};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+// A crafter which consumes or generates heat uses the same ordered
+// proximity for resource transfers and heat propagation.
+pub(crate) fn stores_order(block: i16) -> bool {
+    crate::network::economy::crafting::handles(block) || tracks(block)
+}
+
 pub(crate) fn tracks(block: i16) -> bool {
     handles(block) || crate::game::turrets::turret(block).is_some_and(|t| t.heat > 0.)
 }
@@ -43,7 +49,7 @@ impl Contacts {
     }
 
     pub(crate) fn missing(&self, t: &DynamicTile) -> bool {
-        tracks(t.block) && self.peers(t).is_none()
+        stores_order(t.block) && self.peers(t).is_none()
     }
     pub(crate) fn replace(&mut self, id: BuildingIdentity, peers: Vec<i32>) {
         self.at(id).peers = Some(peers);
@@ -62,7 +68,7 @@ impl Contacts {
     pub(crate) fn remove(&mut self, p: i32) {
         self.sites.remove(&p);
     }
-    pub(super) fn peers(&self, t: &DynamicTile) -> Option<&[i32]> {
+    pub(crate) fn peers(&self, t: &DynamicTile) -> Option<&[i32]> {
         self.site(t)?.peers.as_deref()
     }
     pub(super) fn updated(&mut self, t: &DynamicTile, seen: Seen) {
@@ -95,23 +101,32 @@ impl Contacts {
             return None;
         }
         let mut writer = seen::Writer::default();
-        let mut current = tiles.iter().filter(|t| tracks(t.block)).collect::<Vec<_>>();
-        current.sort_unstable_by_key(|t| t.position);
-        let sites = current
-            .into_iter()
-            .filter_map(|t| {
-                let entry = self.site(t)?;
-                let root = entry.seen.as_ref().and_then(|s| writer.root(s));
-                Some(SavedSite {
-                    pos: t.position,
-                    age: t.generation,
-                    peers: entry.peers.clone(),
-                    root,
-                })
-            })
+        let mut current = tiles
+            .iter()
+            .filter(|t| stores_order(t.block))
             .collect::<Vec<_>>();
-        (!sites.is_empty()).then_some(Snapshot {
+        current.sort_unstable_by_key(|t| t.position);
+        let mut sites = Vec::new();
+        let mut outputs = Vec::new();
+        for tile in current {
+            let Some(entry) = self.site(tile) else {
+                continue;
+            };
+            let row = SavedSite {
+                pos: tile.position,
+                age: tile.generation,
+                peers: entry.peers.clone(),
+                root: entry.seen.as_ref().and_then(|s| writer.root(s)),
+            };
+            if tracks(tile.block) {
+                sites.push(row);
+            } else {
+                outputs.push(row);
+            }
+        }
+        (!sites.is_empty() || !outputs.is_empty()).then_some(Snapshot {
             sites,
+            outputs,
             nodes: writer.nodes,
         })
     }
@@ -120,6 +135,10 @@ impl Contacts {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Snapshot {
     sites: Vec<SavedSite>,
+    // Keep non-thermal crafters separate so older readers still accept
+    // every site in the existing heat network.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    outputs: Vec<SavedSite>,
     nodes: Vec<seen::Saved>,
 }
 
@@ -137,14 +156,22 @@ impl Snapshot {
         tiles: &dashmap::DashMap<i32, DynamicTile>,
         within: impl Fn(i32) -> bool,
     ) -> Option<Contacts> {
-        if self.sites.len() > tiles.len() {
+        if self.sites.len().saturating_add(self.outputs.len()) > tiles.len() {
             return None;
         }
         let roots = seen::read(&self.nodes, &within)?;
         let mut contacts = Contacts::default();
-        for row in &self.sites {
+        let rows = self
+            .sites
+            .iter()
+            .map(|row| (row, true))
+            .chain(self.outputs.iter().map(|row| (row, false)));
+        for (row, thermal) in rows {
             let t = tiles.get(&row.pos)?;
-            if !tracks(t.block) || t.generation != row.age || contacts.sites.contains_key(&row.pos)
+            if tracks(t.block) != thermal
+                || !stores_order(t.block)
+                || t.generation != row.age
+                || contacts.sites.contains_key(&row.pos)
             {
                 return None;
             }

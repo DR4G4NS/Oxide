@@ -140,10 +140,15 @@ fn edge_buildings(world: &DynamicWorld, t: &DynamicTile) -> Vec<(u64, i32, i16)>
 /// their order but can never authorize delivery to an unrelated tile.
 pub(crate) fn neighbors(world: &DynamicWorld, t: &DynamicTile) -> Vec<(i32, i16)> {
     let mut orders = edge_buildings(world, t);
+    let contacts =
+        crate::network::economy::crafting::handles(t.block).then(|| world.strategy.heat.lock());
     let proximity = match t.building_data.as_deref() {
         Some(BuildingData::Router(r)) => r.proximity.as_deref().unwrap_or_default(),
         Some(BuildingData::Unloader(u)) => u.proximity.as_deref().unwrap_or_default(),
-        _ => &[],
+        _ => contacts
+            .as_ref()
+            .and_then(|c| c.peers(t))
+            .unwrap_or_default(),
     };
     orders.sort_by_key(|&(n, p, _)| {
         (

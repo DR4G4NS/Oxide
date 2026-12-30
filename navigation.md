@@ -980,11 +980,21 @@ the [perimeter iterator](src/network/buildings/router.rs) against
 `Edges.getEdges` for every block, including the order of all 3,752 offsets.
 Only the geometry of the 16 sizes is shared. Each transfer checks the
 current neighbours, their ownership and the saved order.
+
+[TraceCraftPorts](tools/inspect/TraceCraftPorts.java) runs in the same
+probe. Each reader measures 5,760 smelter updates with eight routers.
+It checks 798 deliveries, including first outputs after construction,
+replacement and temporary closures. Rust also restarts from JSON twice
+per run. The 48 snapshot bodies include the exact progress fraction
+before and after a native reload. Only building identities pass from
+Java to the simulation. The expected order, destinations and stock
+are used for assertions.
+
 [CheckDrills](tools/inspect/CheckDrills.java) includes twelve rebuilt ore
 layouts among its 80 cases. Run the corresponding Rust checks together.
 
 ```bash
-cargo test --locked --lib -- --test-threads=1 rebuilt_map_drills per_item_router_cycles router_placement_native drill_trace_checks_mixed
+cargo test --locked --lib -- --test-threads=1 rebuilt_map_drills per_item_router_cycles router_placement_native smelter_output drill_trace_checks_mixed
 ```
 
 ### Logic source and execution

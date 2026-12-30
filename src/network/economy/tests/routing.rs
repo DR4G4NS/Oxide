@@ -6,6 +6,8 @@ use crate::network::{
     wire::encode_block_snapshot,
 };
 
+mod outputs;
+
 const CENTER: i32 = (16 << 16) | 16;
 
 #[test]

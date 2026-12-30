@@ -54,7 +54,7 @@ pub(crate) fn after_rotation(world: &DynamicWorld, tile: &crate::network::world:
     use super::router::{proximity, Router};
     if matches!(tile.block, 270 | 439)
         || Router::tracks(tile.block)
-        || crate::network::economy::heat::contacts::tracks(tile.block)
+        || crate::network::economy::heat::contacts::stores_order(tile.block)
     {
         proximity::initialize(world, tile, None);
     }

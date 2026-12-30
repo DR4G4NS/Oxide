@@ -5,7 +5,7 @@ use super::{
     super::{logic_io, unloader},
     edge_buildings, edge_offsets, Router,
 };
-use crate::network::economy::heat::contacts::tracks as thermal;
+use crate::network::economy::heat::contacts::stores_order;
 use crate::network::world::{BuildingIdentity, DynamicTile, DynamicWorld};
 
 /// Java uses Object.hashCode for buildings. An MSAV carries no JVM object
@@ -58,7 +58,7 @@ pub(crate) fn ordered_with(
 
 pub(crate) fn initialize(world: &DynamicWorld, tile: &DynamicTile, removing: Option<i32>) {
     let order = ordered_peers(world, tile, removing);
-    if thermal(tile.block) {
+    if stores_order(tile.block) {
         world.strategy.heat.lock().replace(tile.identity(), order);
         return;
     }
@@ -78,10 +78,12 @@ pub(crate) fn initialize(world: &DynamicWorld, tile: &DynamicTile, removing: Opt
 }
 
 pub(crate) fn changed(world: &DynamicWorld, pos: i32, block: i16, team: Option<u8>) {
-    if team.is_none() && thermal(block) {
+    if team.is_none() && stores_order(block) {
         world.strategy.heat.lock().remove(pos);
     }
-    if team.is_some() && (matches!(block, 270 | 439) || Router::tracks(block) || thermal(block)) {
+    if team.is_some()
+        && (matches!(block, 270 | 439) || Router::tracks(block) || stores_order(block))
+    {
         if let Some(tile) = world
             .tiles
             .get(&pos)
@@ -105,7 +107,7 @@ pub(crate) fn changed(world: &DynamicWorld, pos: i32, block: i16, team: Option<u
             continue;
         }
         let Some(mut peer) = world.tiles.get_mut(&center).filter(|b| {
-            matches!(b.block, 270 | 439) || Router::tracks(b.block) || thermal(b.block)
+            matches!(b.block, 270 | 439) || Router::tracks(b.block) || stores_order(b.block)
         }) else {
             continue;
         };
@@ -118,7 +120,7 @@ pub(crate) fn changed(world: &DynamicWorld, pos: i32, block: i16, team: Option<u
             continue;
         }
         let append = Some(peer.team) == team;
-        if thermal(peer.block) {
+        if stores_order(peer.block) {
             let identity = peer.identity();
             drop(peer);
             world.strategy.heat.lock().attach(identity, pos, append);
