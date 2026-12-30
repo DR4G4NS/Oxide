@@ -1716,6 +1716,16 @@ restores at steps 11, 28 and 38, checks storage while an aircraft is
 being advanced and verifies cleanup of each retired ID.
 Run `cargo test --locked --lib wrecks::restart::control::tasks -- --test-threads=1`.
 
+[CheckFallingEffects](tools/inspect/CheckFallingEffects.java) follows six
+aircraft through 13 ordered status lists on the live unit pass. The 78 cases
+compare 3,379 body samples, 34 death calls and 66 removals. Seven death and
+removal calls occur on the same tick. A burning pulse before an overdrive
+heal kills a hull with 0.166 health. Reversing the entries lets it survive.
+A restored body that recovers above zero resumes normal flight, including
+the Oct's field regeneration on that turn. Rust repeats all cases through
+JSON restarts before ticks 6, 23 and 41. Run `cargo test --locked --lib
+wrecks::restart::effects -- --test-threads=1`.
+
 [CheckFallingFreight](tools/inspect/CheckFallingFreight.java) compares
 45 descents across nine types. A privileged processor still has a reference
 after a kill. Normal `payTake` and `payDrop` require an active controller.

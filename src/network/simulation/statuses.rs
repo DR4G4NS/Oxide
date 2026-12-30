@@ -1,12 +1,12 @@
 //! StatusComp and UnitComp run in the same group slot. A pulse from an
 //! earlier owner is already present when a later recipient ticks statuses.
 use crate::network::{
-    combat::{abilities, kill_enemy, limits},
+    combat::{abilities, finish_enemy_death, limits},
     economy::encode_unit_despawn_frame_legacy,
     outbound::FrameEmit,
     units::{
         activity, controller::unit_is_player_controlled, detach_unit_control, terrain,
-        tick_after_motion, tick_unit_statuses_with_floor,
+        tick_after_motion,
     },
     world::DynamicWorld,
 };
@@ -49,16 +49,9 @@ impl<'a> StatusTicks<'a> {
             }
             return true;
         };
-        let (changed, at) = if live {
-            tick_after_motion(&mut unit, world, dt)
-        } else {
-            (
-                tick_unit_statuses_with_floor(&mut unit, world, dt),
-                (unit.x, unit.y),
-            )
-        };
-        self.changed |= changed;
-        let body = if live && unit.health > 0. {
+        let (status, at) = tick_after_motion(&mut unit, world, dt, live);
+        self.changed |= status.changed;
+        let body = if live && !status.lethal && unit.health > 0. {
             terrain::Body::at(&unit, at)
         } else {
             None
@@ -86,13 +79,13 @@ impl<'a> StatusTicks<'a> {
                 .as_ref()
                 .is_some_and(|keep| !keep[usize::from(unit.team)])
             && crate::game::unit_types::unit_stats(unit.unit_type).is_some_and(|s| s.killable);
-        if unit.health <= 0. || drowned || retired {
+        if unit.health <= 0. || status.lethal || drowned || retired {
             let (kind, elevation) = (unit.unit_type, unit.elevation);
             if !crate::game::content::unit_movement(kind).flying {
                 (unit.x, unit.y) = at;
             }
             drop(unit);
-            kill_enemy(world, out, id);
+            finish_enemy_death(world, out, id, status.lethal);
             if live {
                 crate::network::combat::finish_fatal_turn(world, out, id, kind, elevation, dt);
             }

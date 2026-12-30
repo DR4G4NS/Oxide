@@ -105,6 +105,14 @@ authorize a transfer. [Processor orders](src/logic/view.rs) resolve
 the worker before accessing storage and release each guard before
 accessing the next entity. The transfer clock retires with the ID.
 
+Status durations keep running in flight. The status pass records a lethal
+hit as it happens, so healing later in the same list can raise health
+while the aircraft remains dead. A JSON fall with positive health requires
+the optional `healed` marker and an inactive controller. On a native load
+the death flag is clear. A restored hull that recovers above zero before
+another kill finishes its turn in the same slot and resumes live updates
+on the next frame.
+
 A restored aircraft can enter a payload building during its descent.
 [Selection](src/network/economy/factories/pilot.rs) removes the aircraft
 from the falling group and checks the receiver generation again. If that

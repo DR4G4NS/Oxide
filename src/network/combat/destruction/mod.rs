@@ -158,12 +158,24 @@ fn remains(unit: &EnemyUnit, spawned_by_core: bool) -> Remains {
 }
 
 /// True while a falling unit still owns its slot in Groups.unit.
-pub(super) fn unit_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUnit) -> bool {
-    fall(world, out, unit, unit.spawned_by_core)
+pub(super) fn unit_death(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    unit: &EnemyUnit,
+    during_status: bool,
+) -> bool {
+    // In a status turn the lethal effect has already run. Later effects
+    // can restore health while leaving the transient death flag set.
+    let health = if during_status {
+        unit.health
+    } else {
+        unit.health.min(0.)
+    };
+    fall(world, out, unit, unit.spawned_by_core, health)
 }
 
 pub(super) fn avatar_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUnit) {
-    if !fall(world, out, unit, true) {
+    if !fall(world, out, unit, true, unit.health.min(0.)) {
         world.release_unit_slot(unit.id);
     }
 }
@@ -188,7 +200,7 @@ fn new_fall(
             .then(|| crate::network::units::tether::falling_home(world, &mut body)),
         unit: body,
         previous: (unit.x, unit.y),
-        health: unit.health.min(0.),
+        health: unit.health,
         shield: unit.shield,
         armor: super::damage::unit_effective_armor(unit),
         health_multiplier: crate::network::units::StatusContainer::status_aggregate(unit).health,
@@ -207,13 +219,15 @@ fn fall(
     out: &dyn FrameEmit,
     unit: &EnemyUnit,
     spawned_by_core: bool,
+    health: f32,
 ) -> bool {
     let Some(stats) = unit_stats(unit.unit_type) else {
         return false;
     };
     let movement = unit_movement(unit.unit_type);
     if movement.flying && stats.create_wreck {
-        let wreck = new_fall(world, unit, spawned_by_core, stats);
+        let mut wreck = new_fall(world, unit, spawned_by_core, stats);
+        wreck.health = health;
         world
             .game_state
             .extras

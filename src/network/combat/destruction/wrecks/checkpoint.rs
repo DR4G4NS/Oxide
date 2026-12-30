@@ -30,6 +30,7 @@ impl Wreck {
             drag: self.drag,
             orphan: self.orphan,
             controller_active: self.controller_active,
+            healed: self.health > 0.,
         }
     }
 }
@@ -163,7 +164,15 @@ impl Fall {
             && self.drag >= 0.
             && self.drag <= 1000.
             && (!self.orphan || body.spawned_by_core)
-            && falling_body(body)
+            && if self.healed {
+                !self.controller_active
+                    && body.health > 0.
+                    && unit_movement(body.unit_type).flying
+                    && unit_stats(body.unit_type)
+                        .is_some_and(|s| s.create_wreck && body.health <= s.health)
+            } else {
+                falling_body(body)
+            }
     }
 }
 
@@ -200,6 +209,7 @@ pub(crate) fn restore_falls(w: &DynamicWorld, checkpoint: Option<Vec<Fall>>) {
                     drag: unit_stats(u.unit_type)?.drag,
                     orphan: u.spawned_by_core,
                     controller_active: true,
+                    healed: false,
                 })
             })
             .collect(),

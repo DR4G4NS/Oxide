@@ -17,6 +17,7 @@ use crate::{
 use std::{fs, path::PathBuf};
 
 mod control;
+mod effects;
 mod loader;
 mod orders;
 mod targets;
@@ -248,7 +249,7 @@ fn fall_records_require_one_matching_aircraft_and_an_exclusive_lifecycle() {
     let loaded = read().unwrap();
     assert_eq!(loaded.falls.len(), 1);
     assert_eq!(loaded.enemies[0].id, id);
-    for case in 0..9 {
+    for case in 0..12 {
         let mut changed = source.clone();
         match case {
             0 => changed["falls"][0]["id"] = json!(id + 1),
@@ -262,6 +263,12 @@ fn fall_records_require_one_matching_aircraft_and_an_exclusive_lifecycle() {
             5 => changed["enemies"][0]["unit_type"] = json!(0),
             6 => changed["enemies"][0]["health"] = json!(1.),
             7 => changed["enemies"] = json!([]),
+            8 => changed["falls"][0]["healed"] = json!(true),
+            9 | 10 => {
+                changed["falls"][0]["healed"] = json!(true);
+                changed["falls"][0]["controller_active"] = json!(case == 9);
+                changed["enemies"][0]["health"] = json!(if case == 9 { 1. } else { 1_000_000. });
+            }
             _ => changed["falls"][0]["drag"] = json!(1001.),
         }
         fs::write(&path, serde_json::to_vec(&changed).unwrap()).unwrap();

@@ -55,6 +55,9 @@ pub(crate) struct Fall {
     pub orphan: bool,
     #[serde(default)]
     pub controller_active: bool,
+    /// A killed unit may regain health without clearing the death flag.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub healed: bool,
 }
 
 #[derive(Clone, Debug)]

@@ -19,6 +19,8 @@ struct Vitals {
     maximum: f32,
     armor: f32,
     killable: bool,
+    aircraft: bool,
+    lethal: bool,
     rule: f32,
 }
 
@@ -39,6 +41,9 @@ impl Vitals {
             maximum: stats.map_or(health, |s| s.health),
             armor,
             killable: stats.is_none_or(|s| s.killable),
+            aircraft: stats.is_some_and(|s| s.create_wreck)
+                && crate::game::content::unit_movement(kind).flying,
+            lethal: false,
             rule,
         }
     }
@@ -54,7 +59,7 @@ impl Vitals {
     fn apply(&mut self, agg: StatusAggregate, impact: StatusImpact) {
         let raw = match impact {
             StatusImpact::Heal(amount) => {
-                if self.health > 0. {
+                if self.aircraft || self.health > 0. {
                     self.health = (self.health + amount).min(self.maximum);
                 }
                 return;
@@ -73,7 +78,13 @@ impl Vitals {
         let absorbed = self.shield.max(0.).min(scaled);
         self.shield -= absorbed;
         if self.killable && scaled > absorbed {
-            self.health = (self.health - (scaled - absorbed)).max(0.);
+            self.health -= scaled - absorbed;
+            self.lethal |= self.health <= 0.;
+            // The remaining hull determines whether an aircraft lands
+            // on this turn or keeps falling for another one.
+            if !self.aircraft {
+                self.health = self.health.max(0.);
+            }
         }
     }
 }
@@ -85,6 +96,14 @@ pub(crate) fn scaled_damage(amount: f32, health: f32, rule: f32) -> f32 {
     }
     let damage = amount / health / rule.max(0.000_001);
     damage.max(0.)
+}
+
+/// The health at the end of a status list may be positive even if an
+/// earlier entry killed the hull. The call cannot be undone by a later heal.
+#[derive(Default)]
+pub(crate) struct StatusUpdate {
+    pub changed: bool,
+    pub lethal: bool,
 }
 
 pub(crate) trait StatusContainer {
@@ -158,9 +177,15 @@ pub(crate) trait StatusContainer {
     }
 
     fn tick_statuses_scaled(&mut self, delta: f32, kind: i16, rule: f32) -> bool {
+        self.tick_status_damage(delta, kind, rule).changed
+    }
+
+    /// A negative-health native restore has a controller until the first
+    /// damaging effect penetrates its shield. Expiry alone is not a kill.
+    fn tick_status_damage(&mut self, delta: f32, kind: i16, rule: f32) -> StatusUpdate {
         if self.status_effect() < 0 && self.statuses_ref().is_empty() {
             self.set_status_aggregate_cache(StatusAggregate::default());
-            return false;
+            return StatusUpdate::default();
         }
         let mut vitals = Vitals::new(kind, self, rule);
         let (effect, time, statuses) = self.status_fields();
@@ -173,7 +198,11 @@ pub(crate) trait StatusContainer {
             });
         (*effect, *time) = crate::game::status::sync_legacy_view(statuses);
         self.set_status_aggregate_cache(agg);
-        vitals.commit(self) || changed
+        let lethal = vitals.lethal;
+        StatusUpdate {
+            changed: vitals.commit(self) || changed,
+            lethal,
+        }
     }
 
     fn status_multipliers_composite(&self) -> (f32, f32, f32) {
@@ -354,7 +383,7 @@ pub(crate) fn tick_unit_statuses_with_floor(
     world: &crate::network::world::DynamicWorld,
     delta_ticks: f32,
 ) -> bool {
-    tick_at(unit, world, delta_ticks, (unit.x, unit.y))
+    tick_at(unit, world, delta_ticks, (unit.x, unit.y)).changed
 }
 
 /// A controller integrates velocity before steering. StatusComp observes
@@ -364,16 +393,15 @@ pub(crate) fn tick_after_motion(
     unit: &mut EnemyUnit,
     world: &DynamicWorld,
     dt: f32,
-) -> (bool, (f32, f32)) {
+    live: bool,
+) -> (StatusUpdate, (f32, f32)) {
     use crate::network::combat::world_to_tile;
     let chassis = unit_stats(unit.unit_type).is_some_and(|s| s.tank || s.crawl || s.leg_count > 0);
-    if (!chassis && !unit_receives_floor_status(unit.unit_type, unit.elevation))
+    if !live
+        || (!chassis && !unit_receives_floor_status(unit.unit_type, unit.elevation))
         || matches!(unit.authority, UnitAuthority::Player { .. })
     {
-        return (
-            tick_unit_statuses_with_floor(unit, world, dt),
-            (unit.x, unit.y),
-        );
+        return (tick_at(unit, world, dt, (unit.x, unit.y)), (unit.x, unit.y));
     }
     let (dx, dy) = (unit.velocity_x * dt, unit.velocity_y * dt);
     let limited = world.wave_rules.read().limit_map_area;
@@ -394,9 +422,14 @@ pub(crate) fn tick_after_motion(
     (tick_at(unit, world, dt, at), at)
 }
 
-fn tick_at(unit: &mut EnemyUnit, world: &DynamicWorld, delta_ticks: f32, at: (f32, f32)) -> bool {
+fn tick_at(
+    unit: &mut EnemyUnit,
+    world: &DynamicWorld,
+    delta_ticks: f32,
+    at: (f32, f32),
+) -> StatusUpdate {
     reapply_floor_status(unit, world, at.0, at.1, unit.unit_type, unit.elevation);
-    unit.tick_statuses_scaled(
+    unit.tick_status_damage(
         delta_ticks,
         unit.unit_type,
         unit_health_rule(world, unit.team),

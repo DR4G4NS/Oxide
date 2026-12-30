@@ -1577,6 +1577,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "falling_carriers_observe_logic_transfer_clocks_and_privileged_cargo_changes",
             "processor_entry_suspends_the_native_fall_until_payload_discharge",
         ], "CheckFallingFreight", f"OK falling freight build={target.build} cases=45 samples=2250")
+        fixture_probe(jar_path, tmp_path, "OXIDE_FALL_EFFECTS", [
+            "falling_statuses_expire_damage_heal_and_preserve_order_through_restart",
+        ], "CheckFallingEffects", f"OK falling effects build={target.build} cases=78")
         fixture_probe(jar_path, tmp_path, "OXIDE_FALL_LOADER", [
             "manifold_tether_observes_original_loader_through_death_and_native_descent",
         ], "CheckFallingLoader", f"OK falling loader build={target.build} cases=8 ticks=240 "

@@ -204,7 +204,7 @@ fn convert(
                 {
                     out.broadcast(frame);
                 }
-                if !super::unit_death(world, out, &u) {
+                if !super::unit_death(world, out, &u, false) {
                     world.unregister_unit_group(u.id);
                 }
             }

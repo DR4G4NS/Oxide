@@ -73,7 +73,7 @@ pub(crate) fn update_unit_group(
     };
     let mut changed = false;
     for id in detached {
-        changed |= advance_wreck(world, out, dt, id);
+        changed |= advance_wreck(world, out, dt, id, false);
     }
     loop {
         let Some(id) = world.unit_group_order.lock().next_turn() else {
@@ -87,7 +87,7 @@ pub(crate) fn update_unit_group(
         {
             live(id);
         } else if !editor || falling.contains(&id) {
-            changed |= advance_wreck(world, out, dt, id);
+            changed |= advance_wreck(world, out, dt, id, false);
         }
     }
     missing.sort_unstable();
@@ -129,7 +129,7 @@ pub(crate) fn finish_fatal_turn(
         return;
     };
     if unit_movement(kind).flying && stats.create_wreck {
-        advance_wreck(world, out, dt, id);
+        advance_wreck(world, out, dt, id, true);
     } else {
         sample_fall(world, dt);
         if elevation - stats.fall_speed * dt < 0.001 {
@@ -144,7 +144,14 @@ pub(crate) fn finish_fatal_turn(
     }
 }
 
-fn advance_wreck(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32, id: i32) -> bool {
+fn advance_wreck(
+    world: &DynamicWorld,
+    out: &dyn super::FrameEmit,
+    dt: f32,
+    id: i32,
+    status_applied: bool,
+) -> bool {
+    use crate::network::units::StatusContainer;
     let queue = &world.game_state.extras.destruction;
     let Some(mut w) = queue.lock().begin_descent(id) else {
         return false;
@@ -171,6 +178,23 @@ fn advance_wreck(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32, id: 
     w.vy *= friction;
     w.drag = 0.01;
     w.unit.elevation = w.elevation;
+    // The live turn that triggered a death already ran this pass.
+    // Subsequent turns continue to consume durations in entry order.
+    if !status_applied && (w.unit.status_effect >= 0 || !w.unit.statuses.is_empty()) {
+        w.unit.health = w.health;
+        w.unit.shield = w.shield;
+        let kind = w.unit.unit_type;
+        let rule = super::super::unit_health_rule(world, w.unit.team);
+        let status = w.unit.tick_status_damage(dt, kind, rule);
+        w.health = w.unit.health;
+        w.shield = w.unit.shield;
+        w.health_multiplier = w.unit.status_aggregate().health;
+        w.armor = super::super::unit_effective_armor(&w.unit);
+        if status.lethal && w.controller_active {
+            w.controller_active = false;
+            super::super::damage::announce_death(out, id);
+        }
+    }
     if stats.mine_tier >= 0 {
         crate::network::units::mining::falling_work(world, &mut w.unit, dt);
     }
@@ -186,9 +210,16 @@ fn advance_wreck(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32, id: 
     // The impulse changes its next move, before a restored AI can steer.
     crate::network::units::repel_from_spawns(world, &mut w.unit, dt, false);
     (w.vx, w.vy) = (w.unit.velocity_x, w.unit.velocity_y);
-    sample_fall(world, dt);
-    w.elevation -= stats.fall_speed * dt;
-    let landed = w.elevation < 0.001 || w.health <= -stats.health * stats.wreck_health_multiplier;
+    // A controller restored from MSAV can heal its hull above zero
+    // before UnitComp decides to descend. Complete this turn's fields
+    // and steering, then move it back to the live list for the next tick.
+    let recovered = w.controller_active && w.health > 0.;
+    if !recovered {
+        sample_fall(world, dt);
+        w.elevation -= stats.fall_speed * dt;
+    }
+    let landed = !recovered
+        && (w.elevation < 0.001 || w.health <= -stats.health * stats.wreck_health_multiplier);
     let orphan = w.orphan
         || w.tether.is_some_and(|(pos, generation)| {
             world.tiles.get(&pos).is_none_or(|t| {
@@ -215,6 +246,12 @@ fn advance_wreck(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32, id: 
             }
             w.vx = w.unit.velocity_x;
             w.vy = w.unit.velocity_y;
+        }
+        if recovered {
+            let restored = w.snapshot();
+            queue.lock().finish_descent(None);
+            world.enemies.insert(id, restored);
+            return true;
         }
         queue.lock().finish_descent(Some(w));
         return false;

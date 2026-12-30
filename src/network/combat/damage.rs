@@ -336,13 +336,7 @@ pub(crate) fn damage_player(
             last.dead = false;
             let _ = emit(world, out, Scope::Single(session, Some(&last)));
         }
-        let mut payload = Vec::with_capacity(4);
-        use crate::network::codec::Writes;
-        if payload.write_i(unit_id).is_ok() {
-            if let Ok(frame) = frame_generated_packet(UNIT_DEATH_PACKET_ID, &payload, false) {
-                out.broadcast(frame);
-            }
-        }
+        announce_death(out, unit_id);
         if let Some(session) = final_session.filter(|s| s.controlled_unit == ControlledUnit::Core) {
             if let Some(body) = super::avatar::body_for(world, &session, profile.clone()) {
                 super::destruction::avatar_death(world, out, &body);
@@ -1796,10 +1790,25 @@ fn apply_incoming_unit_damage_scaled(
     crate::network::units::scaled_damage(armored, status_health, health_rule)
 }
 
+pub(super) fn announce_death(out: &dyn crate::network::outbound::FrameEmit, id: i32) {
+    if let Ok(frame) = frame_generated_packet(UNIT_DEATH_PACKET_ID, &id.to_be_bytes(), false) {
+        out.broadcast(frame);
+    }
+}
+
 pub(crate) fn kill_enemy(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
     target_id: i32,
+) {
+    finish_enemy_death(world, out, target_id, false)
+}
+
+pub(crate) fn finish_enemy_death(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    target_id: i32,
+    during_status: bool,
 ) {
     // UnitDeath is reliable and also retires IDs the client has never
     // seen. Each periodic record already carries a valid stack item.
@@ -1807,14 +1816,8 @@ pub(crate) fn kill_enemy(
     let Some(removed) = remove_body(world, target_id) else {
         return;
     };
-    let mut payload = Vec::with_capacity(4);
-    use crate::network::codec::Writes;
-    if payload.write_i(target_id).is_ok() {
-        if let Ok(frame) = frame_generated_packet(UNIT_DEATH_PACKET_ID, &payload, false) {
-            out.broadcast(frame);
-        }
-    }
-    let falling = super::destruction::unit_death(world, out, &removed);
+    announce_death(out, target_id);
+    let falling = super::destruction::unit_death(world, out, &removed, during_status);
     super::mounts::on_death(world, out, &removed);
     super::abilities::spawn_on_death(world, out, &removed);
     // The last body takes the parent's slot at removal. For an aircraft
