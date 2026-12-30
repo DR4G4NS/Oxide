@@ -956,7 +956,14 @@ decimal point. Another 196,608 checks compare all 65,536 UTF-16 units
 in bases 2, 10 and 16. Each decimal digit in the basic multilingual plane
 can contribute to the first 18 decimal places. Further digits must be ASCII.
 The MSAV reader checks both `tick` and `wavetime`.
-It rejects non-finite clocks. JSON stores both clocks with double precision.
+It rejects non-finite clocks. [CheckResumeSave](tools/inspect/CheckResumeSave.java)
+opens the same native save at process times 0 and 1,500.125. Both loads set
+the round tick to 1,061.75 and leave the interval clock alone. A fresh host
+starts timers at zero. A native reload and map rotation keep the elapsed
+timer time, so a late map tick alone cannot trigger AI reinforcements.
+JSON persists the round tick and interval clock separately in double
+precision. Older single-clock checkpoints still restore both from that value.
+The Rust regression also covers a rejected load and a JSON restart.
 Run `cargo test --locked --lib msav_roundtrip::resume -- --test-threads=1`.
 
 [CheckLogicSource](tools/inspect/CheckLogicSource.java) compares 1,586

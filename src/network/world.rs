@@ -437,6 +437,11 @@ pub struct PersistedWorld {
     /// Older checkpoints shared the elapsed clock.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) timer_time: Option<f64>,
+    /// Absolute interval time when a map switch leaves the process clock
+    /// ahead of the current round. Older readers ignore this extension
+    /// and keep their original single-clock behaviour on those saves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) carried_timer_time: Option<f64>,
     /// Global logic flags (setflag/getflag), persisted for save/load parity.
     /// Revision 12; absent in older saves.
     #[serde(default)]

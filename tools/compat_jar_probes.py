@@ -375,7 +375,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckSavedPlans", f"OK saved plans build={target.build} cases=6 groups=14 plans=15843 configs=11681 saves=1 joins=1")
         fixture_probe(jar_path, tmp_path, "OXIDE_RESUME_FIXTURES", [
             "native_msav_keeps_clocks_resources_and_named_statistics_through_official_saves",
-        ], "CheckResumeSave", f"OK resume build={target.build} wave=18 tick=1257.25 countdown=76.125 copper=299 counters=11",
+        ], "CheckResumeSave", f"OK resume build={target.build} wave=18 tick=1257.25 countdown=76.125 copper=299 counters=11 clocks=2",
             readback_key="OXIDE_RESUME_READBACK")
         fixture_probe(jar_path, tmp_path, "OXIDE_MOTION_FIXTURES", [
             "serialized_unit_order_and_velocity_survive_a_checkpoint_and_the_next_movement_step",

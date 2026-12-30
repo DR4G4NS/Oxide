@@ -73,7 +73,7 @@ fn check(w: &DynamicWorld, updated: bool) {
         if updated { 76.125 } else { 245.25 }
     );
     assert_eq!(
-        *state.simulation_time.read(),
+        state.simulation_time.tick(),
         if updated { 1257.25 } else { 1061.75 }
     );
     assert_eq!(*state.mode.read(), GameMode::Sandbox);
@@ -152,6 +152,46 @@ fn native_resume_publishes_a_valid_match_and_leaves_a_live_game_alone_on_invalid
     assert!(!Arc::ptr_eq(&observer.extras, &current.game_state.extras));
     check(&current, false);
     std::fs::remove_file(path()).unwrap();
+}
+
+#[test]
+fn native_load_and_rotation_keep_process_time_separate_from_the_round_tick() {
+    use crate::network::wire::{bootstrap::host_map, persistence::tile_tests::restarted};
+
+    let data = archived();
+    let w = load_msav_world(&data, &format!("oxide-clock-test-{}", std::process::id())).unwrap();
+    let time = w.game_state.simulation_time.clone();
+    let store = WorldStore::new(Arc::into_inner(w).unwrap());
+    let peers = DashMap::new();
+    assert_eq!(time.tick(), 1061.75);
+    assert_eq!(time.snapshot().timers, 0.);
+    for _ in 0..375 {
+        assert_eq!(time.advance(7.), 4.);
+    }
+    time.advance(0.125);
+    let before = time.snapshot();
+    assert_eq!(before.timers, 1500.125);
+    assert_eq!(before.tick, 3686.875);
+
+    // A rejected native save must leave both clocks untouched.
+    assert!(resume_match(&store, &peers, vec![0], "invalid", None).is_err());
+    assert_eq!(time.snapshot(), before);
+    resume_match(&store, &peers, data.clone(), "valid", None).unwrap();
+    assert_eq!(time.tick(), 1061.75);
+    assert_eq!(time.snapshot().timers, before.timers);
+    let current = store.load();
+    let clock = current.game_state.simulation_time.snapshot();
+    assert_eq!(clock, time.snapshot());
+    let boot = restarted(&current, "timer-checkpoint", &data);
+    assert_eq!(boot.game_state.simulation_time.snapshot(), clock);
+    host_map(&store, &peers, "maze", "survival", None).unwrap();
+    assert_eq!(time.tick(), 0.);
+    assert_eq!(time.snapshot().timers, before.timers);
+    assert_eq!(
+        store.load().game_state.simulation_time.snapshot(),
+        time.snapshot()
+    );
+    std::fs::remove_file(&store.load().save_path).unwrap();
 }
 
 #[test]

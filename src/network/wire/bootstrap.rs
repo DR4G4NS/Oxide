@@ -962,6 +962,11 @@ fn switch_match(
     // until decoding, entity restoration and network projection succeed.
     let previous = &old_world.game_state;
     let state = staged_state(previous);
+    // A native load or rotation stays in the same process. Stage a copy
+    // so a rejected load cannot change the running interval clock.
+    state
+        .simulation_time
+        .restore(previous.simulation_time.snapshot());
     let entities = match &source {
         HostMapSource::Msav(msav) => {
             let mut reserved = store.registrations.reserved_ids();
@@ -1000,7 +1005,7 @@ fn switch_match(
     if mode.is_some() {
         state.wave.store(1, Ordering::Relaxed);
         *state.wave_time.write() = world.wave_rules.read().initial_wave_spacing;
-        *state.simulation_time.write() = 0.;
+        state.simulation_time.set_round_tick(0.);
     }
     let mut archives = campaign::PendingArchives::default();
     if let Some(active_mode) = campaign::transition(&old_world, &world, launch, &mut archives)? {

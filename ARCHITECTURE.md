@@ -531,11 +531,15 @@ The world loop advances [SimulationClock](src/state/clock.rs) only for active si
 The world has one logic random stream for all processors. `op rand` draws a double from that stream. The join stream, `StateSnapshot` and the optional `logic_random` checkpoint field carry the same two words. Weather scheduling and combat use independent streams.
 
 [Decimal tags](src/engine/arc_number.rs) use the same reader for saved
-time and decimal processor literals. MSAV reads both clocks from the
-rounded `tick` tag. The wave timer follows `wavetime` independently.
-The JSON reader retains all bits of the two double-precision values.
+time and decimal processor literals. MSAV restores the round clock from
+the rounded `tick` tag. The wave timer follows `wavetime` independently.
+The process timer starts at zero and survives a native load or map change.
+JSON checkpoints retain both double-precision clocks. A process timer
+ahead of the round tick goes into `carried_timer_time` instead of
+`timer_time` so earlier builds can read the file. They fall back to
+the round tick in that case. The reader rejects conflicting clocks.
 
-[Checkpoint code](src/network/wire/persistence.rs) accepts Oxide JSON revisions 1–15. New snapshots use revision 15 and compact JSON. The reader accepts both compact and indented files. Whitespace in saved strings is preserved. If `timer_time` is absent, the earlier single simulation time supplies both clocks. The persistence worker serializes captured state and replaces the destination atomically. Explicitly named JSON slots belong to a base map. The worker checks the originating world and load generation at the final rename. A map switch commits the candidate checkpoint before publishing the new world or disconnecting clients that were still loading. Failed writes keep the previous round live.
+[Checkpoint code](src/network/wire/persistence.rs) accepts Oxide JSON revisions 1–15. New snapshots use revision 15 and compact JSON. The reader accepts both compact and indented files. Whitespace in saved strings is preserved. If both interval fields are absent, the earlier single simulation time supplies both clocks. The persistence worker serializes captured state and replaces the destination atomically. Explicitly named JSON slots belong to a base map. The worker checks the originating world and load generation at the final rename. A map switch commits the candidate checkpoint before publishing the new world or disconnecting clients that were still loading. Failed writes keep the previous round live.
 
 [Map selection](src/network/wire/bootstrap/checkpoint/maps.rs) reads the
 optional `map_start` record in revision 15 before choosing dimensions.

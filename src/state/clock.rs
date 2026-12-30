@@ -40,13 +40,23 @@ impl SimulationClock {
         RwLockReadGuard::map(self.0.read(), |t| &t.visible)
     }
 
-    /// Reset both clocks when starting a world or reading MSAV metadata.
-    /// SaveVersion.readMeta uses getFloat for the persisted tick.
+    /// Set both clocks together at process startup or in a test fixture.
     pub fn write(&self) -> MappedRwLockWriteGuard<'_, f32> {
         RwLockWriteGuard::map(self.0.write(), |t| {
             t.accumulated = None;
             &mut t.visible
         })
+    }
+
+    /// An MSAV records GameState.tick as a float. Loading it or starting
+    /// a new round leaves Arc's process-wide interval timers running.
+    pub(crate) fn set_round_tick(&self, tick: f32) {
+        let mut frame = self.0.write();
+        let timers = frame.snapshot().timers;
+        frame.restore(ClockValue {
+            tick: f64::from(tick),
+            timers,
+        });
     }
 
     pub fn tick(&self) -> f64 {

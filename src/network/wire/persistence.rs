@@ -465,6 +465,11 @@ pub(super) fn materialize_checkpoint(
                 || saved
                     .timer_time
                     .is_some_and(|v| !v.is_finite() || v < 0. || v > saved.simulation_time)
+                || saved.carried_timer_time.is_some_and(|v| {
+                    saved.timer_time.is_some()
+                        || !(v as f32).is_finite()
+                        || v <= saved.simulation_time
+                })
                 || saved
                     .logic_flags
                     .iter()
@@ -552,7 +557,10 @@ pub(super) fn materialize_checkpoint(
                 saved.team_items,
                 Some(crate::state::clock::ClockValue {
                     tick: saved.simulation_time,
-                    timers: saved.timer_time.unwrap_or(saved.simulation_time),
+                    timers: saved
+                        .carried_timer_time
+                        .or(saved.timer_time)
+                        .unwrap_or(saved.simulation_time),
                 }),
                 saved.logic_flags,
                 saved.game_stats,
@@ -1612,7 +1620,8 @@ pub fn snapshot_persisted_world(
         team_cores,
         team_items,
         simulation_time: clock.tick,
-        timer_time: (clock.timers != clock.tick).then_some(clock.timers),
+        timer_time: (clock.timers < clock.tick).then_some(clock.timers),
+        carried_timer_time: (clock.timers > clock.tick).then_some(clock.timers),
         logic_flags,
         game_stats: state.game_stats.read().clone(),
         puddles: puddle_snapshot,

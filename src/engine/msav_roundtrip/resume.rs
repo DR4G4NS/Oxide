@@ -142,7 +142,7 @@ impl Round {
         *state.game_stats.write() = self.stats;
         state.wave.store(self.wave, Ordering::Relaxed);
         *state.wave_time.write() = self.countdown;
-        *state.simulation_time.write() = self.tick;
+        state.simulation_time.set_round_tick(self.tick);
         state.enemies_count.store(
             crate::network::combat::enemy::hostile_unit_count(world),
             Ordering::Relaxed,
