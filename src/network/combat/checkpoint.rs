@@ -20,6 +20,7 @@ mod builders;
 mod callbacks;
 mod effects;
 mod flights;
+mod formation;
 mod logic;
 mod mining;
 #[cfg(test)]
@@ -39,6 +40,8 @@ pub(crate) struct Saved {
     units: Vec<(i32, Armament)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     builders: Vec<builders::Builder>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    formation: Vec<formation::Member>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     logic: Vec<logic::Control>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -114,6 +117,7 @@ impl Saved {
     pub(crate) fn capture(
         state: &GameState,
         bodies: &[EnemyUnit],
+        orders: &[UnitOrder],
         tiles: &dashmap::DashMap<i32, DynamicTile>,
     ) -> Self {
         let mut units = Vec::new();
@@ -148,6 +152,7 @@ impl Saved {
         Self {
             random,
             contacts: Some(Contacts::capture(state, bodies)),
+            formation: formation::capture(state, bodies, orders),
             flights: None,
             transport: Vec::new(),
             mining: mining::Mining::default(),
@@ -189,6 +194,12 @@ impl Saved {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "invalid mining checkpoint",
+            ));
+        }
+        if !formation::valid(&self.formation, bodies, orders) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid command formation",
             ));
         }
         if !transport::valid(&self.transport, bodies, orders, tiles) {
@@ -264,6 +275,7 @@ impl Saved {
             extras.weapons.insert(id, armament);
         }
         builders::install(self.builders, state);
+        formation::install(self.formation, state);
         logic::install(self.logic, state);
         transport::install(self.transport, state);
         extras.rounds.lock().extend(self.rounds);
@@ -301,7 +313,7 @@ mod tests {
                     ..ScheduledRound::default()
                 }));
         }
-        let saved = Saved::capture(&state, &bodies, &dashmap::DashMap::new());
+        let saved = Saved::capture(&state, &bodies, &[], &dashmap::DashMap::new());
         assert_eq!(saved.units.len(), 1);
         assert_eq!(saved.rounds.len(), 2);
         assert!(saved.units[0].1.mounts[0].lock.is_none());

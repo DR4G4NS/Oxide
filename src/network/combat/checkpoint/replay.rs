@@ -21,7 +21,8 @@ use crate::{
 use std::cell::RefCell;
 
 fn snapshot(w: &DynamicWorld) -> Vec<u8> {
-    let mut record = Saved::capture(&w.game_state, &w.synced_units(), &w.tiles);
+    let orders: Vec<_> = w.unit_orders.iter().map(|e| e.value().clone()).collect();
+    let mut record = Saved::capture(&w.game_state, &w.synced_units(), &orders, &w.tiles);
     let cargo = record.capture_projectiles(w);
     serde_json::to_vec(&(record, cargo)).unwrap()
 }
@@ -51,6 +52,7 @@ pub(crate) fn interrupt(w: &DynamicWorld) {
     extras.weapons.clear();
     *extras.physics.lock() = Default::default();
     extras.unit_motion.lock().clear();
+    extras.formation_slots.clear();
     extras.builders.clear();
     extras.logic_controls.clear();
     extras.logic_transfer_times.clear();
@@ -553,4 +555,5 @@ fn restart_during_a_logic_lease_restores_orders_until_the_same_expiry_tick() {
 }
 
 mod contacts;
+mod formation;
 mod transport;

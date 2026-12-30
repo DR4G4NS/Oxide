@@ -160,6 +160,9 @@ fn compare(version: crate::compat_target::SimulationVersion) {
                     &command(&part, 156.5, 151.25, done)
                 ));
             }
+            // Restore the JSON controller state before comparing each
+            // offset and retarget with the uninterrupted official game.
+            crate::network::combat::checkpoint::replay::interrupt(&world);
             assert_eq!(world.game_state.extras.formation_slots.len(), ids.len());
             let mut queued = command(&[], 123.5, 120.25, true);
             queued.queue_command = true;
@@ -182,6 +185,11 @@ fn compare(version: crate::compat_target::SimulationVersion) {
                 data.write_b(layer).unwrap();
                 queued.unit_ids = vec![id];
                 assert!(apply_player_commands(&world, 7, 1, &queued));
+                let mut controller = Vec::new();
+                write_unit_controller_sync(&mut controller, Some(&world), &hull).unwrap();
+                data.write_s(i16::try_from(controller.len()).unwrap())
+                    .unwrap();
+                data.extend_from_slice(&controller);
                 advance_unit_order(&world, id);
                 let next = world
                     .game_state

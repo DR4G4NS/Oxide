@@ -1919,9 +1919,19 @@ Run `cargo test --locked --lib native_falls_resume_position -- --test-threads=1`
 
 [CheckFormation](tools/inspect/CheckFormation.java) assigns multi-packet
 waypoints to 4,938 members, including 169 aircraft with a restored controller.
-It measures the original and clipped positions and the next queued destination.
-The final stop command discards the queue and preserves both velocity
-components. Run `cargo test --locked --lib formation_tests -- --test-threads=1`.
+After a JSON interruption it measures the original and clipped positions and
+the next queued destination. The JAR compares every byte of all 4,938
+controllers and reads each with a fresh CommandAI. The queue survives
+native loading and the formation is absent. The final stop command
+discards the queue and preserves both velocity components.
+
+[A second trace](src/network/combat/checkpoint/replay/formation.rs) follows
+three Daggers and three Flares through two waypoints. Rust reloads the
+JSON world five times and the JAR runs without interruption. The 2,640
+samples compare position, velocity, heading, destination and queue size.
+Both clocks start at 1,000 and advance one tick per update so flight
+oscillation has the same phase. Run
+`cargo test --locked --lib formation_tests checkpoint::replay::formation -- --test-threads=1`.
 
 [CheckOrderTargets](tools/inspect/CheckOrderTargets.java) runs 1,512
 scenarios through the original InputHandler. It compares 7,560 observations

@@ -276,7 +276,7 @@ fn trace_mounts(version: crate::compat_target::SimulationVersion) {
                 // timer and callback with the result of its JSON round trip.
                 let bodies = std::slice::from_ref(&unit);
                 let state = &world.game_state;
-                let saved = checkpoint::Saved::capture(state, bodies, &world.tiles);
+                let saved = checkpoint::Saved::capture(state, bodies, &[], &world.tiles);
                 let bytes = serde_json::to_vec(&saved).unwrap();
                 let read: checkpoint::Saved = serde_json::from_slice(&bytes)
                     .unwrap_or_else(|e| panic!("kind={kind} tick={tick} {e}"));

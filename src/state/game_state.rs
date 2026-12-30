@@ -65,7 +65,7 @@ pub(crate) enum PayloadTransfer {
     Unload,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(crate) struct FormationSlot {
     pub original: (f32, f32),
     pub offset: (f32, f32),

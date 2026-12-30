@@ -73,6 +73,13 @@ remove an earlier entry, giving the carrier a second turn and moving the
 last unit behind the cursor. A passenger released into a new slot can
 act before this tick ends. Each callback runs outside the group lock.
 
+[Group orders](src/network/units/formation.rs) share a destination.
+[The JSON checkpoint](src/network/combat/checkpoint/formation.rs)
+keeps each member's original offset, the offset after checking obstacles
+and whether the group was airborne. Only units with an active order
+can resume a slot. Incomplete input batches belong to the connection.
+Native controller records carry the target and queue without these slots.
+
 [Missile guidance](src/network/combat/guidance.rs) follows the original
 launcher. On removal, each outstanding missile keeps the last aim point
 and whether its source was alive. A dead source can still identify a belt.
