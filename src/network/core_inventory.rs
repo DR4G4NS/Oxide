@@ -127,6 +127,38 @@ pub(crate) fn touches_core(occupied: &[i32], core: &TeamCore) -> bool {
     })
 }
 
+/// Loading can ask for capacity before the building index is published.
+/// During a team transfer the owning team can already have changed while
+/// the building is still indexed in its old layer. Select by position and
+/// check actual ownership after releasing the tree.
+fn adjacent_storage(world: &DynamicWorld, cores: &[TeamCore]) -> Option<Vec<i32>> {
+    let registry = world.strategy.target_sites.read();
+    let sites = registry.as_ref()?;
+    let mut positions = Vec::new();
+    for core in cores {
+        let (x, y) = crate::network::buildings::construction::building_world_center(
+            core.position,
+            core.block,
+        );
+        let half = f32::from(crate::game::content::block_size(core.block)) * 4. + 8.;
+        sites.visit_rect(
+            [x - half, y - half, half * 2., half * 2.],
+            |_| true,
+            |pos| {
+                if sites
+                    .block(pos)
+                    .is_some_and(|block| core_merge_storage_capacity(block) > 0)
+                {
+                    positions.push(pos);
+                }
+            },
+        );
+    }
+    positions.sort_unstable();
+    positions.dedup();
+    Some(positions)
+}
+
 /// Maximum amount of each item shared by `team`'s cores.
 pub(crate) fn core_item_capacity(world: &DynamicWorld, team: u8) -> i32 {
     capacity_for_owner(world, inventory_team(world, team))
@@ -178,6 +210,30 @@ pub(crate) fn capacity_for_owner(world: &DynamicWorld, team: u8) -> i32 {
     let mut capacity = cores.iter().fold(0i32, |total, core| {
         total.saturating_add(core_block_capacity(core.block))
     });
+    // On a published map only storage within one cell of a core can
+    // contribute. The same container may border two cores and appear in
+    // both registries. Match the live tile before the base copy.
+    if let Some(positions) = adjacent_storage(world, &cores) {
+        for pos in positions {
+            let extra = |owner: u8, block: i16, cells: &[i32]| {
+                let space = core_merge_storage_capacity(block);
+                (space > 0 && owner == team && cores.iter().any(|c| touches_core(cells, c)))
+                    .then_some(space)
+            };
+            let live = world
+                .tiles
+                .get(&pos)
+                .and_then(|t| extra(t.team, t.block, &t.occupied));
+            let space = live.or_else(|| {
+                world
+                    .base_buildings
+                    .get(&pos)
+                    .and_then(|t| extra(t.team, t.block, &t.occupied))
+            });
+            capacity = capacity.saturating_add(space.unwrap_or(0));
+        }
+        return capacity.max(0);
+    }
     let mut counted = HashSet::new();
 
     // Loaded map buildings are commonly represented in both registries.

@@ -674,6 +674,7 @@ pub fn change_building_team(world: &DynamicWorld, position: i32, team: u8) -> bo
 #[cfg(test)]
 mod tests {
     mod avatar;
+    mod storage;
     use super::*;
     use crate::network::economy::payload::{
         apply_request_build_payload, apply_request_drop_payload, apply_request_unit_payload,

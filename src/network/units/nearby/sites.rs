@@ -124,6 +124,12 @@ impl Buildings {
         self.sites.get(&pos).map(|entry| entry.2)
     }
 
+    /// The block paired with a position returned by visit_rect under
+    /// this read guard. Ownership and health can change independently.
+    pub(crate) fn block(&self, position: i32) -> Option<i16> {
+        self.sites.get(&position).map(|entry| entry.1)
+    }
+
     pub(crate) fn register(&mut self, team: u8, pos: i32, block: i16) {
         if let Some(&(slot, old, _)) = self.sites.get(&pos) {
             if old == block && self.teams[slot].0 == team {
