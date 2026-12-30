@@ -515,29 +515,51 @@ pub fn inspect(compressed: &[u8]) -> std::io::Result<EmbeddedPlayer> {
 
 /// Extracts the authoritative block layer from a Mindustry 8 network world.
 pub fn inspect_map(compressed: &[u8]) -> std::io::Result<NetworkMap> {
-    inspect_map_with_content(compressed).map(|(map, _)| map)
+    let world = decompress_limited(compressed, "world stream")?;
+    read_mapped_map(&world).map(|(map, _, _)| map)
 }
 
-/// Subclass tails, including recursive payloads, share the temporary
-/// content table used to restore the map and its storage modules.
-pub(crate) fn inspect_map_with_content(
-    compressed: &[u8],
-) -> std::io::Result<(NetworkMap, entity_content::EntityContent)> {
-    let mut decoder = ZlibDecoder::new(compressed);
-    let mut world = Vec::new();
-    decoder
-        .by_ref()
-        .take(MAX_WORLD_STREAM_SIZE + 1)
-        .read_to_end(&mut world)?;
-    if world.len() as u64 > MAX_WORLD_STREAM_SIZE {
-        return Err(Error::new(
-            ErrorKind::InvalidData,
-            "world stream is too large",
-        ));
-    }
+/// The complete input to a round. Decode with one bounded inflation and
+/// one pass over the map runs. The end of the last run also identifies the
+/// start of the team queues, even in saves with remapped content.
+pub(crate) struct RoundData {
+    pub base_map: NetworkMap,
+    pub content_ids: entity_content::EntityContent,
+    pub metadata: NetworkMetadata,
+    pub exploration: crate::game::fog::Fog,
+    pub team_build_plans: super::typeio::TeamBlocks,
+}
 
-    let offsets = locate_player(&world)?;
-    let mut cursor = Cursor::new(world.as_slice());
+pub(crate) fn inspect_round(
+    compressed: &[u8],
+    prepare_content: impl FnOnce(&mut entity_content::EntityContent),
+) -> std::io::Result<RoundData> {
+    let world = decompress_limited(compressed, "world stream")?;
+    let (base_map, mut content_ids, end) = read_mapped_map(&world)?;
+    prepare_content(&mut content_ids);
+    let metadata = read_network_metadata(&world)?;
+    let tail = locate_trailing_sections(&world, end)?;
+    let exploration = exploration::load(
+        &world[tail.custom_start..],
+        i32::from(base_map.width),
+        i32::from(base_map.height),
+    )?;
+    let team_build_plans = plans::restore(&world[tail.plans], &content_ids, false)?;
+    Ok(RoundData {
+        base_map,
+        content_ids,
+        metadata,
+        exploration,
+        team_build_plans,
+    })
+}
+
+/// Building tails, recursive payloads and plans share the same ID space.
+fn read_mapped_map(
+    world: &[u8],
+) -> std::io::Result<(NetworkMap, entity_content::EntityContent, usize)> {
+    let offsets = locate_player(world)?;
+    let mut cursor = Cursor::new(world);
     cursor.set_position(offsets.name_end as u64);
     // selected block, selected rotation, shooting, team, typing, unit ref, x/y
     advance(&mut cursor, 2 + 4 + 1 + 1 + 1 + 5 + 8, world.len())?;
@@ -551,7 +573,7 @@ pub(crate) fn inspect_map_with_content(
             *id = ids.liquid(*id)?;
         }
     }
-    Ok((map, ids))
+    Ok((map, ids, cursor.position() as usize))
 }
 
 pub fn inspect_metadata(compressed: &[u8]) -> std::io::Result<NetworkMetadata> {
@@ -606,25 +628,12 @@ pub fn inspect_custom_chunks(compressed: &[u8]) -> std::io::Result<Vec<u8>> {
 /// Interpret the network queue in its own content namespace. Builders
 /// and future joins use current IDs after loading a map.
 pub fn inspect_team_plans(compressed: &[u8]) -> std::io::Result<crate::engine::typeio::TeamBlocks> {
-    read_team_plans(compressed, None)
-}
-
-pub(crate) fn read_team_plans(
-    compressed: &[u8],
-    content: Option<&entity_content::EntityContent>,
-) -> std::io::Result<crate::engine::typeio::TeamBlocks> {
     let world = decompress_limited(compressed, "world stream")?;
     let (_, map_end) = locate_network_map_range(&world)?;
     let tail = locate_trailing_sections(&world, map_end)?;
-    let local;
-    let ids = if let Some(ids) = content {
-        ids
-    } else {
-        let (start, end) = locate_network_content_range(&world)?;
-        local = entity_content::EntityContent::read(&world[start..end])?;
-        &local
-    };
-    plans::restore(&world[tail.plans], ids, false)
+    let (start, end) = locate_network_content_range(&world)?;
+    let ids = entity_content::EntityContent::read(&world[start..end])?;
+    plans::restore(&world[tail.plans], &ids, false)
 }
 
 /// Replaces the `SaveVersion.writeMap` section of a network-world template with
@@ -666,9 +675,8 @@ pub fn replace_map_from_msav(
     encoder.write_all(&template)?;
     let compressed = encoder.finish()?;
     // Validate the finished stream, including all offsets after the splice.
-    let _ = inspect_map(&compressed)?;
     let world = decompress_limited(&compressed, "converted world stream")?;
-    let (_, map_end) = locate_network_map_range(&world)?;
+    let (_, _, map_end) = read_mapped_map(&world)?;
     let _ = locate_trailing_sections(&world, map_end)?;
     Ok(compressed)
 }
@@ -2633,6 +2641,13 @@ mod tests {
         assert_eq!(inspect_custom_chunks(&converted).unwrap(), custom);
         let team_count = inspect_team_count(&converted).unwrap();
         assert_eq!(team_count, 1);
+        let round = inspect_round(&converted, |_| {}).unwrap();
+        assert_eq!(round.base_map, inspect_map(&converted).unwrap());
+        assert_eq!(round.metadata, inspect_metadata(&converted).unwrap());
+        assert_eq!(
+            round.team_build_plans,
+            inspect_team_plans(&converted).unwrap()
+        );
         // The team plan must survive: one team, one plan, exact plan bytes.
         let world = decompress(&converted);
         let (_, map_end) = locate_network_map_range(&world).unwrap();
@@ -2861,6 +2876,20 @@ mod tests {
                 upgrade_legacy_map_chunks(&header, &[]).unwrap_err().kind(),
                 ErrorKind::InvalidData
             );
+        }
+    }
+
+    #[test]
+    fn round_rejects_truncated_or_trailing_data_after_a_valid_map() {
+        let mut bytes = decompress(embedded_template());
+        let original = bytes.len();
+        bytes.push(0);
+        for end in [original - 1, original + 1] {
+            let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+            encoder.write_all(&bytes[..end]).unwrap();
+            let compressed = encoder.finish().unwrap();
+            assert!(inspect_map(&compressed).is_ok());
+            assert!(inspect_round(&compressed, |_| {}).is_err());
         }
     }
 

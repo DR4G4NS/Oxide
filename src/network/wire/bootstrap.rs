@@ -379,25 +379,25 @@ fn prepare_selected_round(
     input: RoundInput<'_>,
     generation: Generation,
 ) -> std::io::Result<DynamicWorld> {
-    let (mut base_map, mut content_ids) =
-        crate::engine::world_stream::inspect_map_with_content(&network_template)?;
-    content_ids.profile = state.simulation_version;
     let RoundInput { launch, entities } = input;
-    if let Some(entities) = entities {
-        entities.remap_building_references(&mut content_ids);
-    }
-    let metadata = crate::engine::world_stream::inspect_metadata(&network_template)?;
+    let crate::engine::world_stream::RoundData {
+        mut base_map,
+        content_ids,
+        metadata,
+        exploration,
+        team_build_plans,
+    } = crate::engine::world_stream::inspect_round(&network_template, |ids| {
+        ids.profile = state.simulation_version;
+        if let Some(entities) = entities {
+            entities.remap_building_references(ids);
+        }
+    })?;
     let width = i32::from(base_map.width);
     let height = i32::from(base_map.height);
     info!(
         "Prepared fresh world for map '{}' ({}x{})",
         map_name, width, height
     );
-    let exploration = crate::engine::world_stream::exploration::load(
-        &crate::engine::world_stream::inspect_custom_chunks(&network_template)?,
-        width,
-        height,
-    )?;
     // Parse Rules before selecting fallback cores/spawns: defaultTeam and
     // waveTeam are map configuration, not fixed sharded/crux IDs.
     // P0-7: unsupported spawn groups warn in normal mode but reject the map
@@ -569,8 +569,6 @@ fn prepare_selected_round(
             unit_links.push((building.position, links));
         }
     }
-    let team_build_plans =
-        crate::engine::world_stream::read_team_plans(&network_template, Some(&content_ids))?;
     // WaveSpawner counts markers and visits active attack cores separately.
     let enemy_spawns = base_map.enemy_spawns();
     // Wave generation comes from the loaded map's Rules, with the wave/team
