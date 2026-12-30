@@ -1,154 +1,219 @@
 # Comparing Oxide and the official headless server
 
-[bench.py](tools/bench/bench.py) measures the same local clients, map,
-workload and snapshot setting against the two servers, one process at a
-time. The 159.7 results in earlier revisions used different waves, UUID
-widths and build sites. They are unsuitable as a performance baseline.
+[bench.py](tools/bench/bench.py) runs the official client protocol against
+both servers with the same map, inputs and snapshot setting. The older
+159.7 runs used different waves, UUID widths and build sites. The figures
+below use the two pinned releases, 160.9 and 160.5.
 
-## Scaling on Archipelago
+All measurements use the same Oxide 0.5.0 development binary from
+[`bbb56c4`](https://github.com/DR4G4NS/Oxide/commit/bbb56c4204224fd8f8afd529012721123bac6d75).
+Later commits changed console commands, admission, unit orders and
+construction. These results describe the linked binary.
+The VM restarted between the flight and Domain measurements. The CPU
+model and quota stayed the same. The server ran on CPUs 0–1 and the
+clients on 3–4 of a Linux x86-64 VM with a four-CPU quota, Xeon Platinum
+8573C, Rust 1.101.0 and Temurin 17.0.17+10.
 
-These are single 60-second samples of the 0.5.0 development build
-[`d095bcc`](https://github.com/DR4G4NS/Oxide/commit/d095bcc905fbb6449f0afbfcc7b173d43b8a5b3c)
-on the same 500 × 500 terrain. The [CSV](tools/bench/scaling.csv) includes the
-binary and map digests, RSS peaks, joins, reply counts, packet counts, maximum
-state gaps and the slowest client update batch. The server ran on CPUs 0–1 and
-clients on 3–4 of a Linux x86-64 VM with a four-CPU quota, Xeon Platinum 8573C,
-Rust 1.101.0 and Temurin 17.0.17+10. Each sample followed a ten-second warm-up.
+Each short comparison has two trials with opposite server order. Each
+server runs alone for 60 seconds after a ten-second warm-up. The long
+comparisons use one 30-minute trial per pair and a 20-second warm-up.
+The tables show the arithmetic mean of the trial summaries, including
+the two individual p95 latencies. The last column is the largest gap
+between consecutive state updates seen by any client in either trial.
 
-CPU and resident memory are server means. RTT is the 95th percentile in
-milliseconds. Traffic is the aggregate KiB/s sent and received by clients.
-The last column reports actual state updates per second per player at the
-same configured interval of 50 ms.
+* CPU is server time as a percentage of one logical CPU. RSS is mean
+  resident server memory in MiB. Clients report TPS using state packets.
+* Up and Down are the aggregate client upload and download in KiB/s.
+  States/s counts updates per client. Both servers use a 50 ms setting.
+  Each samples its update clock once per simulation pass.
+* RTT is a loopback measurement with one ping per second per client.
+  The p95s describe separate trials. The data cannot predict Internet
+  latency, active-wave costs or a safe player cap.
 
-| Build | Players | Server | CPU % | RSS MiB | TPS | RTT p95 | Up | Down | States/s |
-|---|---:|---|---:|---:|---:|---:|---:|---:|---:|
-| 160.9 | 8 | Oxide | 5.2 | 16.6 | 60.3 | 4.65 | 4.5 | 81.0 | 18.2 |
-| 160.9 | 8 | Java | 6.4 | 184.3 | 60.4 | 9.97 | 4.5 | 77.5 | 18.7 |
-| 160.9 | 32 | Oxide | 11.2 | 19.8 | 60.4 | 4.00 | 18.1 | 1,108.3 | 18.3 |
-| 160.9 | 32 | Java | 10.6 | 187.0 | 60.0 | 17.08 | 18.0 | 1,028.7 | 18.5 |
-| 160.9 | 100 | Oxide | 38.4 | 19.4 | 58.8 | 24.42 | 56.4 | 10,040.9 | 17.5 |
-| 160.9 | 100 | Java | 41.7 | 208.8 | 52.1 | 76.92 | 56.3 | 8,266.1 | 16.7 |
-| 160.5 | 8 | Oxide | 6.5 | 16.5 | 59.8 | 3.35 | 4.5 | 82.3 | 18.4 |
-| 160.5 | 8 | Java | 7.0 | 189.3 | 60.1 | 17.08 | 4.5 | 73.3 | 18.6 |
-| 160.5 | 32 | Oxide | 11.0 | 20.3 | 60.1 | 3.61 | 18.1 | 1,108.8 | 18.4 |
-| 160.5 | 32 | Java | 10.7 | 192.9 | 59.8 | 17.37 | 18.0 | 979.1 | 18.4 |
-| 160.5 | 100 | Oxide | 36.0 | 20.1 | 58.4 | 28.26 | 56.4 | 9,759.2 | 17.0 |
-| 160.5 | 100 | Java | 38.0 | 214.4 | 53.0 | 85.14 | 56.3 | 8,281.9 | 16.7 |
+## Construction on Archipelago
 
-All 33,600 pings received replies. Every client saw 15 complete
-build-and-break cycles for every player. Across the 12 runs the two
-servers completed 8,400 placements and 8,400 removals. The longest gap
-between state packets reached 451 ms on Oxide and 503 ms on Java.
-The least active client in each run received at least nine periodic
-block corrections.
+[Scaling data](tools/bench/scaling.csv) covers 24 runs on the same
+500 × 500 terrain. Each player repeatedly placed a wall, fired the ship's
+weapons and broke the wall.
 
-At 100 players, entity snapshots alone accounted for 9,374 and 9,113
-KiB/s on Oxide, against 7,708 and 7,723 KiB/s on Java. The average
-compressed entity packet was 288–289 bytes on Oxide and 249 bytes on
-Java. Plan previews took about 262 KiB/s on each server. Oxide used
-less memory at every load, and slightly more CPU at 32 players. These
-are individual loopback samples of a building workload. They do not
-predict WAN latency, active-wave costs or a safe player cap.
+| Build | Players | Server | CPU % | RSS MiB | TPS | RTT p95 ms | Up | Down | States/s | Max gap ms |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 160.9 | 8 | Oxide | 3.20 | 14.18 | 60.36 | 2.90 | 4.51 | 75.42 | 18.74 | 164.67 |
+| 160.9 | 8 | Java | 5.63 | 186.39 | 60.49 | 13.18 | 4.51 | 77.20 | 18.74 | 105.73 |
+| 160.9 | 32 | Oxide | 7.16 | 19.55 | 60.49 | 3.70 | 18.05 | 994.39 | 18.47 | 90.08 |
+| 160.9 | 32 | Java | 9.73 | 194.90 | 60.21 | 16.78 | 18.03 | 1013.46 | 18.59 | 122.50 |
+| 160.9 | 100 | Oxide | 32.30 | 20.40 | 58.60 | 14.31 | 56.43 | 8713.56 | 17.37 | 243.99 |
+| 160.9 | 100 | Java | 39.95 | 216.64 | 52.19 | 69.02 | 56.34 | 8289.27 | 16.73 | 452.00 |
+| 160.5 | 8 | Oxide | 3.08 | 15.75 | 60.34 | 2.52 | 4.51 | 75.60 | 17.98 | 117.53 |
+| 160.5 | 8 | Java | 6.13 | 189.05 | 60.42 | 15.66 | 4.51 | 76.29 | 18.88 | 127.39 |
+| 160.5 | 32 | Oxide | 7.26 | 18.62 | 60.48 | 3.15 | 18.05 | 1024.57 | 18.71 | 151.44 |
+| 160.5 | 32 | Java | 10.36 | 209.96 | 60.20 | 16.73 | 18.03 | 979.84 | 18.56 | 114.66 |
+| 160.5 | 100 | Oxide | 31.51 | 20.98 | 58.78 | 13.70 | 56.43 | 8982.86 | 17.67 | 256.55 |
+| 160.5 | 100 | Java | 41.15 | 194.10 | 51.27 | 102.29 | 56.34 | 8201.23 | 16.54 | 701.13 |
 
-The [earlier paired sample](tools/bench/prior-clock.csv) at
-[`8cf8bbe`](https://github.com/DR4G4NS/Oxide/commit/8cf8bbe05f10cbfc30eaf0189aa54c9c20886af3)
-used an independent 50 ms timer. The new timer checks elapsed time once
-per simulation update, including paused updates. With 100 players this
-reduced Oxide's observed state rate from 19.8–19.9 to 17.0–17.5 Hz.
-Download totals fell by 11–14%. The Java control also varies between
-runs. The samples do not isolate the timer from scheduling noise.
+All 67,200 pings received replies. Every client observed 15 placements
+and 15 removals for every player in the session. The servers completed
+16,800 placements and 16,800 removals in total. Each client received at
+least ten block snapshots. No client received duplicate projectile calls.
+
+At 100 players, Oxide averaged 58.60 and 58.78 TPS, compared with 52.19
+and 51.27 on Java. The average client download total was 5.1% higher
+on 160.9 and 9.5% higher on 160.5. Both the update rate and compression
+contribute. Across these runs, an entity packet averaged 818 bytes
+before compression on both servers. On the wire it averaged 253–257
+bytes on Oxide and 249 on Java. The traffic breakdown and individual
+trial p95s are available in the CSV.
+
+## Construction on Domain
+
+[Domain](tools/bench/domain.csv) has 494 × 494 tiles and an Erekir
+Bastion. The pilots built beryllium walls. The same clients used
+copper walls around the Nucleus on Archipelago.
+
+| Build | Players | Server | CPU % | RSS MiB | TPS | RTT p95 ms | Up | Down | States/s | Max gap ms |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 160.9 | 32 | Oxide | 7.14 | 19.40 | 60.45 | 1.22 | 18.05 | 1004.69 | 18.42 | 150.87 |
+| 160.9 | 32 | Java | 8.48 | 197.57 | 60.14 | 16.13 | 18.03 | 1023.37 | 18.70 | 141.83 |
+| 160.9 | 100 | Oxide | 29.31 | 20.00 | 58.77 | 13.98 | 56.43 | 8605.47 | 17.79 | 162.45 |
+| 160.9 | 100 | Java | 35.16 | 214.73 | 52.98 | 47.26 | 56.34 | 8109.63 | 16.92 | 313.12 |
+| 160.5 | 32 | Oxide | 7.95 | 18.43 | 60.40 | 2.79 | 18.05 | 1048.82 | 18.69 | 131.36 |
+| 160.5 | 32 | Java | 8.67 | 195.30 | 60.15 | 16.72 | 18.03 | 1009.18 | 18.60 | 147.90 |
+| 160.5 | 100 | Oxide | 28.74 | 18.93 | 58.93 | 13.77 | 56.43 | 8553.01 | 17.53 | 170.84 |
+| 160.5 | 100 | Java | 37.50 | 204.05 | 51.69 | 50.12 | 56.34 | 7964.32 | 16.63 | 394.50 |
+
+Across 16 trials, the servers completed 15,840 placements and 15,840
+removals in total. All 63,360 pings received replies. With 100 players,
+Oxide used 6.1% more download bandwidth on 160.9 and 7.4% more on 160.5.
+Neither server sent block snapshots during these Domain trials. They
+measure load and acknowledgements. Use Archipelago and the
+[client harness](navigation.md#client-in-the-loop-harness) to exercise
+periodic block synchronization.
+
+## Flight on Archipelago
+
+[Flight data](tools/bench/flight.csv) covers the same route on both
+servers. RMS measures the distance from the requested path in world
+units. All 1,056 pilot assignments survived the full run with the same
+ship. Each pilot crossed all four quadrants. The observers recorded
+1,142,849 positions and zero explicit position corrections. All 63,360
+pings received replies. Every pilot received at least ten block snapshots.
+
+| Build | Players | Server | CPU % | RSS MiB | TPS | RTT p95 ms | Up | Down | States/s | RMS | Max gap ms |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 160.9 | 32 | Oxide | 6.75 | 16.83 | 60.10 | 3.39 | 21.29 | 1722.36 | 18.38 | 2.51 | 424.09 |
+| 160.9 | 32 | Java | 8.32 | 204.59 | 60.37 | 17.00 | 21.26 | 1709.65 | 18.53 | 2.30 | 110.24 |
+| 160.9 | 100 | Oxide | 25.28 | 19.20 | 58.99 | 19.95 | 66.59 | 16232.88 | 17.96 | 2.61 | 193.46 |
+| 160.9 | 100 | Java | 30.77 | 207.70 | 56.76 | 21.23 | 66.50 | 15977.60 | 17.95 | 2.68 | 174.10 |
+| 160.5 | 32 | Oxide | 6.32 | 17.01 | 60.20 | 2.77 | 21.29 | 1755.58 | 18.73 | 2.16 | 108.78 |
+| 160.5 | 32 | Java | 8.62 | 195.18 | 60.15 | 17.43 | 21.26 | 1715.54 | 18.60 | 2.35 | 292.97 |
+| 160.5 | 100 | Oxide | 25.01 | 20.30 | 58.83 | 12.08 | 66.59 | 16124.25 | 17.84 | 2.78 | 228.50 |
+| 160.5 | 100 | Java | 31.80 | 196.27 | 56.18 | 29.89 | 66.50 | 15785.77 | 17.72 | 2.76 | 577.36 |
+
+Changing position and velocity made the entity stream more expensive
+to send. At 100 players, compressed entity packets averaged 476 bytes
+on Oxide and 468 bytes on Java. Mean download rates rose above 15 MiB/s
+on both. The 32-pilot runs on 160.9 show why the maximum gap matters.
+A client on Oxide went 424 ms between state updates, even though the
+mean of the two p95 round trips was 3.39 ms.
 
 ## Thirty-minute runs with 32 players
 
-The [long-run CSV](tools/bench/long.csv) covers the earlier
-[`749b693`](https://github.com/DR4G4NS/Oxide/commit/749b6935059714e1df45f144c7d2d02236a40cd6)
-build with the independent timer. It uses the same terrain, two server
-CPUs and configured 50 ms interval. After
-20 seconds of warm-up, each server ran for 1,800 seconds per profile.
-The table gives mean CPU and TPS, the first and last RSS samples in MiB,
-p95 loopback RTT in milliseconds, aggregate client KiB/s and the largest
-gap in state updates seen by a single client in milliseconds.
+The [longer trials](tools/bench/long.csv) repeat the Archipelago
+construction workload for 450 cycles per player on each server.
 
-| Build | Server | CPU % | RSS first → last | TPS | RTT p95 | Up | Down | Max gap |
-|---|---|---:|---:|---:|---:|---:|---:|---:|
-| 160.9 | Oxide | 10.17 | 19.78 → 17.03 | 60.35 | 2.29 | 18.06 | 1,190.85 | 168.21 |
-| 160.9 | Java | 6.74 | 201.97 → 214.62 | 60.23 | 16.58 | 18.03 | 956.65 | 149.03 |
-| 160.5 | Oxide | 10.78 | 19.91 → 18.16 | 60.43 | 2.55 | 18.06 | 1,194.09 | 160.76 |
-| 160.5 | Java | 6.62 | 192.63 → 185.59 | 60.25 | 16.55 | 18.03 | 958.30 | 154.05 |
+| Build | Players | Server | CPU % | RSS MiB | TPS | RTT p95 ms | Up | Down | States/s | Max gap ms |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 160.9 | 32 | Oxide | 9.10 | 16.77 | 60.36 | 2.18 | 18.06 | 971.85 | 17.93 | 169.34 |
+| 160.9 | 32 | Java | 8.05 | 194.58 | 60.10 | 16.78 | 18.03 | 987.30 | 18.54 | 269.50 |
+| 160.5 | 32 | Oxide | 7.97 | 15.67 | 60.49 | 1.71 | 18.06 | 985.03 | 18.90 | 173.57 |
+| 160.5 | 32 | Java | 6.94 | 235.96 | 60.24 | 16.71 | 18.03 | 984.92 | 18.71 | 170.02 |
 
-Each run returned 57,600 of 57,600 pings. All 32 clients observed
-14,400 placements and 14,400 removals per run. The least active client
-received 299 or more periodic block snapshots in every run. The fifth
-percentile of reported TPS was 59 in all four runs. The full sample
-contains 230,400 replies and 57,600 build-and-break cycles.
+The table below shows the first, peak and final resident memory samples in MiB.
+TPS p05 and RTT p99 (ms) show the lower and upper tails respectively. The
+last two columns give the minimum packet counts received by any one client.
 
-Oxide used more CPU and downstream bandwidth in both long pairs. It
-had lower resident memory and a shorter p95 RTT. The measured state
-rates were 19.97–19.98/s on Oxide and 18.48–18.51/s on Java. The memory
-endpoints cover one run per pair and cannot rule out a slower leak.
+| Build | Players | Server | Trial | RSS first | Peak | Final | TPS p05 | RTT p99 | States | Blocks |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 160.9 | 32 | Oxide | 1 | 17.15 | 17.15 | 16.28 | 59.00 | 10.48 | 32265 | 299 |
+| 160.9 | 32 | Java | 1 | 189.56 | 196.12 | 196.12 | 58.00 | 18.58 | 33372 | 300 |
+| 160.5 | 32 | Oxide | 1 | 18.03 | 18.16 | 13.91 | 60.00 | 5.95 | 34015 | 299 |
+| 160.5 | 32 | Java | 1 | 205.97 | 239.94 | 239.94 | 59.00 | 18.01 | 33681 | 300 |
+
+All 128 client sessions completed. Every pilot saw all 14,400 placements
+and all 14,400 removals in its trial. The clients received all 230,400
+ping replies across the four trials. No duplicate projectile calls were
+detected. Aggregate traffic includes all 32 clients in each trial.
+
+Across the two profiles, Oxide averaged 1.03–1.05 percentage points
+more CPU time than Java. Its mean RSS was 15.67–16.77 MiB, compared
+with 194.58–235.96 MiB for Java. Average TPS stayed near 60 on all
+four runs. The p95 round trip on loopback stayed below 2.2 ms for
+Oxide and 16.8 ms for Java. One trial per server and profile cannot
+establish how memory use will evolve over longer games.
 
 ## Reproduction
 
-Use Linux with procfs, taskset, JDK 17, Python 3.11+ and the Rust toolchain.
-Run from the repository root. The [pins](compat/current.toml) select and
-verify the desktop and server JARs for each profile.
+Use a Linux host with procfs, taskset, JDK 17, Python 3.11 or later and
+the Rust toolchain. Keep other CPU-intensive work off the host. The
+[version manifest](compat/current.toml) pins the desktop and headless JARs.
+The commands below run the measured revision in its own Git worktree
+and render the reports with the table formatter from this PR. Start
+in the checkout that contains this document. Keep the output directories
+for inspecting individual trials.
 
 ```bash
+set -e
+root="$PWD"
+python3 -m unittest discover -s tools/bench
+git worktree add --detach target/bench-bbb56c4 bbb56c4204224fd8f8afd529012721123bac6d75
+cd target/bench-bbb56c4
 python3 tools/fetch_current_mindustry.py
 python3 tools/fetch_current_mindustry.py --server
 python3 tools/fetch_current_mindustry.py --previous
-python3 tools/fetch_current_mindustry.py --server --previous
-python3 -m unittest discover -s tools/bench
-python3 tools/bench/bench.py --players 8 32 100 --map archipelago --duration 60 --out target/scalescurrent
-python3 tools/bench/bench.py --previous --players 8 32 100 --map archipelago --duration 60 --out target/scalesprevious
-python3 tools/bench/bench.py --players 32 --map archipelago --warmup 20 --duration 1800 --out target/longcurrent
-python3 tools/bench/bench.py --previous --players 32 --map archipelago --warmup 20 --duration 1800 --out target/longprevious
+python3 tools/fetch_current_mindustry.py --previous --server
+cargo build --locked --release --bin oxide
+measure_pair() {
+    local name="$1" profile
+    shift
+    for profile in current previous; do
+        options=()
+        if [[ "$profile" == previous ]]; then options+=(--previous); fi
+        python3 tools/bench/bench.py --no-build "$@" "${options[@]}" --out "target/$name-$profile"
+    done
+    python3 tools/bench/report.py "target/$name-current" "target/$name-previous" > "target/$name.csv"
+    python3 "$root/tools/bench/table.py" "target/$name.csv"
+}
+measure_pair scaling --players 8 32 100 --map archipelago --trials 2 --duration 60
+measure_pair flight --players 32 100 --map archipelago --workload flight --trials 2 --duration 60
+measure_pair domain --players 32 100 --map domain --trials 2 --duration 60
+measure_pair long --players 32 --map archipelago --warmup 20 --duration 1800
+python3 "$root/tools/bench/table.py" --stability target/long.csv
 ```
 
-For an Erekir comparison, use `--map domain` in both commands. Domain
-has a 494 × 494 grid and a Bastion. Clients build beryllium walls there.
-On Maze and Archipelago they build copper walls. The CSV records the
-source MSAV, the prepared MSAV and the terrain read by the first client
-with separate SHA-256 digests. A fourth digest covers the ordered list
-of work sites as space-separated `x,y` pairs.
+For a new binary, run the same commands in a clean checkout at the
+desired revision. Skip the worktree and `cd` steps. Each trial needs
+a fresh output directory. Without `--out`, the harness creates one
+under `target/`. The `--no-build` option reuses the release binary.
+For other scenarios, try `--workload idle`, `--map maze` (256 × 256)
+or `--interval 200` for the official server's default snapshot interval.
 
-Use `--workload flight` for moving pilots, `--workload idle` for stationary
-input, `--map maze` for 256 × 256,
-`--interval 200` for the official state interval and `--trials 2` to
-reverse the order of a pair on the second trial. The default is 50 ms on
-both servers. A trial needs a new output directory. With no `--out`, the
-script creates one below `target/`. Use `--no-build` only after building
-`cargo build --locked --release --bin oxide` at the measured revision.
-
-The original shell entry points still accept `DURATION_SEC`, `WARMUP_SEC`,
+The shell entry points still accept `DURATION_SEC`, `WARMUP_SEC`,
 `SNAPSHOT_HZ` and `OUT_DIR`. Use `SCALES="8 32"` on
 `tools/bench/bench_workload_suite.sh` or `PLAYERS=8` on
-`tools/bench/bench_e2e_compare.sh`. Both start their own isolated servers.
-Use an isolated machine. Both servers listen on a temporary game port and
-the clients connect to loopback.
+`tools/bench/bench_e2e_compare.sh`. Each server listens on a temporary
+game port. All clients connect over loopback.
 
-To combine paired reports into a CSV, pass each output directory or
-`comparison.json` to [report.py](tools/bench/report.py). It checks the
-number of trials, the profiles, the terrain, each work site and the
-population before printing any rows. It reports missed ping replies
-through separate request and reply totals. A TPS sample below the nominal
-rate is measured and retained.
-
-```bash
-python3 tools/bench/report.py target/scalescurrent target/scalesprevious > target/scale-results.csv
-python3 tools/bench/report.py target/longcurrent target/longprevious > target/long-results.csv
-```
-
-[table.py](tools/bench/table.py) renders a Markdown table from a single
-scenario. Each row is the arithmetic mean of the per-trial measurements,
-including the individual p95s, except for the maximum gap, which covers
-all trials. The tool rejects mismatched pairs or repetitions, different
-binaries and changes in the recorded terrain or ordered work sites.
-Older CSV files contain only the prepared map digest.
-
-```bash
-python3 tools/bench/table.py target/scale-results.csv
-```
+[report.py](tools/bench/report.py) accepts output directories or
+`comparison.json` files. It checks the number of trials, profile, loaded
+terrain, ordered work sites and population before exporting the rows.
+Ping requests and replies have separate columns. The report retains
+TPS samples below the nominal rate.
+[table.py](tools/bench/table.py) rejects incomplete pairs, missing
+repetitions, different binaries or changes to the terrain or work sites
+between repetitions. Pass `--stability` to list each trial's first, peak
+and final RSS, low TPS percentile, high latency percentile and minimum
+packet counts. The historical [independent timer sample](tools/bench/prior-clock.csv)
+predates the current simulation clock, traffic breakdown and shooting checks.
 
 ## Measuring movement
 
@@ -167,14 +232,7 @@ radius during the measurement window.
 the observed position and the requested continuous path at notification
 time. It includes input sampling, physics, interpolation and delivery.
 `flight_corrections` counts explicit server position corrections across
-all clients. The four-pilot flight trial on Maze produced no block packets.
-Use Archipelago to observe movement alongside block snapshots.
-
-```bash
-python3 tools/bench/bench.py --workload flight --players 32 --map archipelago --duration 60 --out target/flycurrent
-python3 tools/bench/bench.py --previous --workload flight --players 32 --map archipelago --duration 60 --out target/flyprevious
-python3 tools/bench/report.py target/flycurrent target/flyprevious > target/flight-results.csv
-```
+all clients.
 
 ## Workload and measurements
 
@@ -191,10 +249,13 @@ python3 tools/bench/report.py target/flycurrent target/flyprevious > target/flig
   build sites. All regions following the metadata remain byte-for-byte
   intact. The first client also compares a digest of every received floor,
   overlay and block, the spawn and all work sites between the two runs.
+  The CSV gives separate SHA-256 digests for the original MSAV, its
+  prepared copy and the terrain that the first client decoded. A fourth
+  digest covers the ordered list of work sites as space-separated `x,y` pairs.
 * Sandbox keeps automatic waves off. Clients send 10 UDP snapshots per
   second by default. The build and idle workloads keep each pilot at
   the starting position. In the build workload, the four-second
-  cycle places a copper wall on each client's distinct cell, fires, breaks
+  cycle places a wall on each client's distinct cell, fires, breaks
   the wall and idles. Warm-up uses complete cycles only. One TCP ping per
   client per second measures application RTT. Each client counts placements
   and demolitions broadcast by the server. Counts in the summary use one

@@ -243,7 +243,7 @@ The server accepts vanilla clients and rejects incompatible mod lists. Java plug
 
 - [Compatibility targets](compat/current.toml) and [content tables](src/game/) define builds and game data.
 - [Client tests](tools/smoke/) exercise the running server. [JAR probes](tools/inspect/) read fixtures and execute reference behaviour.
-- The [benchmark](benchmark.md) compares both servers on the same terrain, player inputs and snapshot interval. It records resource use, TPS, latency and traffic for 8–100 players, including 30-minute runs with 32 clients on Archipelago.
+- The [benchmark](benchmark.md) compares both headless releases with Oxide on the same terrain, player inputs and snapshot interval. It covers construction on Archipelago and Domain, flight with up to 100 clients and 30-minute sessions with 32 players. At 100 builders on Archipelago with 160.9, Oxide averaged 58.60 TPS and 20.4 MiB of server memory. Java averaged 52.19 TPS and 216.6 MiB. Oxide sent 5.1% more data to clients. These figures come from a sandbox on loopback with automatic waves off.
 
 ## Contributing
 
@@ -423,7 +423,7 @@ Un procesador de mundo puede sustituir edificios ya actualizados y hacer que se 
 
 Al colocar un enrutador entre vecinos ya existentes, el orden de salida puede diferir del elegido por la JVM. La [tabla de unidades](src/game/unit_inventory.tsv) y las [comparaciones reproducibles](navigation.md#unit-inventory-evidence) acotan la cobertura de controladores, misiles y unidades de apoyo. Quedan casos por verificar en la producción de sectores inactivos y la recuperación de bases. Los clientes con listas de mods incompatibles se rechazan. Los plugins Java, los paquetes personalizados y la distribución de recursos de mods quedan fuera del alcance.
 
-Consulta [gaps.md](gaps.md) para ver las diferencias localizadas. La [prueba de rendimiento](benchmark.md) compara recursos, TPS, latencia y tráfico con el servidor oficial en condiciones equivalentes. Incluye partidas con 8 a 100 jugadores y sesiones de 30 minutos con 32 clientes en Archipelago.
+Consulta [gaps.md](gaps.md) para ver las diferencias localizadas. La [prueba de rendimiento](benchmark.md) compara Oxide con ambas versiones oficiales. Incluye construcción en Archipelago y Domain, vuelo con hasta 100 clientes y sesiones de 30 minutos con 32 jugadores. En Archipelago con 100 constructores y 160.9, Oxide promedió 58,60 TPS y 20,4 MiB de memoria del servidor. Java promedió 52,19 TPS y 216,6 MiB. Oxide envió un 5,1 % más de datos a los clientes. Las pruebas se hicieron en modo sandbox, con conexiones locales y sin oleadas automáticas.
 
 ## Contribuir
 
