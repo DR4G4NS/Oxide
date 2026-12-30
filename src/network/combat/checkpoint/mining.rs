@@ -62,8 +62,7 @@ impl Mining {
             .into_iter()
             .filter(|d| {
                 d.avatar.is_none()
-                    && (world.enemies.contains_key(&d.unit_id)
-                        || world.descending_controller(d.unit_id).is_some())
+                    && (world.enemies.contains_key(&d.unit_id) || world.has_falling_unit(d.unit_id))
             })
             .map(|d| Delivery {
                 id: d.unit_id,

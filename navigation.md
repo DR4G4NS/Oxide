@@ -2023,7 +2023,11 @@ the missiles. It compares each of the 194 projectiles by type, owner,
 damage, lifetime, origin and velocity before projectile movement.
 In 18 flights the repair beams restore health to a friendly wall.
 The comparison checks death and destruction order and the pilot,
-aim and trigger in observer data. Rust repeats all flights with JSON
+aim and trigger in observer data. Mining spans 840 beam samples,
+30 deliveries pending at death and 1,674 samples with cargo. The
+JAR installs a core pilot before adding its ship and uses possession
+for a unit on the map. Restoring a supported CommandAI order clears
+the beam but preserves elapsed time. Rust repeats all flights with JSON
 restarts at turns 11, 22 and 47 and verifies removal on impact.
 Run `cargo test --locked --lib pilot_guns_during_descent -- --test-threads=1`.
 

@@ -9,7 +9,7 @@ import mindustry.gen.*;
 /** Observe the former aircraft after Player.clearUnit, through impact. */
 final class CheckPilotWrecks {
     final CheckFallingEffects trace = new CheckFallingEffects();
-    int cases, samples, firing, mounts, rounds, healed, other;
+    int cases, samples, firing, mounts, rounds, healed, other, beams, stacks, deliveries;
 
     void scenario(DataInputStream in) throws Exception {
         CheckFieldTurns.ocean();
@@ -31,14 +31,22 @@ final class CheckPilotWrecks {
         u.set(120, 160);
         u.rotation = 90;
         u.health = 100;
-        u.add();
         Player p = Player.create();
         p.id = 71;
         p.team(Team.sharded);
         p.con = new CheckPlayerMotion.Local();
         p.con.player = p;
         p.add();
-        p.unit(u);
+        if(mode < 5){
+            // CoreBlock installs the player directly before adding the
+            // unit. Possession instead saves the prior CommandAI order.
+            if(mode == 2) p.lastCommand = mindustry.ai.UnitCommand.moveCommand;
+            u.controller(p);
+            u.add();
+        }else{
+            u.add();
+            p.unit(u);
+        }
         u.snapSync();
         u.updateLastPosition();
         u.aim(120,264);
@@ -46,6 +54,20 @@ final class CheckPilotWrecks {
         u.controlWeapons(held, held);
         arc.math.Mathf.rand.setSeed(8761 + kind);
         if(mode == 3) for(var m : u.mounts) m.weapon.update(u, m);
+        if(u.type.mineTier >= 0){
+            var ore = new mindustry.world.Tile(12,20,33,u.type.mineWalls?177:167,u.type.mineWalls?92:0);
+            Vars.world.tiles.set(12,20,ore);
+            var item = u.getMineResult(ore);
+            if(item == null) throw new AssertionError("ore " + kind);
+            if(mode == 0 || mode == 2 || mode == 5 || mode == 7){
+                u.mineTile = ore;
+                u.mineTimer = 33.5f;
+            }
+            if(mode == 2 || mode == 4 || mode == 6 || mode == 7){
+                mindustry.input.InputHandler.transferItemToUnit(item,96,160,u);
+                deliveries++;
+            }
+        }
         trace.net.uid = id;
         trace.net.sequence = 0;
         if(mode < 5) u.damagePierce(100f);
@@ -102,6 +124,12 @@ final class CheckPilotWrecks {
             }
             CheckFallingGuns.launches(in, trace::check);
             trace.check("wall", in.readFloat(), wall.health);
+            trace.check("mine", in.readInt(), u.mineTile == null ? -1 : u.mineTile.pos());
+            trace.check("mineTimer", in.readFloat(), u.mineTimer);
+            trace.check("item", in.readShort(), u.stack.item.id);
+            trace.check("amount", in.readInt(), u.stack.amount);
+            if(u.mineTile != null) beams++;
+            if(u.stack.amount > 0) stacks++;
             CheckFallingSave.context = trace.where;
             var random = arc.math.Mathf.rand;
             long a = random.seed0, b = random.seed1;
@@ -124,9 +152,11 @@ final class CheckPilotWrecks {
             Vars.net = net;
         }
         String label = "pilot wrecks cases=" + cases + " samples=" + samples +
-            " firing=" + firing + " mounts=" + mounts + " rounds=" + rounds + " healed=" + healed + " other=" + other + " syncs=" + CheckFallingSave.replicated;
+            " firing=" + firing + " mounts=" + mounts + " rounds=" + rounds + " healed=" + healed + " other=" + other + " syncs=" + CheckFallingSave.replicated +
+            " beams=" + beams + " stacks=" + stacks + " deliveries=" + deliveries;
         if(cases != 90 || samples != 5040 || firing != 3584 || mounts != 10416 ||
             rounds != 194 || healed != 18 || other != 6 || CheckFallingSave.replicated != 5172 ||
+            beams != 840 || stacks != 1674 || deliveries != 30 ||
             CheckFallingSave.mounts != mounts || !trace.errors.isEmpty())
             throw new AssertionError(label + " " + trace.errors);
         System.out.println("OK " + label);

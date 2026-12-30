@@ -309,7 +309,29 @@ pub(super) enum CoreHit {
 fn keep_pilot_input(world: &DynamicWorld, body: &mut EnemyUnit, session: &SessionPlayer) {
     let aim = super::aim::focus(world, body.id, Some(session));
     let shooting = super::aim::firing(world, body, Some(session));
-    body.restored_activity = crate::network::units::activity::Activity::cold(shooting, None);
+    // A supported order restored to CommandAI clears the beam. The
+    // elapsed mining time and already dispatched items belong to the hull.
+    let reissued = crate::network::units::default_unit_authority(world, body)
+        == UnitAuthority::Command
+        && session
+            .last_command
+            .is_some_and(|cmd| crate::network::decoders::unit_allows_command(body.unit_type, cmd));
+    let mine = session.mining_position.filter(|_| !reissued);
+    body.mine_progress = session.mining_progress;
+    body.restored_activity = crate::network::units::activity::Activity::cold(shooting, mine);
+    if body.spawned_by_core {
+        for item in world
+            .game_state
+            .extras
+            .pending_mined_items
+            .lock()
+            .iter_mut()
+        {
+            if item.unit_id == body.id && item.avatar == Some(session.id) {
+                item.avatar = None;
+            }
+        }
+    }
     world.weapon_aims.insert((false, body.id), aim);
 }
 

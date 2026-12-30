@@ -159,7 +159,10 @@ burst timers until impact. A dead aircraft releases its pilot
 but retains its aim and weapon commands. Both core ships and piloted
 units on the map keep their own aim during projectile cleanup. Manual repair beams keep tracing
 the last aim even if the pilot disconnects or receives a new ship.
-Impact retires the mounts and cancels any
+The mining timer and delayed item transfers also follow the aircraft.
+Reapplying a supported command clears the mining tile. A core pilot's
+pending deliveries switch to the detached hull ID before the session
+can be reused. Impact retires the mounts and cancels any
 remaining callbacks for that hull. Work instructions need an editable body.
 The read-only pose used to query an aircraft during movement cannot
 authorize a transfer. [Processor orders](src/logic/view.rs) resolve

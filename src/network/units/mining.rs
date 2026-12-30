@@ -447,7 +447,9 @@ impl Beam {
 /// Mining runs before construction, the fall's smoke and the impact
 /// test. Its timer belongs to this body even when its AI will not run.
 pub(crate) fn falling_work(world: &DynamicWorld, unit: &mut EnemyUnit, dt: f32) {
-    let Some(position) = controller_tile(world, unit) else {
+    let Some(position) = controller_tile(world, unit)
+        .or_else(|| unit.restored_activity.as_ref().and_then(|a| a.mine))
+    else {
         return;
     };
     if crate::network::simulation::units::builder::actively_building(world, unit) {
@@ -462,6 +464,7 @@ pub(crate) fn falling_work(world: &DynamicWorld, unit: &mut EnemyUnit, dt: f32) 
     if working {
         return;
     }
+    unit.cancel_restored_mining();
     if let Some(mut c) = world.game_state.extras.logic_controls.get_mut(&unit.id) {
         c.mine_tile = None;
     }

@@ -335,6 +335,12 @@ fn advance_wreck(
             out.broadcast(frame);
         }
     }
+    world
+        .game_state
+        .extras
+        .pending_mined_items
+        .lock()
+        .retain(|item| item.unit_id != w.unit.id);
     world.unit_orders.remove(&w.unit.id);
     world.weapon_aims.remove(&(false, w.unit.id));
     world.unregister_unit_group(w.unit.id);

@@ -102,6 +102,12 @@ public final class CheckFallingSave {
                         if(copy.isPlayer()!=u.isPlayer()) throw new AssertionError(context+" pilot");
                         close("pilot aim x",copy.aimX,u.aimX);
                         close("pilot aim y",copy.aimY,u.aimY);
+                        if(formerPilot){
+                            check("mine tile", copy.mineTile == null ? -1 : copy.mineTile.pos(),
+                                u.mineTile == null ? -1 : u.mineTile.pos());
+                            check("held item",copy.stack.item.id,u.stack.item.id);
+                            check("held amount",copy.stack.amount,u.stack.amount);
+                        }
                     }
                     if(copy.isShooting!=u.isShooting)throw new AssertionError(context+" shooting expected "+u.isShooting);
                     check("mounts",copy.mounts.length,u.mounts.length);

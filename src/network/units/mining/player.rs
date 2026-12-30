@@ -149,21 +149,34 @@ pub(super) fn receive(world: &DynamicWorld, transfer: MinedItem) -> bool {
             old.saturating_add(1).min(stats.item_capacity),
         );
     } else {
-        let Some((owner, amount)) = world
-            .edit_active_body(id, |unit| {
-                let stats = unit_stats(unit.unit_type)?;
-                let old = unit
-                    .items
-                    .iter()
-                    .find(|&&(held, _)| held == item)
-                    .map_or(0, |entry| entry.1);
-                let amount = old.saturating_add(1).min(stats.item_capacity);
-                let owner = unit.authority;
-                unit.set_stack(item, amount);
-                Some((owner, amount))
-            })
-            .flatten()
-        else {
+        // The delayed callback still addresses a killed aircraft until
+        // impact. Receiving an item does not restore its controller.
+        let add = |unit: &mut EnemyUnit| {
+            let stats = unit_stats(unit.unit_type)?;
+            let old = unit
+                .items
+                .iter()
+                .find(|&&(held, _)| held == item)
+                .map_or(0, |entry| entry.1);
+            let amount = old.saturating_add(1).min(stats.item_capacity);
+            let owner = unit.authority;
+            unit.set_stack(item, amount);
+            Some((owner, amount))
+        };
+        let result = if let Some(mut unit) = world.enemies.get_mut(&id) {
+            add(&mut unit)
+        } else {
+            world
+                .game_state
+                .extras
+                .destruction
+                .lock()
+                .wrecks
+                .iter_mut()
+                .find(|w| w.unit.id == id)
+                .and_then(|w| add(&mut w.unit))
+        };
+        let Some((owner, amount)) = result else {
             return false;
         };
         if let UnitAuthority::Player { player_id } = owner {
