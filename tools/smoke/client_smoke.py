@@ -69,6 +69,16 @@ def compile_client(jar, classes):
     return classes
 
 
+def simulation_profile(clients, version):
+    """Choose the map and headless JAR by release, including an explicit current build."""
+    if version is None:
+        return "target"
+    for section, (_, _, build) in clients.items():
+        if version == build:
+            return section
+    raise ValueError(f"unsupported simulation version {version}")
+
+
 def prepare_clients(prefix, port):
     os.chdir(ROOT)
     profile = os.environ.get("OXIDE_SMOKE_PROFILE", "release")

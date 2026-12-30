@@ -771,10 +771,22 @@ def test_release_jar_resolver() -> None:
 def test_supported_clients() -> None:
     """Clients sharing an integer build cannot negotiate different registries."""
     from compatlib.release_jar import target_from_file
+    from smoke.client_smoke import simulation_profile
 
     root = REPO_ROOT / "compat"
     releases = [target_from_file(root / "current.toml", key) for key in ("target", "previous")]
     check("different pinned revisions", releases[0].build != releases[1].build)
+    clients = {name: (None, None, release.build)
+               for name, release in zip(("target", "previous"), releases)}
+    check("default smoke profile", simulation_profile(clients, None) == "target")
+    for section, (_, _, version) in clients.items():
+        check(f"explicit {version} smoke profile", simulation_profile(clients, version) == section)
+    try:
+        simulation_profile(clients, "unlisted")
+    except ValueError:
+        check("reject unsupported smoke profile", True)
+    else:
+        check("reject unsupported smoke profile", False)
     check("shared protocol build", len({r.build.split(".")[0] for r in releases}) == 1)
     for name, key in ARTIFACT_KEYS.items():
         payloads = []

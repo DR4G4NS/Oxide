@@ -8,7 +8,7 @@ import zlib
 import sys
 from contextlib import ExitStack
 
-from client_smoke import ROOT, prepare_clients, running, target_from_file, verify_current_jar, wait_ready
+from client_smoke import ROOT, prepare_clients, running, simulation_profile, target_from_file, verify_current_jar, wait_ready
 
 
 def reference_command(command, trial, profile, port):
@@ -276,7 +276,7 @@ stop"""
     command = [binary, "--port", str(args.port), "--no-tui", "--mode", "survival" if (args.dock or args.editor or args.select or args.core_loss or args.environment) else "sandbox", "--save-file", save]
     if args.environment:
         command.append("--start-paused")
-    pilot = "previous" if args.simulation_version == clients["previous"][2] else "target"
+    pilot = simulation_profile(clients, args.simulation_version)
     if args.simulation_version:
         command += ["--simulation-version", args.simulation_version]
     try:

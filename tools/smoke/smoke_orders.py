@@ -6,7 +6,7 @@ import re
 import sys
 from contextlib import ExitStack
 
-from client_smoke import ROOT, prepare_clients, running, wait_ready
+from client_smoke import ROOT, prepare_clients, running, simulation_profile, wait_ready
 from smoke_pilot import reference_command
 
 
@@ -67,7 +67,7 @@ def main():
         with ExitStack() as stack:
             log = trial / "server.log"
             if args.official:
-                profile = "previous" if args.simulation_version else "target"
+                profile = simulation_profile(clients, args.simulation_version)
                 command = reference_command(command, trial, profile, args.port)
             server = stack.enter_context(running(command, log))
             wait_ready(server, log, "Opened a server" if args.official else "Headless Console Ready", timeout=45)

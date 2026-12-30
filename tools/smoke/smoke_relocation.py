@@ -4,7 +4,7 @@ import argparse
 import os
 from zipfile import ZipFile
 
-from client_smoke import prepare_clients, running, wait_ready
+from client_smoke import prepare_clients, running, simulation_profile, wait_ready
 
 
 def main():
@@ -13,7 +13,7 @@ def main():
     parser.add_argument("--simulation-version")
     args = parser.parse_args()
     binary, trial, clients = prepare_clients("relocation", args.port)
-    host = "previous" if args.simulation_version else "target"
+    host = simulation_profile(clients, args.simulation_version)
     guest = "target" if host == "previous" else "previous"
     with ZipFile(clients[host][0][2].split(os.pathsep)[0]) as jar:
         raw = trial / "onset.msav"
