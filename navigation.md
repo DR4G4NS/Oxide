@@ -1524,6 +1524,11 @@ They compare both words of the Arc random stream after each of 57,600,
 explosions, consumption, thermal generation, drill warmup and boosted
 oil extraction. Even on the headless server, the arguments of an effect
 can advance the stream before the next producer or processor runs.
+[CheckReactors](tools/inspect/CheckReactors.java) checks the stream after
+24,858 surviving turns, including smoke above the heat threshold. The
+eight failure turns check the blast separately. [CheckTerrain](tools/inspect/CheckTerrain.java)
+also checks guaranteed events and probabilities just above the next random
+float. This covers the precision used by coolant and other chance tests.
 
 [CheckGeneratorTurns](tools/inspect/CheckGeneratorTurns.java) advances
 the real power and building groups in that order. It checks six types

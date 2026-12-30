@@ -74,6 +74,7 @@ public final class CheckReactors {
         killed=false;
         var b=place(block);
         failed=false;
+        Mathf.rand.setSeed(in.readLong());
         for(int t=1;t<=960;t++){
             label=block+" case="+cases+" tick="+t;
             Time.delta=in.readFloat();
@@ -157,6 +158,9 @@ public final class CheckReactors {
                 failures++;
                 break;
             }
+            long a0=in.readLong(),a1=in.readLong();
+            if(a0!=Mathf.rand.getState(0) || a1!=Mathf.rand.getState(1))
+                difference("stream before next reactor update");
             same("power",in.readFloat(),b.getPowerProduction());
             same("warmup",in.readFloat(),b.warmup());
             if(b instanceof NuclearReactor.NuclearReactorBuild n)same("delivered heat",in.readFloat(),n.heat());

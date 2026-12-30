@@ -225,7 +225,12 @@ fn explosive_input(w: &DynamicWorld, t: &DynamicTile, dt: f32) -> bool {
         return false;
     };
     let chance = dt * 0.06 * (super::item_explosiveness(id) - 0.5).clamp(0., 1.);
-    w.game_state.extras.destruction.lock().rand.chance(chance)
+    w.game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .chance(f64::from(chance))
 }
 
 pub(super) fn advance(

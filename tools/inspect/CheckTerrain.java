@@ -111,6 +111,17 @@ public final class CheckTerrain {
                         || data.readInt()!=rand.nextInt(n) || data.readFloat()!=rand.range(12.5f)) {
                         throw new AssertionError("Rand seed="+seed+" step="+n);
                     }
+                    var prior=arc.math.Mathf.rand;
+                    arc.math.Mathf.rand=rand;
+                    try{
+                        double prob=data.readDouble();
+                        if(data.readBoolean()!=arc.math.Mathf.chance(prob))
+                            throw new AssertionError("chance seed="+seed+" step="+n);
+                    }finally{
+                        arc.math.Mathf.rand=prior;
+                    }
+                    var peek=new arc.math.Rand(rand.getState(0),rand.getState(1));
+                    if(data.readLong()!=peek.nextLong())throw new AssertionError("chance draws "+n);
                 }
             }
             if(data.read()!=-1) throw new AssertionError("Trailing Rand data");

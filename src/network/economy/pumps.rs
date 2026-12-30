@@ -170,7 +170,7 @@ pub(super) fn cycle(w: &DynamicWorld, t: &mut DynamicTile, delta: f32, power: f3
         if solid {
             let chance = if t.block == 331 { 0.05 } else { 0.02 };
             let mut effects = w.game_state.extras.destruction.lock();
-            if effects.rand.chance(dt * chance) {
+            if effects.rand.chance(f64::from(dt * chance)) {
                 effects.rand.effect_position();
             }
         }

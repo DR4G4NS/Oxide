@@ -44,6 +44,9 @@ fn reactor_trace_checks_temperature_coolant_restart_and_failure_tick() {
             w.tiles.insert(key, t);
             let power = HashMap::new();
             let mut total = 0.;
+            let seed = 781_889 + i64::from(block) * 8 + n as i64;
+            w.game_state.extras.destruction.lock().rand.set_seed(seed);
+            trace.write_l(seed).unwrap();
             for tick in 1..=960 {
                 counts[1] += 1;
                 let dt = if block == 315 && n == 3 && tick == 387 {
@@ -235,6 +238,9 @@ fn reactor_trace_checks_temperature_coolant_restart_and_failure_tick() {
                     );
                     break;
                 }
+                let (s0, s1) = w.game_state.extras.destruction.lock().rand.state();
+                trace.write_l(s0 as i64).unwrap();
+                trace.write_l(s1 as i64).unwrap();
                 let mut current = w.tiles.get(&key).unwrap().clone();
                 let run = Run::get(&current).unwrap();
                 let output = if enabled {

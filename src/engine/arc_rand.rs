@@ -41,8 +41,8 @@ impl ArcRand {
 
     /// Mathf.chance short-circuits a certain event. chanceDelta
     /// always draws once and multiplies the probability in double precision.
-    pub(crate) fn chance(&mut self, probability: f32) -> bool {
-        probability >= 1. || self.next_float() < probability
+    pub(crate) fn chance(&mut self, probability: f64) -> bool {
+        probability >= 1. || f64::from(self.next_float()) < probability
     }
 
     /// The caller computes both effect coordinates before the headless
@@ -139,6 +139,18 @@ mod tests {
                 data.write_d(rand.next_double()).unwrap();
                 data.write_i(rand.below(n) as i32).unwrap();
                 data.write_f(rand.range(12.5)).unwrap();
+
+                // Exercise the narrow interval between a float sample
+                // and a double sample, and the certain-event fast path.
+                let threshold = match n % 4 {
+                    0 => 1.,
+                    1 => 0.06 * 0.35,
+                    2 => f64::from(rand.clone().next_float()) + 1e-11,
+                    _ => 0.,
+                };
+                data.write_d(threshold).unwrap();
+                data.write_bool(rand.chance(threshold)).unwrap();
+                data.write_l(rand.clone().next_long()).unwrap();
             }
         }
         if let Some(dir) = std::env::var_os("OXIDE_TERRAIN_FIXTURES") {

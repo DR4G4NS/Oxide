@@ -56,9 +56,8 @@ impl Gun<'_> {
 
     fn cooling_effect(&self, amount: f32) {
         let mut runtime = self.world.game_state.extras.destruction.lock();
-        if runtime.rand.next_double() < 0.06 * f64::from(amount) {
-            runtime.rand.next_float();
-            runtime.rand.next_float();
+        if runtime.rand.chance(0.06 * f64::from(amount)) {
+            runtime.rand.effect_position();
         }
     }
 
