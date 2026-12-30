@@ -36,10 +36,8 @@ fn place(w: &DynamicWorld, key: i32, block: i16, team: u8, generation: u64) {
     t.health = block_health(block);
     t.occupied = block_footprint(w, key, block).unwrap();
     t.generation = generation;
-    for cell in &t.occupied {
-        w.tile_footprint.insert(*cell, key);
-    }
     w.tiles.insert(key, t);
+    crate::network::buildings::placement::after_placement(w, key, &[]);
 }
 
 fn sensors(key: i32, w: &DynamicWorld, data: &mut Vec<u8>) {
@@ -114,6 +112,21 @@ fn overlapping_projectors_batch_repairs_and_sample_consumers_before_the_scan() {
             data.write_i(key).unwrap();
             data.write_s(block).unwrap();
             data.write_b(team).unwrap();
+        }
+        // Keep detached and published worlds in the same comparison. The
+        // desktop and server JARs report the order of every initial scan.
+        if n % 2 == 0 {
+            crate::network::combat::initialize_targets(&w);
+        }
+        let mut targets = Targets::default();
+        for &key in towers {
+            let mut found = targets.within(&w, 1, building_world_center(key, SPEC.block));
+            found.retain(|&(_, block)| !block_placement(block).privileged);
+            assert!(found.iter().any(|&(pos, _)| pos == key));
+            data.write_b(found.len() as u8).unwrap();
+            for (pos, _) in found {
+                data.write_i(pos).unwrap();
+            }
         }
         for tick in 1..=1440usize {
             let dt = if n % 2 == 0 {

@@ -116,20 +116,46 @@ pub(crate) fn requests_power(t: &DynamicTile) -> bool {
 }
 
 type Building = Entry<(i32, i16)>;
+/// Use the team's live building tree. Detached worlds without a published
+/// tree construct their local index lazily and keep it until the next edit.
+#[derive(Default)]
 struct Targets {
-    entries: Vec<Building>,
-    index: Index,
+    detached: Option<(Vec<Building>, Index)>,
 }
 
 impl Targets {
-    fn new(w: &DynamicWorld, team: u8) -> Self {
-        let entries = crate::network::units::nearby::building_entries(w, team);
-        let index = Index::buildings(w, &entries);
-        Self { entries, index }
+    fn within(&mut self, w: &DynamicWorld, team: u8, at: (f32, f32)) -> Vec<(i32, i16)> {
+        let (x, y) = at;
+        if let Some(sites) = w.strategy.target_sites.read().as_ref() {
+            let mut found = Vec::new();
+            let side = SPEC.side;
+            sites.visit_rect(
+                [x - side / 2., y - side / 2., side, side],
+                |other| other == team,
+                |pos| {
+                    if let Some(block) = sites.block(pos) {
+                        found.push((pos, block));
+                    }
+                },
+            );
+            return found;
+        }
+        let (entries, index) = self.detached.get_or_insert_with(|| {
+            let entries = crate::network::units::nearby::building_entries(w, team);
+            let index = Index::buildings(w, &entries);
+            (entries, index)
+        });
+        let mut found = Vec::new();
+        index.visit_rect(
+            entries,
+            [x - SPEC.side / 2., y - SPEC.side / 2., SPEC.side, SPEC.side],
+            &mut |site| found.push(site.value),
+        );
+        found
     }
 
     fn submit(
-        &self,
+        &mut self,
         w: &DynamicWorld,
         t: &mut DynamicTile,
         c: &mut Cycle,
@@ -140,17 +166,7 @@ impl Targets {
         let (x, y) = c
             .scan
             .unwrap_or_else(|| building_world_center(t.position, t.block));
-        let mut in_range = vec![];
-        self.index.intersect(
-            &self.entries,
-            &Entry {
-                x,
-                y,
-                size: SPEC.side,
-                value: (t.position, t.block),
-            },
-            &mut in_range,
-        );
+        let in_range = self.within(w, t.team, (x, y));
         if c.efficiency > 0. {
             t.production_progress += work * c.optional;
             if t.production_progress >= SPEC.period {
@@ -159,9 +175,7 @@ impl Targets {
             }
         }
         let amount = (1. + (SPEC.multiplier - 1.) * c.optional) * SPEC.percent * work;
-        for i in in_range {
-            let entry = self.entries[i];
-            let (pos, block) = entry.value;
+        for (pos, block) in in_range {
             if block_placement(block).privileged {
                 continue;
             }
@@ -182,7 +196,7 @@ impl Targets {
             let limit = block_health(block);
             let value = pending.entry(pos).or_default();
             if *value <= 0. {
-                let size = entry.size / 8.;
+                let size = f32::from(crate::game::content::block_size(block));
                 effect(w, f64::from(SPEC.chance * size * size), dt);
             }
             *value = value.max(amount * limit / 100.).min(limit - hp);
@@ -269,7 +283,7 @@ pub(crate) fn in_flight(
     let work = c.consume(t, t.power_stored, dt, cheat);
     let queue = &w.game_state.extras.pending_regen;
     let mut pending = std::mem::take(&mut *queue.lock());
-    Targets::new(w, t.team).submit(w, t, &mut c, work, dt, &mut pending);
+    Targets::default().submit(w, t, &mut c, work, dt, &mut pending);
     c.store(t);
     if !w.strategy.carried_regen.swap(true, Ordering::Relaxed) {
         commit(w, &mut pending);
@@ -314,7 +328,7 @@ impl Turns {
         } else {
             self.scans
                 .entry(t.team)
-                .or_insert_with(|| Targets::new(w, t.team))
+                .or_default()
                 .submit(w, &mut t, &mut c, work, dt, pending);
         }
         c.store(&mut t);

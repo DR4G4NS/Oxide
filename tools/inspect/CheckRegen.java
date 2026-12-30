@@ -15,7 +15,7 @@ import mindustry.world.blocks.defense.RegenProjector.RegenProjectorBuild;
 /** Compare overlapping projector scans, pending repairs, consumption, sync
  * and fresh native reads against a live team building index. */
 public final class CheckRegen {
-    static int cases,ticks,repairs,active,healing,boosted,partial,snapshots,reloads;
+    static int scans,cases,ticks,repairs,active,healing,boosted,partial,snapshots,reloads;
     static void same(String key,float expected,float actual){CheckForce.same(key,expected,actual);}
     static void flag(String key,DataInputStream in,boolean actual)throws IOException{
         if(in.readBoolean()!=actual)CheckForce.mismatch(key,!actual,actual);
@@ -75,6 +75,14 @@ public final class CheckRegen {
             targets[i]=cell.build;
         }
         index(towers,targets);
+        for(var t:towers){
+            t.updateTargets();
+            if(t.targets.size!=in.readUnsignedByte())throw new AssertionError("scan size "+t.pos());
+            for(var site:t.targets){
+                if(site.pos()!=in.readInt())throw new AssertionError("scan order "+t.pos()+" case="+cases);
+            }
+            scans++;
+        }
         Mathf.rand.setSeed(seed);
         for(int tick=1;tick<=1440;tick++){
             CheckForce.label="case="+cases+" tick="+tick;
@@ -147,7 +155,7 @@ public final class CheckRegen {
             if(in.read()!=-1)throw new AssertionError("trailing regen data");
         }
         if(CheckForce.errors!=0)throw new AssertionError("regen mismatches "+CheckForce.errors);
-        System.out.printf("OK regen build=%s cases=%d ticks=%d repairs=%d active=%d healing=%d boosted=%d partial=%d snapshots=%d reloads=%d%n",
-            Version.buildString(),cases,ticks,repairs,active,healing,boosted,partial,snapshots,reloads);
+        System.out.printf("OK regen build=%s cases=%d ticks=%d repairs=%d active=%d healing=%d boosted=%d partial=%d snapshots=%d reloads=%d scans=%d%n",
+            Version.buildString(),cases,ticks,repairs,active,healing,boosted,partial,snapshots,reloads,scans);
     }
 }
