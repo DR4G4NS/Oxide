@@ -1363,7 +1363,13 @@ when it inherits that bit. The normal stance menu only offers mining choices.
 [CheckMinerSchedule](tools/inspect/CheckMinerSchedule.java) follows Quasar
 through eight starts and 3,848 item selections. The first switch from copper
 to titanium varies from 191 to 237 ticks. The next follows 240 ticks later.
-Run `cargo test --locked --lib miner_ -- --test-threads=1`.
+[CheckMinerLift](tools/inspect/CheckMinerLift.java) compares motion, cargo,
+ore selection, core stocks and weapons over 10,368 turns per JAR. A miner
+without a core, without mining speed or with a full core can stop before
+changing altitude. An ordinary search without ore still updates altitude.
+A full load returns to the core even when no ore remains. The 108 routes
+include changing the carried item and toggling storage availability.
+Run `cargo test --locked --lib miner_ interrupted_miners -- --test-threads=1`.
 
 [CheckProperties](tools/inspect/CheckProperties.java) checks another 22,176
 changes to the sector balance through processor writes.

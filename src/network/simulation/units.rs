@@ -178,7 +178,7 @@ pub(super) fn allied_turn(
     }
     aim::command::support::work_command(world, &snapshot, controller);
     if controller == 4 && crate::game::unit_types::unit_type_allows_command(snapshot.unit_type, 4) {
-        changed |= miner::update(world, out, snapshot, delta_ticks);
+        changed |= miner::update(world, out, snapshot, delta_ticks, landings);
         return changed;
     }
     if matches!(controller, 2 | 3) && effective_unit_build_speed(&snapshot).is_some() {
@@ -352,8 +352,11 @@ fn elevations(world: &DynamicWorld, delta_ticks: f32, include_commands: bool) ->
         }
         if !include_commands && controlled_boosting.is_none() {
             let driven = world.unit_orders.get(&id).map_or_else(
-                || matches!(default_unit_command(snapshot.unit_type), 0 | 5..=9),
-                |order| order.command != 1 && unit_orders::drives_chassis(order.value()),
+                || matches!(default_unit_command(snapshot.unit_type), 0 | 4..=9),
+                |order| {
+                    order.command == 4
+                        || (order.command != 1 && unit_orders::drives_chassis(order.value()))
+                },
             );
             if driven {
                 continue;

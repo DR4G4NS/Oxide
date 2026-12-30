@@ -1437,6 +1437,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "miner_flight_to_distant_and_nearby_ore_matches_entire_pickup_and_return_cycles",
             "miner_weapons_track_an_approaching_enemy_without_interrupting_work",
+            "interrupted_miners_retain_height_and_check_weapons_after_boost",
             "miner_ai_keeps_mount_timers_and_excludes_unmineable_or_covered_ore",
         ], "CheckMinerFlight", f"OK miner flight build={target.build} ticks=46080 delivered=2390 counters=92160 extracted=2775 deposited=2390")
         fixture_probe(jar_path, tmp_path, "OXIDE_CLIENT_FIXTURES", [

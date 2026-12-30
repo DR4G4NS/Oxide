@@ -1,5 +1,6 @@
 use super::*;
 use crate::network::units::{steering, unit_orders::waypoint};
+use std::ops::ControlFlow::{self, Break, Continue};
 
 /// MinerAI searches from the nearest core. Its two timers have independent
 /// phases. Movement and mine progress do not consume weapon reload counters.
@@ -13,7 +14,13 @@ pub fn simulate_mono_mining(
         world.mono_mining_targets.remove(&unit_id);
         return false;
     };
-    update(world, out, snapshot, delta_ticks)
+    update(
+        world,
+        out,
+        snapshot,
+        delta_ticks,
+        &mut terrain::LandingPass::default(),
+    )
 }
 
 pub(super) fn update(
@@ -21,6 +28,7 @@ pub(super) fn update(
     out: &dyn crate::network::outbound::FrameEmit,
     mut snapshot: EnemyUnit,
     delta_ticks: f32,
+    landings: &mut terrain::LandingPass,
 ) -> bool {
     let unit_id = snapshot.id;
     let dt = delta_ticks.max(0.);
@@ -33,7 +41,7 @@ pub(super) fn update(
         live.velocity_x = snapshot.velocity_x;
         live.velocity_y = snapshot.velocity_y;
     }
-    command(world, out, &mut snapshot, dt, false)
+    command(world, out, &mut snapshot, dt, Some(landings))
 }
 
 pub(crate) fn descending(
@@ -42,7 +50,7 @@ pub(crate) fn descending(
     unit: &mut EnemyUnit,
     dt: f32,
 ) {
-    command(world, out, unit, dt, true);
+    command(world, out, unit, dt, None);
 }
 
 fn command(
@@ -50,7 +58,7 @@ fn command(
     out: &dyn crate::network::outbound::FrameEmit,
     snapshot: &mut EnemyUnit,
     dt: f32,
-    descending: bool,
+    landings: Option<&mut terrain::LandingPass>,
 ) -> bool {
     use crate::network::{combat::aim::command::support::Defense, units::mining};
     let unit_id = snapshot.id;
@@ -98,7 +106,7 @@ fn command(
         });
     target.item_elapsed += dt;
     target.ore_elapsed += dt;
-    if !descending
+    if landings.is_some()
         && target
             .mine_tile
             .is_some_and(|tile| !mining::advance_mine_tile(world, snapshot, tile, dt))
@@ -112,7 +120,24 @@ fn command(
         live.rotation = snapshot.rotation;
     }
     let aim = (stats.mounts > 0).then(|| Defense::prepare(world, snapshot, now, dt, true));
-    let worked = work(world, out, snapshot, stats, stances, target, dt);
+    let progress = work(world, out, snapshot, stats, stances, &mut target, dt);
+    world.mono_mining_targets.insert(unit_id, target);
+    // A full core or an interrupted return can end movement before the
+    // boost check. Finishing an ordinary search without ore still lifts.
+    let worked = match progress {
+        Break(changed) => changed,
+        Continue(changed) => {
+            let before = snapshot.elevation;
+            if let Some(index) = landings.filter(|_| stats.can_boost) {
+                snapshot.elevation =
+                    index.next_elevation(world, snapshot, stats.boost_when_mining, dt);
+                if let Some(mut live) = world.enemies.get_mut(&unit_id) {
+                    live.elevation = snapshot.elevation;
+                }
+            }
+            changed || snapshot.elevation != before
+        }
+    };
     // MinerAI inherits AIController.shouldFire, independently of the
     // parent's hold-fire stance. It follows the ore while aiming.
     let fired = aim.is_some_and(|a| a.fire(world, out, snapshot, false));
@@ -125,21 +150,19 @@ fn work(
     snapshot: &mut EnemyUnit,
     stats: &crate::game::unit_types::UnitStats,
     stances: u32,
-    mut target: crate::network::units::mining::MiningTarget,
+    target: &mut crate::network::units::mining::MiningTarget,
     dt: f32,
-) -> bool {
+) -> ControlFlow<bool, bool> {
     let unit_id = snapshot.id;
     let team = snapshot.team;
     let rate = crate::network::units::mining::mine_rate(world, team, stats);
     let Some((core_pos, core_x, core_y)) =
         crate::network::units::mining::nearest_mining_core(world, snapshot)
     else {
-        world.mono_mining_targets.insert(unit_id, target);
-        return false;
+        return Break(false);
     };
     if rate <= 0.0 || stats.mine_tier < 0 {
-        world.mono_mining_targets.insert(unit_id, target);
-        return false;
+        return Break(false);
     }
     let stack = |unit: &EnemyUnit| unit.items.iter().copied().find(|&(_, amount)| amount > 0);
     let (carried_item, carried_amount) = world
@@ -151,14 +174,12 @@ fn work(
         target.mine_tile = None;
         if carried_amount == 0 {
             target.returning = false;
-            world.mono_mining_targets.insert(unit_id, target);
-            return false;
+            return Break(false);
         }
         steering::circle(world, snapshot, (core_x, core_y), stats.range / 1.8, dt);
         waypoint::commit(world, snapshot);
         if !crate::game::within(snapshot.x, snapshot.y, core_x, core_y, stats.range) {
-            world.mono_mining_targets.insert(unit_id, target);
-            return true;
+            return Continue(true);
         }
         let accepted = crate::network::core_inventory::delivery::at_core(
             world,
@@ -169,7 +190,6 @@ fn work(
             true,
         );
         target.returning = false;
-        world.mono_mining_targets.insert(unit_id, target);
         snapshot.clear_stack();
         if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
             unit.clear_stack();
@@ -186,7 +206,7 @@ fn work(
                 out.broadcast(frame);
             }
         }
-        return true;
+        return Continue(true);
     }
     if target.item_elapsed >= 240.0 || target.item.is_none() {
         if target.item_elapsed >= 240.0 {
@@ -194,53 +214,50 @@ fn work(
         }
         target.item = miner_target_item(world, stats, team, stances);
     }
-    let Some(item) = target.item else {
+    if target.item.is_some_and(|item| {
+        !world.wave_rules.read().core_incinerates
+            && items_for_team(world, team)
+                .get(item as usize)
+                .copied()
+                .unwrap_or(0)
+                >= crate::network::core_inventory::core_item_capacity(world, team)
+    }) {
         target.mine_tile = None;
-        world.mono_mining_targets.insert(unit_id, target);
-        return false;
-    };
-    if !world.wave_rules.read().core_incinerates
-        && items_for_team(world, team)
-            .get(item as usize)
-            .copied()
-            .unwrap_or(0)
-            >= crate::network::core_inventory::core_item_capacity(world, team)
-    {
-        target.mine_tile = None;
-        world.mono_mining_targets.insert(unit_id, target);
         snapshot.clear_stack();
         if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
             unit.clear_stack();
         }
-        return carried_amount > 0;
+        return Break(carried_amount > 0);
     }
-    if carried_amount >= stats.item_capacity || (carried_amount > 0 && carried_item != item) {
+    // A full load must go back even if the last ore has disappeared.
+    if carried_amount >= stats.item_capacity
+        || (carried_amount > 0 && target.item.is_some_and(|item| carried_item != item))
+    {
         target.returning = true;
-        world.mono_mining_targets.insert(unit_id, target);
-        return true;
+        return Continue(true);
     }
     if target.ore_elapsed >= 60.0 {
         target.ore_elapsed = 0.0;
-        let index = crate::network::units::mining::ore_index(world);
-        target.ore = if stats.mine_floor {
-            index.closest(core_x, core_y, item, false)
-        } else {
-            None
-        };
-        if target.ore.is_none() && stats.mine_walls {
-            target.ore = index.closest(core_x, core_y, item, true);
+        if let Some(item) = target.item {
+            let index = crate::network::units::mining::ore_index(world);
+            target.ore = if stats.mine_floor {
+                index.closest(core_x, core_y, item, false)
+            } else {
+                None
+            };
+            if target.ore.is_none() && stats.mine_walls {
+                target.ore = index.closest(core_x, core_y, item, true);
+            }
         }
     }
     let Some(pos) = target.ore else {
         target.mine_tile = None;
-        world.mono_mining_targets.insert(unit_id, target);
-        return false;
+        return Continue(false);
     };
     let (tx, ty) = ((pos >> 16) as f32 * 8.0, pos as i16 as f32 * 8.0);
     let drop = crate::network::units::mining::unit_mine_result(world, stats, pos)
         .filter(|_| crate::game::within(tx, ty, snapshot.x, snapshot.y, stats.mine_range));
     target.mine_tile = drop.map(|_| pos);
-    world.mono_mining_targets.insert(unit_id, target);
     let flying = snapshot.elevation >= 0.09;
     steering::approach(
         world,
@@ -252,7 +269,7 @@ fn work(
         dt,
     );
     waypoint::commit(world, snapshot);
-    true
+    Continue(true)
 }
 
 pub(crate) fn miner_target_item(
