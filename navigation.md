@@ -65,6 +65,30 @@ To repeat one failing group, use `python3 tools/compat_jar_probes.py --list-shar
 and append `--shard` with the group name to the matching gate command above.
 Omitting `--shard` runs every group. Keep Rust test execution serial within a job.
 
+The six paired fixture jobs use [HotSpot class sharing](tools/compatlib/probe_jvm.py)
+on Java 17. The first comparison for each desktop or server JAR trains its
+own class archive. Every comparison still runs in a fresh JVM. The temporary
+inspector package and archives stay in that job. Only classes are shared.
+A direct gate uses the ordinary class path. For a local timing comparison,
+point `OXIDE_FIXTURE_RUNNER` at the Linux test executable built by
+[the fixture job](.github/workflows/ci.yml), then run
+
+```sh
+export JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=2 -Xmx1750m"
+for shared in 0 1; do
+  for group in 1 2 3 4 5 6; do
+    time OXIDE_PROBE_CDS="$shared" taskset -c 0,1 bash tools/ci_jar_pair.sh "fixtures-$group"
+  done
+done
+```
+
+With the same two-CPU allowance and the fixture set from `deee564`,
+the six elapsed times in seconds were 442, 398, 407, 372, 421 and 423 with
+the ordinary class path and 243, 260, 279, 263, 280 and 309 with sharing.
+Both runs produced the same 1,608 success messages after normalizing log
+prefixes. These local timings exclude the initial Rust build. They vary with
+runner load, scheduler placement, JDK and fixture set.
+
 The current-JAR gate also reads complete liquid-crafter sync/save fixtures,
 compares electrolyzer prediction across the 360- and 480-tick snapshots,
 checks assembler payload/module/drone contracts, verifies Oxynoe repair

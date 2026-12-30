@@ -912,6 +912,50 @@ test "$FAIL_PROFILE" != "$profile"
                   and first[1] == second[1] and run.returncode == int(failed != "none"), run.stderr)
 
 
+def test_probe_jvm() -> None:
+    """Keep every Java launch and separate the desktop and server metadata."""
+    import os
+    import zipfile
+    from compatlib.probe_jvm import ProbeJvm
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        classes = root / "classes"
+        classes.mkdir()
+        (classes / "Check.class").write_bytes(b"probe")
+        (classes / "Check$Row.class").write_bytes(b"nested")
+        (classes / "stale.bin").write_bytes(b"output")
+        (classes / "game.jar").write_bytes(b"artifact")
+        scratch = root / "scratch"
+        scratch.mkdir()
+        vm = ProbeJvm(classes, scratch)
+        desktop = Path("desktop.jar")
+        server = Path("server.jar")
+        with zipfile.ZipFile(vm.classes) as package:
+            check("CDS class path contains just compiled inspectors",
+                  sorted(package.namelist()) == ["Check$Row.class", "Check.class"])
+
+        options = ["-Xmx1800m"]
+        first = vm.command(desktop, options, "Check", root)
+        second = vm.command(server, options, "Check", root)
+        check("each artifact trains a different archive during a real comparison",
+              vm.archives[desktop] != vm.archives[server] and all(
+                  command == ["java", *options, f"-XX:ArchiveClassesAtExit={vm.archives[artifact]}",
+                              "-cp", f"{artifact}{os.pathsep}{vm.classes}", "Check", str(root)]
+                  for artifact, command in [(desktop, first), (server, second)]))
+        vm.archives[server].touch()
+        check("a missing archive still launches the required comparison",
+              vm.command(desktop, options, "Again", root) ==
+              ["java", *options, "-cp", f"{desktop}{os.pathsep}{vm.classes}", "Again", str(root)])
+        check("a warm comparison uses only its own archive and heap settings",
+              vm.command(server, options, "Again", root) ==
+              ["java", *options, f"-XX:SharedArchiveFile={vm.archives[server]}",
+               "-cp", f"{server}{os.pathsep}{vm.classes}", "Again", str(root)])
+        check("the plain gate runs directly from the classes directory",
+              ProbeJvm(classes).command(desktop, [], "Check", root) ==
+              ["java", "-cp", f"{desktop}{os.pathsep}{classes}", "Check", str(root)])
+
+
 def test_dual_exports() -> None:
     """Run two profile gates concurrently against one synthetic paired export."""
     import os
@@ -1062,6 +1106,7 @@ def main() -> int:
     test_supported_clients()
     test_smoke_cache()
     test_paired_gates()
+    test_probe_jvm()
     test_dual_exports()
     test_jar_shards()
     test_transports()

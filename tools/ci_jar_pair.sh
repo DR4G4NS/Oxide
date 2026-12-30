@@ -18,6 +18,9 @@ export OXIDE_FIXTURE_RUNNER="$runner" OXIDE_FIXTURE_LOCK="$pair/libtest.lock"
 export OXIDE_PAIRED_EXPORTS="$pair/paired-exports"
 mkdir "$OXIDE_PAIRED_EXPORTS"
 export PYTHONUNBUFFERED=1
+# Every fixture still runs its own JVM. HotSpot can map class metadata
+# prepared by the first comparison of this release and edition.
+export OXIDE_PROBE_CDS="${OXIDE_PROBE_CDS:-1}"
 case "$shard" in
     maps|terrain|sectors) ;;  # Long probes benefit from full JIT compilation.
     *) export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:-} -XX:TieredStopAtLevel=1" ;;
