@@ -455,13 +455,59 @@ pub(super) fn building_matching(
             best.offer(priority, d, s.pos, s);
         }
     };
-    visit_structures(world, consider);
+    visit_in_range(
+        world,
+        at,
+        range,
+        |side| (side != 0 || capture) && (side == team) == friend,
+        consider,
+    );
     best.finish_buildings(
         world,
         &super::flight_index::FlightIndex::default(),
         [at.0 - range, at.1 - range, range * 2., range * 2.],
         |side| (side == team) == friend,
     )
+}
+
+/// The registered quadtree keeps building origins in sync with placement,
+/// capture and removal. Only use it to narrow the candidates. Read health
+/// and ownership from the current world after dropping the index guard.
+fn visit_in_range(
+    world: &DynamicWorld,
+    at: Point,
+    range: f32,
+    allow: impl Fn(u8) -> bool,
+    mut consider: impl FnMut(Structure),
+) {
+    // Leave a margin for rounding near an edge of a multiblock. The exact
+    // distance, eligibility and original tie rectangle are checked separately.
+    let extent = range + 1.;
+    let positions = if range.is_finite() && range >= 0. {
+        world.strategy.target_sites.read().as_ref().map(|sites| {
+            let mut positions = Vec::new();
+            sites.visit_rect(
+                [at.0 - extent, at.1 - extent, 2. * extent, 2. * extent],
+                allow,
+                |pos| positions.push(pos),
+            );
+            positions
+        })
+    } else {
+        None
+    };
+    let Some(positions) = positions else {
+        return visit_structures(world, consider);
+    };
+    for pos in positions {
+        if let Some(s) = structure(world, ProjectileHit::Building(pos)) {
+            if !is_core_block(s.block) {
+                consider(s);
+            }
+        }
+    }
+    // Core health belongs to the team registry, including legacy spawns.
+    visit_cores(world, consider);
 }
 
 /// Visit every root building once, including static buildings and all cores.
