@@ -2049,7 +2049,8 @@ through two sizes of conveyor. Of 39 accepted selections, 13 reload an MSAV
 with the aircraft inside the building. The 13 live kills block selection.
 Each JAR compares 1,194 samples aboard and 1,755 after release, including
 position, velocity, elevation, identity and the control selection bytes.
-The test reserves matching IDs for live transfers. A saved passenger has no
+The test aligns the next ID before `payEnter`, then checks the coordinate
+target allocation and the new passenger ID. A saved passenger has no
 ID, so the two allocators start with the same flight phase (ID modulo ten)
 and each new ID must stay stable. Rust repeats the traces with five JSON
 restarts. Run `cargo test --locked --lib wrecks::restart::control::entry

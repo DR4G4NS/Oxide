@@ -15,7 +15,8 @@ fn transfer(
 ) -> (Vec<u8>, usize, usize) {
     let mut w = load_msav_world(native, name).unwrap();
     // The AI wobble phase uses ID modulo ten. Reserve the same next
-    // ID on both engines before selection, covering all ten phases.
+    // ID on both engines before LogicAI allocates its coordinate target.
+    // Posted control selection then renumbers the passenger.
     w.next_enemy_id
         .store(start, std::sync::atomic::Ordering::Relaxed);
     if mode == 2 {
@@ -75,6 +76,9 @@ fn transfer(
         let units = w.synced_units();
         assert!(units.len() + usize::from(passenger.is_some()) <= 1);
         let (status, body) = if let Some(CarriedPayload::Unit(u)) = passenger {
+            if mode != 3 || tick < 9 {
+                assert_eq!(u.id, start + 1);
+            }
             held += 1;
             (2, Some(u))
         } else if let Some(u) = units.into_iter().next() {

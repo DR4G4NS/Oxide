@@ -33,6 +33,9 @@ final class CheckFallingEntry {
         // The server posts the ID change after the control-select call.
         // LogicAI's wobble uses the final decimal digit of the identifier.
         int start=in.readInt();
+        // Match the Rust cursor before executing payEnter. A fresh
+        // LogicAI allocates its coordinate target before the posted ID.
+        mindustry.entities.EntityGroup.checkNextId(start-1);
         // MSAV omits the passenger ID. Two buildings allocate IDs first.
         // Pick a new range in this JVM with the same flight phase as a
         // fresh Rust world. Check both identities through the final tick.
@@ -70,7 +73,6 @@ final class CheckFallingEntry {
                 };
                 check.act(in,actor,processor);
             }finally{Core.app=app;}
-            if(!pending.isEmpty())mindustry.entities.EntityGroup.checkNextId(start-1);
             for(var event:pending)event.run();
             arc.math.Mathf.rand.setSeed(6510+tick);
             lane.update();
@@ -87,7 +89,7 @@ final class CheckFallingEntry {
                 if(riding && (!boarded || reload)){
                     if(!reload && (actor.id==id || current==id))check.compare("new ID",true,false);
                     if(!reload){
-                        check.compare("reserved ID",current,start);
+                        check.compare("reserved ID",current,start+1);
                         check.compare("allocated ID",current,actor.id);
                     }else{
                         check.compare("cold allocator",actor.id,coldID);
