@@ -14,19 +14,31 @@ MAP_PROBES = {
     "CheckNumbered": "numbered",
 }
 
-# Approximate seconds for the Rust export and both JARs, rounded from
-# Actions runs 52272024772 and 52273147622, adjusted for larger replays
-# of portable buildings and missiles. These are scheduling hints only.
+# Scheduling hints for two profiles on one two-core runner. Measured
+# both Rust exports and all four JAR replays for each fixture family.
+# Start from half their CPU time, allow another quarter of serial Rust
+# time for lock contention and include worker waits for batteries and
+# door paths. Keep the common case at four and list costs of seven or more.
+DEFAULT_COST = 4
 COST = {
-    "CheckAirPower": 15, "CheckAirTurrets": 7, "CheckScathe": 9,
-    "CheckUnitLimits": 38, "CheckBattery": 33, "CheckAttackOrders": 26,
-    "CheckMarch": 24, "CheckConvoy": 22, "CheckOrderFlow": 21,
-    "CheckEscort": 14, "CheckTurretHits": 13, "CheckRecovery": 12,
-    "CheckChains": 12, "CheckWaveAI": 11, "CheckMixedDefense": 11,
-    "CheckWreckCombat": 10, "CheckPrebuild": 9, "CheckSkirmish": 9,
-    "CheckPlayerSites": 9, "CheckPayloadProduction": 8, "CheckBeltMotion": 7,
-    "CheckDrills": 7, "CheckCoreStorage": 7, "CheckPathfinder": 6,
-    "CheckCoreBuilders": 6, "CheckCampaign": 6, "CheckResearchTree": 6,
+    "CheckBattery": 31, "CheckWaveAI": 23, "CheckAttackOrders": 18,
+    "CheckPlayerSites": 16, "CheckRecovery": 16, "CheckLogicBuilders": 15,
+    "CheckOrderFlow": 15, "CheckMarch": 14, "CheckFallingOrders": 13,
+    "CheckFormation": 13, "CheckPrebuild": 13, "CheckSectorResume": 13,
+    "CheckAssistOrders": 12, "CheckConvoy": 12, "CheckEscort": 12,
+    "CheckSurfaceTurns": 12, "CheckBaseGrowth": 11, "CheckCampaign": 11,
+    "CheckWaveLive": 11, "CheckBuildingActions": 10, "CheckCoreStorage": 10,
+    "CheckFallingEffects": 10, "CheckWreckCombat": 10, "CheckAirPower": 9,
+    "CheckChains": 9, "CheckControlSelect": 9, "CheckDoorPaths": 9,
+    "CheckDrills": 9, "CheckFallingBuild": 9, "CheckLaunch": 9,
+    "CheckLiveRules": 9, "CheckMixedDefense": 9, "CheckSavedPlans": 9,
+    "CheckWaypoints": 9, "CheckWreckContacts": 9, "CheckCarriers": 8,
+    "CheckDeployment": 8, "CheckMinerFlight": 8, "CheckPayloadProduction": 8,
+    "CheckAirTurrets": 7, "CheckAssemblyFlight": 7, "CheckBuilderOrders": 7,
+    "CheckCoreBuilders": 7, "CheckDefeat": 7, "CheckForce": 7,
+    "CheckInputs": 7, "CheckLineCargo": 7, "CheckLiquidRouting": 7,
+    "CheckNameBans": 7, "CheckPossession": 7, "CheckSkirmish": 7,
+    "CheckSquadOrders": 7, "CheckTurretHits": 7, "CheckUnitLimits": 7,
 }
 
 
@@ -34,14 +46,14 @@ def fixture_shards(probes: Iterable[str]) -> dict[str, str]:
     """Schedule long comparisons first. Break ties by probe and shard name."""
     loads = dict.fromkeys(FIXTURE_SHARDS, 0)
     schedule = {}
-    for name in sorted(probes, key=lambda n: (-COST.get(n, 3), n)):
+    for name in sorted(probes, key=lambda n: (-COST.get(n, DEFAULT_COST), n)):
         if name in schedule:
             raise ValueError(f"duplicate fixture probe {name}")
         if name in MAP_PROBES:
             schedule[name] = MAP_PROBES[name]
         else:
             group = min(loads, key=loads.__getitem__)
-            loads[group] += COST.get(name, 3)
+            loads[group] += COST.get(name, DEFAULT_COST)
             schedule[name] = group
     return schedule
 

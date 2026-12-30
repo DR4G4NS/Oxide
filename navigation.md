@@ -56,7 +56,10 @@ readback run separately for each release.
 The groups cover manifests and tables, the complete map catalog, fresh terrain
 generation, sector generation and six sets of fixtures.
 The [scheduler](tools/compatlib/probe_shards.py) balances the longer tests across those
-groups. The `sectors` job combines `geography`, `landscape` and `numbered`,
+groups. Its weights count both profiles and both JARs, including the
+serialized Rust work and the time spent waiting for path workers.
+Weights only choose a group. They never skip or shorten a comparison.
+The `sectors` job combines `geography`, `landscape` and `numbered`,
 which also work as individual replay options. Each fixture goes through both official editions.
 To repeat one failing group, use `python3 tools/compat_jar_probes.py --list-shards`
 and append `--shard` with the group name to the matching gate command above.
