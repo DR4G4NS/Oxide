@@ -1898,7 +1898,16 @@ pub(crate) fn finish_enemy_death(
     // this can be many ticks after kill. It is already ineligible for
     // orders and targeting while the wreck is falling.
     if falling {
-        world.clear_unit_controller(target_id);
+        let credit = world.clear_unit_controller(target_id);
+        if credit > 0. {
+            world
+                .game_state
+                .extras
+                .builders
+                .entry(target_id)
+                .or_default()
+                .credit = credit;
+        }
     } else {
         world.unregister_unit_group(target_id);
     }
@@ -1932,6 +1941,10 @@ pub(super) fn remove_body(world: &DynamicWorld, target_id: i32) -> Option<EnemyU
         {
             keep_pilot_input(world, &mut removed, &pilot);
         }
+    } else if removed.elevation > 0.
+        && crate::game::unit_types::unit_stats(removed.unit_type).is_some_and(|s| s.mine_tier >= 0)
+    {
+        crate::network::units::mining::keep_beam(world, &mut removed);
     }
     world.game_state.extras.destruction.lock().final_positions[0]
         .insert(target_id, (removed.x, removed.y));

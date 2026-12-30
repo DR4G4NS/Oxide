@@ -132,11 +132,20 @@ final class CheckFallingControl {
         var site = Vars.world.tile(20, 20);
         var processor = Vars.world.build(14, 14);
         if (core == null || processor == null || u == null || u.type.id != kind
-                || (u.health > 0) != (mode == 5)) throw new AssertionError(name + " setup");
+                || (u.health > 0) != (mode >= 5)) throw new AssertionError(name + " setup");
         if (mode == 5) u.killed();
+        if (mode == 12 || mode == 13) {
+            Time.delta = 6.625f;
+            u.updateBuildLogic();
+            Time.delta = 1;
+        } else if (mode == 14) {
+            u.mineTimer = 46.125f;
+        }
         arc.math.Mathf.rand.setSeed(2981 + seq);
         for (int tick = 0; tick <= 49; tick++) {
             where = name + " t=" + tick;
+            if (mode == 12 || mode == 13)
+                Time.delta = tick == 1 ? 0.375f : tick == 2 ? 1.625f : 1;
             if (tick > 0) Time.update();
             Time.time = 1000 * (seq + 1) + tick + (tick < 17 ? 0 : tick < 29 ? 72 : 150);
             Vars.state.updateId++;
@@ -160,6 +169,7 @@ final class CheckFallingControl {
                     taskPrograms++;
                     if (mode == 5 && !(u.controller() instanceof LogicAI)) taskBlocked++;
                 }
+                if (mode >= 6 && tick == 0) u.killed();
                 compare("logic", in.readBoolean() ? 1 : 0, u.controller() instanceof LogicAI ? 1 : 0);
                 compare("ore", in.readInt(), u.mineTile == null ? -1 : u.mineTile.pos());
                 compare("mined", in.readFloat(), u.mineTimer);
@@ -182,8 +192,8 @@ final class CheckFallingControl {
             compare("site", in.readShort(), site.blockID());
             compare("progress", in.readFloat(),
                 site.build instanceof mindustry.world.blocks.ConstructBlock.ConstructBuild b ? b.progress : 0);
-            if (tick == 49 && (mode == 0 && site.block() == Blocks.copperWall
-                    || mode == 1 && site.block() == Blocks.air)) taskDone++;
+            if (tick == 49 && ((mode == 0 || mode == 7 || mode == 10 || mode == 12) && site.block() == Blocks.copperWall
+                    || (mode == 1 || mode == 8 || mode == 13) && site.block() == Blocks.air)) taskDone++;
             taskSamples++;
         }
     }
@@ -197,8 +207,8 @@ final class CheckFallingControl {
         System.out.println("Processor tasks saves=" + n + " samples=" + taskSamples + " programs=" + taskPrograms
             + " held=" + taskHeld + " mining=" + taskMine + " plans=" + taskPlans + " completed=" + taskDone
             + " rejected=" + taskBlocked + " differences=" + (differences - original));
-        if (original != differences || n != 83 || taskSamples != 4150 || taskPrograms != 588
-                || taskHeld != 1226 || taskMine != 218 || taskPlans != 209 || taskDone != 18 || taskBlocked != 140)
+        if (original != differences || n != 163 || taskSamples != 8150 || taskPrograms != 847
+                || taskHeld != 1765 || taskMine != 1247 || taskPlans != 1065 || taskDone != 68 || taskBlocked != 140)
             throw new AssertionError("task coverage or mismatches " + errors);
     }
 

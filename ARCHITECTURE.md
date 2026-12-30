@@ -163,7 +163,11 @@ The mining timer and delayed item transfers also follow the aircraft.
 Reapplying a supported command clears the mining tile. A core pilot's
 pending deliveries switch to the detached hull ID before the session
 can be reused. Impact retires the mounts and cancels any
-remaining callbacks for that hull. Work instructions need an editable body.
+remaining callbacks for that hull. A lethal hit also retires a processor's
+lease. The miner keeps its tile on the hull and the builder retains its
+queue and accrued time, including fractional ticks. This lets both finish
+work during descent without accepting new instructions.
+Work instructions need an editable body.
 The read-only pose used to query an aircraft during movement cannot
 authorize a transfer. [Processor orders](src/logic/view.rs) resolve
 the worker before accessing storage and release each guard before

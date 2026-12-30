@@ -1234,20 +1234,25 @@ impl DynamicWorld {
     }
 
     /// Killing a flying unit retires its controller before the mounts
-    /// and group slot disappear on impact.
-    pub(crate) fn clear_unit_controller(&self, id: i32) {
+    /// and group slot disappear on impact. Return the building time
+    /// accumulated on the chassis independently of its last controller.
+    pub(crate) fn clear_unit_controller(&self, id: i32) -> f32 {
         self.strategy.units.remove(&id);
         self.game_state.extras.payload_transfers.remove(&id);
-        self.game_state.extras.builders.remove(&id);
+        let builder = self.game_state.extras.builders.remove(&id);
         self.game_state.extras.formation_slots.remove(&id);
         self.game_state.extras.entry_targets.remove(&id);
         self.game_state.extras.path_requests.remove(&id);
         self.mono_mining_targets.remove(&id);
-        self.game_state.extras.logic_controls.remove(&id);
+        let logic = self.game_state.extras.logic_controls.remove(&id);
         // A native descent can still have transferred items on its last
         // turn. No further transfer can use a retired entity ID.
         self.game_state.extras.logic_transfer_times.remove(&id);
         self.game_state.extras.ground_contacts.remove(&id);
+        builder
+            .map(|(_, b)| b.credit)
+            .or_else(|| logic.map(|(_, c)| c.build_credit))
+            .unwrap_or_default()
     }
 
     pub(crate) fn release_unit_slot(&self, id: i32) {

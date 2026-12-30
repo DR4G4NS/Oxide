@@ -45,6 +45,14 @@ pub(crate) fn active_mine_tile(
     })
 }
 
+/// A lethal hit ends controller updates. A flying miner keeps working
+/// with its last selected tile until impact or an invalid target.
+pub(crate) fn keep_beam(world: &DynamicWorld, unit: &mut EnemyUnit) {
+    if let Some(tile) = controller_tile(world, unit) {
+        unit.restored_activity.get_or_insert_default().mine = Some(tile);
+    }
+}
+
 pub(super) fn controller_tile(world: &DynamicWorld, enemy: &EnemyUnit) -> Option<i32> {
     use crate::network::world::UnitAuthority;
     if matches!(enemy.authority, UnitAuthority::Logic { .. }) {

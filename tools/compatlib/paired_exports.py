@@ -103,7 +103,7 @@ SAVE_EXPORTS = {
         "orders-*.bin": 126, "orders-*.msav": 126,
         "flight-targets.bin": 1, "flight-*.msav": 160,
         "control.bin": 1, "control-*.msav": 80,
-        "tasks.bin": 1, "tasks-*.msav": 83,
+        "tasks.bin": 1, "tasks-*.msav": 163,
     },
     "CheckFallingGuns": {"guns.bin": 1, "guns-*.msav": 74},
     "CheckFallingBuild": {

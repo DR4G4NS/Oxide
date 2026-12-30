@@ -1987,12 +1987,16 @@ Run `cargo test --locked --lib logic_guns_during_descent -- --test-threads=1`
 and the `CheckFallingGuns` JAR comparison.
 
 The [worker trace](src/network/combat/destruction/wrecks/restart/control/tasks.rs)
-uses the same probe for 83 more MSAVs. It runs 588 programs and compares
-4,150 samples of construction, demolition, mining and item transfers,
+uses the same probe for 163 more MSAVs. It runs 847 programs and compares
+8,150 samples of construction, demolition, mining and item transfers,
 including both sides of the 90-tick timeout. A live kill blocks all 140
-attempts to acquire those workers. Rust repeats every flight with JSON
-restores at steps 11, 28 and 38, checks storage while an aircraft is
-being advanced and verifies cleanup of each retired ID.
+attempts to acquire those workers. The 80 flights with work already
+assigned check floor and wall ore, release, cancellation and the first
+contribution of a builder that banked 6.625 ticks before the hit. Frames
+of 0.375 and 1.625 ticks distinguish partial work from a whole counter.
+Rust repeats every flight with JSON restores at steps 11, 28 and 38
+and the last 80 immediately after the hit. It also checks storage
+while an aircraft is being advanced and cleanup of each retired ID.
 Run `cargo test --locked --lib wrecks::restart::control::tasks -- --test-threads=1`.
 
 [CheckFallingEffects](tools/inspect/CheckFallingEffects.java) follows six

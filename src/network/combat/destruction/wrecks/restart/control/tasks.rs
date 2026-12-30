@@ -1,5 +1,6 @@
 //! A processor can give an aircraft work after a native save has
-//! restored its controller in flight. A killed body rejects the same orders.
+//! restored its controller in flight. A killed body rejects the same orders
+//! but keeps the tile and work already assigned before the hit.
 use super::*;
 use crate::{
     game::unit_types::unit_stats,
@@ -15,6 +16,11 @@ const WALL: i32 = (20 << 16) | 20;
 
 fn order(mode: u8, tick: i32) -> Option<&'static str> {
     match (mode, tick) {
+        (6 | 9 | 11 | 14, 0) => Some("ucontrol mine 11 20 0 0 0"),
+        (7 | 10 | 12, 0) => Some("ucontrol build 20 20 @copper-wall 0 0"),
+        (8 | 13, 0) => Some("ucontrol deconstruct 20 20 0 0 0"),
+        (9 | 10, 16) => Some("ucontrol unbind 0 0 0 0 0"),
+        (6..=14, 25) => Some("ucontrol mine -1 -1 0 0 0"),
         (0 | 5, 9 | 26) => Some("ucontrol build 20 20 @copper-wall 0 0"),
         (1, 9 | 26) => Some("ucontrol deconstruct 20 20 0 0 0"),
         (0 | 1, 20) => Some("ucontrol unbind 0 0 0 0 0"),
@@ -59,20 +65,28 @@ fn run(name: &str, native: &[u8], id: i32, seq: i32, mode: u8, resume: bool) -> 
     if mode == 5 {
         kill_enemy(&w, &NOOP, id);
     }
-    assert!(!w.enemies.contains_key(&id));
+    assert_eq!(w.enemies.contains_key(&id), mode >= 6);
     w.game_state
         .extras
         .destruction
         .lock()
         .rand
         .set_seed(2981 + i64::from(seq));
+    if matches!(mode, 12 | 13) {
+        // Build time on an idle chassis survives both a processor taking
+        // control and a lethal hit received before its first contribution.
+        let mut u = w.enemies.get(&id).unwrap().clone();
+        crate::network::simulation::units::builder::passive_work(&w, &NOOP, &mut u, 6.625);
+    } else if mode == 14 {
+        w.enemies.get_mut(&id).unwrap().mine_progress = 46.125;
+    }
     let mut out = Vec::new();
     for tick in 0..=49 {
-        if resume && matches!(tick, 11 | 28 | 38) {
+        if resume && (matches!(tick, 11 | 28 | 38) || mode >= 6 && tick == 1) {
             w = std::sync::Arc::new(restarted(&w, name, native));
         }
-        // Keep per-unit delta fixed. Step the global transfer clock to
-        // observe both sides of a 90-tick cooldown during the same fall.
+        // Step the global transfer clock independently to observe both
+        // sides of a 90-tick cooldown during the same fall.
         let time = 1000 * (seq + 1)
             + tick
             + match tick {
@@ -82,9 +96,16 @@ fn run(name: &str, native: &[u8], id: i32, seq: i32, mode: u8, resume: bool) -> 
             };
         *w.game_state.simulation_time.write() = time as f32;
         if tick > 0 {
-            mining::advance_mining_transfers(&w, 1.);
-            simulate_logic_control_leases(&w, 1.);
-            advance_destruction(&w, &NOOP, 1.);
+            // The first short frame completes exactly the partial tick
+            // saved by the idle builder. The next catches up the clock.
+            let dt = match (mode, tick) {
+                (12 | 13, 1) => 0.375,
+                (12 | 13, 2) => 1.625,
+                _ => 1.,
+            };
+            mining::advance_mining_transfers(&w, dt);
+            simulate_logic_control_leases(&w, dt);
+            advance_destruction(&w, &NOOP, dt);
         }
         let present = w.synced_units().iter().any(|u| u.id == id);
         assert_eq!(present, tick < 49, "{name} t={tick}");
@@ -93,6 +114,9 @@ fn run(name: &str, native: &[u8], id: i32, seq: i32, mode: u8, resume: bool) -> 
                 command(&w, id, code, &mut out);
             } else {
                 out.write_utf("").unwrap();
+            }
+            if mode >= 6 && tick == 0 {
+                kill_enemy(&w, &NOOP, id);
             }
             let u = w.synced_units().into_iter().find(|u| u.id == id).unwrap();
             let (item, count) = stack_record(&u);
@@ -141,18 +165,28 @@ fn processor_work_and_inventory_follow_a_native_descent_through_restarts() {
     let dir = std::env::var_os("OXIDE_FALL_ORDER_FIXTURES").map(PathBuf::from);
     let mut seq = 0;
     let mut data = Vec::new();
-    for kind in targets::TYPES {
+    let cold = targets::TYPES.into_iter().map(|kind| (kind, 0..6));
+    let active = targets::TYPES.into_iter().map(|kind| (kind, 6..12));
+    let warm = targets::TYPES.into_iter().map(|kind| (kind, 12..15));
+    for (kind, modes) in cold.chain(active).chain(warm) {
         let stats = unit_stats(kind).unwrap();
-        for mode in 0..6 {
-            if mode < 2 && stats.build_speed <= 0.
-                || mode == 2 && stats.mine_tier < 0
+        for mode in modes {
+            if matches!(mode, 0 | 1 | 7 | 8 | 10 | 12 | 13) && stats.build_speed <= 0.
+                || matches!(mode, 2 | 6 | 9 | 14) && stats.mine_tier < 0
+                || mode == 11 && (!stats.mine_walls || stats.mine_tier < 0)
                 || matches!(mode, 3 | 4) && stats.item_capacity <= 0
             {
                 continue;
             }
             let (mut w, _) = test_world();
             w.floors.fill(33);
-            w.overlays[20 * 40 + 11] = 168;
+            let ore = 20 * 40 + 11;
+            if mode == 11 {
+                w.base_blocks[ore] = 92;
+                w.overlays[ore] = 177;
+            } else {
+                w.overlays[ore] = 168;
+            }
             {
                 let mut r = w.wave_rules.write();
                 r.unit_cap = 100;
@@ -167,7 +201,7 @@ fn processor_work_and_inventory_follow_a_native_descent_through_restarts() {
             }
             set_block(&w, CORE, 339, 1, 0).unwrap();
             set_block(&w, SITE, 432, 1, 0).unwrap();
-            if mode == 1 {
+            if matches!(mode, 1 | 8 | 13) {
                 set_block(&w, WALL, 216, 1, 0).unwrap();
             }
             *w.game_state.core_items.write() = vec![120; 22];
@@ -175,7 +209,7 @@ fn processor_work_and_inventory_follow_a_native_descent_through_restarts() {
             {
                 let mut unit = w.enemies.get_mut(&id).unwrap();
                 unit.elevation = 0.875;
-                if mode != 5 {
+                if mode < 5 {
                     unit.health = -11.5;
                 }
                 if mode == 4 {
@@ -203,7 +237,7 @@ fn processor_work_and_inventory_follow_a_native_descent_through_restarts() {
             seq += 1;
         }
     }
-    assert_eq!(seq, 83);
+    assert_eq!(seq, 163);
     if let Some(path) = dir {
         fs::write(path.join("tasks.bin"), data).unwrap();
     }
