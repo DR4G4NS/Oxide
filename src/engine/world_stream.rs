@@ -694,26 +694,15 @@ pub fn replace_rules(compressed_template: &[u8], rules_json: &str) -> std::io::R
     if metadata.rules == rules_json {
         return Ok(compressed_template.to_vec());
     }
-    let (metadata_start, metadata_end) = locate_network_metadata_range(&template)?;
     metadata.rules = rules_json.to_owned();
-    let encoded = encode_network_metadata(&metadata)?;
-    template.splice(metadata_start..metadata_end, encoded);
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
-    encoder.write_all(&template)?;
-    let compressed = encoder.finish()?;
-    // Re-validate the finished stream: every offset after the metadata section
-    // shifted, so the map and the trailing sections must still resolve.
-    let world = decompress_limited(&compressed, "re-encoded world stream")?;
-    let decoded = read_network_metadata(&world)?;
-    if decoded.rules != rules_json {
-        return Err(Error::new(
-            ErrorKind::InvalidData,
-            "rules section did not round trip after replacement",
-        ));
-    }
-    let (_, map_end) = locate_network_map_range(&world)?;
-    let _ = locate_trailing_sections(&world, map_end)?;
-    Ok(compressed)
+    splice_metadata(&mut template, &metadata)?;
+    encode_checked(&template, Some(rules_json), None)
+}
+
+fn splice_metadata(template: &mut Vec<u8>, metadata: &NetworkMetadata) -> std::io::Result<()> {
+    let (start, end) = locate_network_metadata_range(template)?;
+    template.splice(start..end, encode_network_metadata(metadata)?);
+    Ok(())
 }
 
 /// Replaces the `SaveVersion.writeTeamBlocks` section of a network-world
@@ -723,7 +712,9 @@ pub fn replace_team_blocks(
     compressed_template: &[u8],
     plans: &crate::engine::typeio::TeamBlocks,
 ) -> std::io::Result<Vec<u8>> {
-    replace_team_state(compressed_template, plans, None, None, |s| Ok(s.to_vec()))
+    replace_team_state(compressed_template, plans, None, None, None, |s| {
+        Ok(s.to_vec())
+    })
 }
 
 /// Late joiners receive the current explored terrain together with the
@@ -733,6 +724,7 @@ pub(crate) fn replace_team_state(
     plans: &crate::engine::typeio::TeamBlocks,
     markers: Option<Vec<u8>>,
     map: Option<Vec<u8>>,
+    rules: Option<&crate::network::units::WaveRules>,
     custom: impl FnOnce(&[u8]) -> std::io::Result<Vec<u8>>,
 ) -> std::io::Result<Vec<u8>> {
     let mut template = decompress_limited(compressed_template, "world stream")?;
@@ -754,19 +746,51 @@ pub(crate) fn replace_team_state(
         template.splice(map_start..map_end, bytes);
         template.splice(start..end, super::save_io::write_msav_content_region()?);
     }
+    // Metadata is first in the stream, so write it last. Live joins
+    // need no intermediate compressed copy with the old map rules.
+    let expected_rules = if let Some(rules) = rules {
+        let mut metadata = read_network_metadata(&template)?;
+        let live = crate::network::units::serialize_live_rules_json(&metadata.rules, rules);
+        if live != metadata.rules {
+            metadata.rules = live;
+            splice_metadata(&mut template, &metadata)?;
+        }
+        Some(metadata.rules)
+    } else {
+        None
+    };
+    encode_checked(&template, expected_rules.as_deref(), Some(plans))
+}
+
+/// Check every updated section after compression. Inserting rules can
+/// shift the map and every trailing offset, including the team queues.
+fn encode_checked(
+    template: &[u8],
+    rules: Option<&str>,
+    plans: Option<&super::typeio::TeamBlocks>,
+) -> std::io::Result<Vec<u8>> {
     let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
-    encoder.write_all(&template)?;
+    encoder.write_all(template)?;
     let compressed = encoder.finish()?;
-    // Re-validate the finished stream, including all offsets after the splice.
     let world = decompress_limited(&compressed, "re-encoded world stream")?;
+    if let Some(expected) = rules {
+        if read_network_metadata(&world)?.rules != expected {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "rules section did not round trip after replacement",
+            ));
+        }
+    }
     let (_, map_end) = locate_network_map_range(&world)?;
     let tail = locate_trailing_sections(&world, map_end)?;
-    let (decoded, _) = crate::engine::typeio::TeamBlocks::decode(&world[tail.plans])?;
-    if decoded != *plans {
-        return Err(Error::new(
-            ErrorKind::InvalidData,
-            "team-block section did not round trip after replacement",
-        ));
+    if let Some(plans) = plans {
+        let (decoded, _) = super::typeio::TeamBlocks::decode(&world[tail.plans])?;
+        if decoded != *plans {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "team-block section did not round trip after replacement",
+            ));
+        }
     }
     Ok(compressed)
 }
@@ -2933,6 +2957,59 @@ mod tests {
                 "{count}/{n}"
             );
         }
+    }
+
+    #[test]
+    fn live_projection_matches_separate_map_and_rules_replacements_byte_for_byte() {
+        use crate::network::units::{serialize_live_rules_json, WaveRules};
+        let plans = TeamBlocks {
+            teams: vec![TeamPlans {
+                team: 5,
+                plans: vec![TeamBlockPlan {
+                    x: 1,
+                    y: 2,
+                    rotation: 2,
+                    block: 257,
+                    config: vec![1, 0, 0, 0, 42],
+                }],
+            }],
+        };
+        let mut custom = 1i32.to_be_bytes().to_vec();
+        custom.extend(utf_bytes("clé"));
+        custom.extend(3i32.to_be_bytes());
+        custom.extend([3, 2, 1]);
+        let markers = b"{i\x03tagSi\x05hello}";
+        let project = |rules, chunks: &[u8]| {
+            replace_team_state(
+                embedded_template(),
+                &plans,
+                Some(markers.to_vec()),
+                Some(short_format_map()),
+                rules,
+                |_| Ok(chunks.to_vec()),
+            )
+        };
+        let old = project(None, &custom).unwrap();
+        let rules = WaveRules {
+            pvp: true,
+            unit_cap: 73,
+            ..Default::default()
+        };
+        let raw = serialize_live_rules_json(
+            &inspect_metadata(embedded_template()).unwrap().rules,
+            &rules,
+        );
+        let sequential = replace_rules(&old, &raw).unwrap();
+        let joined = project(Some(&rules), &custom).unwrap();
+        assert!(joined == sequential, "compressed stream changed");
+        assert_eq!(inspect_markers(&joined).unwrap(), markers);
+        assert_eq!(inspect_custom_chunks(&joined).unwrap(), custom);
+        let round = inspect_round(&joined, |_| {}).unwrap();
+        assert_eq!(round.base_map.width, 4);
+        assert_eq!(round.team_build_plans, plans);
+        assert_eq!(round.metadata.rules, raw);
+        custom.pop();
+        assert!(project(Some(&rules), &custom).is_err());
     }
 
     #[test]

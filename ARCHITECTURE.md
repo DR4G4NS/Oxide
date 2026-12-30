@@ -495,7 +495,12 @@ core rally point and never trigger a marker shockwave. The console
 unchanged sections of the embedded network template across loads.
 Each custom template is parsed independently. Every import decodes the
 incoming map and validates the assembled network stream, including team
-plans, entity framing, markers and custom chunks.
+plans, entity framing, markers and custom chunks. Round setup reads the
+metadata, remapped terrain, queues and exploration from a single bounded
+decompression. A live [world transfer](src/network/buildings/construction.rs)
+writes the terrain, queues, markers, exploration and rules together. The
+encoder decodes the result and checks the rules, map boundaries, team
+queues and trailing sections before any player receives the stream.
 
 [Fresh generation](src/engine/map_filters/mod.rs) runs before core registration and spawn selection on fresh MSAV maps. The raw decoder stays independent of generation. The revision 15 optional `terrain_seed` field reconstitutes the base layers of standalone games, then the host restores saved terrain edits and live buildings. Older checkpoints use the unfiltered original. Campaign archives and native saves already contain the generated layers. [Slot restore](src/network/wire/bootstrap/checkpoint.rs) prepares a candidate world like startup and retires the old generation only after a successful write.
 

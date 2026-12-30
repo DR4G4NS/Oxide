@@ -310,16 +310,13 @@ fn project_with_rules(
     }
     let discovery = crate::network::fog::capture(world, rules)?;
     let markers = world.strategy.markers.read().as_ref().map(|m| m.encode());
-    let patched = crate::engine::world_stream::replace_team_state(
+    let template = crate::engine::world_stream::replace_team_state(
         &world.network_template,
         &plans,
         markers,
         Some(map),
+        Some(rules),
         |raw| crate::engine::world_stream::exploration::replace(raw, discovery.as_deref()),
-    )?;
-    let template = crate::engine::world_stream::replace_rules(
-        &patched,
-        &crate::network::wire::bootstrap::client_visible_rules_json(world, rules)?,
     )?;
     Ok(WorldProjection {
         template: Arc::new(template),
