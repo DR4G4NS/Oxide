@@ -375,15 +375,23 @@ pub(crate) fn contribute(
         };
         begin(world, out, u, p, cells);
     }
-    let Some((mut progress, mut rows)) = world
+    let Some((mut progress, mut rows, multiplier)) = world
         .tiles
         .get(&p.position)
         .filter(|t| matches_plan(t, u.team, p))
-        .map(|t| (t.production_progress, t.payload_accum.clone()))
+        .map(|t| {
+            (
+                t.production_progress,
+                t.payload_accum.clone(),
+                t.modifiers
+                    .site_cost_multiplier
+                    .unwrap_or(rules.build_cost_multiplier),
+            )
+        })
     else {
         return Progress::Invalid;
     };
-    let cost = block_build_time(p.block) * rules.build_cost_multiplier;
+    let cost = block_build_time(p.block) * multiplier;
     let step = if cost > 0. {
         1. / cost * speed * u.multiplier * rate
     } else {

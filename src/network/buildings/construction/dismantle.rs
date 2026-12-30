@@ -260,18 +260,23 @@ pub(super) fn advance(
         }
         site.block
     };
-    let Some((before, mut rows)) = world
+    let Some(((before, mut rows), multiplier)) = world
         .tiles
         .get(&pos)
         .filter(|t| {
             is_construct_block(t.block) && t.team == u.team && t.stored_amount == i32::from(block)
         })
-        .map(|t| resources::balances(&t, true))
+        .map(|t| {
+            (
+                resources::balances(&t, true),
+                t.modifiers.site_cost_multiplier,
+            )
+        })
     else {
         return Progress::Invalid;
     };
     let rules = world.wave_rules.read().clone();
-    let cost = block_build_time(block) * rules.build_cost_multiplier;
+    let cost = block_build_time(block) * multiplier.unwrap_or(rules.build_cost_multiplier);
     let amount = if cost <= 0. {
         1.
     } else {

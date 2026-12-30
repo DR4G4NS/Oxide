@@ -69,6 +69,10 @@ pub struct BuildingModifiers {
     /// A helper can finish the site later. The reference ends at reload.
     #[serde(skip)]
     pub last_builder: BuilderRef,
+    /// ConstructBuild fixes its work duration at placement. Material
+    /// prices and refunds still follow the current rules.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site_cost_multiplier: Option<f32>,
 }
 
 impl Default for BuildingModifiers {
@@ -85,6 +89,7 @@ impl Default for BuildingModifiers {
             storage_efficiency: [0; 2],
             carried: None,
             last_builder: BuilderRef::None,
+            site_cost_multiplier: None,
         }
     }
 }
@@ -151,6 +156,9 @@ impl BuildingModifiers {
             && self.time_scale >= 0.
             && self.remaining_ticks.is_finite()
             && self.remaining_ticks >= 0.
+            && self
+                .site_cost_multiplier
+                .is_none_or(|v| v.is_finite() && v >= 0.)
             && self.base_efficiency.is_none_or(|n| (0. ..=1.).contains(&n))
     }
 

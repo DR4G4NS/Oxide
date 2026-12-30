@@ -626,6 +626,8 @@ pub(super) fn materialize_checkpoint(
             saved_simulation_time.map_or(0., |t| t.timers as f32),
         );
         if !tile.modifiers.valid()
+            || (tile.modifiers.site_cost_multiplier.is_some()
+                && !crate::network::buildings::construction::is_construct_block(tile.block))
             || !tile.valid_building_data()
             || !crate::network::buildings::turret::restore(&mut tile)
         {

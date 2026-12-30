@@ -12,6 +12,8 @@ import mindustry.core.*;
 import mindustry.game.*;
 import mindustry.gen.*;
 import mindustry.io.SaveIO;
+import mindustry.world.blocks.ConstructBlock.ConstructBuild;
+import mindustry.entities.units.BuildPlan;
 import mindustry.net.Net;
 import mindustry.world.blocks.units.UnitFactory.UnitFactoryBuild;
 import mindustry.world.blocks.units.UnitAssembler;
@@ -248,11 +250,41 @@ public final class CheckWorldSave {
         Time.delta = 1f;
     }
 
+    static void checkWorkTime(Path dir) throws IOException {
+        try(var in=new DataInputStream(Files.newInputStream(dir.resolve("work-time.bin")))){
+            for(String label:new String[]{"site-place","site-break"}){
+                load(dir.resolve(label+".msav"));
+                var b=(ConstructBuild)Vars.world.build(44,104);
+                if(b.current.id!=221 || b.progress!=in.readFloat() || Vars.state.rules.buildCostMultiplier!=0.75f
+                        || b.buildCost!=b.current.buildTime*0.75f)throw new AssertionError(label+" read");
+                Vars.state.rules.buildCostMultiplier=2f;
+                var unit=UnitTypes.poly.create(b.team);
+                unit.set(b.x,b.y);
+                if(b.team.core()==null){
+                    var origin=Vars.world.tile(20,20);
+                    origin.setBlock(Blocks.coreShard,b.team,0);
+                    Vars.state.teams.registerCore((mindustry.world.blocks.storage.CoreBlock.CoreBuild)origin.build);
+                }
+                for(var req:b.current.requirements)b.team.core().items.set(req.item,100);
+                unit.add();
+                unit.addBuild(label.equals("site-place")?new BuildPlan(44,104,0,b.current):new BuildPlan(44,104));
+                Time.delta=1f;
+                unit.updateBuildLogic();
+                float expected=in.readFloat();
+                if(expected!=b.progress)throw new AssertionError(label+" Rust="+expected+" JAR="+b.progress);
+                unit.remove();
+            }
+            if(in.read()!=-1)throw new AssertionError("trailing site work");
+        }
+        System.out.println("OK two native construction times");
+    }
+
     public static void main(String[] args) throws Exception {
         setup(Path.of(args[0]));
         checkFactoryCycle(Path.of(args[0]));
         checkBannedFactory(Path.of(args[0]));
         checkAssemblers(Path.of(args[0]));
         checkFire(Path.of(args[0]));
+        checkWorkTime(Path.of(args[0]));
     }
 }

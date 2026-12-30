@@ -992,8 +992,15 @@ consumer or production phase.
   missing and stale input. It also checks 300 close-range aim coordinates
   and 30 headless pings. The weapon aim can differ from the cursor.
   [CheckPlayerSites](tools/inspect/CheckPlayerSites.java) samples build
-  coordinates, building and breaking on 187,200 ticks. Core ships and
+  coordinates, building and breaking on 211,200 ticks. Core ships and
   possessed builders both expose their current order while paused.
+  Of 440 cases, 50 change costs, speed or refunds while work is in
+  progress. A fresh client reads each of 296 snapshots. In 32 cases its
+  calculated work time differs from the running site's original time.
+  [CheckWorldSave](tools/inspect/CheckWorldSave.java) checks the next
+  placement or demolition step after loading the native save. See the
+  [material ledger tests](src/network/listener/tests/partial_build_tests/ledger.rs)
+  for JSON recovery with and without a saved cost multiplier.
 * [CheckGrid](tools/inspect/CheckGrid.java) checks 403,200 power readings
   including partial demand, disabled batteries and changes of diode
   direction. The [meter](src/state/power.rs) reports the last completed

@@ -238,6 +238,13 @@ was none, it names the unit or tower that finished the job. This reference
 expires on replacement or reload. The ledger survives both JSON and
 MSAV round trips.
 
+Each site fixes its work time on creation. Speed, item payments and
+refunds still use the current rules. JSON retains the original cost
+multiplier. Native saves omit the cached time, so the reader takes the
+multiplier in effect at load. Older JSON without this value follows
+the same rule. A client reading a later snapshot can therefore compute
+a different work time without changing the server's progress.
+
 [Terrain changes](src/network/buildings/construction/terrain.rs) go through
 the same live ore and spawn indexes for builders and world processors.
 A floor placed with an editor plan retains its overlay. A processor
@@ -653,6 +660,7 @@ Until subclass-typed state exists:
 | ConstructBlock 5..=20 | `stored_item` | `ConstructBuild.previous.id` (air = 0) |
 | ConstructBlock 5..=20 | `stored_amount` | `ConstructBuild.current.id` |
 | ConstructBlock 5..=20 | `payload_accum` | triples of accumulator / totalAccumulator / itemsLeft |
+| ConstructBlock 5..=20 | `modifiers.site_cost_multiplier` | build cost multiplier for work time, optional in JSON and absent from MSAV |
 | ConstructBlock 5..=20 | `modifiers.last_builder` | transient player-controlled unit or building for the finish packet |
 
 ## Recipe for porting a building

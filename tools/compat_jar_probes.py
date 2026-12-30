@@ -442,6 +442,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckUnitTechnology", f"OK unit technology build={target.build} factories=264 syncs=1056 upgrades=1088")
         fixture_probe(jar_path, tmp_path, "OXIDE_RECONSTRUCTOR_FIXTURE_DIR", [
             "factory_ban_survives_snapshot_checkpoint_and_msav",
+            "work_time_is_frozen_on_site_and_recomputed_on_native_read",
             "puddles_survive_the_json_checkpoint_round_trip",
             "factory_two_rallies_cross_door_cap_checkpoint_snapshot_and_full_save",
             "msav_assembler_roundtrip_all_plans_keeps_progress_payloads_drones_and_rally",
@@ -1489,7 +1490,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckPlacementUnits", f"OK placement units build={target.build} cases=30687 blocked=3380")
         fixture_probe(jar_path, tmp_path, "OXIDE_PLACEMENT_FIXTURES", [
             "player_build_speeds_material_stalls_and_ranges_use_the_live_builder",
-        ], "CheckPlayerSites", f"OK player sites build={target.build} cases=390 ticks=187200 started=315 finished=371 snapshots=244")
+        ], "CheckPlayerSites", f"OK player sites build={target.build} cases=440 ticks=211200 started=365 finished=413 snapshots=296 repriced=32")
         fixture_probe(jar_path, tmp_path, "OXIDE_PLACEMENT_FIXTURES", [
             "ordered_player_plans_share_one_beam_and_revisit_starved_out_of_range_and_obstructed_sites",
         ], "CheckPlayerQueue", f"OK player queues build={target.build} cases=80 ticks=24000 completed=76")

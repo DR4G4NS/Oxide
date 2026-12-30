@@ -66,6 +66,32 @@ fn signed_avatar_ids_keep_paused_plans_and_builder_references() {
     assert_eq!(absent, [0; 5]);
 }
 
+// Changes are applied after the initial ConstructBuild, during both
+// placement and demolition. Leave at least one site active at tick 360.
+fn change_rules(world: &crate::network::world::DynamicWorld, mode: u8, t: i32) {
+    let (field, value) = match (mode, t) {
+        (13, 11) => ("buildCostMultiplier", 1.5),
+        (14, 11) => ("buildCostMultiplier", 0.75),
+        (14, 63) => ("buildCostMultiplier", 1.25),
+        (14, 121) => ("buildSpeedMultiplier", 0.75),
+        (15, 13) => ("buildCostMultiplier", 2.),
+        (15, 63) => ("buildSpeedMultiplier", 0.),
+        (15, 65) => ("buildCostMultiplier", 1.),
+        (15, 96) => ("buildSpeedMultiplier", 1.75),
+        (16, 181) => ("buildCostMultiplier", 0.5),
+        (16, 367) => ("buildSpeedMultiplier", 2.),
+        (17, 9) => ("buildCostMultiplier", 0.),
+        (17, 13) => ("deconstructRefundMultiplier", 0.75),
+        (17, 43) => ("buildCostMultiplier", 1.),
+        _ => return,
+    };
+    world
+        .wave_rules
+        .write()
+        .set_global_rule(field, &serde_json::json!(value))
+        .unwrap();
+}
+
 #[test]
 fn player_build_speeds_material_stalls_and_ranges_use_the_live_builder() {
     let mut data = Vec::new();
@@ -78,7 +104,10 @@ fn player_build_speeds_material_stalls_and_ranges_use_the_live_builder() {
     );
     for breaking in [false, true] {
         for kind in KINDS {
-            for mode in 0..13 {
+            for mode in 0..18 {
+                if mode >= 13 && !matches!(kind, 21 | 24 | 35 | 58 | 60) {
+                    continue;
+                }
                 let mut world = Arc::new(builder_world());
                 let mut builder = session(7);
                 let erekir = matches!(kind, 58..=60);
@@ -88,8 +117,8 @@ fn player_build_speeds_material_stalls_and_ranges_use_the_live_builder() {
                     _ => 339,
                 };
                 let target = match (erekir, mode) {
-                    (false, 1 | 2 | 11 | 12) => 221,
-                    (true, 1 | 2 | 11 | 12) => 239,
+                    (false, 1 | 2 | 11 | 12 | 15 | 16) => 221,
+                    (true, 1 | 2 | 11 | 12 | 15 | 16) => 239,
                     (false, _) => 217,
                     (true, _) => 236,
                 };
@@ -106,6 +135,12 @@ fn player_build_speeds_material_stalls_and_ranges_use_the_live_builder() {
                         r.build_cost_multiplier = 1.25;
                         r.build_speed_multiplier = 1.25;
                         r.team_rules.entry(1).or_default().build_speed_multiplier = 0.75;
+                    }
+                    if mode == 14 || mode == 16 {
+                        r.build_cost_multiplier = 1.5;
+                    }
+                    if mode == 16 {
+                        r.build_speed_multiplier = 0.25;
                     }
                     if mode == 10 {
                         r.build_speed_multiplier = 1.75;
@@ -193,6 +228,9 @@ fn player_build_speeds_material_stalls_and_ranges_use_the_live_builder() {
                     Arc::get_mut(&mut world).unwrap(),
                 );
                 for t in 1..=480 {
+                    if mode >= 13 {
+                        change_rules(&world, mode, t);
+                    }
                     if t == 61 && mode == 8 {
                         builder.x = 480.;
                         if let Some(mut p) = world.players.get_mut(&body) {
@@ -207,6 +245,9 @@ fn player_build_speeds_material_stalls_and_ranges_use_the_live_builder() {
                     }
                     if !breaking && t == 193 && matches!(mode, 5 | 6 | 11 | 12) {
                         *world.game_state.core_items.write() = vec![500; 22];
+                    }
+                    if mode >= 13 {
+                        change_rules(&world, mode, t);
                     }
                     if t == 61 && mode == 8 {
                         world
@@ -286,12 +327,12 @@ fn player_build_speeds_material_stalls_and_ranges_use_the_live_builder() {
             }
         }
         if !breaking {
-            assert_eq!((ticks, started, finished), (93600, 150, 184));
+            assert_eq!((ticks, started, finished), (105600, 175, 205));
         }
     }
     assert_eq!(
         (ticks, started, finished, snapshots),
-        (187200, 315, 371, 244)
+        (211200, 365, 413, 296)
     );
     if let Ok(dir) = std::env::var("OXIDE_PLACEMENT_FIXTURES") {
         std::fs::write(format!("{dir}/player-sites.bin"), data).unwrap();

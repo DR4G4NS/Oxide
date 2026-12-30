@@ -118,13 +118,21 @@ fn player_take_item(world: &DynamicWorld, id: i32, item: i16, amount: i32) -> bo
 }
 
 pub(crate) fn restore_pending_from_construct(world: &DynamicWorld) {
+    // MSAV omits the cached work time. Derive it at load, also for
+    // deconstruction sites and JSON checkpoints predating this field.
+    let multiplier = world.wave_rules.read().build_cost_multiplier.max(0.);
     let constructs: Vec<DynamicTile> = world
         .tiles
-        .iter()
+        .iter_mut()
         // Neutral construction sites retained after a sector defeat have
         // no builder. Keep the native progress without resuming work.
         .filter(|tile| tile.team != 0 && (5..=20).contains(&tile.block))
-        .map(|tile| tile.clone())
+        .map(|mut tile| {
+            tile.modifiers
+                .site_cost_multiplier
+                .get_or_insert(multiplier);
+            tile.clone()
+        })
         .collect();
     for tile in constructs {
         if matches!(
@@ -146,7 +154,7 @@ pub(crate) fn restore_pending_from_construct(world: &DynamicWorld) {
         {
             continue;
         }
-        let cost_mult = world.wave_rules.read().build_cost_multiplier;
+        let cost_mult = tile.modifiers.site_cost_multiplier.unwrap_or(multiplier);
         let build_time =
             crate::network::buildings::construction::construction_ticks(current, cost_mult);
         let remaining = (1.0 - tile.production_progress.clamp(0.0, 1.0)) * build_time;

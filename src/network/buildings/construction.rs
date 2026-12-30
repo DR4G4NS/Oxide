@@ -199,6 +199,10 @@ fn construct_tile(
         stored_item: previous,
         stored_amount: i32::from(pending.block),
         payload_accum: construct_items_left(pending.block, progress, cost_mult),
+        modifiers: crate::game::building::BuildingModifiers {
+            site_cost_multiplier: Some(cost_mult),
+            ..Default::default()
+        },
         ..DynamicTile::default()
     }
 }
@@ -1502,7 +1506,11 @@ pub(crate) fn schedule_build(world: &DynamicWorld, pending: &PendingBuild) {
     let remaining = if construction_is_instant(world) {
         0.0
     } else {
-        construction_ticks(pending.block, world.wave_rules.read().build_cost_multiplier)
+        let default = world.wave_rules.read().build_cost_multiplier;
+        construction_ticks(
+            pending.block,
+            site_multiplier(world, pending.position, pending.block, default),
+        )
     };
     if let Some(mut build) = world.pending_builds.get_mut(&pending.position) {
         build.remaining_ticks = remaining;
@@ -1532,6 +1540,18 @@ fn construct_progress_from_remaining(
 ) -> f32 {
     let total = construction_ticks(block, world.wave_rules.read().build_cost_multiplier);
     (1.0 - remaining_ticks / total).clamp(0.0, 1.0)
+}
+
+/// The rule also prices each item as it is consumed. Only the time
+/// denominator belongs to the site. Unmaterialized queues have no
+/// saved ConstructBuild and use the rule in effect at their first step.
+fn site_multiplier(world: &DynamicWorld, position: i32, block: i16, fallback: f32) -> f32 {
+    world
+        .tiles
+        .get(&position)
+        .filter(|t| is_construct_block(t.block) && t.stored_amount == i32::from(block))
+        .and_then(|t| t.modifiers.site_cost_multiplier)
+        .unwrap_or(fallback)
 }
 
 /// Remaining work is measured in Alpha ticks. Team speed scales the
@@ -1669,7 +1689,8 @@ fn advance_site(
     let instant = construction_is_instant(world);
     let pilot = matches!(turn, work::Turn::Player(_));
     let (by, body, contribution) = turn.resolve(world, &pending.builder, pending.team, rules);
-    let total = construction_ticks(pending.block, rules.build_cost_multiplier);
+    let multiplier = site_multiplier(world, key, pending.block, rules.build_cost_multiplier);
+    let total = construction_ticks(pending.block, multiplier);
     let before = pending.remaining_ticks;
     let work = body.map_or(0., |u| u.rate() * contribution) + help;
     let progress = if instant {
@@ -1680,8 +1701,7 @@ fn advance_site(
             1.
         }
     } else {
-        let cost =
-            crate::game::content::block_build_time(pending.block) * rules.build_cost_multiplier;
+        let cost = crate::game::content::block_build_time(pending.block) * multiplier;
         let increment = if contribution > 0. {
             body.map_or(0., |u| u.increment(cost, contribution))
         } else {
@@ -1954,7 +1974,11 @@ pub(crate) fn schedule_break(world: &DynamicWorld, pending: &PendingBreak) {
     let remaining = if construction_is_instant(world) {
         0.0
     } else {
-        construction_ticks(pending.block, world.wave_rules.read().build_cost_multiplier)
+        let default = world.wave_rules.read().build_cost_multiplier;
+        construction_ticks(
+            pending.block,
+            site_multiplier(world, pending.position, pending.block, default),
+        )
     };
     if let Some(mut operation) = world.pending_breaks.get_mut(&pending.position) {
         operation.remaining_ticks = remaining;
@@ -2019,8 +2043,8 @@ fn advance_break(
         let Some(builder) = body else {
             return false;
         };
-        let cost =
-            crate::game::content::block_build_time(operation.block) * rules.build_cost_multiplier;
+        let multiplier = site_multiplier(world, key, operation.block, rules.build_cost_multiplier);
+        let cost = crate::game::content::block_build_time(operation.block) * multiplier;
         let step = builder.increment(cost, work);
         let Some(progress) =
             dismantle::player_step(world, &operation, rules, step, pilot.then_some(by))
@@ -2029,8 +2053,7 @@ fn advance_break(
             return false;
         };
         if let Some(mut pending) = world.pending_breaks.get_mut(&key) {
-            pending.remaining_ticks =
-                progress * construction_ticks(operation.block, rules.build_cost_multiplier);
+            pending.remaining_ticks = progress * construction_ticks(operation.block, multiplier);
         }
         if progress > 0. {
             return true;

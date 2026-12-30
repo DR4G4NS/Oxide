@@ -238,3 +238,114 @@ fn demolition_sensor_is_cleared_at_the_sites_turn_in_building_order() {
     fixture("site-motion.bin", &trace);
     assert_eq!(readings, [48, 0]);
 }
+
+#[test]
+fn work_time_is_frozen_on_site_and_recomputed_on_native_read() {
+    use crate::engine::msav_roundtrip::{load_msav_world, save_msav_world};
+    use crate::network::simulation::remaining::restore_pending_from_construct;
+    let dir = std::env::var_os("OXIDE_RECONSTRUCTOR_FIXTURE_DIR").map(std::path::PathBuf::from);
+    let mut trace = Vec::new();
+    for breaking in [false, true] {
+        let (w, mut player, build, _) = setup();
+        let events = Events::default();
+        let admin = test_admin();
+        w.wave_rules.write().build_cost_multiplier = 1.5;
+        apply_build_plans(&mut player, &[build], &w, &events, &admin, true).unwrap();
+        for _ in 0..60 {
+            simulate_constructions(&w, &events, 1.);
+        }
+        apply_build_plans(&mut player, &[], &w, &events, &admin, true).unwrap();
+        let start = w.tiles.get(&ORIGIN).unwrap().production_progress;
+        assert!(start > 0. && start < 0.5);
+        w.wave_rules.write().build_cost_multiplier = 0.75;
+        let saved = checkpoint_roundtrip(&w, "priced-site");
+        apply_loaded_tiles(&w, &saved);
+        w.pending_builds.clear();
+        restore_pending_from_construct(&w);
+        let worker = EnemyUnit {
+            team: 1,
+            id: 432011,
+            unit_type: 21,
+            x: player.x,
+            y: player.y,
+            ..Default::default()
+        };
+        let plan = UnitBuildPlan {
+            breaking,
+            position: ORIGIN,
+            block: WALL,
+            rotation: 0,
+            config: vec![0],
+        };
+        let step = |world: &DynamicWorld, base: f32, cost: f32| {
+            let speed = 0.4;
+            assert!(matches!(
+                work::advance(world, &events, &worker, &plan, speed),
+                work::Progress::Building
+            ));
+            let after = world.tiles.get(&ORIGIN).unwrap().production_progress;
+            let d = 1. / (crate::game::content::block_build_time(WALL) * cost) * speed;
+            assert_eq!(after, if breaking { base - d } else { base + d });
+            after
+        };
+        let paused = step(&w, start, 1.5);
+        let bytes = save_msav_world(&w).unwrap();
+        let label = if breaking { "site-break" } else { "site-place" };
+        let read = load_msav_world(&bytes, label).unwrap();
+        let site = read.tiles.get(&ORIGIN).unwrap().clone();
+        assert_eq!(site.production_progress, paused);
+        assert_eq!(read.wave_rules.read().build_cost_multiplier, 0.75);
+        read.wave_rules.write().build_cost_multiplier = 2.;
+        *read.game_state.core_items.write() = vec![100; 22];
+        let next = step(&read, paused, 0.75);
+        trace.write_f(paused).unwrap();
+        trace.write_f(next).unwrap();
+        if let Some(root) = &dir {
+            std::fs::write(root.join(format!("{label}.msav")), bytes).unwrap();
+        }
+    }
+    if let Some(root) = &dir {
+        std::fs::write(root.join("work-time.bin"), trace).unwrap();
+    }
+}
+
+#[test]
+fn legacy_site_uses_the_rule_at_restore_once_then_preserves_that_rate() {
+    use crate::network::simulation::remaining::restore_pending_from_construct;
+    let (world, mut player, plan, _) = setup();
+    let events = Events::default();
+    let admin = test_admin();
+    apply_build_plans(&mut player, &[plan], &world, &events, &admin, true).unwrap();
+    simulate_constructions(&world, &events, 34.);
+    let progress = {
+        let mut site = world.tiles.get_mut(&ORIGIN).unwrap();
+        assert_eq!(site.modifiers.site_cost_multiplier, Some(1.));
+        site.modifiers.site_cost_multiplier = None;
+        assert!(!serde_json::to_string(&*site)
+            .unwrap()
+            .contains("site_cost_multiplier"));
+        site.production_progress
+    };
+    assert!(progress > 0. && progress < 1.);
+    for (rule, expected) in [(1.25, None), (0.5, Some(1.25))] {
+        world.wave_rules.write().build_cost_multiplier = rule;
+        let saved = checkpoint_roundtrip(&world, "legacy-rate");
+        apply_loaded_tiles(&world, &saved);
+        world.pending_builds.clear();
+        let site_rate = || {
+            world
+                .tiles
+                .get(&ORIGIN)
+                .unwrap()
+                .modifiers
+                .site_cost_multiplier
+        };
+        assert_eq!(site_rate(), expected);
+        restore_pending_from_construct(&world);
+        assert_eq!(site_rate(), Some(1.25));
+        assert_eq!(
+            world.pending_builds.get(&ORIGIN).unwrap().remaining_ticks,
+            (1. - progress) * construction_ticks(WALL, 1.25)
+        );
+    }
+}
