@@ -47,21 +47,22 @@ impl WorldView<'_> {
     }
 
     fn builder_team(&self, id: i32) -> Option<u8> {
-        self.world
-            .enemies
-            .get(&id)
-            .filter(|u| effective_unit_build_speed(u).is_some_and(|speed| speed > 0.))
-            .map(|u| u.team)
+        self.with_worker(id, |u| {
+            effective_unit_build_speed(u)
+                .is_some_and(|speed| speed > 0.)
+                .then_some(u.team)
+        })
+        .flatten()
     }
 
     fn replace_build(&self, id: i32, plan: Option<UnitBuildPlan>) {
-        if let Some(mut unit) = self.world.enemies.get_mut(&id) {
+        self.world.edit_active_body(id, |unit| {
             unit.build_plans.clear();
             if let Some(p) = plan {
                 unit.update_building = true;
                 unit.build_plans.push(p);
             }
-        }
+        });
     }
 
     pub fn ucontrol_build(

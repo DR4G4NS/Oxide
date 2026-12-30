@@ -115,7 +115,93 @@ final class CheckFallingControl {
         if (cases != 80 || samples != 3920 || programs != 560 || owned != 1920 ||
                 bound != 520 || hits != 316 || differences != 0)
             throw new AssertionError(errors);
+        tasks(dir);
     }
+
+    private int taskPrograms, taskSamples, taskHeld, taskMine, taskPlans, taskDone, taskBlocked;
+
+    void task(DataInputStream in, Path dir, int seq) throws Exception {
+        int kind = in.readShort(), mode = in.readUnsignedByte(), id = in.readInt();
+        String name = "tasks-" + kind + "-" + mode;
+        Time.clear();
+        Time.time = 0;
+        Time.delta = 1;
+        CheckWorldSave.load(dir.resolve(name + ".msav"));
+        var u = Groups.unit.getByID(id);
+        var core = Vars.world.build(15, 20);
+        var site = Vars.world.tile(20, 20);
+        var processor = Vars.world.build(14, 14);
+        if (core == null || processor == null || u == null || u.type.id != kind
+                || (u.health > 0) != (mode == 5)) throw new AssertionError(name + " setup");
+        if (mode == 5) u.killed();
+        arc.math.Mathf.rand.setSeed(2981 + seq);
+        for (int tick = 0; tick <= 49; tick++) {
+            where = name + " t=" + tick;
+            if (tick > 0) Time.update();
+            Time.time = 1000 * (seq + 1) + tick + (tick < 17 ? 0 : tick < 29 ? 72 : 150);
+            Vars.state.updateId++;
+            Vars.state.teams.updateTeamStats();
+            if (tick > 0) u.update();
+            if (u.isAdded() != (tick < 49)) throw new AssertionError(where + " landing");
+            if (u.isAdded()) {
+                var code = in.readUTF();
+                if (!code.isEmpty()) {
+                    var e = new LExecutor();
+                    e.team = processor.team;
+                    e.load(LAssembler.assemble(code, false));
+                    e.thisv.setconst(processor);
+                    e.optionalVar("plane").setobj(u);
+                    var depot = e.optionalVar("depot");
+                    if (depot != null) depot.setobj(core);
+                    if (e.instructions.length != 2) throw new AssertionError(where + " program");
+                    e.runOnce();
+                    e.runOnce();
+                    compare("bound", in.readInt(), e.unit.obj() instanceof Unit unit ? unit.id : -1);
+                    taskPrograms++;
+                    if (mode == 5 && !(u.controller() instanceof LogicAI)) taskBlocked++;
+                }
+                compare("logic", in.readBoolean() ? 1 : 0, u.controller() instanceof LogicAI ? 1 : 0);
+                compare("ore", in.readInt(), u.mineTile == null ? -1 : u.mineTile.pos());
+                compare("mined", in.readFloat(), u.mineTimer);
+                compare("stack", in.readShort(), u.stack.item.id);
+                compare("amount", in.readInt(), u.stack.amount);
+                compare("order", in.readInt(), u.buildPlan() == null ? -1 : u.buildPlan().tile().pos());
+                compare("break", in.readBoolean() ? 1 : 0, u.buildPlan() != null && u.buildPlan().breaking ? 1 : 0);
+                compare("x", in.readFloat(), u.x);
+                compare("y", in.readFloat(), u.y);
+                compare("vx", in.readFloat(), u.vel.x);
+                compare("vy", in.readFloat(), u.vel.y);
+                compare("angle", in.readFloat(), u.rotation);
+                compare("elevation", in.readFloat(), u.elevation);
+                if (u.stack.amount > 0) taskHeld++;
+                if (u.mineTile != null) taskMine++;
+                if (u.buildPlan() != null) taskPlans++;
+            }
+            compare("copper", in.readInt(), core.items.get(mindustry.content.Items.copper));
+            compare("lead", in.readInt(), core.items.get(mindustry.content.Items.lead));
+            compare("site", in.readShort(), site.blockID());
+            compare("progress", in.readFloat(),
+                site.build instanceof mindustry.world.blocks.ConstructBlock.ConstructBuild b ? b.progress : 0);
+            if (tick == 49 && (mode == 0 && site.block() == Blocks.copperWall
+                    || mode == 1 && site.block() == Blocks.air)) taskDone++;
+            taskSamples++;
+        }
+    }
+
+    void tasks(Path dir) throws Exception {
+        Vars.fogControl = new mindustry.game.FogControl();
+        int n = 0, original = differences;
+        try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(dir.resolve("tasks.bin"))))) {
+            while (in.available() > 0) task(in, dir, n++);
+        }
+        System.out.println("Processor tasks saves=" + n + " samples=" + taskSamples + " programs=" + taskPrograms
+            + " held=" + taskHeld + " mining=" + taskMine + " plans=" + taskPlans + " completed=" + taskDone
+            + " rejected=" + taskBlocked + " differences=" + (differences - original));
+        if (original != differences || n != 83 || taskSamples != 4150 || taskPrograms != 588
+                || taskHeld != 1226 || taskMine != 218 || taskPlans != 209 || taskDone != 18 || taskBlocked != 140)
+            throw new AssertionError("task coverage or mismatches " + errors);
+    }
+
 
     public static void main(String[] args) throws Exception {
         Path dir = Path.of(args[0]);

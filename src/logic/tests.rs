@@ -1830,8 +1830,8 @@ fn p003_first_ucontrol_move_acquires_logic_authority() {
 
 #[test]
 fn p003_first_takeover_clears_mining_and_build_state() {
-    // (3) official "clear old state": mineTile = null (kind 6 + mine
-    // progress) and clearBuilding() (kind 9) on the FIRST takeover only.
+    // A new LogicAI clears the tile and plan. CheckLogicOrders also
+    // observes the miner's timer before another unit turn can run.
     let (world, pos) = ucontrol_world();
     insert_logic_unit(&world, UNIT, Some((6, 40.0, 48.0)));
     world.enemies.get_mut(&UNIT).unwrap().mine_progress = 42.0;
@@ -1854,7 +1854,7 @@ fn p003_first_takeover_clears_mining_and_build_state() {
     assert_eq!(order.target_kind, 0);
     assert_eq!(order.target_x, None);
     assert_eq!(order.target_y, None);
-    assert_eq!(world.enemies.get(&UNIT).unwrap().mine_progress, 0.0);
+    assert_eq!(world.enemies.get(&UNIT).unwrap().mine_progress, 42.0);
     assert!(world.enemies.get(&UNIT).unwrap().build_plans.is_empty());
 
     // Kind 9 (logic build) is cleared the same way; the already-Logic
@@ -1869,8 +1869,8 @@ fn p003_first_takeover_clears_mining_and_build_state() {
 
 #[test]
 fn p0c2_first_ucontrol_move_clears_mining_and_builder_plans() {
-    // P0-C2: first controller → Logic transition via `ucontrol move`
-    // wipes mining + BuilderComp.plans + the kind-9 logic build order.
+    // The first move clears the mine target, BuilderComp.plans and
+    // the kind-9 logic build order while keeping the physical timer.
     // A later move on the same LogicAI only refreshes the lease and
     // writes the new destination — Java's move case does not call
     // mineTile=null / clearBuilding() (only `ucontrol stop` does).
@@ -1887,7 +1887,7 @@ fn p0c2_first_ucontrol_move_clears_mining_and_builder_plans() {
     );
     {
         let unit = world.enemies.get(&UNIT).unwrap();
-        assert_eq!(unit.mine_progress, 0.0);
+        assert_eq!(unit.mine_progress, 42.0);
         assert!(unit.build_plans.is_empty());
         assert_eq!(unit.flag, 0.0);
     }

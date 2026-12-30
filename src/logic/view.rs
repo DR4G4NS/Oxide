@@ -67,6 +67,17 @@ fn update_transfer_timeout(
         .insert(unit_id, f64::from(transfer_clock(world, state)));
 }
 
+/// Only the fields used at the storage boundary. An aircraft can
+/// contain a deep payload tree which does not participate in the transfer.
+struct TransferUnit {
+    id: i32,
+    unit_type: i16,
+    team: u8,
+    x: f32,
+    y: f32,
+    items: Vec<(i16, i32)>,
+}
+
 /// Sensor result (number or building object).
 #[derive(Debug, Clone, PartialEq)]
 pub enum SensorValue {
@@ -589,11 +600,7 @@ impl<'a> WorldView<'a> {
         use crate::network::combat::enemy::world_to_tile;
         use crate::network::units::mining::{mine_rate, unit_mine_result};
         let Some(id) = state.bound_unit else { return };
-        let Some((kind, team, ux, uy)) = self
-            .world
-            .enemies
-            .get(&id)
-            .map(|u| (u.unit_type, u.team, u.x, u.y))
+        let Some((kind, team, ux, uy)) = self.with_worker(id, |u| (u.unit_type, u.team, u.x, u.y))
         else {
             return;
         };
@@ -645,10 +652,37 @@ impl<'a> WorldView<'a> {
         }
     }
 
+    /// A native load can restore the controller of a unit whose health
+    /// is negative. A subsequent kill retires its transfer authority.
+    /// Only inspect data local to the body while the guard is held.
+    pub(super) fn with_worker<T>(
+        &self,
+        id: i32,
+        read: impl FnOnce(&crate::network::world::EnemyUnit) -> T,
+    ) -> Option<T> {
+        if let Some(unit) = self.world.enemies.get(&id) {
+            return (unit.health > 0.).then(|| read(&unit));
+        }
+        // Only a pending flight can be edited. An observation of the
+        // aircraft currently being advanced belongs to the sensor path.
+        self.world.edit_active_body(id, |unit| read(unit))
+    }
+
+    fn transfer_unit(&self, id: i32) -> Option<TransferUnit> {
+        self.with_worker(id, |unit| TransferUnit {
+            id,
+            unit_type: unit.unit_type,
+            team: unit.team,
+            x: unit.x,
+            y: unit.y,
+            items: unit.items.clone(),
+        })
+    }
+
     fn transfer_target(
         &self,
         state: &ExecutorState,
-        unit: &crate::network::world::EnemyUnit,
+        unit: &TransferUnit,
         value: &LVar,
         depositing: bool,
     ) -> Option<crate::network::wire::transfer::ItemStorageTarget> {
@@ -656,7 +690,6 @@ impl<'a> WorldView<'a> {
             return None;
         };
         if !transfer_timeout_done(self.world, state, unit.id)
-            || unit.health <= 0.0
             || (!state.privileged && unit.team != self.processor_team())
         {
             return None;
@@ -683,7 +716,7 @@ impl<'a> WorldView<'a> {
 
     pub fn ucontrol_itemdrop(&self, state: &ExecutorState, to: &LVar, amount: i32) {
         let Some(id) = state.bound_unit else { return };
-        let Some(snapshot) = self.world.enemies.get(&id).map(|unit| unit.clone()) else {
+        let Some(snapshot) = self.transfer_unit(id) else {
             return;
         };
         if !state.privileged && snapshot.team != self.processor_team() {
@@ -691,9 +724,7 @@ impl<'a> WorldView<'a> {
         }
         // @air discards the whole stack, bypassing the transfer cooldown.
         if to.objval == LObject::Block(0) {
-            if let Some(mut unit) = self.world.enemies.get_mut(&id) {
-                unit.clear_stack();
-            }
+            self.world.edit_active_body(id, |unit| unit.clear_stack());
             return;
         }
         let Some(target) = self.transfer_target(state, &snapshot, to, true) else {
@@ -711,9 +742,8 @@ impl<'a> WorldView<'a> {
         if accepted <= 0 {
             return;
         }
-        if let Some(mut unit) = self.world.enemies.get_mut(&id) {
-            unit.set_stack(item, held - accepted);
-        }
+        self.world
+            .edit_active_body(id, |unit| unit.set_stack(item, held - accepted));
         update_transfer_timeout(self.world, state, id);
         if let Ok(frame) = crate::network::wire::encode_transfer_item_to_frame(
             id, item, accepted, snapshot.x, snapshot.y, pos,
@@ -726,7 +756,7 @@ impl<'a> WorldView<'a> {
     /// carries exactly one item type and has a type-specific capacity.
     pub fn ucontrol_itemtake(&self, state: &ExecutorState, from: &LVar, item: i16, amount: i32) {
         let Some(id) = state.bound_unit else { return };
-        let Some(snapshot) = self.world.enemies.get(&id).map(|unit| unit.clone()) else {
+        let Some(snapshot) = self.transfer_unit(id) else {
             return;
         };
         let Some(target) = self.transfer_target(state, &snapshot, from, false) else {
@@ -735,9 +765,10 @@ impl<'a> WorldView<'a> {
         let Some(stats) = crate::game::unit_types::unit_stats(snapshot.unit_type) else {
             return;
         };
-        let Some(mut unit) = self.world.enemies.get_mut(&id) else {
-            return;
-        };
+        // Packet handling and the whole processor turn share the
+        // world's transition lock. No map or destruction guard needs
+        // to span both the building and the unit inventory.
+        let unit = &snapshot;
         if unit.items.iter().any(|&(held, n)| n > 0 && held != item) {
             return;
         }
@@ -748,8 +779,8 @@ impl<'a> WorldView<'a> {
         ) else {
             return;
         };
-        unit.set_stack(item, carried + taken);
-        drop(unit);
+        self.world
+            .edit_active_body(id, |unit| unit.set_stack(item, carried + taken));
         update_transfer_timeout(self.world, state, id);
         if let Ok(frame) = crate::network::wire::transfer::encode_take_items_frame(
             target.position(),

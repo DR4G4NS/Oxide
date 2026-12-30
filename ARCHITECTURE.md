@@ -99,7 +99,12 @@ state and pending orphan removal. A processor may bind a visible aircraft
 but can only take over a valid controller. [LogicAI](src/network/units/control.rs)
 advances its own lease inside the descent turn. It shares steering with
 live units after the fall step has integrated velocity. Releasing control
-starts new search intervals. The optional `work_command` field on
+starts new search intervals. Work instructions need an editable body.
+The read-only pose used to query an aircraft during movement cannot
+authorize a transfer. [Processor orders](src/logic/view.rs) resolve
+the worker before accessing storage and release each guard before
+accessing the next entity. The transfer clock retires with the ID.
+The optional `work_command` field on
 the weapon state identifies an active repair, rebuild or assist controller
 so JSON can resume its clock. Changing commands clears the active plan.
 The unit retains up to ten ticks of accumulated construction work, even

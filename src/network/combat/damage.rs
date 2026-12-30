@@ -1853,11 +1853,6 @@ pub(super) fn remove_body(world: &DynamicWorld, target_id: i32) -> Option<EnemyU
     super::guidance::removed(world, &removed);
     world.weapon_aims.remove(&(false, target_id));
     world.mono_mining_targets.remove(&target_id);
-    world
-        .game_state
-        .extras
-        .logic_transfer_times
-        .remove(&target_id);
     // P0-01: the order and any possession die with the unit; a session left
     // pointing at the dead unit returns to its core avatar.
     crate::network::units::detach_unit_control(world, target_id);

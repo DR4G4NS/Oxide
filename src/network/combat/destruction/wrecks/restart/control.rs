@@ -1,5 +1,6 @@
 //! Compare processor ownership on the normal death path and on a native
 //! reload that retains the aircraft but has lost its transient death flag.
+mod tasks;
 use super::*;
 use crate::{
     game::content::block_health,

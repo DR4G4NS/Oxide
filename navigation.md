@@ -1707,6 +1707,15 @@ flag, owner, timeout and the next random value. Rust also repeats
 each trace after restoring JSON at steps 12 and 31.
 Run `cargo test --locked --lib processors_bind_command -- --test-threads=1`.
 
+The [worker trace](src/network/combat/destruction/wrecks/restart/control/tasks.rs)
+uses the same probe for 83 more MSAVs. It runs 588 programs and compares
+4,150 samples of construction, demolition, mining and item transfers,
+including both sides of the 90-tick timeout. A live kill blocks all 140
+attempts to acquire those workers. Rust repeats every flight with JSON
+restores at steps 11, 28 and 38, checks storage while an aircraft is
+being advanced and verifies cleanup of each retired ID.
+Run `cargo test --locked --lib wrecks::restart::control::tasks -- --test-threads=1`.
+
 [CheckFallingBuild](tools/inspect/CheckFallingBuild.java) follows 36 more
 descents with small and large walls, insufficient copper, a nearby
 attacker, a team blueprint and prebuilding. Across 1,764 ticks and 1,800

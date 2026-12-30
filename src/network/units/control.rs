@@ -436,7 +436,6 @@ pub(crate) fn descending_logic(world: &DynamicWorld, unit: &mut EnemyUnit, dt: f
         clear_replaced_controller(world, unit.id);
         super::orders::reset_logic_clock(world, unit);
         unit.authority = default_unit_authority(world, unit);
-        unit.mine_progress = 0.;
         return;
     }
     unit.authority = UnitAuthority::Logic {

@@ -275,18 +275,9 @@ pub(crate) fn processor_lease_valid(
     })
 }
 
-/// Clears the transient logic order state — kinds 6-9 (logic mine, aim+fire,
-/// aim, logic build) — plus the unit's logic mine progress. This is the
-/// port's observable equivalent of dropping a `LogicAI` controller: the
-/// official controller object carried all of that state (`control`/moveX/
-/// moveY, `mineTile`, the build `plan`, aiming), so both the "clear old
-/// state" block of `checkLogicAI` (first takeover) and every
-/// `resetController()` path (`ucontrol unbind`, lease expiry) map to this
-/// cleanup.
-///
-/// Does **not** touch [`EnemyUnit::build_plans`] (`BuilderComp.plans`):
-/// Java's `resetController()` leaves the placement queue alone. First
-/// LogicAI acquisition clears it separately via [`clear_builder_plans`].
+/// Drop the controller's mining target, aim and build order (kinds
+/// 6–9). The physical miner keeps its partial work. First takeover
+/// clears the placement queue separately via [`clear_builder_plans`].
 pub(crate) fn clear_transient_logic_orders(world: &DynamicWorld, unit_id: i32) -> f32 {
     let credit = world
         .game_state
@@ -302,7 +293,6 @@ pub(crate) fn clear_transient_logic_orders(world: &DynamicWorld, unit_id: i32) -
             order.target_id = -1;
         }
     }
-    world.edit_active_body(unit_id, |unit| unit.mine_progress = 0.);
     credit
 }
 
@@ -358,7 +348,7 @@ pub(super) fn reset_logic_clock(world: &DynamicWorld, unit: &EnemyUnit) {
 /// is not already under a LogicAI (desktop 158.1 LExecutor.java:328-336,
 /// verified with `javap` on desktop.jar 158.1): `unit.mineTile = null`,
 /// `unit.clearBuilding()`, and a brand-new LogicAI (empty control/plan/
-/// aim). Maps to dropping kinds 6-9, `mine_progress`, and `build_plans`.
+/// aim). The accumulated mining and construction time stays on the unit.
 pub(crate) fn clear_on_first_logic_takeover(world: &DynamicWorld, unit_id: i32) {
     controller_intervals(world);
     let credit = clear_controller_memory(world, unit_id);

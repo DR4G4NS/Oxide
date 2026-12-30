@@ -98,6 +98,26 @@ public final class CheckLogicOrders {
             unit.remove();
         }
     }
+    // A handoff releases the tile and plan. The partial work belongs
+    // to MinerComp even when no tile is selected after the instruction.
+    static void miningClock(){
+        for(int kind : new int[]{0,20,21})for(String command : new String[]{"flag 8 0 0","move 100 200 0"}){
+            var exec=executor(kind);
+            var unit=(Unit)exec.unit.obj();
+            unit.mineTile=Vars.world.tile(12,13);
+            unit.mineTimer=42f;
+            unit.addBuild(new mindustry.entities.units.BuildPlan(7,7,0,Blocks.copperWall));
+            issue(exec,command);
+            if(!(unit.controller() instanceof LogicAI)||unit.mineTile!=null||unit.buildPlan()!=null)
+                throw new AssertionError("first takeover "+unit.type+" "+command);
+            compare("takeover mining clock",42f,unit.mineTimer);
+            issue(exec,"unbind 0 0 0");
+            if(unit.controller() instanceof LogicAI)throw new AssertionError("unbind "+unit.type);
+            compare("released mining clock",42f,unit.mineTimer);
+            unit.remove();
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         init();
         var dir=Path.of(args[0]);
@@ -109,6 +129,7 @@ public final class CheckLogicOrders {
         compare("Nova boost speed",1.1f,nova.speed());
         flight(dir);
         CheckLogicTargets.compare(dir);
+        miningClock();
         System.out.println("OK LogicAI flight+mining ticks=480");
     }
 }

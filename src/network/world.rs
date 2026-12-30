@@ -1228,6 +1228,9 @@ impl DynamicWorld {
         self.weapon_aims.remove(&(false, id));
         self.mono_mining_targets.remove(&id);
         self.game_state.extras.logic_controls.remove(&id);
+        // A native descent can still have transferred items on its last
+        // turn. No further transfer can use a retired entity ID.
+        self.game_state.extras.logic_transfer_times.remove(&id);
         self.game_state.extras.ground_contacts.remove(&id);
     }
 
