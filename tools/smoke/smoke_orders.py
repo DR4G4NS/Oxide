@@ -10,21 +10,39 @@ from client_smoke import ROOT, prepare_clients, running, wait_ready
 from smoke_pilot import reference_command
 
 
-def write_match(save):
+# Block id, width and starting health of the rival core.
+CORES = {"shard": (339, 3, 1100.), "bastion": (342, 4, 4500.),
+         "citadel": (343, 5, 16000.), "acropolis": (344, 6, 30000.)}
+
+
+def write_match(save, rival="shard"):
     world = json.loads((ROOT / "tools/smoke/smoke-unit-payload-world-1597.json").read_text())
     template = dict(world["tiles"][0], inventory=[], power_links=[], enabled=True)
     site = (45 << 16) | 100
     tiles = [dict(template, position=site, block=349, health=250., occupied=[site])]
     cores = []
-    for team, x in [(1, 40), (5, 75)]:
-        core = dict(team=team, position=(x << 16) | 100, block=339, health=1100.)
-        cells = [(i << 16) | j for i in range(x-1, x+2) for j in range(99, 102)]
+    for team, x, name in [(1, 40, "shard"), (5, 75, rival)]:
+        block, size, hp = CORES[name]
+        core = dict(team=team, position=(x << 16) | 100, block=block, health=hp)
+        radius = (size - 1) // 2
+        cells = [((x - radius + i) << 16) | (100 - radius + j)
+                 for i in range(size) for j in range(size)]
         tiles.append(dict(template, **core, occupied=cells))
         cores.append(dict(core, max_health=core["health"]))
+    if rival != "shard":
+        cargo = (79 << 16) | 100
+        tiles.append(dict(template, position=cargo, team=5, block=235, health=520., occupied=[cargo]))
+        # Keep the natural wall at (83,100). Clear its neighbour for
+        # the third drop so both servers start with a usable location.
+        site = (84 << 16) | 100
+        tiles.append(dict(template, position=site, team=0, block=0, health=0., occupied=[site]))
     # The same native save is used to start the JAR. Keep fire off so that
     # both pilots can observe the controller as long as necessary.
     unit = dict(world["enemies"][0], authority="Command")
     rules = dict(pvp=True, waves=True, waveTimer=True, waveTeam=2, canGameOver=False)
+    if rival != "shard":
+        # The pickup lies inside sharded protection. The drop site is outside.
+        rules["enemyCoreBuildRadius"] = 328.
     world.update(version=15, tiles=tiles, core_health=1100., core_team_order=[1, 5],
                  wave_time=10000., enemies=[unit], team_cores=cores, rules_json=json.dumps(rules),
                  unit_orders=[dict(unit_id=unit["id"], command=0, stances=1 << 1)])
@@ -36,10 +54,12 @@ def main():
     parser.add_argument("port", nargs="?", type=int, default=6653)
     parser.add_argument("--simulation-version")
     parser.add_argument("--official", action="store_true")
+    parser.add_argument("--rival-core", choices=tuple(CORES), default="shard",
+                        help="Erekir ships acquire and drop a payload during the trial")
     args = parser.parse_args()
     binary, trial, clients = prepare_clients("orders", args.port)
     save = trial / "world.json"
-    write_match(save)
+    write_match(save, args.rival_core)
     command = [binary, "--port", str(args.port), "--no-tui", "--mode", "survival", "--save-file", save]
     if args.simulation_version:
         command.extend(["--simulation-version", args.simulation_version])
@@ -53,7 +73,7 @@ def main():
             wait_ready(server, log, "Opened a server" if args.official else "Headless Console Ready", timeout=45)
             peers = []
             for side, (java, log, build) in clients.items():
-                args_client = [*java, "orders-" + side, str(trial)]
+                args_client = [*java, "orders-" + side, str(trial), args.rival_core]
                 child = stack.enter_context(running(args_client, log))
                 peers.append((child, log, build))
                 # The official assigner counts confirmed players. Two
@@ -65,7 +85,8 @@ def main():
                     raise RuntimeError(f"order client {build} failed")
                 result = re.search(
                     rf"SMOKE_OK orders client={re.escape(build)} team=(1|5) target=(\d+) "
-                    rf"ticks=(\d+) blocks=(\d+) moved=(\d+) cleared=1", log.read_text()
+                    rf"ticks=(\d+) blocks=(\d+) moved=(\d+) cleared=1 "
+                    rf"core={args.rival_core} drops={0 if args.rival_core == 'shard' else 3}", log.read_text()
                 )
                 if not result or int(result[3]) <= 360 or int(result[4]) < 1 or int(result[5]) < 3:
                     raise RuntimeError(f"short command trace for {build}")

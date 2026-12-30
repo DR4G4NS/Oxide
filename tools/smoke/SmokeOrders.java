@@ -20,6 +20,11 @@ import mindustry.gen.*;
  * simulates the controller. Only movement of the target comes from input. */
 final class SmokeOrders {
     final Path folder;
+    private final String core;
+    private final boolean cargo;
+    private int loaded, unladen, dropped;
+    private boolean armed;
+    private int attempts, retained;
     private Unit pilot;
     private int team, actor, target, followed, moved, cleared, blocks;
     private float first = Float.NaN, elapsed, origin;
@@ -28,6 +33,8 @@ final class SmokeOrders {
 
     SmokeOrders(String[] args) {
         folder = Path.of(args[2]);
+        core = args.length > 3 ? args[3] : "shard";
+        cargo = !core.equals("shard");
     }
 
     private void meet(String stage) throws Exception {
@@ -51,6 +58,18 @@ final class SmokeOrders {
                     if (Float.isNaN(first)) first = state.waveTime;
                     elapsed = first - state.waveTime;
                 }
+            } else if (cargo && packet instanceof PayloadDroppedCallPacket drop) {
+                drop.handled();
+                int expected = switch (attempts) {
+                    case 0 -> 79;
+                    case 1 -> 83;
+                    case 2 -> 84;
+                    default -> throw new AssertionError("duplicate payload drop");
+                };
+                if (drop.x != expected * 8f || drop.y != 800f)
+                    throw new AssertionError("wrong drop at " + drop.x + "," + drop.y);
+                attempts++;
+                retained = 0;
             } else if (packet instanceof BlockSnapshotCallPacket frame) {
                 frame.handled();
                 var in = new DataInputStream(new ByteArrayInputStream(frame.data));
@@ -111,8 +130,37 @@ final class SmokeOrders {
             int queued = ai.commandQueue.size == 1 && ai.commandQueue.first() instanceof Unit u ? u.id : -1;
             last = "ship=" + target + " pos=" + enemy.x + "," + enemy.y
                 + " lock=" + locked + " queue=" + queued + " destination=" + ai.targetPos;
+            var expected = switch (core) {
+                case "bastion" -> UnitTypes.evoke;
+                case "citadel" -> UnitTypes.incite;
+                case "acropolis" -> UnitTypes.emanate;
+                default -> UnitTypes.alpha;
+            };
+            if (enemy.type != expected) throw new AssertionError("wrong core ship " + enemy.type);
+            if (cargo) {
+                var ship = (Payloadc) enemy;
+                last += " cargo=" + ship.payloads().size;
+                if (ship.hasPayload()) {
+                    if (ship.payloads().size != 1 ||
+                        !(ship.payloads().first() instanceof mindustry.world.blocks.payloads.BuildPayload b) ||
+                        b.block() != Blocks.berylliumWall)
+                        throw new AssertionError("unexpected cargo " + ship.payloads());
+                    loaded++;
+                } else {
+                    if (ai.targetPos != null && ai.targetPos.epsilonEquals(184f, 666f, .1f))
+                        armed = true;
+                    if (locked == -1 && ai.commandQueue.isEmpty() && ai.targetPos == null) {
+                        if (attempts == 3) dropped++;
+                        else if (armed) unladen++;
+                    }
+                }
+            }
             if (locked == target && queued == target && ai.targetPos != null
                     && ai.targetPos.epsilonEquals(enemy.x, enemy.y, .1f)) {
+                if (attempts == 1 || attempts == 2) {
+                    if (!((Payloadc)enemy).hasPayload()) throw new AssertionError("lost protected cargo");
+                    retained++;
+                }
                 followed++;
                 if (enemy.x - origin >= 48f) moved++;
             }
@@ -134,9 +182,53 @@ final class SmokeOrders {
         client.sendTCP(order);
     }
 
+    private synchronized void mark(Client client) {
+        var order = new CommandUnitsCallPacket();
+        order.unitIds = new int[]{actor};
+        order.posTarget = new Vec2(184f, 666f);
+        order.finalBatch = true;
+        client.sendTCP(order);
+    }
+
+    private void pickup(Client client) throws Exception {
+        if (team == 1) mark(client);
+        until("marker", () -> armed);
+        meet("armed");
+        if (team == 1) command(client, true, false);
+        until("bare ship loses lock", () -> unladen >= 3);
+        meet("unladen");
+        if (team == 5) {
+            var take = new RequestBuildPayloadCallPacket();
+            take.build = Vars.world.tile(79, 100).build;
+            if (take.build == null || take.build.block != Blocks.berylliumWall)
+                throw new AssertionError("missing pickup");
+            client.sendTCP(take);
+        }
+        until("loaded", () -> loaded >= 3);
+        meet("loaded");
+    }
+
+    private void drop(Client client) throws Exception {
+        if (!Vars.world.tile(83, 100).solid() || Vars.world.tile(84, 100).block() != Blocks.air)
+            throw new AssertionError("invalid drop sites");
+        for (int x : new int[]{79, 83, 84}) {
+            meet("drop-" + x);
+            if (team == 5) {
+                var drop = new RequestDropPayloadCallPacket();
+                drop.x = x * 8f;
+                drop.y = 100 * 8f;
+                client.sendTCP(drop);
+            }
+            if (x == 84) until("free site loses lock", () -> dropped >= 3);
+            else until("denied drop at " + x, () -> attempts == (x == 79 ? 1 : 2) && retained >= 3);
+        }
+        meet("dropped");
+    }
+
     void run(Client client) throws Exception {
         until("join", () -> pilot != null);
         meet("ready");
+        if (cargo) pickup(client);
         if (team == 1) {
             command(client, true, false);
             command(client, true, true);
@@ -156,11 +248,12 @@ final class SmokeOrders {
         }
         until("movement", () -> moved >= 3 && elapsed >= 361 && blocks > 0);
         meet("tracked");
+        if (cargo) drop(client);
         if (team == 1) command(client, false, false);
         until("clear", () -> cleared >= 3);
         meet("cleared");
         System.out.println("SMOKE_OK orders client=" + Version.buildString() + " team=" + team +
             " target=" + target + " ticks=" + (int)elapsed + " blocks=" + blocks +
-            " moved=" + moved + " cleared=1");
+            " moved=" + moved + " cleared=1 core=" + core + " drops=" + attempts);
     }
 }
