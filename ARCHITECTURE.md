@@ -79,7 +79,13 @@ checks membership before replacing either order and derives bounds from
 the loaded buildings. Older JSON saves keep the rebuilt flag order.
 Native saves rebuild both indexes by scanning rows from bottom to top,
 then columns from left to right.
-Eligibility, health and fog always come from the live world.
+Turrets, units and repair or speed projectors collect nearby origins
+before reading or mutating tiles. Their precise range checks include
+the target size. Eligibility, health and fog come from the live world.
+Core capacity queries include all team layers near each core because
+ownership changes before registration during a capture. A container
+touching multiple cores contributes once. During initial loading, before
+the tree is published, these queries can still scan the registries.
 
 Falling aircraft leave ordinary weapon searches on death but retain a slot in the unit group until impact. [The unit pass](src/network/combat/destruction/wrecks.rs) visits wrecks alongside command and logic controllers. When a body lands, the last member takes its slot and acts immediately. [CheckWreckCombat](tools/inspect/CheckWreckCombat.java) checks the resulting damage, shields, projectile order and random state through overlapping descents.
 
@@ -362,7 +368,21 @@ weather resume when editing ends. A building placed in the editor can
 receive items, but remains outside the building update group. JSON keeps
 this per-instance flag. MSAV loads rebuild membership under the file's
 rules, before applying host overrides. Network delivery and periodic
-saves stay in the scheduler.
+saves stay in the scheduler. If a step takes a full tick period or longer,
+the scheduler releases the world lock and sets the next deadline 1 ms
+ahead so Tokio can poll sockets. Steps that finish in time keep their
+original deadlines. The simulation still measures the whole elapsed interval.
+
+[Power components](src/network/economy/power/graph.rs) can be reused
+between the grid pass and diode turns. The meter holds a single in-memory
+copy of the ordered vertex identities, teams, block types, ranges,
+footprints and links. A beam can connect buildings without changing the
+terrain revision, so the graph checks every one of these fields before
+reusing membership. Demand, production and battery levels are sampled
+separately. A diode validates the current set of vertices against the
+meter and copies only batteries on a match. Each transfer still reads
+current charge in placement order. No topology cache is written to
+either save format.
 
 A connected builder spends its [plan queue](src/network/buildings/construction/queue.rs)
 in the turn of the controlled unit. The physical unit order decides which
@@ -515,7 +535,7 @@ time and decimal processor literals. MSAV reads both clocks from the
 rounded `tick` tag. The wave timer follows `wavetime` independently.
 The JSON reader retains all bits of the two double-precision values.
 
-[Checkpoint code](src/network/wire/persistence.rs) accepts Oxide JSON revisions 1–15. New snapshots use revision 15. If `timer_time` is absent, the earlier single simulation time supplies both clocks. The persistence worker serializes captured state and replaces the destination atomically. Explicitly named JSON slots belong to a base map. The worker checks the originating world and load generation at the final rename. A map switch commits the candidate checkpoint before publishing the new world or disconnecting clients that were still loading. Failed writes keep the previous round live.
+[Checkpoint code](src/network/wire/persistence.rs) accepts Oxide JSON revisions 1–15. New snapshots use revision 15 and compact JSON. The reader accepts both compact and indented files. Whitespace in saved strings is preserved. If `timer_time` is absent, the earlier single simulation time supplies both clocks. The persistence worker serializes captured state and replaces the destination atomically. Explicitly named JSON slots belong to a base map. The worker checks the originating world and load generation at the final rename. A map switch commits the candidate checkpoint before publishing the new world or disconnecting clients that were still loading. Failed writes keep the previous round live.
 
 [Map selection](src/network/wire/bootstrap/checkpoint/maps.rs) reads the
 optional `map_start` record in revision 15 before choosing dimensions.
