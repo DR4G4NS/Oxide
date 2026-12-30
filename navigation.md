@@ -2608,7 +2608,15 @@ changes before and after the offer in both placement orders. The sector
 With another crawler waiting, the Atrax finishes on tick 398 and leaves
 on tick 415. With an empty conveyor it finishes on tick 406.
 
-The same 32 cases check 192 factory activation samples. The delay adds
+[Reconstructor handoffs](src/logic/tests/processor/unit_production/handoff.rs)
+compare the eight upgrade buildings with a clear exit and a receiving
+building. A 2.5-tick update moves the slide once. The receiver sees the
+body position from the start of that update. A building transfer retains
+0.875 work through the idle period and the next arrival. A world spawn
+resets work. The 16 cases follow two passengers for 6,720 steps in total,
+including 80 JSON reloads and 80 JAR reads of block snapshot bodies.
+
+The 32 queued cases also check 192 factory activation samples. The delay adds
 100 global ticks and 50 team ticks. A round at 149.999999 is still below
 the threshold even when the interval clock has passed 700. A slow frame
 can pass the threshold with only four simulated ticks. The

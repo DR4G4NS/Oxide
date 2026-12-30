@@ -5,6 +5,8 @@ use parking_lot::{
     MappedRwLockReadGuard, MappedRwLockWriteGuard, RwLock, RwLockReadGuard, RwLockWriteGuard,
 };
 
+pub(crate) const MAX_SERVER_DELTA: f32 = 4.;
+
 #[derive(Default, Debug)]
 pub struct SimulationClock(RwLock<Frame>);
 
@@ -74,7 +76,6 @@ impl SimulationClock {
     /// Both deltas are floats. Accumulate each in double precision to
     /// avoid freezing short-tick timers after several days of uptime.
     pub(crate) fn advance(&self, elapsed: f32) -> f32 {
-        const MAX_SERVER_DELTA: f32 = 4.;
         let dt = elapsed.min(MAX_SERVER_DELTA);
         let mut frame = self.0.write();
         let mut time = frame.snapshot();

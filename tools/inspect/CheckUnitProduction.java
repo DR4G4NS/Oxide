@@ -185,6 +185,76 @@ public final class CheckUnitProduction {
         }
     }
 
+    static void handoff(DataInputStream in) throws Exception {
+        Groups.clear();
+        Time.clear();
+        Time.setInternalTime(0);
+        Vars.state = new GameState();
+        Vars.state.rules.unitCap = 20;
+        Vars.indexer = new BlockIndexer();
+        Vars.world.setGenerating(true);
+        Vars.world.resize(32,32).fill();
+        block = in.readShort();
+        int kind = in.readShort(), output = in.readInt();
+        var tile = Vars.world.tile(14,14);
+        tile.setBlock(Vars.content.block(block), Team.sharded, 0);
+        var maker = (UnitBuild)tile.build;
+        maker.placed();
+        if (output >= 0) {
+            Vars.world.tile(output).setBlock(mindustry.content.Blocks.payloadVoid, Team.sharded, 0);
+            Vars.world.tile(output).build.placed();
+        }
+        Vars.world.setGenerating(false);
+        maker.updateProximity();
+        if (output >= 0) Vars.world.tile(output).build.updateProximity();
+
+        float start = in.readFloat();
+        int liquid = in.readShort();
+        float supply = in.readFloat();
+        if (liquid >= 0) maker.liquids.add(Vars.content.liquid(liquid), supply);
+        for (int n = in.readInt(); n > 0; n--)
+            maker.items.add(Vars.content.item(in.readShort()), in.readInt());
+        for (tick = 1; tick <= 420; tick++) {
+            if (tick == 1 || tick == 181) {
+                if (maker.payload != null) throw new AssertionError("blocked output " + block);
+                var unit = Vars.content.unit(kind).create(Team.sharded);
+                unit.set(maker.x, maker.y);
+                unit.rotation = 0f;
+                maker.handlePayload(maker, new UnitPayload(unit));
+                if (tick == 1) maker.progress = start;
+            }
+            float dt = in.readFloat();
+            Time.setDeltaProvider(() -> dt);
+            Time.delta = dt;
+            Time.update();
+            Vars.state.tick += dt;
+            Vars.state.updateId++;
+            maker.power.status = 1f;
+            maker.update();
+            check("handoff progress", in.readFloat(), maker.progress);
+            int held = maker.payload == null ? -1 : maker.payload.unit.type.id;
+            check("handoff passenger", in.readShort(), held);
+            if (tick == 180 && output >= 0) {
+                var sink = (mindustry.world.blocks.payloads.PayloadVoid.PayloadVoidBuild)Vars.world.tile(output).build;
+                if (sink.getPayload() == null) throw new AssertionError("missing transfer " + block);
+                check("transfer x", in.readFloat(), sink.payVector.x);
+                check("transfer y", in.readFloat(), sink.payVector.y);
+            }
+            if (tick == 1 || tick == 180 || tick == 181 || tick == 360 || tick == 420) {
+                var frame = new DataInputStream(new ByteArrayInputStream(in.readNBytes(in.readInt())));
+                var receiver = (UnitBuild)maker.block.newBuilding().create(maker.block, maker.team);
+                receiver.tile = tile;
+                receiver.readSync(arc.util.io.Reads.get(frame), maker.version());
+                if (frame.read() != -1) throw new AssertionError("trailing handoff data " + block);
+                check("handoff sync", receiver.progress, maker.progress);
+                check("handoff payload sync", receiver.payload == null ? -1 : receiver.payload.unit.type.id, held);
+                handoffFrames++;
+            }
+        }
+    }
+
+    static int handoffFrames;
+
     public static void main(String[] args) throws Exception {
         Version.init();
         CheckTerrain.init();
@@ -205,8 +275,14 @@ public final class CheckUnitProduction {
             for(trial=0;trial<32;trial++) queued(in);
             if(in.read()!=-1) throw new AssertionError("trailing queued production");
         }
+        int queues = trial;
+        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"upgrade-handoff.bin"))))) {
+            for(trial=0;trial<16;trial++) handoff(in);
+            if(in.read()!=-1) throw new AssertionError("trailing upgrade handoffs");
+        }
         if (!errors.isEmpty()) throw new AssertionError(errors);
         System.out.println("OK unit production build="+Version.buildString()+" layouts="+layouts+" steps="+steps+
-            " working="+working+" output="+output+" wet="+wet+" saves="+saves+" queued="+trial+" queuedTicks="+(420*trial)+" activation="+(6*trial));
+            " working="+working+" output="+output+" wet="+wet+" saves="+saves+" queued="+queues+" queuedTicks="+(420*queues)+" activation="+(6*queues)+
+            " handoffs="+trial+" handoffTicks="+(420*trial)+" handoffFrames="+handoffFrames);
     }
 }

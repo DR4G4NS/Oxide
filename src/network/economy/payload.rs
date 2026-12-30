@@ -326,7 +326,9 @@ pub(crate) fn transfer_payload_forward(world: &DynamicWorld, source: &DynamicTil
         .get_mut(&source.position)
         .filter(|b| b.identity() == source.identity())
     {
-        t.production_progress = 0.;
+        if crate::network::economy::reconstructor_recipe(t.block).is_none() {
+            t.production_progress = 0.;
+        }
     }
     true
 }

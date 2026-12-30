@@ -73,7 +73,11 @@ pub(crate) fn initialize_received_unit_payload(
     place_held_unit(tile);
     if is_unit_payload_block(tile.block) {
         if let Some(CarriedPayload::Unit(u)) = tile.payload.as_deref() {
-            tile.production_progress = 0.;
+            // A reconstructor keeps the fractional work left by the
+            // previous upgrade, including while waiting for its next unit.
+            if reconstructor_recipe(tile.block).is_none() {
+                tile.production_progress = 0.;
+            }
             tile.stored_amount = i32::from(u.unit_type) + 1;
         }
     } else if matches!(tile.block, 404 | 405) {
@@ -169,18 +173,22 @@ fn apply_move_out_slide(
     let spec = payload_stats(tile.block).expect("payload output block");
     let dest = output_dest(tile);
     let dest_rot = f32::from(tile.rotation) * 90.0;
-    // A catch-up step represents multiple ticks. Sample the held unit on
-    // the last tick of the slide, even if the elapsed delta spans the trip.
     let start = unit_block_pay_vector(tile);
-    let ticks = ((start.0 - dest.0).hypot(start.1 - dest.1) / spec.speed)
-        .ceil()
-        .max(1.0);
-    let before = if carrier.is_none() && is_unit_payload_block(tile.block) {
-        (delta.min(ticks) - 1.0).max(0.0)
+    // PayloadBlock samples the held body once at the start of the update.
+    // A slow frame or a projector can advance the slide by several ticks
+    // while the receiver still sees that original body position.
+    let before = if carrier.is_none()
+        && is_unit_payload_block(tile.block)
+        && delta > crate::state::clock::MAX_SERVER_DELTA * tile.modifiers.time_scale
+    {
+        // Legacy batch callers can request an entire trip at once. Only
+        // such a batch spans more than one possible host update.
+        let ticks = ((start.0 - dest.0).hypot(start.1 - dest.1) / spec.speed).ceil();
+        (delta.min(ticks) - 1.).max(0.)
     } else {
         0.
     };
-    if before > 0.0 {
+    if before > 0. {
         let offset = approach_vec(start, dest, spec.speed * before);
         set_pay_vector(tile, offset.0, offset.1);
         tile.payload_rotation = turn(tile.payload_rotation, dest_rot, spec.rotate_speed * before);
@@ -377,7 +385,9 @@ pub(crate) fn move_out_payload(
             .filter(|b| b.identity() == snapshot.identity())
         {
             sender.stored_amount = 0;
-            if !matches!(sender.block, 406 | 407) {
+            // A building handoff clears the passenger. Only a world
+            // deployment invokes UnitBlock.spawned and resets its progress.
+            if !matches!(sender.block, 406 | 407) && reconstructor_recipe(sender.block).is_none() {
                 sender.production_progress = 0.;
             }
         }
