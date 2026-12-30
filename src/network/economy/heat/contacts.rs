@@ -10,7 +10,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 pub(crate) fn orders_outputs(block: i16) -> bool {
-    matches!(block, 262 | 263 | 293 | 294) || crate::network::economy::crafting::handles(block)
+    matches!(block, 262 | 263 | 293 | 294)
+        || crate::network::economy::crafting::handles(block)
+        || crate::network::economy::is_pump(block)
 }
 
 // A crafter which consumes or generates heat uses the same ordered

@@ -71,7 +71,6 @@ fn bridge_outputs_follow_proximity_and_skip_the_incoming_face_of_large_buildings
     let data = std::env::var_os("OXIDE_PORT_READBACK")
         .map(|dir| std::fs::read(PathBuf::from(dir).join("bridge-ports.bin")).unwrap());
     let mut oracle = data.as_deref();
-    let layouts = [[1, 0, 2, 3], [2, 3, 1, 0], [0, 3, 1, 2], [3, 2, 1, 0]];
     let mut blocked = [0; 4];
     let mut wrong = [0; 4];
     let mut wrong_order = [0; 4];
@@ -79,7 +78,7 @@ fn bridge_outputs_follow_proximity_and_skip_the_incoming_face_of_large_buildings
     let mut snapshots = 0;
     for (kind, block) in [262, 263, 293, 294].into_iter().enumerate() {
         let liquid = block >= 293;
-        for (variant, layout) in layouts.iter().enumerate() {
+        for (variant, layout) in PORT_LAYOUTS.iter().enumerate() {
             let ids = oracle
                 .as_mut()
                 .map(|r| std::array::from_fn::<_, 4, _>(|_| r.read_i().unwrap() as u32 as u64));

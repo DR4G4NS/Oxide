@@ -128,6 +128,7 @@ public final class CheckProximity {
         System.out.println("OK proximity build=" + Version.buildString()
             + " placements=12 reloads=12 replacements=24 rotations=48 ticks=11520 snapshots=96"
             + " blocks=" + Vars.content.blocks().size + " edges=" + edges + TraceCraftPorts.record(Path.of(args[0]))
-            + TraceBridgePorts.record(Path.of(args[0])));
+            + TraceBridgePorts.record(Path.of(args[0]))
+            + TracePumpPorts.record(Path.of(args[0])));
     }
 }
