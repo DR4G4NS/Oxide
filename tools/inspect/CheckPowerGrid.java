@@ -18,6 +18,47 @@ public final class CheckPowerGrid {
         if(b.power==null)throw new AssertionError("power module "+block);
         return b;
     }
+    static String contacts(Path dir) throws Exception {
+        int blocks=0, cells=0, links=0, missed=0;
+        var seen = new java.util.HashSet<Integer>();
+        var edges = new Seq<Building>();
+        var source = build(mindustry.content.Blocks.phaseConveyor.id,4);
+        try (var data = new DataInputStream(new BufferedInputStream(Files.newInputStream(dir.resolve("power-contacts.bin"))))) {
+            for (var block : Vars.content.blocks()) {
+                if (!block.hasPower || block instanceof mindustry.world.blocks.power.BeamNode) continue;
+                if (data.readShort()!=block.id) throw new AssertionError("contact block " + block);
+                blocks++;
+                var target=build(block.id,20);
+                seen.clear();
+                target.tile.getLinkedTilesAs(block, tile -> {
+                    tile.build=target;
+                    seen.add(tile.pos());
+                });
+                int count=data.readInt();
+                if (count!=seen.size()) throw new AssertionError("footprint " + block);
+                for (int n=0;n<count;n++) {
+                    int cell=data.readInt();
+                    if (!seen.remove(cell) || Vars.world.build(cell)!=target)
+                        throw new AssertionError("unexpected target cell " + cell + " for " + block);
+                    cells++;
+                    source.power.links.clear();
+                    source.power.links.add(cell);
+                    for (var team:new Team[]{Team.sharded,Team.crux}) {
+                        target.team=team;
+                        boolean connected=source.getPowerConnections(edges).contains(target,true);
+                        if (data.readBoolean()!=connected) missed++;
+                        if (connected) links++;
+                    }
+                    if (data.readInt()!=source.power.links.first()) missed++;
+                }
+                target.tile.getLinkedTilesAs(block, tile -> { tile.build=null; });
+            }
+            if (data.read()!=-1) throw new AssertionError("trailing power contacts");
+        }
+        if (missed!=0) throw new AssertionError("contact differences="+missed+" blocks="+blocks+" cells="+cells+" links="+links);
+        return " footprints="+blocks+" cells="+cells+" contacts="+links;
+    }
+
     public static void main(String[] args)throws Exception{
         Version.init();
         var dir=Path.of(args[0]);
@@ -64,6 +105,6 @@ public final class CheckPowerGrid {
             }
             if(data.read()!=-1)throw new AssertionError("trailing power pairs");
         }
-        System.out.println("OK power grid build="+Version.buildString()+" blocks="+n+" pairs="+cases+" connected="+connected);
+        System.out.println("OK power grid build="+Version.buildString()+" blocks="+n+" pairs="+cases+" connected="+connected+contacts(dir));
     }
 }

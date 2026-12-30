@@ -510,7 +510,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
            "observations=26880 snapshots=40")
         fixture_probe(jar_path, tmp_path, "OXIDE_GRID_FIXTURES", [
             "power_connections_for_every_initialized_pair_include_idle_consumers",
-        ], "CheckPowerGrid", f"OK power grid build={target.build} blocks=129 pairs=83205 connected=29115")
+            "explicit_power_contacts_resolve_every_occupied_cell_and_keep_the_saved_link",
+        ], "CheckPowerGrid", f"OK power grid build={target.build} blocks=129 pairs=83205 connected=29115 "
+           "footprints=127 cells=1245 contacts=1245")
         fixture_probe(jar_path, tmp_path, "OXIDE_FOG_FIXTURES", [
             "world_transfer_contains_visible_units_hazards_and_weather_before_the_first_snapshot",
         ], "CheckJoinEntities", f"OK join entities build={target.build} worlds=5 units=80 "

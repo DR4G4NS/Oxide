@@ -96,3 +96,50 @@ fn filling_an_outlet_after_selection_cannot_redirect_the_item_or_spend_the_tie()
     assert_eq!(world.tiles.get(&gate).unwrap().rotation, 0);
     assert_eq!(world.tiles.get(&outlet).unwrap().stored_item, 9);
 }
+
+#[test]
+fn power_contacts_retire_with_the_building_without_losing_independent_links() {
+    use crate::{
+        game::block_names::block_id_from_name,
+        network::buildings::{
+            construction::{self, replacement::set_network_block},
+            placement::{
+                change_building_team, detach_building_from_world, remove_building_from_world,
+            },
+        },
+    };
+
+    let mut world = super::test_world();
+    world.core_position = -1;
+    world.floors.fill(33);
+    construction::index_world(&mut world);
+    construction::initialize_proximity(&world);
+    let p = |x, y| (x << 16) | y;
+    let bridge = p(8, 24);
+    let other = p(12, 24);
+    let origin = p(31, 24);
+    let edge = p(32, 25);
+    let drill = block_id_from_name("blast-drill").unwrap();
+    set_network_block(&world, bridge, 263, 1);
+    set_network_block(&world, other, drill, 1);
+    set_network_block(&world, origin, drill, 1);
+    assert_eq!(
+        construction::project_at(&world, edge, |tile| tile.position),
+        Some(origin)
+    );
+    let link = || world.tiles.get_mut(&bridge).unwrap().power_links = vec![edge, other, origin];
+    let check = || assert_eq!(world.tiles.get(&bridge).unwrap().power_links, [other]);
+
+    link();
+    assert!(change_building_team(&world, origin, 2));
+    check();
+    assert!(change_building_team(&world, origin, 1));
+    link();
+    detach_building_from_world(&world, edge).unwrap();
+    check();
+    set_network_block(&world, origin, drill, 1);
+    check();
+    link();
+    remove_building_from_world(&world, origin).unwrap();
+    check();
+}

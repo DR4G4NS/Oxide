@@ -85,6 +85,12 @@ fn build(world: &DynamicWorld, vertices: &[Vertex]) -> Vec<Vec<usize>> {
         for target in &tile.power_links {
             if let Some(&other) = origins.get(target) {
                 connect(other);
+            } else if let Some(owners) = cells.get(target) {
+                // Stored PowerModule links are packed tile coordinates.
+                // Native maps can link a consumer to a non-center cell.
+                for &other in owners {
+                    connect(other);
+                }
             }
         }
         // Every touching pair of cells has one east or north edge. Keep
@@ -141,6 +147,9 @@ fn build(world: &DynamicWorld, vertices: &[Vertex]) -> Vec<Vec<usize>> {
     }
     result
 }
+
+#[cfg(test)]
+mod contacts;
 
 #[cfg(test)]
 mod tests {

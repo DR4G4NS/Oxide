@@ -1382,6 +1382,19 @@ and check both power modules again after 360 ticks. The test uses the vanilla
 build speed rule at 0.25 to keep the active plan visible across multiple
 entity snapshots on a two-CPU host.
 
+### Power contacts and saved coordinates
+
+[CheckPowerGrid](tools/inspect/CheckPowerGrid.java) measures 83,205
+connection decisions over 129 powered blocks. It also places a phase
+conveyor opposite each of the 127 blocks without a directional scan.
+For each of the 1,245 occupied cells it compares a one-way link across
+both friendly and enemy teams. The saved coordinate stays intact even
+when the cell belongs to a larger building. In Serpulo sector 162,
+the phase conveyors at (197, 267) and (191, 267) link to (166, 258)
+inside a blast drill. Dropping these links starves two reconstructors.
+Run `cargo test --locked --lib power_contacts -- --test-threads=1` to
+check graph membership in both orders, link retention and teardown.
+
 ### Directional power links
 
 [CheckBeamTurns](tools/inspect/CheckBeamTurns.java) exercises the first

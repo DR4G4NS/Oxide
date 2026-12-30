@@ -737,33 +737,27 @@ fn sort_candidates(
     }
 }
 
-/// P0-09: strip this building from every power component. Reverse links
-/// pointing at `position` are cleared so a later drop cannot resurrect them.
+/// Clear reverse links to any cell of the departing building. A later
+/// replacement at that position must not inherit a one-way connection.
 pub fn disconnect_building(world: &DynamicWorld, position: i32) {
-    let links = world
+    let cells = world
         .tiles
-        .get(&position)
-        .map(|tile| tile.power_links.clone())
+        .get_mut(&position)
+        .map(|mut tile| {
+            tile.power_links.clear();
+            tile.occupied.clone()
+        })
         .unwrap_or_default();
-    if let Some(mut live) = world.tiles.get_mut(&position) {
-        live.power_links.clear();
-    }
-    for target in links {
-        if let Some(mut other) = world.tiles.get_mut(&target) {
-            other.power_links.retain(|link| *link != position);
-            drop(other);
-            sync_node_config_with_links(world, target);
-        }
-    }
+    let points_here = |link: &i32| *link == position || cells.contains(link);
     let reverse: Vec<i32> = world
         .tiles
         .iter()
-        .filter(|tile| tile.position != position && tile.power_links.contains(&position))
+        .filter(|tile| tile.position != position && tile.power_links.iter().any(points_here))
         .map(|tile| tile.position)
         .collect();
     for other_pos in reverse {
         if let Some(mut other) = world.tiles.get_mut(&other_pos) {
-            other.power_links.retain(|link| *link != position);
+            other.power_links.retain(|link| !points_here(link));
         }
         sync_node_config_with_links(world, other_pos);
     }

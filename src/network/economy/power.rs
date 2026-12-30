@@ -697,6 +697,17 @@ pub(crate) fn beam_target(
     None
 }
 
+// Mirror world.tile(link).build without changing the packed coordinates
+// written to MSAV, JSON, and subsequent block snapshots.
+fn links_to(from: &DynamicTile, to: &DynamicTile) -> bool {
+    from.power_links.contains(&to.position)
+        || (to.occupied.len() > 1
+            && from
+                .power_links
+                .iter()
+                .any(|cell| to.occupied.contains(cell)))
+}
+
 pub(crate) fn beam_nodes_connected(
     _world: &DynamicWorld,
     left: &DynamicTile,
@@ -704,8 +715,8 @@ pub(crate) fn beam_nodes_connected(
 ) -> bool {
     // Distribution uses the previous tick's BeamNode scan materialized in
     // `power_links` (Logic.updateEntities: powerGraph then build.update).
-    (beam_node_spec(left.block).is_some() && left.power_links.contains(&right.position))
-        || (beam_node_spec(right.block).is_some() && right.power_links.contains(&left.position))
+    (beam_node_spec(left.block).is_some() && links_to(left, right))
+        || (beam_node_spec(right.block).is_some() && links_to(right, left))
 }
 
 pub(crate) fn beam_east_target(world: &DynamicWorld, source: &DynamicTile) -> Option<i32> {
@@ -730,7 +741,7 @@ fn prune_dead_power_links(world: &DynamicWorld) {
     for (holder, links) in holders {
         let dead: Vec<i32> = links
             .into_iter()
-            .filter(|target| !world.tiles.contains_key(target))
+            .filter(|target| project_at(world, *target, |tile| tile.block != 0) != Some(true))
             .collect();
         if dead.is_empty() {
             continue;
@@ -808,8 +819,8 @@ pub(crate) fn power_connected(
     if left.0.team != right.0.team {
         return false;
     }
-    let left_explicit = left.0.power_links.contains(&right.0.position);
-    let right_explicit = right.0.power_links.contains(&left.0.position);
+    let left_explicit = links_to(&left.0, &right.0);
+    let right_explicit = links_to(&right.0, &left.0);
     // A beam uses the directional links observed on its previous update.
     // Already-materialized PowerModule.links are live edges, matching
     // BuildingComp.getPowerConnections (it walks `power.links` without
