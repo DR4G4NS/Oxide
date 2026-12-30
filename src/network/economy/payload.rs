@@ -471,15 +471,16 @@ pub(crate) fn edit_hold(
     change: impl FnOnce(&mut Vec<CarriedPayload>) -> bool,
 ) -> bool {
     let id = carrier.id;
+    let pilot = match carrier.authority {
+        UnitAuthority::Player { player_id } if carrier.health > 0. => Some(player_id),
+        _ => None,
+    };
     let updated = if let Some(mut live) = world.enemies.get_mut(&id) {
         live.team == carrier.team
             && live.unit_type == carrier.unit_type
             && live.health > 0.
             && change(&mut live.payloads)
-    } else {
-        let UnitAuthority::Player { player_id } = carrier.authority else {
-            return false;
-        };
+    } else if let Some(player_id) = pilot {
         if !world
             .player_sessions
             .get(&id)
@@ -498,6 +499,23 @@ pub(crate) fn edit_hold(
         let profile = player.clone();
         drop(player);
         world.player_profiles.insert(profile.uuid.clone(), profile);
+        true
+    } else {
+        // Revalidate and edit only the hold under the destruction lock.
+        // Placement, calls and inventory lookups must stay outside it.
+        let mut state = world.game_state.extras.destruction.lock();
+        let Some(fall) = state.wrecks.iter_mut().find(|w| {
+            w.unit.id == id && w.unit.team == carrier.team && w.unit.unit_type == carrier.unit_type
+        }) else {
+            return false;
+        };
+        if !change(&mut fall.unit.payloads) {
+            return false;
+        }
+        if let Some(stats) = crate::game::unit_types::unit_stats(fall.unit.unit_type) {
+            fall.hittable = stats.hittable
+                || (stats.vulnerable_with_payloads && !fall.unit.payloads.is_empty());
+        }
         true
     };
     if updated {
@@ -660,17 +678,28 @@ pub(crate) fn payload_used_of(payload: &CarriedPayload) -> f32 {
 
 /// Pickup leaves the passenger's command controller intact. The old
 /// entity ID leaves the active indexes until a drop allocates a new ID.
-fn take_passenger(world: &DynamicWorld, carrier_id: i32, target_id: i32) -> Option<Vec<u8>> {
-    let (_, mut passenger) = world.enemies.remove(&target_id)?;
+fn take_passenger(world: &DynamicWorld, carrier: &EnemyUnit, target_id: i32) -> Option<Vec<u8>> {
+    let carrier_id = carrier.id;
+    let (_, mut passenger) = world.enemies.remove_if(&target_id, |_, u| {
+        u.team == carrier.team
+            && u.health > 0.
+            && !matches!(u.authority, UnitAuthority::Player { .. })
+            && unit_is_grounded(u.elevation)
+            && unit_allowed_in_payloads(u.unit_type)
+    })?;
     let kind = passenger.unit_type;
     let previous = passenger.restored_activity.clone();
     passenger.pack_activity(world, None);
     if let Some((_, command)) = world.unit_orders.remove(&target_id) {
         passenger.stored_order = Some(Box::new(command));
     }
-    if let Some(mut live) = world.enemies.get_mut(&carrier_id) {
-        live.payloads.push(passenger.into_passenger());
-    } else {
+    // The hold is cleared on removal, not on a rejected pickup.
+    let hold = std::mem::take(&mut passenger.payloads);
+    if let Some(rejected) = try_load(world, carrier, Box::new(passenger.into_passenger())) {
+        let CarriedPayload::Unit(mut passenger) = *rejected else {
+            unreachable!()
+        };
+        passenger.payloads = hold;
         if let Some(order) = passenger.stored_order.take() {
             world.unit_orders.insert(target_id, *order);
         }
@@ -686,6 +715,50 @@ fn take_passenger(world: &DynamicWorld, carrier_id: i32, target_id: i32) -> Opti
     encode_picked_unit_payload_frame(carrier_id, target_id).ok()
 }
 
+#[test]
+fn rejected_pickup_restores_the_passengers_cargo_order_and_group_slot() {
+    use crate::network::buildings::payload_production::fresh_build;
+    let w = super::tests::erekir_test_world();
+    let quad = spawn_unit_world(&w, 23, 1, 160., 160., 0.).unwrap();
+    let mega = spawn_unit_world(&w, 22, 1, 160., 160., 0.).unwrap();
+    let passenger = fresh_build(&w, 1, 216).unwrap();
+    {
+        let mut p = w.enemies.get_mut(&mega).unwrap();
+        p.elevation = 0.;
+        p.payloads.push(passenger);
+    }
+    let mut order = fresh_command_order(mega, 0);
+    order.target_x = Some(109.);
+    w.unit_orders.insert(mega, order);
+    let original = w.active_unit_ids();
+    let selected = w.enemies.get(&quad).unwrap().clone();
+    assert!(unit_cargo_area(22) <= payload_capacity(23));
+    // Another pickup occupies the available space after selection.
+    let full = [217, 217, 216]
+        .into_iter()
+        .map(|block| fresh_build(&w, 1, block).unwrap())
+        .collect();
+    w.enemies.get_mut(&quad).unwrap().payloads = full;
+    assert!(take_passenger(&w, &selected, mega).is_none());
+    assert_eq!(w.active_unit_ids(), original);
+    assert_eq!(
+        payload_used(&w.enemies.get(&quad).unwrap()),
+        payload_capacity(23)
+    );
+    assert_eq!(w.unit_orders.get(&mega).unwrap().target_x, Some(109.));
+    assert_eq!(payload_used(&w.enemies.get(&mega).unwrap()), 64.);
+    w.enemies.get_mut(&quad).unwrap().payloads.clear();
+    assert!(take_passenger(&w, &selected, mega).is_some());
+    assert_eq!(w.active_unit_ids(), [quad]);
+    assert!(!w.unit_orders.contains_key(&mega));
+    let carrier = w.enemies.get(&quad).unwrap();
+    let CarriedPayload::Unit(stowed) = &carrier.payloads[0] else {
+        panic!()
+    };
+    assert!(stowed.payloads.is_empty());
+    assert_eq!(stowed.stored_order.as_ref().unwrap().target_x, Some(109.));
+}
+
 /// Privileged unit property. New contents are created directly in the hold,
 /// without removing an existing building or consuming its construction cost.
 pub(crate) fn set_cargo(world: &DynamicWorld, id: i32, what: &LObject) {
@@ -694,6 +767,7 @@ pub(crate) fn set_cargo(world: &DynamicWorld, id: i32, what: &LObject) {
         .get(&id)
         .map(|u| u.clone())
         .or_else(|| crate::network::combat::avatar::body(world, id))
+        .or_else(|| world.observed_fall(id).map(|(u, _)| u))
     else {
         return;
     };
@@ -785,7 +859,7 @@ pub(crate) fn apply_request_unit_payload(
     if payload_used(&carrier) + area > payload_capacity(carrier.unit_type) + 0.001 {
         return Vec::new();
     }
-    take_passenger(world, carrier.id, target_id)
+    take_passenger(world, &carrier, target_id)
         .into_iter()
         .collect()
 }
@@ -965,12 +1039,20 @@ pub(crate) fn drop_last(world: &DynamicWorld, carrier: &EnemyUnit) -> Option<Dro
     })
 }
 
+fn active_carrier(world: &DynamicWorld, id: i32) -> Option<EnemyUnit> {
+    world
+        .enemies
+        .get(&id)
+        .map(|u| u.clone())
+        .or_else(|| world.descending_controller(id))
+}
+
 /// ucontrol payDrop uses the carrier's current position.
 pub(crate) fn logic_unit_drop_payload(
     world: &DynamicWorld,
     carrier_id: i32,
 ) -> Option<Vec<Vec<u8>>> {
-    let carrier = world.enemies.get(&carrier_id)?.clone();
+    let carrier = active_carrier(world, carrier_id)?;
     if payload_capacity(carrier.unit_type) <= 0. {
         return None;
     }
@@ -988,7 +1070,7 @@ pub(crate) fn logic_unit_pickup_unit(world: &DynamicWorld, carrier_id: i32) -> O
 
 pub(crate) fn pickup_nearest(world: &DynamicWorld, carrier_id: i32, reach: f32) -> Option<Vec<u8>> {
     use crate::network::units::nearby::{order, Entry};
-    let carrier = world.enemies.get(&carrier_id)?.clone();
+    let carrier = active_carrier(world, carrier_id)?;
     if !accepts_passenger(carrier.unit_type)
         || carrier.payloads.len() >= crate::engine::save_io::MAX_CARRIED_PAYLOADS
     {
@@ -1032,7 +1114,7 @@ pub(crate) fn pickup_nearest(world: &DynamicWorld, carrier_id: i32, reach: f32) 
             limit = d2;
         }
     }
-    take_passenger(world, carrier_id, best?)
+    take_passenger(world, &carrier, best?)
 }
 
 /// ucontrol payTake buildings branch (desktop 159.7 LExecutor.java:423-441):
@@ -1047,7 +1129,7 @@ pub(crate) fn pickup_underneath(
     carrier_id: i32,
     derelict: bool,
 ) -> Option<Vec<u8>> {
-    let carrier = world.enemies.get(&carrier_id)?.clone();
+    let carrier = active_carrier(world, carrier_id)?;
     let capacity = payload_capacity(carrier.unit_type);
     if capacity <= 0.0 {
         return None;

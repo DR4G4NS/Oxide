@@ -83,6 +83,18 @@ pub(crate) fn saved_bodies(
 }
 
 impl DynamicWorld {
+    /// A privileged instruction can keep an object reference even
+    /// after a normal kill, until the unit leaves the simulation group.
+    pub(crate) fn observed_fall(&self, id: i32) -> Option<(EnemyUnit, bool)> {
+        self.game_state
+            .extras
+            .destruction
+            .lock()
+            .visible_falls()
+            .find(|w| w.unit.id == id)
+            .map(|w| (w.snapshot(), w.controller_active))
+    }
+
     pub(crate) fn descending_controller(&self, id: i32) -> Option<EnemyUnit> {
         self.game_state
             .extras

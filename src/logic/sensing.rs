@@ -70,15 +70,7 @@ impl WorldView<'_> {
         }
         // The reader may consult other units or the weapon simulator.
         // Never retain the destruction lock during those queries.
-        let (body, active) = self
-            .world
-            .game_state
-            .extras
-            .destruction
-            .lock()
-            .visible_falls()
-            .find(|w| w.unit.id == id)
-            .map(|w| (w.snapshot(), w.controller_active))?;
+        let (body, active) = self.world.observed_fall(id)?;
         Some(read(&body, BodyState::Falling { active }))
     }
 

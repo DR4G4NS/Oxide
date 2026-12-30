@@ -1716,6 +1716,14 @@ restores at steps 11, 28 and 38, checks storage while an aircraft is
 being advanced and verifies cleanup of each retired ID.
 Run `cargo test --locked --lib wrecks::restart::control::tasks -- --test-threads=1`.
 
+[CheckFallingFreight](tools/inspect/CheckFallingFreight.java) compares
+45 descents across nine types. A privileged processor still has a reference
+after a kill. Normal `payTake` and `payDrop` require an active controller.
+Each JAR checks 26 calls byte for byte, 2,250 turns and 756 observations
+of loaded aircraft, including the transfer clock and ground occupation.
+Rust replays the same routes with JSON restarts at steps 1, 3, 9 and 39.
+Run `cargo test --locked --lib wrecks::restart::control::freight -- --test-threads=1`.
+
 [CheckFallingBuild](tools/inspect/CheckFallingBuild.java) follows 36 more
 descents with small and large walls, insufficient copper, a nearby
 attacker, a team blueprint and prebuilding. Across 1,764 ticks and 1,800

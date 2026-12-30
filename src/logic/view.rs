@@ -528,10 +528,11 @@ impl<'a> WorldView<'a> {
         // Java runs exec.updateTimeout unconditionally once the unit is a
         // Payloadc; the port skips it only when the unit cannot carry
         // payloads at all (capacity 0 short-circuits both helpers).
-        let can_carry =
-            self.world.enemies.get(&unit_id).is_some_and(|unit| {
-                crate::network::economy::payload_capacity(unit.unit_type) > 0.0
-            });
+        let can_carry = self
+            .with_body(unit_id, |unit, _| {
+                crate::network::economy::payload_capacity(unit.unit_type) > 0.
+            })
+            .unwrap_or(false);
         if can_carry {
             update_transfer_timeout(self.world, state, unit_id);
         }

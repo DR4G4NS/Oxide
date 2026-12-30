@@ -1573,6 +1573,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "descending_workers_keep_actual_ore_plans_and_repair_targets",
         ], "CheckFallingBuild", f"OK falling build build={target.build} cases=36 ticks=1764 steps=1800 "
            "plans=1295 construction=1574 completed=9 copperLeft=3261")
+        fixture_probe(jar_path, tmp_path, "OXIDE_FALL_FREIGHT", [
+            "falling_carriers_observe_logic_transfer_clocks_and_privileged_cargo_changes",
+        ], "CheckFallingFreight", f"OK falling freight build={target.build} cases=45 samples=2250")
         fixture_probe(jar_path, tmp_path, "OXIDE_FALL_LOADER", [
             "manifold_tether_observes_original_loader_through_death_and_native_descent",
         ], "CheckFallingLoader", f"OK falling loader build={target.build} cases=8 ticks=240 "
