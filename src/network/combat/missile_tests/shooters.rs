@@ -5,7 +5,9 @@ use crate::network::{economy::payload, units::StatusContainer};
 
 #[test]
 fn missiles_keep_intent_after_owner_removal_and_track_live_passengers() {
-    use crate::network::wire::persistence::tile_tests::restarted;
+    use crate::network::{
+        buildings::placement::register, wire::persistence::tile_tests::restarted,
+    };
     let (mut base, _) = test_world();
     base.floors.fill(33);
     let map = crate::engine::msav_roundtrip::save_msav_world(&base).unwrap();
@@ -20,6 +22,7 @@ fn missiles_keep_intent_after_owner_removal_and_track_live_passengers() {
             let mut owner = if tower {
                 insert_wall_at_team(&w, source, 374, 1, 1000.);
                 w.tiles.get_mut(&source).unwrap().generation = 42;
+                register(&w, source, &[]);
                 source
             } else {
                 spawn_unit_world(&w, 45, 1, 64., 64., 0.).unwrap()
@@ -27,6 +30,7 @@ fn missiles_keep_intent_after_owner_removal_and_track_live_passengers() {
             let carrier = spawn_unit_world(&w, 24, 1, 64., 64., 0.).unwrap();
             insert_wall_at_team(&w, belt, 257, 2, 45.);
             w.tiles.get_mut(&belt).unwrap().generation = 91;
+            register(&w, belt, &[]);
             w.weapon_aims.insert((tower, owner), (136., 128.));
             let id = spawn_launcher_unit(
                 &w,
@@ -62,6 +66,7 @@ fn missiles_keep_intent_after_owner_removal_and_track_live_passengers() {
                             payload::pickup_underneath(&w, carrier, false).unwrap();
                             insert_wall_at_team(&w, source, 374, 1, 1000.);
                             w.tiles.get_mut(&source).unwrap().generation = 43;
+                            register(&w, source, &[]);
                             w.weapon_aims.insert((true, source), (128., 240.));
                         }
                         3 | 4 => {
@@ -75,6 +80,7 @@ fn missiles_keep_intent_after_owner_removal_and_track_live_passengers() {
                             }
                             insert_wall_at_team(&w, source, 374, 1, 1000.);
                             w.tiles.get_mut(&source).unwrap().generation = 43;
+                            register(&w, source, &[]);
                             w.weapon_aims.insert((true, source), (128., 240.));
                         }
                         _ => {}

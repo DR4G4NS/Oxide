@@ -19447,8 +19447,15 @@ fn persistence_worker_saves_snapshots_durably_and_orders_writes() {
     // Durable sync write works and produces a loadable file.
     let bytes_written = persist_world_sync(&path, &saved).unwrap();
     assert!(bytes_written > 0);
-    let loaded = std::fs::read_to_string(&path).unwrap();
-    assert!(loaded.contains("\"map_name\": \"legacy-weapons\""));
+    let read_snapshot = || {
+        let bytes = std::fs::read(&path).unwrap();
+        let world: crate::network::world::PersistedWorld = serde_json::from_slice(&bytes).unwrap();
+        (bytes.len() as u64, world.map_name)
+    };
+    assert_eq!(
+        read_snapshot(),
+        (bytes_written, "legacy-weapons".to_owned())
+    );
     // The worker thread persists submitted jobs (last wins).
     let worker = PersistenceWorker::spawn();
     let mut second = saved.clone();
@@ -19464,10 +19471,7 @@ fn persistence_worker_saves_snapshots_durably_and_orders_writes() {
     // Wait for the worker to drain (bounded retry loop).
     let mut ok = false;
     for _ in 0..100 {
-        if std::fs::read_to_string(&path)
-            .map(|text| text.contains("legacy-weapons-2"))
-            .unwrap_or(false)
-        {
+        if read_snapshot().1 == "legacy-weapons-2" {
             ok = true;
             break;
         }
