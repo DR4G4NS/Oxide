@@ -27,6 +27,10 @@ public final class SmokeVotes implements AutoCloseable {
     final String name;
 
     SmokeVotes(int index, String name) throws Exception {
+        this(index, name, true);
+    }
+
+    SmokeVotes(int index, String name, boolean login) throws Exception {
         this.name = name;
         var local = new InetSocketAddress("127.0.0." + (index + 1), 0);
         udp = new DatagramSocket(local);
@@ -41,6 +45,10 @@ public final class SmokeVotes implements AutoCloseable {
         codec.write(buffer.clear(), registration);
         udp.send(new DatagramPacket(buffer.array(), buffer.position(), endpoint));
         if (!(read() instanceof FrameworkMessage.RegisterUDP)) throw new AssertionError("UDP registration");
+        if (login) login(index);
+    }
+
+    void login(int index) throws Exception {
         var packet = new Packets.ConnectPacket();
         packet.versionType = Version.type;
         packet.mods = new Seq<>();
@@ -103,6 +111,8 @@ public final class SmokeVotes implements AutoCloseable {
                 m.handled();
                 if (m.unformatted != null || m.playersender != null) throw new AssertionError("private reply");
                 if (text != null && m.message.contains(text)) return;
+            } else if (packet instanceof Packets.StreamBegin && reason != null) {
+                throw new AssertionError(name + " received a world instead of " + reason);
             } else if (packet instanceof KickCallPacket2 k) {
                 k.handled();
                 if (k.reason != reason) throw new AssertionError(name + " unexpected " + k.reason);
@@ -151,6 +161,52 @@ public final class SmokeVotes implements AutoCloseable {
         throw new AssertionError("incomplete round transition " + phase);
     }
 
+    static void moderation() throws Exception {
+        try (var observer = new SmokeVotes(11, "[green]Sage");
+             var upper = new SmokeVotes(13, "Iris");
+             var lower = new SmokeVotes(12, "iris");
+             var tail = new SmokeVotes(14, "IrIs")) {
+            for (var player : new SmokeVotes[]{observer, upper, lower, tail}) {
+                player.join();
+                observer.expect(player.name + "[accent] has connected.", null);
+            }
+            Thread.sleep(650);
+            for (var player : new SmokeVotes[]{lower, upper, observer, tail}) {
+                player.chat("/help 1");
+                player.expect("Commands Page", null);
+            }
+            System.out.println("ADMIN_KICK_READY");
+            String notice = "[scarlet]Iris[scarlet] has been kicked by the server.";
+            upper.expect(notice, null);
+            upper.expect(null, KickReason.kick);
+            observer.expect(notice, null);
+            observer.expect("Iris[accent] has disconnected.", null);
+            tail.expect(notice, null);
+            lower.expect(notice, null);
+            lower.chat("/help ２");
+            lower.expect("must be a number between", null);
+            try (var again = new SmokeVotes(13, "Iris")) {
+                again.expect(null, KickReason.recentKick);
+            }
+            System.out.println("ADMIN_BAN_READY");
+            // Removing Iris moves IrIs ahead of iris. A ban uses
+            // case-insensitive comparison in the new player order.
+            String banned = "[scarlet]IrIs has been banned.";
+            tail.expect(banned, null);
+            tail.expect(null, KickReason.banned);
+            lower.expect(banned, null);
+            observer.expect(banned, null);
+            observer.expect("IrIs[accent] has disconnected.", null);
+            // The address is banned on Connect, before a second UUID
+            // can be supplied in a ConnectPacket.
+            try (var again = new SmokeVotes(14, "IrIs", false)) {
+                again.expect(null, KickReason.banned);
+            }
+            System.out.println("OK moderation client=" + Version.buildString() +
+                " notices=7 departures=2 kicked=1 banned=1 rejections=2");
+        }
+    }
+
     public void close() throws IOException {
         udp.close();
         socket.close();
@@ -170,14 +226,41 @@ public final class SmokeVotes implements AutoCloseable {
             }
             return;
         }
-        try (var a = new SmokeVotes(1, "Iris"); var b = new SmokeVotes(2, "Bob");
+        if (args.length == 2 && args[1].equals("moderation")) {
+            moderation();
+            return;
+        }
+        boolean policy = args.length == 2 && args[1].equals("policy");
+        String target = policy ? "Iris" : "Bob";
+        try (var a = new SmokeVotes(1, policy ? "Aspen" : "Iris"); var b = new SmokeVotes(2, target);
                 var c = new SmokeVotes(3, "Ash")) {
             a.join();
             b.join();
             c.join();
             // Official chat ignores connections less than 500 ms old.
             Thread.sleep(650);
-            a.chat("/votekick bob blocked power");
+            if (policy) {
+                a.chat("/help １");
+                a.expect("Commands Page", null);
+                c.chat("/help -2147483648");
+                c.expect("'page' must be a number.", null);
+                try (var conflict = new SmokeVotes(4, "[red]ırİs")) {
+                    conflict.expect(null, KickReason.nameInUse);
+                }
+                try (var over = new SmokeVotes(5, "Birch", false)) {
+                    System.out.println("VOTE_CAP_READY");
+                    a.expect("limit-applied", null);
+                    over.login(5);
+                    over.expect(null, KickReason.playerLimit);
+                }
+                // A socket registered after the limit was lowered instead
+                // receives the ArcNet acknowledgement and an immediate EOF.
+                try (var full = new SmokeVotes(6, "Pine", false)) {
+                    if (full.input.read() != -1) throw new AssertionError("expected full server EOF");
+                }
+                System.out.println("OK limits nameInUse=true playerLimit=true pages=2 registeredEOF=true");
+            }
+            a.chat(policy ? "/votekick ırİs blocked power" : "/votekick bob blocked power");
             a.expect("(1/2)", null);
             b.expect("blocked power", null);
             c.expect("(1/2)", null);
@@ -189,7 +272,7 @@ public final class SmokeVotes implements AutoCloseable {
             a.expect("60 minutes", null);
             c.expect("60 minutes", null);
             b.expect(null, KickReason.vote);
-            try (var reconnect = new SmokeVotes(2, "Bob")) {
+            try (var reconnect = new SmokeVotes(2, target)) {
                 reconnect.expect(null, KickReason.recentKick);
             }
             System.out.println("OK votes client=" + Version.buildString() + " players=3 vote=true recentKick=true");
