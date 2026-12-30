@@ -22,8 +22,9 @@ use std::cell::RefCell;
 
 fn snapshot(w: &DynamicWorld) -> Vec<u8> {
     let orders: Vec<_> = w.unit_orders.iter().map(|e| e.value().clone()).collect();
-    let mut record = Saved::capture(&w.game_state, &w.synced_units(), &orders, &w.tiles);
-    let cargo = record.capture_projectiles(w);
+    let bodies = w.synced_units();
+    let mut record = Saved::capture(&w.game_state, &bodies, &orders, &w.tiles);
+    let cargo = record.capture_world(w, &bodies);
     serde_json::to_vec(&(record, cargo)).unwrap()
 }
 
@@ -39,9 +40,13 @@ pub(crate) fn interrupt(w: &DynamicWorld) {
     let (record, cargo): (Saved, Vec<bolts::Saved>) = serde_json::from_slice(&raw).unwrap();
     let orders: Vec<_> = w.unit_orders.iter().map(|e| e.value().clone()).collect();
     record
-        .validate_world(&w.synced_units(), &orders, cargo.len(), &w.tiles, |pos| {
-            (0..w.width).contains(&(pos >> 16)) && (0..w.height).contains(&i32::from(pos as i16))
-        })
+        .validate_world(
+            &w.synced_units(),
+            &orders,
+            cargo.len(),
+            &w.tiles,
+            (w.width, w.height),
+        )
         .unwrap();
     let extras = &w.game_state.extras;
     w.projectiles.clear();
@@ -53,6 +58,8 @@ pub(crate) fn interrupt(w: &DynamicWorld) {
     *extras.physics.lock() = Default::default();
     extras.unit_motion.lock().clear();
     extras.formation_slots.clear();
+    extras.path_requests.clear();
+    *w.toward_navigation.lock() = Default::default();
     extras.builders.clear();
     extras.logic_controls.clear();
     extras.logic_transfer_times.clear();
@@ -556,4 +563,5 @@ fn restart_during_a_logic_lease_restores_orders_until_the_same_expiry_tick() {
 
 mod contacts;
 mod formation;
+mod routes;
 mod transport;

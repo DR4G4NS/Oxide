@@ -5,7 +5,7 @@ use crate::{
     game::mounts::weapon_mounts,
     network::{
         combat::bolts,
-        units::physics::checkpoint::Contacts,
+        units::{physics::checkpoint::Contacts, unit_orders::flow::checkpoint::Routes},
         world::{DynamicTile, DynamicWorld, EnemyUnit, UnitOrder},
     },
     state::{
@@ -42,6 +42,8 @@ pub(crate) struct Saved {
     builders: Vec<builders::Builder>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     formation: Vec<formation::Member>,
+    #[serde(default, skip_serializing_if = "Routes::empty")]
+    routes: Routes,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     logic: Vec<logic::Control>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -154,6 +156,7 @@ impl Saved {
             contacts: Some(Contacts::capture(state, bodies)),
             formation: formation::capture(state, bodies, orders),
             flights: None,
+            routes: Routes::default(),
             transport: Vec::new(),
             mining: mining::Mining::default(),
             effects: effects::Effects::default(),
@@ -164,11 +167,16 @@ impl Saved {
         }
     }
 
-    pub(crate) fn capture_projectiles(&mut self, world: &DynamicWorld) -> Vec<bolts::Saved> {
+    pub(crate) fn capture_world(
+        &mut self,
+        world: &DynamicWorld,
+        bodies: &[EnemyUnit],
+    ) -> Vec<bolts::Saved> {
         let (flights, deliveries) = flights::Flights::capture(world);
         callbacks::retain_live(&mut self.rounds, world, &flights);
         self.flights = Some(flights);
         self.effects = effects::Effects::capture(world);
+        self.routes = Routes::capture(world, bodies);
         self.transport = transport::capture(world);
         self.mining = mining::Mining::capture(world);
         deliveries
@@ -180,8 +188,18 @@ impl Saved {
         orders: &[UnitOrder],
         deliveries: usize,
         tiles: &dashmap::DashMap<i32, DynamicTile>,
-        within: impl Fn(i32) -> bool,
+        dimensions: (i32, i32),
     ) -> io::Result<()> {
+        let within = |p: i32| {
+            (0..dimensions.0).contains(&(p >> 16))
+                && (0..dimensions.1).contains(&i32::from(p as i16))
+        };
+        if !self.routes.valid(bodies, dimensions) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid navigation checkpoint",
+            ));
+        }
         if self.flights.as_ref().is_some_and(|f| !f.valid(deliveries))
             || !callbacks::valid(&self.rounds, tiles, self.flights.as_ref(), bodies)
         {
@@ -190,7 +208,7 @@ impl Saved {
                 "invalid projectile checkpoint",
             ));
         }
-        if !self.mining.valid(bodies, orders, &within) {
+        if !self.mining.valid(bodies, orders, within) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "invalid mining checkpoint",
@@ -208,13 +226,13 @@ impl Saved {
                 "invalid transport controller",
             ));
         }
-        if !logic::valid(&self.logic, bodies, &within) {
+        if !logic::valid(&self.logic, bodies, within) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "invalid logic controller",
             ));
         }
-        if !builders::valid(&self.builders, bodies, &within) {
+        if !builders::valid(&self.builders, bodies, within) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "invalid builder controller",
@@ -238,6 +256,7 @@ impl Saved {
         std::mem::take(&mut self.effects).restore(&mut world.game_state.extras.destruction.lock());
         callbacks::install(&self.rounds, world);
         std::mem::take(&mut self.mining).install(world);
+        std::mem::take(&mut self.routes).install(world);
         self.restore(&world.game_state);
     }
 

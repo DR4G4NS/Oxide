@@ -139,7 +139,7 @@ pub(crate) fn world_to_tile_in_map(coord: f32, extent: i32) -> i32 {
 /// only `allDeep` liquid is a wall; shallow water is costly. Naval prefers
 /// liquid and pays a high cost on land rather than treating every land tile
 /// as equally impassable when a channel exists.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum NavigationClass {
     Ground,
     Legs,
@@ -194,6 +194,8 @@ pub(crate) fn navigation_field_class(
     costs
 }
 
+pub(crate) const CONTROL_GRID_CAPACITY: usize = 8;
+
 /// A bounded cache owned by one world; revisions are local to that world.
 #[derive(Default)]
 pub(crate) struct TowardNavigationCache {
@@ -204,6 +206,21 @@ pub(crate) struct TowardNavigationCache {
 }
 
 impl TowardNavigationCache {
+    /// Share the current grids in eviction order without keeping the
+    /// navigation mutex while copying the sectors of each flow field.
+    pub(crate) fn active_controls(
+        &self,
+        w: &DynamicWorld,
+    ) -> Vec<(NavigationClass, u8, Arc<ControlCosts>)> {
+        if self.revision == w.navigation_revision.load(Ordering::Relaxed)
+            && self.dimensions == (w.width, w.height)
+        {
+            self.controls.clone()
+        } else {
+            Vec::new()
+        }
+    }
+
     fn observe(&mut self, world: &DynamicWorld) {
         let revision = world.navigation_revision.load(Ordering::Relaxed);
         if self.revision != revision || self.dimensions != (world.width, world.height) {
@@ -253,7 +270,7 @@ pub(crate) fn control_costs(
         return costs.clone();
     }
     let costs = Arc::new(build_control_costs(world, class, team));
-    if cache.controls.len() >= 8 {
+    if cache.controls.len() >= CONTROL_GRID_CAPACITY {
         cache.controls.remove(0);
     }
     cache.controls.push((class, team, costs.clone()));

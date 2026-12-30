@@ -1093,7 +1093,7 @@ pub(super) fn materialize_checkpoint(
             &unit_orders,
             driver_bolts.len(),
             &tiles,
-            within_map,
+            (map_width, map_height),
         )?;
     }
     // Team IDs are unsigned bytes. Crux and custom teams can own live
@@ -1499,7 +1499,7 @@ pub fn snapshot_persisted_world(
         tiles,
     );
     let driver_bolts = match cores.live_world() {
-        Some(w) => combat.capture_projectiles(w),
+        Some(w) => combat.capture_world(w, &enemy_snapshot),
         None => cores.driver_bolts(),
     };
     let mut terrain = TerrainEdits::capture(state);

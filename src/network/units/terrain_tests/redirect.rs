@@ -74,6 +74,10 @@ fn repeated_retargets_around_a_barrier_follow_the_profile_path_cache() {
                         data.write_f(value).unwrap();
                     }
                     let result = flow::request(&world, &u, target, shared);
+                    if matches!(tick, 1 | 8 | 29 | 33 | 56 | 79 | 126) {
+                        world.enemies.insert(u.id, u.clone());
+                        crate::network::combat::checkpoint::replay::interrupt(&world);
+                    }
                     data.write_bool(result.should_move).unwrap();
                     data.write_bool(result.unreachable).unwrap();
                     data.write_f(result.dest_x).unwrap();

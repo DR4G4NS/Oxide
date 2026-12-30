@@ -366,6 +366,12 @@ after a replacement. The selected waypoint can persist until a tile
 boundary. The 160.5 JAR looks up the moving target during the cooldown
 and can wait if that field has expired. The desktop and dedicated JARs
 allow 6,048 moves on 160.9 and 4,608 on 160.5.
+The Rust trace clears and restores navigation through JSON seven times
+per route, including the first worker submission. [Full startup
+tests](src/network/combat/checkpoint/replay/routes.rs) reopen the world
+before and after request expiry, remove a wall while a route is cached,
+and reject 19 malformed records. Run
+`cargo test --locked --lib repeated_retargets_around checkpoint::replay::routes -- --test-threads=1`.
 
 [CheckDoorPaths](tools/inspect/CheckDoorPaths.java) replays 48 crossings
 with six units and two door sizes. It checks movement, the waypoint,

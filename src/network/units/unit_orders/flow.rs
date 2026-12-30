@@ -21,6 +21,17 @@ use std::{
     sync::atomic::Ordering,
 };
 
+pub(crate) mod checkpoint;
+
+// Both lifetimes refer to world updates. Use modular differences because
+// restoring an age in a new world can put the earlier stamp before tick 0.
+const REQUEST_AGE: u64 = 10;
+const FIELD_AGE: u64 = 30;
+
+fn field_capacity(cells: usize) -> usize {
+    (2_000_000 / cells.max(1)).clamp(1, 8)
+}
+
 const INF: u32 = u32::MAX / 4;
 type Point = (f32, f32);
 type Cell = (i32, i32);
@@ -153,7 +164,7 @@ impl Fields {
     fn expire(&mut self, tick: u64) {
         // Trigger.update checks the preceding frame's update ID.
         self.cache
-            .retain(|entry| tick.saturating_sub(entry.last_used) <= 30);
+            .retain(|entry| tick.wrapping_sub(entry.last_used) <= FIELD_AGE);
     }
 
     fn load(&mut self, q: &Query<'_>, initial: bool) -> Option<&mut Field> {
@@ -188,7 +199,7 @@ impl Fields {
         }
         field.expand(w, &q.grid.terrain);
         field.last_used = w.game_state.world_ticks.load(Ordering::Relaxed);
-        let keep = (2_000_000 / q.grid.terrain.len().max(1)).clamp(1, 8);
+        let keep = field_capacity(q.grid.terrain.len());
         self.cache.truncate(keep - 1);
         self.cache.push_front(field);
         self.cache.front_mut()
@@ -332,7 +343,7 @@ pub(crate) fn request(
         .get(&u.id)
         .map(|v| *v)
         // Trigger.update discards old requests before updateId is incremented.
-        .filter(|v| tick.saturating_sub(v.last_used) <= 10);
+        .filter(|v| tick.wrapping_sub(v.last_used) <= REQUEST_AGE);
     let grid = control_costs(world, NavigationClass::for_control(u.unit_type), u.team);
     let ray = prev
         .filter(|p| p.revision == revision && p.ray_cell == Some(start))

@@ -80,6 +80,14 @@ and whether the group was airborne. Only units with an active order
 can resume a slot. Incomplete input batches belong to the connection.
 Native controller records carry the target and queue without these slots.
 
+[Navigation checkpoints](src/network/units/unit_orders/flow/checkpoint.rs)
+record the current waypoint and elapsed updates since each request or
+field was used. Ages survive a new process starting at tick zero.
+The worker rebuilds costs from the loaded terrain over the same regions,
+leaving requested extensions for the following pass. A terrain change
+invalidates the cached grids before capture. Requests still distinguish
+a stale ray from a waypoint valid until the unit crosses a tile boundary.
+
 [Missile guidance](src/network/combat/guidance.rs) follows the original
 launcher. On removal, each outstanding missile keeps the last aim point
 and whether its source was alive. A dead source can still identify a belt.
