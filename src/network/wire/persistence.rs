@@ -770,7 +770,10 @@ pub(super) fn materialize_checkpoint(
             && (tile.transport_progress >= 0.0
                 || (matches!(tile.block, 272..=276 | 280) && tile.transport_progress >= -1.0))
             && tile.ammo_units.is_finite()
-            && (0.0..=1000.0).contains(&tile.ammo_units)
+            // RegenProjector stores totalTime in this legacy slot. It
+            // accumulates warmup without an ammunition cap.
+            && tile.ammo_units >= 0.
+            && (tile.block == REGEN_PROJECTOR_BLOCK || tile.ammo_units <= 1000.)
             && tile.inventory.len() <= 64
             && tile
                 .inventory

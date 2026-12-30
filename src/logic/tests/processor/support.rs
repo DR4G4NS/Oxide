@@ -67,6 +67,9 @@ fn support_buildings_share_consumption_repair_and_processor_clock() {
                 after_placement(&world, position, &config);
                 trace.write_b(i as u8).unwrap();
             }
+            // Start with enough previous activity to cross the old
+            // checkpoint limit during an ordinary repair.
+            world.tiles.get_mut(&POS[0]).unwrap().ammo_units = 998.;
             world.tiles.get_mut(&POS[0]).unwrap().inventory = vec![(11, 3)];
             world.tiles.get_mut(&POS[1]).unwrap().inventory.clear();
             for tick in 0..320 {
@@ -117,6 +120,7 @@ fn support_buildings_share_consumption_repair_and_processor_clock() {
                         0 | 1 => {
                             trace.write_f(stored_liquid_amount(&t, 8)).unwrap();
                             trace.write_f(t.transport_progress).unwrap();
+                            trace.write_f(t.ammo_units).unwrap();
                         }
                         2 => {
                             trace.write_f(t.shield).unwrap();
@@ -137,6 +141,13 @@ fn support_buildings_share_consumption_repair_and_processor_clock() {
                     }
                 }
             }
+            let time = world.tiles.get(&POS[0]).unwrap().ammo_units;
+            assert!(time > 1000.);
+            let path = crate::network::wire::persistence::tile_tests::checkpoint(&world);
+            let saved =
+                crate::network::wire::persistence::load_tiles(&path, Some((32, 32))).unwrap();
+            std::fs::remove_file(path).unwrap();
+            assert_eq!(saved.tiles.get(&POS[0]).unwrap().ammo_units, time);
         }
     }
     assert_eq!(totals, [3258, 3051, 3822, 3714]);

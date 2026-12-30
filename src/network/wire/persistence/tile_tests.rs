@@ -84,6 +84,36 @@ pub(crate) fn restarted(w: &DynamicWorld, name: &str, source: &[u8]) -> DynamicW
 }
 
 #[test]
+fn legacy_regen_time_is_independent_of_ammo_limits() {
+    let path = PathBuf::from(format!("target/tile-clock-{}.json", std::process::id()));
+    let mut tiles = Vec::new();
+    for (block, ammo_units) in [
+        (253, 1412.6587),
+        (253, 10_000.),
+        (349, 1000.),
+        (253, -0.01),
+        (349, 1000.1),
+        (249, 1412.6587),
+    ] {
+        let position = (8 << 16) | (5 + 5 * tiles.len() as i32);
+        tiles.push(DynamicTile {
+            position,
+            block,
+            team: 1,
+            ammo_units,
+            ..Default::default()
+        });
+    }
+    fs::write(&path, serde_json::to_vec(&tiles).unwrap()).unwrap();
+    let saved = load_tiles(&path, Some((48, 48))).unwrap();
+    fs::remove_file(path).unwrap();
+    for (i, tile) in tiles.iter().enumerate() {
+        let live = saved.tiles.get(&tile.position).map(|t| t.ammo_units);
+        assert_eq!(live, (i < 3).then_some(tile.ammo_units));
+    }
+}
+
+#[test]
 fn checkpoint_accepts_live_routing_and_liquid_module_ranges() {
     let path = PathBuf::from(format!("target/tile-legacy-{}.json", std::process::id()));
     let mut tiles = vec![];

@@ -58,6 +58,7 @@ public final class CheckSupportTurns {
             Team.sharded.data().buildingTree.insert(b);
         }
         var gas=Vars.content.liquid(8);
+        ((RegenProjector.RegenProjectorBuild)sites[0]).totalTime=998f;
         sites[0].items.add(Vars.content.item(11),3);
         var wall=(ShieldWall.ShieldWallBuild)sites[2];
         var radar=(Radar.RadarBuild)sites[3];
@@ -92,6 +93,7 @@ public final class CheckSupportTurns {
                 check(in,"regen hp",p.health);
                 check(in,"hydrogen",p.liquids.get(gas));
                 check(in,"warmup",p.warmup);
+                check(in,"elapsed",p.totalTime);
             }
             admission(in,wall);
             check(in,"wall",wall.health);
@@ -122,6 +124,6 @@ public final class CheckSupportTurns {
         }
         if (!errors.isEmpty()) throw new AssertionError(errors);
         System.out.println("OK support turns build="+Version.buildString()+" layouts="+trial+" steps="+frames+
-            " wall="+wallPower+" radar="+radarPower+" repairs="+repaired+" notices="+announced);
+            " clocks="+(frames*2)+" wall="+wallPower+" radar="+radarPower+" repairs="+repaired+" notices="+announced);
     }
 }
