@@ -5946,6 +5946,30 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     };
     update_builder(poly.id, 3, 1.);
     update_builder(poly.id, 3, 1.);
+    // A reservation without a working leader or a ConstructBlock is
+    // invisible to a new helper. Legacy saves can still carry a plan
+    // already copied by the unit. That physical queue contributes first.
+    assert!(assist_visual_plan(&world, &world.enemies.get(&poly.id).unwrap()).is_none());
+    assert_eq!(
+        world
+            .pending_builds
+            .get(&assist_position)
+            .unwrap()
+            .assist_progress,
+        0.
+    );
+    world
+        .enemies
+        .get_mut(&poly.id)
+        .unwrap()
+        .build_plans
+        .push(BuildPlan {
+            position: assist_position,
+            block: 216,
+            rotation: 0,
+            breaking: false,
+            config: vec![0],
+        });
     let visual = assist_visual_plan(&world, &world.enemies.get(&poly.id).unwrap()).unwrap();
     assert_eq!(visual.position, assist_position);
     assert_eq!(visual.block, 216);
@@ -6000,6 +6024,12 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     ));
     update_builder(assistant.id, 3, 1.);
     update_builder(assistant.id, 3, 1.);
+    let copied = assist_visual_plan(&world, &world.enemies.get(&assistant.id).unwrap()).unwrap();
+    assert_eq!(
+        (copied.position, copied.block, copied.rotation),
+        (wall_position, 216, 0)
+    );
+    assert_eq!(copied.config, vec![0]);
     let before = world.tiles.get(&wall_position).unwrap().production_progress;
     update_builder(poly.id, 2, 1.);
     update_builder(assistant.id, 3, 10.);
