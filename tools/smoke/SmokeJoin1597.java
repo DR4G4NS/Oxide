@@ -2066,6 +2066,7 @@ public final class SmokeJoin1597 {
         RouterTrace router = mixed && !sandbox ? new RouterTrace(builder) : null;
         SmokeContest contest = role.startsWith("contest-") ? new SmokeContest(args) : null;
         OrderProbe orders = role.startsWith("orders-") ? new SmokeOrders(args)
+            : role.startsWith("lift-") ? new SmokeLift(args)
             : role.startsWith("assist-") ? new SmokeAssist(args) : null;
         SmokePilot pilot = role.startsWith("pilot-") ? new SmokePilot(args) : null;
         boolean delayed = args.length>1 && args[1].equals("handoff");

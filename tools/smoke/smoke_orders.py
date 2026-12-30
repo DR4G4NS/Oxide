@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Track a moving enemy pilot through a direct order and a duplicate queued order."""
+"""Compare command targets or a possessed mech through two live client builds."""
 import argparse
 import json
 import re
@@ -15,7 +15,7 @@ CORES = {"shard": (339, 3, 1100.), "bastion": (342, 4, 4500.),
          "citadel": (343, 5, 16000.), "acropolis": (344, 6, 30000.)}
 
 
-def write_match(save, rival="shard"):
+def write_match(save, rival="shard", lift=False):
     world = json.loads((ROOT / "tools/smoke/smoke-unit-payload-world-1597.json").read_text())
     template = dict(world["tiles"][0], inventory=[], power_links=[], enabled=True)
     site = (45 << 16) | 100
@@ -79,6 +79,9 @@ jump 14 always 0 0"""
     # The same native save is used to start the JAR. Keep fire off so that
     # both pilots can observe the controller as long as necessary.
     unit = dict(world["enemies"][0], authority="Command")
+    if lift:
+        unit.update(unit_type=5, entity_class=17, health=200., move_speed=0.55, attack_range=152.,
+                    attack_damage=14., attack_reload_time=30.)
     rules = dict(pvp=True, waves=True, waveTimer=True, waveTeam=2, canGameOver=False)
     if rival != "shard":
         # The pickup lies inside sharded protection. The drop site is outside.
@@ -94,35 +97,55 @@ def main():
     parser.add_argument("port", nargs="?", type=int, default=6653)
     parser.add_argument("--simulation-version")
     parser.add_argument("--official", action="store_true")
-    parser.add_argument("--rival-core", choices=tuple(CORES), default="shard",
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--lift", action="store_true",
+                        help="hold the trigger through three takeoffs and landings of a possessed Nova")
+    action.add_argument("--rival-core", choices=tuple(CORES), default="shard",
                         help="Erekir ships acquire and drop a payload during the trial")
     args = parser.parse_args()
-    binary, trial, clients = prepare_clients("orders", args.port)
+    role = "lift" if args.lift else "orders"
+    binary, trial, clients = prepare_clients(role, args.port)
     save = trial / "world.json"
-    write_match(save, args.rival_core)
+    write_match(save, args.rival_core, args.lift)
     command = [binary, "--port", str(args.port), "--no-tui", "--mode", "survival", "--save-file", save]
     if args.simulation_version:
         command.extend(["--simulation-version", args.simulation_version])
     try:
         with ExitStack() as stack:
             log = trial / "server.log"
+            profile = simulation_profile(clients, args.simulation_version)
             if args.official:
-                profile = simulation_profile(clients, args.simulation_version)
-                command = reference_command(command, trial, profile, args.port)
+                # Use the same 50 ms sampling interval on both servers for the
+                # short transition between the ground and full boost.
+                command = reference_command(command, trial, profile, args.port, interval=50 if args.lift else None)
             server = stack.enter_context(running(command, log))
             wait_ready(server, log, "Opened a server" if args.official else "Headless Console Ready", timeout=45)
             peers = []
-            for side, (java, log, build) in clients.items():
-                args_client = [*java, "orders-" + side, str(trial), args.rival_core]
+            # Vary the arrival order. PvP assignment breaks equal team counts randomly.
+            order = sorted(clients, key=lambda side: side != profile) if args.lift else clients
+            for side in order:
+                java, log, build = clients[side]
+                args_client = [*java, role + "-" + side, str(trial), args.rival_core]
                 child = stack.enter_context(running(args_client, log))
                 peers.append((child, log, build))
                 # The official assigner counts confirmed players. Two
                 # concurrent handshakes can both draw the first PvP team.
-                wait_ready(child, log, "ORDERS confirmed team=")
+                wait_ready(child, log, role.upper() + " confirmed team=")
             observations = set()
             for process, log, build in peers:
                 if process.wait(timeout=55):
                     raise RuntimeError(f"order client {build} failed")
+                if args.lift:
+                    result = re.search(
+                        rf"SMOKE_OK lift client={re.escape(build)} team=(1|5) owner=(-?\d+) body=(\d+) "
+                        r"cycles=3 ticks=(\d+) blocks=(\d+) air=(\d+) ground=(\d+) transit=(\d+)", log.read_text()
+                    )
+                    if (not result or int(result[4]) <= 360 or int(result[5]) < 1
+                            or min(int(result[6]), int(result[7])) < 9 or int(result[8]) < 1):
+                        raise RuntimeError(f"short pilot trace for {build}")
+                    observations.add((result[1], (result[2], result[3])))
+                    print(result[0], flush=True)
+                    continue
                 result = re.search(
                     rf"SMOKE_OK orders client={re.escape(build)} team=(1|5) target=(\d+) "
                     rf"ticks=(\d+) blocks=(\d+) moved=(\d+) cleared=1 "

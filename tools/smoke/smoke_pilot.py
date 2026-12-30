@@ -11,7 +11,7 @@ from contextlib import ExitStack
 from client_smoke import ROOT, prepare_clients, running, simulation_profile, target_from_file, verify_current_jar, wait_ready
 
 
-def reference_command(command, trial, profile, port):
+def reference_command(command, trial, profile, port, *, interval=None):
     """Give the pinned headless server an unplayed copy of the pilot scenario."""
     target = target_from_file(ROOT / "compat/current.toml", profile, server=True)
     jar = ROOT / ".cache/mindustry" / target.jar_filename
@@ -32,7 +32,8 @@ def reference_command(command, trial, profile, port):
     saves.mkdir(parents=True, exist_ok=True)
     (trial / "world-pilot.msav").rename(saves / "pilot.msav")
     print(f"Running server.jar {target.build}", flush=True)
-    return ["java", "-jar", jar, f"config port {port},load pilot"]
+    sync = f"config snapshotInterval {interval}," if interval is not None else ""
+    return ["java", "-jar", jar, f"config port {port},{sync}load pilot"]
 
 
 def main():

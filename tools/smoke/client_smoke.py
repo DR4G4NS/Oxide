@@ -53,7 +53,7 @@ def compile_client(jar, classes):
     # A local run can reuse the same directory across edits. Both the
     # official API and the client observations determine the class files.
     sources = [ROOT / "tools/smoke" / name for name in
-               ("SmokeJoin1597.java", "SmokeContest.java", "SmokePilot.java", "SmokeOrders.java", "SmokeAssist.java", "SmokeVotes.java")]
+               ("SmokeJoin1597.java", "SmokeContest.java", "SmokePilot.java", "SmokeOrders.java", "SmokeLift.java", "SmokeAssist.java", "SmokeVotes.java")]
     if root := os.environ.get("OXIDE_SMOKE_CLASSES"):
         with jar.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256")

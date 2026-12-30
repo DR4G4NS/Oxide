@@ -23,6 +23,8 @@ case "${1:-}" in
         python3 tools/smoke/smoke_votes.py 6615
         python3 tools/smoke/smoke_orders.py 6653
         python3 tools/smoke/smoke_orders.py 6654 --simulation-version 160.5
+        python3 tools/smoke/smoke_orders.py 6657 --lift
+        python3 tools/smoke/smoke_orders.py 6658 --lift --simulation-version 160.5
         python3 tools/smoke/smoke_assist.py 6655
         python3 tools/smoke/smoke_assist.py 6656 --simulation-version 160.5 --pilot previous
         python3 tools/smoke/smoke_shutdown.py
