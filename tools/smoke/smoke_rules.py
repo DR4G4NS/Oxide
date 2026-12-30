@@ -2,11 +2,13 @@
 """Match Map.applyRules to real world joins and every live SetRules RPC."""
 import argparse
 import json
+import os
 import random
 import re
 import sys
 import time
 from contextlib import ExitStack
+from zipfile import ZipFile
 
 from client_smoke import prepare_clients, running, wait_ready
 
@@ -255,12 +257,19 @@ def main():
     binary, trial, clients = prepare_clients("rules", args.port)
     try:
         check_operator_commands(binary, trial, clients, args.port)
+        # The live mode cycle includes PvP and attack. With one core team
+        # either mode can correctly end the round before the next SetRules.
+        arena = trial / "glacier.msav"
+        with ZipFile(clients["target"][0][2].split(os.pathsep)[0]) as jar:
+            arena.write_bytes(jar.read("maps/default/glacier.msav"))
         for mode in ("survival", "sandbox", "attack", "pvp", "editor"):
             run_dir = trial / mode
             run_dir.mkdir()
             log = run_dir / "server.log"
             command = [binary, "--port", str(args.port), "--no-tui", "--mode", mode,
                        "--save-file", run_dir / "world.json"]
+            if mode in ("survival", "attack", "pvp"):
+                command[1:1] = ["--map-file", arena]
             actions = []
             if mode == "survival":
                 actions = [("mode " + name, name) for name in

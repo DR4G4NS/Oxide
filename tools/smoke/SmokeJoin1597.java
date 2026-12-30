@@ -601,6 +601,14 @@ public final class SmokeJoin1597 {
         void check(mindustry.game.Rules live) {
             try {
                 String[] spec = states[next].split(":", 2);
+                if (live.attackMode && live.canGameOver) {
+                    int sides = 0;
+                    for (var team : Vars.state.teams.getActive()) {
+                        if (team.team.id != 0 && team.cores.size > 0) sides++;
+                    }
+                    if (sides < 2) throw new AssertionError(
+                        "Live mode changes need two core teams, found " + sides + " on " + Vars.state.map.name());
+                }
                 // Gamemode.attack looks at Team.rules() through Vars.state.
                 // Keep the observed object separate from the reference run.
                 var saved = Vars.state.rules;

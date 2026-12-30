@@ -2423,10 +2423,12 @@ files still patch the supplied fields. New full assignments add a
 `replace_team_rules` flag to the existing admin file. Later shorthand edits
 preserve earlier fields, including across a process restart. Both real clients
 follow 70 states in [smoke_rules.py](tools/smoke/smoke_rules.py) before
-rejoining, resuming the checkpoint and starting a fresh match. The ArcNet
-reader measures two peaks in separate steps. A 19,000-character tag
-produces a 20,895-byte packet. The full table and 3,000 supplementary
-characters produce a decoded payload of 28,307 bytes. The test checks
+rejoining, resuming the checkpoint and starting a fresh match. Live
+mode changes use Glacier from the local JAR. The clients check for two
+core teams in PvP and attack so the round can continue through the next
+edit. The ArcNet reader measures two peaks in separate steps. On Glacier
+a 19,000-character tag produced a 20,910-byte packet. The full table and
+3,000 supplementary characters produced a decoded payload of 28,322 bytes. The test checks
 the two size ranges so changes to the compressor can alter the exact peaks.
 
 [CheckLogicRules](tools/inspect/CheckLogicRules.java) exercises all
