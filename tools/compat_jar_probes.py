@@ -467,7 +467,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "unit_blocks_report_work_and_consume_inputs_in_processor_order",
             "queued_payloads_advance_the_receiving_unit_block_before_acceptance",
         ], "CheckUnitProduction", f"OK unit production build={target.build} layouts=176 steps=2816 "
-           "working=1246 output=548 wet=920 saves=880 queued=32 queuedTicks=13440")
+           "working=1246 output=548 wet=920 saves=880 queued=32 queuedTicks=13440 activation=192")
         fixture_probe(jar_path, tmp_path, "OXIDE_RECONSTRUCTOR_FIXTURE_DIR", [
             "survival_conveyor_delivery_reconstructor_consumes_power_from_actual_payload",
             "reconstructor_supply_limits_inputs_and_liquids_across_480_ticks",

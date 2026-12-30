@@ -517,8 +517,10 @@ impl WaveRules {
     }
 
     /// Official `Team.activateUnitFactories()` (Team.java:127).
-    pub(crate) fn activate_unit_factories(&self, team: u8, tick: f32) -> bool {
-        tick >= self.unit_activation_delay_for(team)
+    /// Use the elapsed round tick, including time beyond the per-frame
+    /// simulation limit. The delay itself is a sum of two floats.
+    pub(crate) fn activate_unit_factories(&self, team: u8, tick: f64) -> bool {
+        tick >= f64::from(self.unit_activation_delay_for(team))
     }
 
     /// Official BaseBuilderAI gate (Logic.java:555): `buildAi && !pvp`.

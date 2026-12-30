@@ -88,7 +88,17 @@ fn random_ground_fields_choose_one_live_group_plus_all_enemy_core_tiles() {
                 let lanes = Lanes::new(&w);
                 for wave in 1..=64 {
                     w.game_state.wave.store(wave, Ordering::Relaxed);
-                    *w.game_state.simulation_time.write() = (wave as f32 - 1.) * 5400.;
+                    // Alternate the first instant in the interval and
+                    // its last microtick. Both round to an exact boundary
+                    // in f32. Give the Arc clock a different time origin.
+                    let elapsed =
+                        f64::from(wave - 1) * 5400. + if wave % 2 == 0 { 5399.999999 } else { 0. };
+                    w.game_state
+                        .simulation_time
+                        .restore(crate::state::clock::ClockValue {
+                            tick: elapsed,
+                            timers: 3. * f64::from(wave),
+                        });
                     let mut goals = lanes.goals(&w, queried, NavigationClass::Ground);
                     goals.sort_unstable();
                     data.write_b(goals.len() as u8).unwrap();

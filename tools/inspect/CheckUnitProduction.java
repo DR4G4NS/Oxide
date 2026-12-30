@@ -126,6 +126,8 @@ public final class CheckUnitProduction {
         Time.setInternalTime(0);
         Vars.state = new GameState();
         Vars.state.rules.unitCap = 8;
+        Vars.state.rules.unitFactoryActivationDelay = 100f;
+        Team.sharded.rules().unitFactoryActivationDelay = 50f;
         Vars.indexer = new BlockIndexer();
         Vars.world.setGenerating(true);
         Vars.world.resize(32,32).fill();
@@ -155,7 +157,15 @@ public final class CheckUnitProduction {
         for (int count=in.readInt();count>0;count--)
             maker.items.add(Vars.content.item(in.readShort()),in.readInt());
 
+        for (int sample=0; sample<6; sample++) {
+            Vars.state.tick = in.readDouble();
+            Time.setInternalTime(in.readFloat());
+            if (in.readBoolean() != Team.sharded.activateUnitFactories() ||
+                    in.readBoolean() != maker.shouldConsume())
+                throw new AssertionError("activation "+block+" tick "+Vars.state.tick+" interval "+Time.time);
+        }
         for (tick=1;tick<=420;tick++) {
+            Vars.state.tick += 1.;
             Time.delta = 1f;
             Time.update();
             Vars.state.updateId++;
@@ -197,6 +207,6 @@ public final class CheckUnitProduction {
         }
         if (!errors.isEmpty()) throw new AssertionError(errors);
         System.out.println("OK unit production build="+Version.buildString()+" layouts="+layouts+" steps="+steps+
-            " working="+working+" output="+output+" wet="+wet+" saves="+saves+" queued="+trial+" queuedTicks="+(420*trial));
+            " working="+working+" output="+output+" wet="+wet+" saves="+saves+" queued="+trial+" queuedTicks="+(420*trial)+" activation="+(6*trial));
     }
 }

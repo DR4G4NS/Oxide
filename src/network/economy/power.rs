@@ -219,7 +219,7 @@ pub(crate) fn should_consume_power(world: &DynamicWorld, tile: &DynamicTile) -> 
             Some(world),
             tile,
             &world.wave_rules.read(),
-            *world.game_state.simulation_time.read(),
+            world.game_state.simulation_time.tick(),
         ),
         _ => true,
     }

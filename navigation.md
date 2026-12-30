@@ -1841,8 +1841,10 @@ of the official ground pathfinder. In 2,560 fields, 915 add one category of
 targets to the core destinations. The test compares 8,068 source cells,
 including empty generators, disabled buildings, batteries with and without
 charge and neutral teams with core capture on and off. With waves disabled,
-the game seeds its attempts from a clock and the field's JVM identity.
-The probe supplies the same local identity as Oxide for this case.
+the game combines each 5,400-tick interval of the round with the field's
+JVM identity. The probe supplies the same local identity as Oxide and
+checks the start or final microtick of each interval while the host's
+timer advances at a different rate.
 
 [CheckTargetOrder](tools/inspect/CheckTargetOrder.java) compares 720
 layouts with equal-cost buildings and 1,440 searches for enemy units.
@@ -2579,6 +2581,14 @@ changes before and after the offer in both placement orders. The sector
 55 setup starts the additive reconstructor at 195.598 with a crawler.
 With another crawler waiting, the Atrax finishes on tick 398 and leaves
 on tick 415. With an empty conveyor it finishes on tick 406.
+
+The same 32 cases check 192 factory activation samples. The delay adds
+100 global ticks and 50 team ticks. A round at 149.999999 is still below
+the threshold even when the interval clock has passed 700. A slow frame
+can pass the threshold with only four simulated ticks. The
+[assembler cases](tools/inspect/CheckAssemblyCycle.java) start a new round
+after 4,800 ticks of host time. They compare 11,520 updates, including
+9,344 drawing power.
 
 [CheckLineCargo](tools/inspect/CheckLineCargo.java) follows ten occupied
 machines through four conveyor types, two payload drivers and both

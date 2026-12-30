@@ -124,7 +124,7 @@ fn eligible(world: &DynamicWorld, tile: &DynamicTile, plan: AssemblerPlan, stock
     if !tile.enabled || Cycle::occupied(tile) || !stocked {
         return false;
     }
-    let tick = *world.game_state.simulation_time.read();
+    let tick = world.game_state.simulation_time.tick();
     let active = world
         .wave_rules
         .read()

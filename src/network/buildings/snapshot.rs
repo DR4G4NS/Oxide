@@ -1281,7 +1281,7 @@ fn unit_block_snapshot_efficiency(
             Some(world),
             tile,
             &world.wave_rules.read(),
-            *world.game_state.simulation_time.read(),
+            world.game_state.simulation_time.tick(),
         )
     } else {
         unit_block_consumption_ready(

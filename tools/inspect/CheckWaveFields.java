@@ -64,7 +64,8 @@ public final class CheckWaveFields {
                     var field=new Sources();
                     for(int wave=1;wave<=64;wave++){
                         Vars.state.wave=wave;
-                        Vars.state.tick=(wave-1)*5400.;
+                        Vars.state.tick=(wave-1)*5400. + (wave%2==0 ? 5399.999999 : 0.);
+                        arc.util.Time.setInternalTime(3. * wave);
                         var expected=field.inspect(side);
                         int[] rust=new int[in.readUnsignedByte()];
                         for(int j=0;j<rust.length;j++)rust[j]=in.readInt();

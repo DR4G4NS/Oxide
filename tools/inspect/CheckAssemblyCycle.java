@@ -76,7 +76,7 @@ public final class CheckAssemblyCycle {
     static void run(DataInputStream in) throws Exception {
         Groups.clear();
         Time.clear();
-        Time.time = 0;
+        Time.time = 4800;
         Time.delta = 1;
         Vars.state = new GameState();
         Vars.indexer = new BlockIndexer();

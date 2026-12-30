@@ -32,7 +32,16 @@ fn queued_payloads_advance_the_receiving_unit_block_before_acceptance() {
 
 fn run(trace: &mut Vec<u8>, block: i16, input: i16, first: bool, loaded: bool) {
     let world = logic_test_world("unit production behind payloads");
-    world.wave_rules.write().unit_cap = 8;
+    {
+        let mut rules = world.wave_rules.write();
+        rules.unit_cap = 8;
+        rules.unit_factory_activation_delay = 100.;
+        rules
+            .team_rules
+            .entry(1)
+            .or_default()
+            .unit_factory_activation_delay = 50.;
+    }
     let offset = (i32::from(block_size(block)) - 1) / 2 + 2;
     let lane = CELL - (offset << 16);
     let mut sites = [(lane, 398, 0), (CELL, block, 3)];
@@ -111,6 +120,43 @@ fn run(trace: &mut Vec<u8>, block: i16, input: i16, first: bool, loaded: bool) {
     for &(id, amount) in items {
         trace.write_s(id).unwrap();
         trace.write_i(2 * amount).unwrap();
+    }
+    // Interval time can be ahead after a rotation or behind after a
+    // native resume or a long frame. Probe both sides of the float tie.
+    let clock = &world.game_state.simulation_time;
+    let machine = world.tiles.get(&CELL).unwrap().clone();
+    for (tick, timers) in [
+        (0., 4600.),
+        (149.999999, 700.),
+        (150., 0.),
+        (151., 1.),
+        (146., 12.),
+        (150., 0.),
+    ] {
+        clock.restore(crate::state::clock::ClockValue { tick, timers });
+        if tick == 146. {
+            assert_eq!(clock.advance(8.), 4.);
+        }
+        let elapsed = clock.tick();
+        let active = world.wave_rules.read().activate_unit_factories(1, elapsed);
+        assert_eq!(active, elapsed >= 150.);
+        let request = crate::network::economy::unit_power_request(&world, &machine);
+        if input < 0 {
+            assert_eq!(request, active);
+            let ready = crate::network::economy::unit_block_consumption_ready(
+                Some(&world),
+                &machine,
+                &world.wave_rules.read(),
+                elapsed,
+            );
+            assert_eq!(ready, active);
+            let role = crate::network::economy::effective_power_role(&world, &machine, 1.).unwrap();
+            assert_eq!(role.demand > 0., active);
+        }
+        trace.write_d(elapsed).unwrap();
+        trace.write_f(*clock.read()).unwrap();
+        trace.write_bool(active).unwrap();
+        trace.write_bool(request).unwrap();
     }
     let mut completed = None;
     let mut released = None;

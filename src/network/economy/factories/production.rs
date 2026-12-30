@@ -9,7 +9,7 @@ use crate::network::{
 };
 
 pub(crate) fn unit_power_request(w: &DynamicWorld, t: &DynamicTile) -> bool {
-    let tick = *w.game_state.simulation_time.read();
+    let tick = w.game_state.simulation_time.tick();
     t.enabled
         && w.wave_rules
             .read_recursive()

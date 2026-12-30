@@ -546,7 +546,7 @@ pub(crate) fn unit_block_consumption_ready(
     world: Option<&DynamicWorld>,
     tile: &DynamicTile,
     rules: &WaveRules,
-    tick: f32,
+    tick: f64,
 ) -> bool {
     if !tile.enabled
         || !rules.activate_unit_factories(tile.team, tick)

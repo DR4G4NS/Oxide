@@ -18,7 +18,7 @@ pub(super) fn extend(
         // A JVM uses the identity hash of its cached flow field. It is
         // absent from saves. Use the cache key as a stable local identity.
         let field_id = i32::from(team) * 4 + class as i32;
-        field_id.wrapping_add((*world.game_state.simulation_time.read() / 5400.) as i32)
+        field_id.wrapping_add((world.game_state.simulation_time.tick() / 5400.) as i32)
     };
     // BlockFlag ordinals for storage, generator, launch pad, factory,
     // repair, battery, reactor and drill. The same flag can be drawn twice.

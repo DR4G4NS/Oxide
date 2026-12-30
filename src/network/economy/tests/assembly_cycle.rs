@@ -63,6 +63,13 @@ fn assembly_consumption_progress_changes_and_release_match_all_plans() {
         data.write_b(rot).unwrap();
         data.write_f(scale).unwrap();
         data.write_f(cost).unwrap();
+        // A warm host has an interval clock older than this round.
+        w.game_state
+            .simulation_time
+            .restore(crate::state::clock::ClockValue {
+                tick: 0.,
+                timers: 4800.,
+            });
         for step in 0..480 {
             let dt = [1., 1.5, 0.25, 2.][step % 4];
             let speed = if step % 17 < 13 { 1.25 } else { 0.75 };
@@ -113,7 +120,7 @@ fn assembly_consumption_progress_changes_and_release_match_all_plans() {
                 w.enemies.get_mut(id).unwrap().rotation =
                     225. + 90. * (i % 4) as f32 + if i >= positioned { 90. } else { 0. };
             }
-            *w.game_state.simulation_time.write() += dt;
+            w.game_state.simulation_time.advance(dt);
             {
                 let mut rules = w.wave_rules.write();
                 rules.unit_build_speed_multiplier = speed;
