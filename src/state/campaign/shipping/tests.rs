@@ -136,3 +136,51 @@ fn cold_rate_seed_expires_while_partial_samples_and_requests_are_transient() {
         .validate()
         .is_err());
 }
+
+#[test]
+fn import_table_is_lazy_and_refreshes_only_on_affected_routes() {
+    let mut c = sectors();
+    c.freight().unwrap().produce(1, 18);
+    c.freight_time = 60.;
+    c.advance(1.);
+    assert!(c.freight().unwrap().import_rates.is_none());
+    assert_eq!(c.imports()[0], 1.875);
+    c.set_destination(EAST, WEST).unwrap();
+    assert_eq!(c.imports()[0], 0.);
+    c.set_destination(EAST, LIVE).unwrap();
+    assert_eq!(c.imports()[0], 1.875);
+    // A change at the sending base does not reach a running table until
+    // its next refresh. Redirecting the active base's own output is unrelated.
+    c.bases.get_mut(EAST).unwrap().freight.source(0, 1., 3.5);
+    c.set_destination(LIVE, EAST).unwrap();
+    assert_eq!(checkpoint(&c).imports()[0], 1.875);
+    c.refresh_imports();
+    assert_eq!(c.imports()[0], 3.5);
+    c.restart_freight(true);
+    assert!(c.freight().unwrap().import_rates.is_none());
+    c.freight().unwrap().receive(0, 12);
+    c.freight_time = 60.;
+    c.advance(1.);
+    assert_eq!(c.freight().unwrap().import_rates.unwrap()[0], 3.5);
+    assert_eq!(c.freight().unwrap().rates(0)[RECEIVED], 0.2);
+}
+
+#[test]
+fn old_freight_keeps_reported_imports_and_checks_new_rates() {
+    let mut c = sectors();
+    c.freight().unwrap().receive(0, 120);
+    let mut old = serde_json::to_value(&c).unwrap();
+    old["bases"][LIVE]["freight"]
+        .as_object_mut()
+        .unwrap()
+        .remove("tracks_imports");
+    let mut restored: Campaign = serde_json::from_value(old).unwrap();
+    restored.freight_time = 60.;
+    restored.advance(1.);
+    assert_eq!(restored.freight().unwrap().rates(0)[RECEIVED], 1.875);
+    checkpoint(&restored);
+    for value in [-1., f32::NAN, f32::INFINITY, f32::MAX] {
+        restored.freight().unwrap().import_rates.as_mut().unwrap()[0] = value;
+        assert!(restored.validate().is_err());
+    }
+}

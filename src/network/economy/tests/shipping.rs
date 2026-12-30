@@ -1,6 +1,7 @@
 //! Byte-for-byte freight replays. CheckShipping replays the same inputs
 //! using the stock buildings, payloads, sector statistics and universe.
 mod flight;
+mod rates;
 use super::{ducts::record, erekir_test_world, erekir_tile, sorter_config};
 use crate::{
     engine::save_io::apply_msav_building_tail_revision,
@@ -391,6 +392,7 @@ fn sector_shipments_redirect_in_flight_and_share_import_timers_between_pads() {
         turns(&mut data, legacy);
     }
     invasion_turns(&mut data);
+    rates::write(&mut data);
     if let Some(dir) = std::env::var_os("OXIDE_BUILDING_FIXTURES") {
         std::fs::write(std::path::PathBuf::from(dir).join("shipping.bin"), data).unwrap();
     }

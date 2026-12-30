@@ -469,6 +469,7 @@ pub(super) fn transition(
     }
     drop(items);
     campaign.active = Some(id.clone());
+    campaign.refresh_imports();
     campaign.automatic();
     world.wave_rules.write().details.researched = campaign.visible_research();
     if !resume {

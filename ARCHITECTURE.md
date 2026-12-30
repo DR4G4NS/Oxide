@@ -660,6 +660,13 @@ clamps the affected slots, and a return clamps the entire balance to the
 current core capacity. A production turn also clamps zero-rate slots once
 the sector has taken a production sample. Attacked sectors skip production.
 
+[Landing rates](src/state/campaign/shipping.rs) are read lazily when a
+landing pad or an import statistic first needs them. A turn refreshes an
+existing table in planet index order. A supply cut at a higher index
+can remain invisible until the next turn. Named checkpoints keep this
+table. A cold start clears it and keeps the per-item timers. Changing the
+active sector or its suppliers refreshes a previously read table.
+
 [Research funding](src/state/campaign/research/funding.rs) builds one donor
 table per purchase in numeric sector order. It includes every available
 base on the planet, even empty bases. Arc's table traversal determines

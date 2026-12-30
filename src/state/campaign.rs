@@ -267,7 +267,15 @@ impl Campaign {
             .get_mut(from)
             .filter(|s| s.has_core)
             .ok_or_else(|| invalid("launch sector has no core"))?;
+        let affects_active = self.active.as_deref() == Some(to)
+            || base
+                .destination
+                .as_ref()
+                .is_some_and(|old| self.active.as_ref() == Some(old));
         base.destination = Some(to.into());
+        if affects_active {
+            self.refresh_imports();
+        }
         Ok(())
     }
 }

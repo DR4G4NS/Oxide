@@ -95,6 +95,13 @@ pub(crate) struct Freight {
     /// The first SectorInfo update allocates a production entry for every
     /// item, including those with zero production. These survive loadInfo.
     sampled_production: bool,
+    // A statistics entry can outlive the last positive import sample.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    tracks_imports: bool,
+    // The active sector reads this table until the next Universe turn.
+    // A named checkpoint resumes mid-turn. A cold start discards it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    import_rates: Option<[f32; ITEMS]>,
     // Early revision 15 campaign checkpoints stored the active age only.
     #[serde(rename = "elapsed", skip_serializing_if = "Option::is_none")]
     carried: Option<f32>,
@@ -119,6 +126,11 @@ impl Freight {
                 .flights
                 .iter()
                 .any(|f| !(0. ..120.).contains(&f.elapsed) || f.cargo.iter().any(|&n| n < 0))
+            || self.import_rates.iter().flatten().any(|v| {
+                // No source can exceed one sector's maximum sample.
+                let sources = crate::game::campaign::grid::CELLS.len() as f32;
+                !(0. ..=sources * i32::MAX as f32).contains(v)
+            })
             || self.timers.iter().any(|n| !n.is_finite() || *n < 0.)
             || self.waiting.iter().any(|r| r.item as usize >= ITEMS)
         {
@@ -136,6 +148,7 @@ impl Freight {
     }
 
     pub fn receive(&mut self, item: i16, n: i32) {
+        self.tracks_imports = true;
         self.flows
             .entry(item as usize)
             .or_default()
@@ -215,6 +228,7 @@ impl Campaign {
         for (id, base) in &mut self.bases {
             let freight = &mut base.freight;
             freight.sampled_at = 0.;
+            freight.import_rates = None;
             freight.carried = None;
             freight.waiting.clear();
             if !active_pads && self.active.as_ref() == Some(id) {
@@ -245,7 +259,28 @@ impl Campaign {
                 .is_some_and(|s| s.starts_with("serpulo-"))
     }
 
-    pub fn imports(&self) -> [f32; ITEMS] {
+    pub fn imports(&mut self) -> [f32; ITEMS] {
+        let Some(freight) = self.freight() else {
+            return [0.; ITEMS];
+        };
+        if let Some(rates) = freight.import_rates {
+            return rates;
+        }
+        let rates = self.source_rates();
+        self.freight().unwrap().import_rates = Some(rates);
+        rates
+    }
+
+    /// Entering a sector or changing its supply routes refreshes a
+    /// previously observed table. Leave a first read lazy.
+    pub fn refresh_imports(&mut self) {
+        if self.freight().is_some_and(|f| f.import_rates.is_some()) {
+            let rates = self.source_rates();
+            self.freight().unwrap().import_rates = Some(rates);
+        }
+    }
+
+    fn source_rates(&self) -> [f32; ITEMS] {
         let mut rates = [0.; ITEMS];
         if let Some(active) = &self.active {
             let mut sources: Vec<_> = self
@@ -305,14 +340,14 @@ impl Campaign {
     /// Universe advances only the played planet. Return live credits to
     /// the caller so it can apply them without holding the progress lock.
     fn turn(&mut self) -> Stock {
-        let active = self.active.as_ref().unwrap();
-        let planet = super::playable(active).unwrap().0;
+        let active = self.active.clone().unwrap();
+        let planet = super::playable(&active).unwrap().0;
         let legacy = self.legacy();
         let mut incoming = BTreeMap::<String, Stock>::new();
         let seconds = TURN / 60.;
         if legacy {
             for (key, base) in &self.bases {
-                if key == active || !base.captured() || super::playable(key).unwrap().0 != planet {
+                if key == &active || !base.captured() || super::playable(key).unwrap().0 != planet {
                     continue;
                 }
                 if let Some(dest) = base
@@ -328,11 +363,25 @@ impl Campaign {
                 }
             }
         }
-        for (key, base) in &mut self.bases {
-            if key == active || !base.has_core || super::playable(key).unwrap().0 != planet {
+        // Production may cap exports as a supplier runs dry. An already
+        // active landing pad sees caps from lower indices this turn and
+        // those from higher indices on the next refresh.
+        let mut order: Vec<_> = self
+            .bases
+            .iter()
+            .filter_map(|(id, b)| {
+                let (p, i) = super::playable(id)?;
+                (b.has_core && p == planet).then(|| (i, id.clone()))
+            })
+            .collect();
+        order.sort_unstable_by_key(|&(i, _)| i);
+        for (_, key) in order {
+            if key == active {
+                self.refresh_imports();
                 continue;
             }
-            let arrivals = incoming.remove(key).unwrap_or_default();
+            let base = self.bases.get_mut(&key).unwrap();
+            let arrivals = incoming.remove(&key).unwrap_or_default();
             base.credit(&arrivals);
             if base.captured() {
                 for (i, &arrived) in arrivals.iter().enumerate() {
@@ -351,7 +400,7 @@ impl Campaign {
                 }
             }
         }
-        incoming.remove(active).unwrap_or_default()
+        incoming.remove(&active).unwrap_or_default()
     }
 
     /// Sample the previous frame before advancing time. Payloads already
@@ -364,7 +413,17 @@ impl Campaign {
         if now - freight.sampled_at + freight.carried.unwrap_or(0.) >= 60.
             || now < freight.sampled_at
         {
-            let rates = self.imports();
+            // Old checkpoints predate tracks_imports. A recorded rate or
+            // an unreported delivery also means an import statistic exists.
+            freight.tracks_imports |= freight
+                .flows
+                .values()
+                .any(|f| f.mean[RECEIVED] > 0. || f.counters[RECEIVED] != 0);
+            let rates = if freight.tracks_imports {
+                self.imports()
+            } else {
+                [0.; ITEMS]
+            };
             let current = self.freight().unwrap();
             current.sampled_at = now;
             current.sampled_production = true;

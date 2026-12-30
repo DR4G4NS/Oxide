@@ -231,6 +231,75 @@ public final class CheckShipping {
         }
     }
 
+    static int reads, trials, deliveries;
+    static final java.util.Map<String,Integer> errors = new java.util.TreeMap<>();
+
+    static void compare(String field, float rust, float jar){
+        if(rust==jar)return;
+        if(errors.putIfAbsent(field,0)==null)
+            System.err.println("first "+field+" trial="+trials+" target="+live.id+" t="+tick+" Rust="+rust+" JAR="+jar);
+        errors.merge(field,1,Integer::sum);
+    }
+
+    // Move the active base across both suppliers in Planet.sectors. Compare
+    // the real timer, the first arrival, and both exports around depletion.
+    static void rates(DataInputStream in) throws Exception {
+        int before=calls;
+        for(int mode=0;mode<3;mode++)for(int dest=0;dest<3;dest++){
+            for(boolean warm:new boolean[]{false,true})for(boolean restart:new boolean[]{false,true}){
+                trials++;
+                for(var site:Planets.serpulo.sectors)site.save=null;
+                legacy=mode!=0;
+                init();
+                var order=new Sector[]{west,east,live};
+                live=order[dest];
+                Vars.state.rules.sector=live;
+                live.planet.campaignRules.sectorInvasion=false;
+                Vars.state.updateId=20000+trials*1000;
+                var core=Vars.world.tile(12,12);
+                core.setBlock(Blocks.coreShard,Team.sharded,0);
+                core.build.onProximityUpdate();
+                for(int i=0;i<3;i++)if(i!=dest){
+                    order[i].info.destination=live;
+                    int sent=10*(i+1);
+                    source(order[i],75,-sent,sent);
+                }
+                int pos=in.readInt();
+                LandingPadBuild pad=null;
+                for(tick=1;tick<=440;tick++){
+                    if(tick==4){
+                        if(restart){
+                            for(var site:order)site.saveInfo();
+                            for(var site:order)site.loadInfo();
+                            Time.time=0;
+                            Time.setInternalTime(0);
+                        }
+                        if(mode==2)live.planet.campaignRules.legacyLaunchPads=false;
+                    }
+                    step();
+                    if(tick==2||tick==440)Vars.universe.runTurn();
+                    if(tick==1&&!warm)continue;
+                    if(pad==null){
+                        pad=(LandingPadBuild)CheckPads.place(pos,428);
+                        pad.priority=0;
+                        pad.config=Items.copper;
+                        pad.liquids.add(Liquids.water,3000);
+                    }
+                    landing=-1;
+                    pad.update();
+                    body(in,pad);
+                    compare("arrival",in.readInt(),landing);
+                    compare("import",in.readFloat(),live.info.getImportRate(live.planet,Items.copper));
+                    compare("timer",in.readFloat(),live.info.importCooldownTimers.get(Items.copper,0f));
+                    for(var site:order)compare("export",in.readFloat(),site.info.getExport(Items.copper));
+                    reads++;
+                }
+            }
+        }
+        deliveries=calls-before;
+        if(!errors.isEmpty())throw new AssertionError("depleted routes "+errors+" deliveries="+deliveries);
+    }
+
     public static void main(String[] args) throws Exception {
         var folder=Path.of(args[0]);
         CheckRoundState.init(folder);
@@ -260,9 +329,11 @@ public final class CheckShipping {
                 turns(in);
             }
             invasions(in);
+            rates(in);
             if(in.read()!=-1)throw new AssertionError("trailing freight data");
         }
         System.out.println("OK freight build="+Version.buildString()+" ticks="+ticks+" bodies="+bodies+
-            " syncs="+syncs+" exported="+exports+" arrivals="+calls+" turns=12 visibility=16 campaignTurns=420 invasions="+attacks+" live="+updates);
+            " syncs="+syncs+" exported="+exports+" arrivals="+calls+" turns=12 visibility=16 campaignTurns=420 invasions="+attacks+" live="+updates+
+            " depletion="+trials+" readouts="+reads+" deliveries="+deliveries);
     }
 }

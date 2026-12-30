@@ -127,7 +127,8 @@ disallows numbered launches in the pinned profiles. An operator can
 supply a custom map for an unnamed Erekir sector with `campaign play`.
 
 [Freight](tools/inspect/CheckShipping.java) covers two-minute turns and both
-pad modes. [Launch payloads](tools/inspect/CheckLaunchPayload.java) survive
+pad modes, including supply cuts in planetary index order and a live
+switch to modern imports. [Launch payloads](tools/inspect/CheckLaunchPayload.java) survive
 in MSAV. In legacy mode, leaving a live sector credits the destination when
 the entity group resets. Resuming the saved flight can credit it again at
 expiry. A cold read alone credits it once. Pending landing-pad requests are

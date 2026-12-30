@@ -3078,12 +3078,18 @@ Run `cargo test --locked --lib landing_and_launch_turns -- --test-threads=1`.
 landing pads, SectorInfo and Universe.runTurn. Replay
 `cargo test --locked --lib sector_shipments_redirect -- --test-threads=1`
 or run either JAR gate for the comparison. The [fixture](src/network/economy/tests/shipping.rs)
-covers 12,120 building ticks, 20,760 sync bodies and 172 BlockSnapshot checks.
+covers 27,960 ticks, 36,582 sync bodies and 280 BlockSnapshot checks.
 It redirects a flight, changes a waiting pad's configuration, includes both
 modes of Serpulo freight and reloads JSON during flight and at a turn boundary.
 Twelve turns cover production, shortages, storage ceilings, frozen bases and
 the other planet. The [sector balances](src/state/campaign/shipping.rs) and
 [pad queue](src/network/buildings/landing/shipping.rs) have separate owners.
+The [depletion trials](src/network/economy/tests/shipping/rates.rs) add
+36 routes through two turns each. Suppliers run out before or after the
+destination refreshes its import rates. Each JAR checks 15,822 pad updates,
+including 14 arrivals. Two arrive after switching from legacy to modern
+pads when a previously read table still shows supply. A cold start drops
+the table. The named slot keeps it until the next refresh.
 
 [CheckFreightRestore](tools/inspect/CheckFreightRestore.java) calls
 `Sector.saveInfo` and `Sector.loadInfo` with the stock JSON serializers.

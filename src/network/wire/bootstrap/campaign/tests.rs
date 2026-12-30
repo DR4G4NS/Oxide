@@ -153,6 +153,24 @@ fn startup_reseeds_sector_rates_while_named_slots_retain_the_partial_window() {
         play(&store, &DashMap::new(), "groundZero", None).unwrap();
         let (id, archive) = restart(&save).unwrap().unwrap();
         let mut progress = load_tiles(&save, None).unwrap().campaign;
+        // A later supplier exhausts its stock after the active table
+        // refresh. Only the named slot should retain this final interval.
+        let mut donor = crate::state::campaign::Base {
+            archive: Some(200),
+            has_core: true,
+            capacity: 155,
+            destination: Some(id.clone()),
+            ..Default::default()
+        };
+        donor.items[0] = 100;
+        donor.freight.source(0, -2., 2.);
+        progress.bases.insert("serpulo-200".into(), donor);
+        progress.legacy_pads = true;
+        assert_eq!(progress.imports()[0], 2.);
+        progress.turn_time = crate::state::campaign::shipping::TURN - 1.;
+        assert!(progress.advance(1.).1);
+        assert_eq!(progress.bases["serpulo-200"].freight.rates(0)[2], 0.);
+        assert_eq!(progress.imports()[0], 2.);
         let f = progress.freight().unwrap();
         f.source(0, 2., 1.);
         f.produce(0, 72);
@@ -182,6 +200,7 @@ fn startup_reseeds_sector_rates_while_named_slots_retain_the_partial_window() {
         let resumed = store.load();
         assert_eq!(*resumed.game_state.map_name.read(), id);
         assert_eq!(*resumed.game_state.extras.campaign.lock(), progress);
+        assert_eq!(resumed.game_state.extras.campaign.lock().imports()[0], 2.);
         let source = fs::read(archive).unwrap();
         let template =
             world_stream::replace_map_from_msav(world_stream::embedded_template(), &source)
@@ -196,6 +215,7 @@ fn startup_reseeds_sector_rates_while_named_slots_retain_the_partial_window() {
         )
         .unwrap();
         let mut restarted = cold.game_state.extras.campaign.lock();
+        assert_eq!(restarted.imports()[0], 0.);
         let f = restarted.freight().unwrap();
         assert_eq!(f.timers[0], 0.625);
         assert!(f.waiting.is_empty());
