@@ -5686,27 +5686,49 @@ fn builder_outside_build_range_does_not_advance() {
 
 #[test]
 fn assist_adds_builder_speed_to_the_same_construct() {
-    let world = erekir_test_world();
-    *world.game_state.core_items.write() = vec![100; 22];
-    let site = (12 << 16) | 12;
-    world.tiles.insert(site, wall_tombstone(site, 216));
-    world.enemies.insert(1, builder_poly(1, site, site, 216));
-    let mut assistant = builder_poly(2, site, site, 216);
-    assistant.build_plans.clear();
-    world.enemies.insert(2, assistant);
-    apply_set_unit_command(&world, &[1], 2);
-    apply_set_unit_command(&world, &[2], 3);
-    *world.game_state.simulation_time.write() = 1000.;
-    update_builders(&world, 22);
-    let before = world.tiles.get(&site).unwrap().production_progress;
-    assert_eq!(world.enemies.get(&2).unwrap().build_plans[0].position, site);
-    update_builders(&world, 1);
-    let increment = world.tiles.get(&site).unwrap().production_progress - before;
-    let credit = increment * crate::game::content::block_build_time(216);
-    assert!(
-        (credit - 4.4).abs() < 0.001,
-        "one tick of rebuild work and ten accumulated assistant ticks, got {credit}"
-    );
+    // CheckWorkCredit samples both controllers from a single random
+    // stream. The last helper joins before its work timer reaches ten.
+    for (seed, copied, total) in [
+        (1111, 22, 4.4),
+        (21, 17, 4.4),
+        (45, 10, 4.4),
+        (3030, 5, 2.8),
+    ] {
+        let world = erekir_test_world();
+        *world.game_state.core_items.write() = vec![100; 22];
+        let site = (12 << 16) | 12;
+        world.tiles.insert(site, wall_tombstone(site, 216));
+        world.enemies.insert(1, builder_poly(1, site, site, 216));
+        let mut assistant = builder_poly(2, site, site, 216);
+        assistant.build_plans.clear();
+        world.enemies.insert(2, assistant);
+        apply_set_unit_command(&world, &[1], 2);
+        apply_set_unit_command(&world, &[2], 3);
+        *world.game_state.simulation_time.write() = 1000.;
+        world.register_unit_group(1);
+        world.register_unit_group(2);
+        world
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .rand
+            .set_seed(seed);
+        for _ in 1..copied {
+            update_builders(&world, 1);
+            assert!(world.enemies.get(&2).unwrap().build_plans.is_empty());
+        }
+        update_builders(&world, 1);
+        let before = world.tiles.get(&site).unwrap().production_progress;
+        assert_eq!(world.enemies.get(&2).unwrap().build_plans[0].position, site);
+        update_builders(&world, 1);
+        let increment = world.tiles.get(&site).unwrap().production_progress - before;
+        let credit = increment * crate::game::content::block_build_time(216);
+        assert!(
+            (credit - total).abs() < 0.001,
+            "seed {seed}, combined work {credit} instead of {total}"
+        );
+    }
 }
 
 #[test]

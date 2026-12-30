@@ -151,7 +151,51 @@ final class CheckWorkCredit {
         core.remove();
     }
 
+    // Rebuild and assist controllers draw separate initial intervals.
+    static void staggered(int seed,int copied,float total){
+        Time.clear();
+        var team=Team.sharded;
+        var core=CheckBuildLeaders.arena(team);
+        var tile=Vars.world.tile(72,59);
+        team.data().plans.addLast(new mindustry.game.Teams.BlockPlan(
+            tile.x,tile.y,(short)0,Blocks.copperWall,null));
+        var leader=UnitTypes.poly.create(team);
+        var helper=UnitTypes.poly.create(team);
+        for(var worker:new Unit[]{leader,helper}){
+            worker.set(480,445);
+            worker.add();
+            worker.updateLastPosition();
+        }
+        leader.command().command(mindustry.ai.UnitCommand.rebuildCommand);
+        helper.command().command(mindustry.ai.UnitCommand.assistCommand);
+        float previous=0;
+        for(int t=1;t<=copied+1;t++){
+            Time.delta=1f;
+            Time.update();
+            Time.time=1000f+t;
+            Groups.unit.updatePhysics();
+            Vars.state.teams.updateTeamStats();
+            if(t==1)arc.math.Mathf.rand.setSeed(seed);
+            leader.update();
+            helper.update();
+            if((helper.buildPlan()!=null)!=(t>=copied))
+                throw new AssertionError("copy time seed="+seed+" t="+t);
+            float progress=tile.build instanceof ConstructBuild b?b.progress:0;
+            if(t==copied+1&&!(Math.abs((progress-previous)*Blocks.copperWall.buildTime-total)<0.001))
+                throw new AssertionError("combined work seed="+seed+" t="+t);
+            previous=progress;
+        }
+        leader.remove();
+        helper.remove();
+        tile.build.remove();
+        core.remove();
+    }
+
     static void check(Path folder)throws Exception{
+        staggered(1111,22,4.4f);
+        staggered(21,17,4.4f);
+        staggered(45,10,4.4f);
+        staggered(3030,5,2.8f);
         pausedRebuild();
         int n=0;
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(folder.resolve("build-credit.bin"))))){
