@@ -84,7 +84,9 @@ pub(crate) fn eligible_target(
             }
         }
         2 => {
-            if let Some(u) = world.enemies.get(&target.id).filter(|u| u.team != team) {
+            if let Some(u) =
+                super::unit_orders::order_target_unit(world, target.id).filter(|u| u.team != team)
+            {
                 if unit_is_grounded(u.elevation) {
                     return Eligible::Ground;
                 }

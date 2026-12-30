@@ -409,10 +409,12 @@ pub fn command_target(world: &DynamicWorld, request: &CommandUnitsRequest) -> Un
         }
     }
     if request.unit_target_type == 2 {
-        if let Some(unit) = world.enemies.get(&request.unit_target_id) {
+        if let Some(unit) =
+            crate::network::units::unit_orders::order_target_unit(world, request.unit_target_id)
+        {
             return UnitOrderTarget {
                 kind: 2,
-                id: unit.id,
+                id: request.unit_target_id,
                 x: unit.x,
                 y: unit.y,
             };

@@ -11,7 +11,9 @@ use super::*;
 pub(crate) fn unit_order_has_active_rts_target(order: &UnitOrder) -> bool {
     match order.target_kind {
         0 => order.target_x.is_some(),
-        1 | 2 => order.target_id >= 0,
+        // A retired building keeps its place until the next AI update.
+        1 => order.target_id >= 0 || order.target_x.is_some(),
+        2 => order.target_id >= 0,
         _ => false,
     }
 }

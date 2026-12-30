@@ -85,6 +85,7 @@ public final class CheckFormation {
         player.team(Team.sharded);
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"formation-"+Version.buildString()+".bin"))))){
             while(in.available()>0)trace(in,player);
+            new CheckOrderTargets().run(Path.of(args[0]), player);
         }finally{
             Vars.mainExecutor.shutdownNow();
         }

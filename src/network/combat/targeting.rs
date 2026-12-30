@@ -123,15 +123,36 @@ pub(super) fn resolve_lock(world: &DynamicWorld, team: u8, lock: Lock) -> Option
     locked(world, team, lock.hit)
 }
 
+/// The attacker's air/ground mask is checked when accepting the command.
+/// Targetability depends on current cargo and can change every update.
+/// Apply this condition equally to a possessed fighter and a core ship.
+pub(super) fn command_lock(world: &DynamicWorld, team: u8, lock: Lock) -> Option<Target> {
+    if lock_on(world, lock.hit).generation != lock.generation {
+        return None;
+    }
+    locked_if(world, team, lock.hit, |u| {
+        super::avatar::targetable(u.unit_type, !u.payloads.is_empty())
+    })
+}
+
 pub(super) fn locked(world: &DynamicWorld, team: u8, hit: ProjectileHit) -> Option<Target> {
+    locked_if(world, team, hit, |_| true)
+}
+
+fn locked_if(
+    world: &DynamicWorld,
+    team: u8,
+    hit: ProjectileHit,
+    accept: impl Fn(&EnemyUnit) -> bool,
+) -> Option<Target> {
     match hit {
         ProjectileHit::Unit(id) => world
             .enemies
             .get(&id)
-            .filter(|u| u.team != team && u.health > 0.0)
+            .filter(|u| u.team != team && u.health > 0.0 && accept(u))
             .map(|u| Target::unit(&u)),
         ProjectileHit::Player(id) => super::avatar::body(world, id)
-            .filter(|u| u.team != team)
+            .filter(|u| u.team != team && accept(u))
             .as_ref()
             .map(Target::unit),
         _ => structure(world, hit)

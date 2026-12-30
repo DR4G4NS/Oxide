@@ -224,9 +224,65 @@ pub(crate) fn drive_current(
         && crate::network::combat::aim::command::drive(world, out, snapshot, order, delta_ticks)
 }
 
+/// The controller sees Groups.unit, including player avatars. Copy only
+/// the fields used at order reception. Payloads, inventory and weapon
+/// runtime can be large and are irrelevant to air/ground eligibility.
+pub(crate) struct OrderedUnit {
+    pub team: u8,
+    pub elevation: f32,
+    pub x: f32,
+    pub y: f32,
+}
+
+pub(crate) fn order_target_unit(world: &DynamicWorld, id: i32) -> Option<OrderedUnit> {
+    if let Some(u) = world.enemies.get(&id) {
+        return (u.health > 0.).then_some(OrderedUnit {
+            team: u.team,
+            elevation: u.elevation,
+            x: u.x,
+            y: u.y,
+        });
+    }
+    if !world
+        .player_sessions
+        .get(&id)
+        .is_some_and(|s| s.controlled_unit == ControlledUnit::Core)
+    {
+        return None;
+    }
+    world
+        .players
+        .get(&id)
+        .filter(|p| !p.dead && p.health > 0.)
+        .map(|p| OrderedUnit {
+            team: p.team,
+            elevation: 1.,
+            x: p.x,
+            y: p.y,
+        })
+}
+
+/// A replacement at the same tile is a new Building instance. Invalidate
+/// references while retiring the previous instance, before another order
+/// can name the replacement. Leave their slots occupied until the normal
+/// controller turn, including the queue's capacity and patrol semantics.
+pub(crate) fn retire_order_target(world: &DynamicWorld, position: i32) {
+    for mut order in world.unit_orders.iter_mut() {
+        if order.target_kind == 1 && order.target_id == position {
+            order.target_id = -1;
+        }
+        for next in &mut order.queue {
+            if next.kind == 1 && next.id == position {
+                next.id = -1;
+            }
+        }
+    }
+}
+
 pub(crate) fn order_target_building_exists(world: &DynamicWorld, position: i32) -> bool {
-    dynamic_at(world, position).is_some_and(|tile| tile.block != 0)
-        || base_building_at(world, position).is_some()
+    position != -1
+        && (dynamic_at(world, position).is_some_and(|tile| tile.block != 0)
+            || base_building_at(world, position).is_some())
 }
 
 pub(crate) fn ordered_opposing_building(
@@ -266,8 +322,8 @@ pub(crate) fn advance_unit_order(world: &DynamicWorld, unit_id: i32) {
         // hasCommand() becomes false. Only RTS kinds release Command
         // authority; logic kinds 6-9 belong to the (later) LogicAI model
         // and stay untouched.
-        let was_active_rts =
-            order.target_kind <= 2 && (order.target_x.is_some() || order.target_id >= 0);
+        let was_active_rts = matches!(order.target_kind, 1 | 2)
+            || order.target_kind == 0 && order.target_x.is_some();
         clear_order_active_target(&mut order);
         drop(order);
         world.game_state.extras.formation_slots.remove(&unit_id);
@@ -317,13 +373,9 @@ pub(crate) fn prune_invalid_queued_targets(world: &DynamicWorld, sampled: &mut U
         .iter()
         .filter_map(|target| match target.kind {
             1 => (!order_target_building_exists(world, target.id)).then_some((1, target.id)),
-            2 => {
-                let alive = world
-                    .enemies
-                    .get(&target.id)
-                    .is_some_and(|unit| unit.health > 0.0);
-                (!alive).then_some((2, target.id))
-            }
+            2 => order_target_unit(world, target.id)
+                .is_none()
+                .then_some((2, target.id)),
             _ => None,
         })
         .collect();
@@ -356,9 +408,7 @@ pub(crate) fn boost_should_land_near_target(world: &DynamicWorld, unit: &EnemyUn
     if let Some((kind, id, stances, point)) = order {
         let target = match kind {
             1 => ordered_opposing_building(world, unit, id).map(|(_, x, y)| (x, y)),
-            2 => world
-                .enemies
-                .get(&id)
+            2 => order_target_unit(world, id)
                 .and_then(|target| (target.team != unit.team).then_some((target.x, target.y))),
             _ if stances & (1_u32 << 3) != 0 => point,
             _ => None,

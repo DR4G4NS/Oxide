@@ -358,6 +358,7 @@ fn forget_prebuilt(world: &DynamicWorld, origin: i32) -> bool {
 /// Older checkpoints can have just the registry copy of a block unit.
 pub(crate) fn retire_base_building(world: &DynamicWorld, origin: i32) {
     if forget_prebuilt(world, origin) {
+        crate::network::units::unit_orders::retire_order_target(world, origin);
         if let Some(sites) = world.strategy.target_sites.write().as_mut() {
             sites.retire(origin);
         }
@@ -381,6 +382,7 @@ fn retire_building(
     tile: &crate::network::world::DynamicTile,
     reason: Removal,
 ) {
+    crate::network::units::unit_orders::retire_order_target(world, origin);
     if let Some(sites) = world.strategy.target_sites.write().as_mut() {
         sites.retire(origin);
     }

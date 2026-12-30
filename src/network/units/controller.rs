@@ -4,7 +4,7 @@
 use crate::network::units::*;
 use crate::network::world::*;
 
-use crate::network::units::unit_orders::order_target_building_exists;
+use crate::network::units::unit_orders::{order_target_building_exists, order_target_unit};
 
 pub(crate) use crate::game::unit_types::unit_player_controllable;
 
@@ -380,10 +380,7 @@ pub(crate) fn apply_controller_snapshot(
     if let Some(mut order) = snapshot.order {
         order.queue.retain(|target| match target.kind {
             1 => order_target_building_exists(world, target.id),
-            2 => world
-                .enemies
-                .get(&target.id)
-                .is_some_and(|unit| unit.health > 0.0),
+            2 => order_target_unit(world, target.id).is_some(),
             _ => true,
         });
         world.unit_orders.insert(unit_id, order);
@@ -418,10 +415,7 @@ pub(crate) fn finalize_controller_after_load(world: &DynamicWorld, unit_id: i32)
     });
     let resolved = attack.is_none_or(|(target_kind, target_id)| match target_kind {
         1 => order_target_building_exists(world, target_id),
-        2 => world
-            .enemies
-            .get(&target_id)
-            .is_some_and(|unit| unit.health > 0.0),
+        2 => order_target_unit(world, target_id).is_some(),
         _ => true,
     });
     let Some(mut order) = world.unit_orders.get_mut(&unit_id) else {

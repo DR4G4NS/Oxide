@@ -37,15 +37,8 @@ fn velocity(world: &DynamicWorld, id: i32, dt: f32) -> Point {
 
 impl Sight {
     fn get(world: &DynamicWorld, team: u8, lock: Lock, dt: f32) -> Option<Self> {
-        let mut target = targeting::resolve_lock(world, team, lock)?;
+        let mut target = targeting::command_lock(world, team, lock)?;
         if let ProjectileHit::Unit(id) | ProjectileHit::Player(id) = lock.hit {
-            if world.enemies.get(&id).is_some_and(|u| {
-                unit_stats(u.unit_type).is_some_and(|s| {
-                    !(s.targetable || s.vulnerable_with_payloads && !u.payloads.is_empty())
-                })
-            }) {
-                return None;
-            }
             target.velocity = velocity(world, id, dt);
         }
         Some(Self { lock, target })
@@ -60,7 +53,7 @@ impl Sight {
         let hit = match order.target_kind {
             2 if world.enemies.contains_key(&id) => ProjectileHit::Unit(id),
             2 => ProjectileHit::Player(id),
-            1 => ProjectileHit::Building(id),
+            1 if id != -1 => ProjectileHit::Building(id),
             _ => return None,
         };
         Self::new(world, u.team, hit, dt)
