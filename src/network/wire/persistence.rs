@@ -266,6 +266,21 @@ pub(crate) fn checkpoint_rules_json(world: &DynamicWorld) -> String {
     crate::network::units::serialize_live_rules_json(&map_rules, &rules)
 }
 
+/// The legacy driver field also stores heat. Several producers can feed
+/// the same conductor, so its sum can exceed one HeatSource's output.
+fn valid_angle_or_heat(tile: &DynamicTile) -> bool {
+    let value = tile.mass_driver_rotation;
+    value.is_finite()
+        && match tile.block {
+            271 => crate::network::buildings::driver::valid_angle(value),
+            206..=208 => value >= 0.,
+            418 => {
+                (0.0..=crate::game::content::block_stats(tile.block).heat_output).contains(&value)
+            }
+            _ => (0.0..360.0).contains(&value),
+        }
+}
+
 /// Rotation in a live building can hold more than a placement direction.
 /// Sorters and overflow gates alternate independently on each side. A
 /// payload router can skip the input while turning from south to east.
@@ -792,12 +807,7 @@ pub(super) fn materialize_checkpoint(
                         && (0.0..=200.0).contains(remaining)
                 })
             && (tile.block == 271 || tile.mass_driver_incoming.is_empty())
-            && tile.mass_driver_rotation.is_finite()
-            && (if tile.block == 271 {
-                crate::network::buildings::driver::valid_angle(tile.mass_driver_rotation)
-            } else {
-                (0.0..360.0).contains(&tile.mass_driver_rotation)
-            })
+            && valid_angle_or_heat(&tile)
             && tile.mass_driver_waiting.len() <= 64
             && tile
                 .mass_driver_waiting

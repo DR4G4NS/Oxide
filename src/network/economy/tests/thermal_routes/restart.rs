@@ -21,12 +21,12 @@ const LOOP: [Site; 6] = [
     Site(201, 20, 14, 0),
 ];
 
-fn setup(version: SimulationVersion, early: bool) -> (Arc<DynamicWorld>, Vec<u8>) {
+fn placed(version: SimulationVersion, sites: &[Site]) -> (Arc<DynamicWorld>, Vec<u8>) {
     let mut base = erekir_test_world();
     base.floors.fill(33);
     let native = save_msav_world(&base).unwrap();
     let w = load_msav_world_for(&native, "thermal", version).unwrap();
-    for (i, site) in LOOP.iter().enumerate() {
+    for (i, site) in sites.iter().enumerate() {
         let mut t = erekir_tile(site.key(), site.0, site.3);
         t.generation = i as u64 + 1;
         t.health = crate::game::content::block_health(t.block);
@@ -36,6 +36,11 @@ fn setup(version: SimulationVersion, early: bool) -> (Arc<DynamicWorld>, Vec<u8>
         }
         w.tiles.insert(t.position, t);
     }
+    (w, native)
+}
+
+fn setup(version: SimulationVersion, early: bool) -> (Arc<DynamicWorld>, Vec<u8>) {
+    let (w, native) = placed(version, &LOOP);
     let mut links = LOOP;
     if early {
         links.swap(2, 4);
@@ -123,4 +128,42 @@ fn contact_checkpoints_reject_bad_edges_and_cycles_but_accept_legacy_inputs() {
     raw["terrain"].as_object_mut().unwrap().remove("heat");
     assert!(read(&raw).is_ok());
     fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn high_heat_source_and_relays_resume_hot_and_cool_without_losing_a_contact() {
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        let (live, native) = placed(version, &HOT);
+        connect(&live, &HOT, &mut None);
+        let step = |w: &DynamicWorld, tick| {
+            w.game_state.simulation_time.advance(1.);
+            for s in HOT {
+                let enabled = match s.0 {
+                    418 => !(263..=309).contains(&tick),
+                    206..=208 => !(120..=159).contains(&tick),
+                    _ => true,
+                };
+                w.tiles.get_mut(&s.key()).unwrap().enabled = enabled;
+            }
+            simulate_heat_network(w, 1., &HashMap::new());
+            HOT.map(|s| heat::sense(&w.tiles.get(&s.key()).unwrap()))
+        };
+        let mut peak = [0.; 6];
+        for tick in 1..=16 {
+            peak = step(&live, tick);
+        }
+        assert_eq!(&peak[..4], &[1000.; 4]);
+        let mut restored = restarted(&live, "hot line", &native);
+        for tick in 17..=480 {
+            assert_eq!(
+                step(&restored, tick),
+                step(&live, tick),
+                "{} tick {tick}",
+                version.name()
+            );
+            if matches!(tick, 120 | 160 | 287 | 361) {
+                restored = restarted(&restored, "thermal transition", &native);
+            }
+        }
+    }
 }

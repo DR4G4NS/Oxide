@@ -51,6 +51,15 @@ fn connect(w: &DynamicWorld, sites: &[Site], input: &mut Option<&[u8]>) {
     }
 }
 
+const HOT: [Site; 6] = [
+    Site(418, 9, 16, 0),
+    Site(207, 10, 15, 0),
+    Site(206, 13, 16, 0),
+    Site(208, 16, 16, 0),
+    Site(201, 19, 16, 0),
+    Site(201, 16, 13, 0),
+];
+
 #[test]
 fn thermal_routes_follow_rotation_partial_overlap_reverse_order_and_cycles() {
     // Three consumers share a split route. Other arrangements exercise
@@ -64,14 +73,7 @@ fn thermal_routes_follow_rotation_partial_overlap_reverse_order_and_cycles() {
             Site(201, 17, 19, 0),
             Site(201, 17, 13, 0),
         ],
-        vec![
-            Site(418, 9, 16, 0),
-            Site(207, 10, 15, 0),
-            Site(206, 13, 16, 0),
-            Site(208, 16, 16, 0),
-            Site(201, 19, 16, 0),
-            Site(201, 16, 13, 0),
-        ],
+        HOT.to_vec(),
         vec![
             Site(203, 11, 14, 0),
             Site(206, 14, 14, 0),

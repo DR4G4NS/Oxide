@@ -312,3 +312,31 @@ fn damaged_map_entries_can_span_a_large_world_but_cannot_repeat_unboundedly() {
     damage.pop();
     assert!(base_overlay(15, (64, 64), &damage, &[]).is_err());
 }
+
+#[test]
+fn legacy_angle_and_heat_limits_follow_the_building_kind() {
+    for (block, low, high) in [
+        (271, -5., 365.),
+        (384, 0., 359.999),
+        (418, 0., 1000.),
+        (206, 0., 4000.),
+        (207, 0., 4000.),
+        (208, 0., 4000.),
+    ] {
+        let accept = |mass_driver_rotation| {
+            super::valid_angle_or_heat(&DynamicTile {
+                block,
+                mass_driver_rotation,
+                ..Default::default()
+            })
+        };
+        assert!(accept(low) && accept(high));
+        assert!(!accept(low - 0.5));
+        for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(!accept(invalid));
+        }
+        if !matches!(block, 206..=208) {
+            assert!(!accept(high + 0.5));
+        }
+    }
+}
