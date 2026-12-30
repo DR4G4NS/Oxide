@@ -346,6 +346,34 @@ time. It includes input sampling, physics, interpolation and delivery.
 `flight_corrections` counts explicit server position corrections across
 all clients.
 
+## Measuring enemy waves
+
+Use `--workload waves` with at least 18 seconds of measured time. For
+example, run `python3 tools/bench/bench.py --map domain --players 32 --workload waves --trials 2`
+and repeat with `--previous`. The harness sends eight `runwave` commands,
+one at each ninth of the measurement window. The clients stay near their
+core and continue sending input and pings. Automatic wave timers stay off.
+
+[The observer](tools/bench/BenchWaves.java) reads the map's spawn tiles,
+group definitions and environment through the desktop JAR. One client
+must see all wave numbers from 1 to 9, the expected number of distinct
+enemy IDs for each supported unit type and movement. The first eight
+waves have one spawn point on each of these maps.
+
+| Map | Units compatible with the environment | Removed by the environment |
+|---|---|---|
+| Archipelago | 13 Risso | 0 |
+| Maze | 11 Crawler, 20 Dagger, 1 Mace | 0 |
+| Domain | 9 Avert, 16 Merui, 20 Stell | 12 Dagger |
+
+A unit moves once it is at least one world unit from its first observed
+position. The CSV counts those units, the position samples and any
+incompatible bodies visible before their first update. Each environmental
+death has to match a removal of the same ID, even if that unit never
+appeared in a snapshot. `peak_enemies` comes from state packets and can
+include a unit about to be removed. The spawn composition and timing
+are controlled. Random offsets, collisions and paths can differ.
+
 ## Workload and measurements
 
 * Each process gets a fresh directory. Servers use the same one or two

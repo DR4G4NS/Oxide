@@ -3,8 +3,8 @@ import errno
 import hashlib
 import unittest
 import zlib
-from unittest.mock import MagicMock, patch
 from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 from bench import distribution, fixed_map, local_port, parse_clients, resources
 from report import rows
@@ -151,6 +151,26 @@ class BenchTest(unittest.TestCase):
         raw = raw.replace("WEAPONS true", "WEAPONS false")
         self.assertEqual(parse_clients(raw, idle, 2)["places"], 0)
 
+    def test_wave_trace_requires_visible_enemies_and_accounts_for_env_deaths(self):
+        args = SimpleNamespace(map="domain", workload="waves", duration=18, hz=10)
+        raw = (DATA.replace("500 500", "494 494").replace("core-nucleus copper", "core-bastion beryllium")
+               .replace("SITES", "UNUSED").replace("80 20 8", "180 0 18")
+               .replace("4 4 300000", "0 0 300000").replace("WEAPONS true", "WEAPONS false")
+               .replace("8100 0", "8100 48"))
+        wave = "WAVES 1,2,3,4,5,6,7,8,9 1 avert=9,merui=16,stell=20 dagger=12 12 2 45 44 1500\n"
+        record = parse_clients(raw + wave, args, 2)
+        self.assertEqual(record["waves"]["moved"], 44)
+        self.assertEqual(record["waves"]["transient"], 2)
+        for bad in ("", wave + wave, wave.replace("4,5,6", "4,6"), wave.replace("1 avert", "0 avert"),
+                    wave.replace("merui=16", "merui=15"), wave.replace("dagger=12", "-"),
+                    wave.replace("12 2", "11 2"), wave.replace("12 2", "12 13"),
+                    wave.replace("45 44", "45 0"), wave.replace("45 44", "44 44"),
+                    wave.replace("45 44", "45 50"), wave.replace("1500", "45")):
+            with self.subTest(trace=bad), self.assertRaises(ValueError):
+                parse_clients(raw + bad, args, 2)
+        with self.assertRaises(ValueError):
+            parse_clients(DATA + wave, BUILD, 2)
+
     @staticmethod
     def paired_trials():
         data = parse_clients(DATA, BUILD, 2)
@@ -225,6 +245,15 @@ class BenchTest(unittest.TestCase):
         for bad in (None, dict(flight, completed=1), dict(flight, rms=float("inf"))):
             with self.assertRaises(ValueError):
                 list(rows(dict(aerial, runs=[runs[0], dict(runs[1], flight=bad)])))
+        wave = dict(phases="1,2,3,4,5,6,7,8,9", spawns=1, units="risso=13", disabled="-",
+                    rejections=0, transient=0, seen=13, moved=12, samples=390)
+        sea = [dict(rec, firing=False, enemies=13, waves=wave, pings=120, measured_sec=60) for rec in records]
+        naval = dict(report, options=dict(options, workload="waves", duration=60), runs=sea)
+        self.assertEqual(next(rows(naval))["wave_units"], "risso=13")
+        self.assertEqual(next(rows(naval))["peak_enemies"], 13)
+        for change in ({"waves": None}, {"enemies": 0}, {"enemies": 14}, {"waves": dict(wave, moved=0)}):
+            with self.assertRaises(ValueError):
+                list(rows(dict(naval, runs=[sea[0], dict(sea[1], **change)])))
         self.assertEqual(first["duplicate_calls"], 0)
         with self.assertRaises(ValueError):
             list(rows(dict(report, runs=[records[0], dict(records[1], duplicate_calls=1)])))

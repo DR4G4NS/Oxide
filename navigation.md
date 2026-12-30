@@ -404,6 +404,10 @@ position. This is the stationary control pattern in the load benchmark.
 For moving clients, [the flight benchmark](benchmark.md#measuring-movement)
 reads the assigned hull ID and checks each pilot against the returned
 positions on an eight-second orbit.
+[The wave workload](benchmark.md#measuring-enemy-waves) adds eight
+console waves and checks the actual ground, air and naval populations
+on Maze, Domain and Archipelago. The client also pairs environmental
+deaths with removals on Domain.
 
 The same probe compares 53,714 body positions over 500 ticks. The
 [Rust trace](src/network/units/physics_tests.rs) restores the contact

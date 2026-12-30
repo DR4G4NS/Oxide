@@ -24,6 +24,7 @@ import mindustry.world.Tile;
 public final class BenchLoadN {
     static int players, hz, port, warmup, warmupSteps;
     static BenchFlight flight;
+    static BenchWaves waves;
     static boolean build;
     static List<Tile> sites;
     static mindustry.world.Block wall;
@@ -60,11 +61,24 @@ public final class BenchLoadN {
 
     /** Count compressed frames as seen by ArcNet, before TCP lengths or IP headers. */
     static final class Meter extends ArcNetProvider.PacketSerializer {
+        final boolean observer;
+
+        Meter(int index) {
+            observer = index == 0 && waves != null;
+        }
+
         @Override public Object read(ByteBuffer data) {
             int start = data.position();
             Object value = super.read(data);
             if (sample(System.nanoTime())) {
                 int length = data.position() - start;
+                if (observer && value instanceof UnitEnvDeathCallPacket) {
+                    // These units may never reach an EntitySnapshot. The normal
+                    // reader resolves unknown references to null, so retain the ID.
+                    if (length != 9 || data.get(start+3) != 0 || data.get(start+4) != 2)
+                        throw new AssertionError("invalid environmental death");
+                    waves.rejected(data.getInt(start+5));
+                }
                 rx.add(length);
                 var group = Traffic.of(value);
                 group.bytes.add(length);
@@ -119,6 +133,7 @@ public final class BenchLoadN {
             NetworkIO.loadWorld(input);
             if (input.available() != 0) throw new IOException("trailing world data");
         }
+        if (waves != null) waves.map();
         var team = Vars.player.team();
         var core = Objects.requireNonNull(team.core(), "missing starting core");
         x = core.x;
@@ -165,7 +180,8 @@ public final class BenchLoadN {
             var entity = (Syncc)EntityMapping.map(kind).get();
             entity.id(id);
             entity.readSync(read);
-            if (entity instanceof Unit u && u.team == Vars.player.team() && u.spawnedByCore
+            if (waves != null && entity instanceof Unit unit) waves.observe(unit);
+            if (build && entity instanceof Unit u && u.team == Vars.player.team() && u.spawnedByCore
                     && u.isShooting && u.aimX == x + 100 && u.aimY == y) {
                 firing = true;
                 return;
@@ -175,7 +191,7 @@ public final class BenchLoadN {
 
     static final class Bot implements NetListener {
         final int index;
-        final Client client = new Client(16384, ArcNetProvider.clientReadBufferSize, new Meter());
+        final Client client;
         final CountDownLatch joined = new CountDownLatch(1);
         final ByteArrayOutputStream world = new ByteArrayOutputStream();
         int stream = -1, total = -1, next;
@@ -185,6 +201,7 @@ public final class BenchLoadN {
 
         Bot(int index) {
             this.index = index;
+            client = new Client(16384, ArcNetProvider.clientReadBufferSize, new Meter(index));
             client.addListener(this);
         }
 
@@ -252,14 +269,18 @@ public final class BenchLoadN {
                             if (state.paused || state.gameOver) throw new IOException("inactive simulation");
                             tps.add(Byte.toUnsignedInt(state.tps));
                             enemies = Math.max(enemies, state.enemies);
+                            if (waves != null) waves.phase(state.wave);
                         }
                     } else if (packet instanceof EntitySnapshotCallPacket frame) {
                         entities++;
-                        if (build && index == 0 && !firing) observe(frame);
+                        if (index == 0 && (waves != null || build && !firing)) observe(frame);
                     } else if (packet instanceof CreateBulletCallPacket shot) {
                         decode(shot);
                         if (shot.type == mindustry.content.Bullets.fireball) fireballs.increment();
                         else unexpected.increment();
+                    } else if (index == 0 && waves != null && packet instanceof UnitDestroyCallPacket removal) {
+                        decode(removal);
+                        waves.removed(removal.uid);
                     } else if (packet instanceof BlockSnapshotCallPacket) blocks++;
                     else if (packet instanceof ConstructFinishCallPacket) places++;
                     else if (packet instanceof DeconstructFinishCallPacket) breaks++;
@@ -330,6 +351,7 @@ public final class BenchLoadN {
         int seconds = Integer.parseInt(args[4]);
         int ramp = Integer.parseInt(args[5]);
         build = args[6].equals("build");
+        if (args[6].equals("waves")) waves = new BenchWaves();
         if (args[6].equals("flight")) flight = new BenchFlight(players);
         // Exercise full cycles during warm-up, including JVM compilation, and
         // leave the same empty cells for the first measured construction.
@@ -383,6 +405,7 @@ public final class BenchLoadN {
                     group.bytes.sum(), group.decoded.sum(), group.compressed.sum());
             }
             if (flight != null) flight.report();
+            if (waves != null) waves.report();
             System.out.printf("WEAPONS %b %d %d%n", firing, unexpected.sum(), fireballs.sum());
             System.out.printf("RESULT %d %d %d %d%n", tx.sum(), rx.sum(), maxLate / 1000, bots.get(0).enemies);
             for (var b : bots) {

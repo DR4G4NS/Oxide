@@ -23,9 +23,9 @@ import zipfile
 import zlib
 
 if __package__:
-    from .report import ARENAS, validate_arena, validate_flight
+    from .report import ARENAS, WAVE_FIELDS, validate_arena, validate_flight, validate_waves
 else:
-    from report import ARENAS, validate_arena, validate_flight
+    from report import ARENAS, WAVE_FIELDS, validate_arena, validate_flight, validate_waves
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -136,6 +136,12 @@ def parse_clients(raw, args, count):
                 raise ValueError(f"invalid traffic sample {value}")
             traffic[group] = {"packets": packets, "bytes": size,
                               "decoded_bytes": plain, "lz4_packets": compressed}
+        if name == "WAVES":
+            if args.workload != "waves" or "waves" in data:
+                raise ValueError(f"unexpected wave trace {value}")
+            phases, spawns, units, disabled, *counts = value.split()
+            fields = (phases, int(spawns), units, disabled, *map(int, counts))
+            data["waves"] = dict(zip(WAVE_FIELDS, fields, strict=True))
         if name == "FLIGHT":
             assigned, complete, samples, corrections, rms = value.split()
             if args.workload != "flight" or "flight" in data:
@@ -167,6 +173,8 @@ def parse_clients(raw, args, count):
             or any(bot[0] != i or bot[1] != args.duration * args.hz or bot[3] != args.duration
                    or not all(bot[4:7]) for i, bot in enumerate(bots))):
         raise ValueError("incomplete map, join, snapshot or latency samples")
+    if args.workload == "waves":
+        validate_waves(data.get("waves"), args.map, data["enemies"])
     if args.workload == "flight":
         validate_flight(data.get("flight"), count)
     if args.workload == "build" and any(not all((b[2], b[8], b[9])) for b in bots):
@@ -240,13 +248,23 @@ def capture(server, clients, log, count, args, folder):
     if start != "BENCH_START":
         raise RuntimeError(f"clients failed to start, see {log.name}")
     samples = [first]
+    # Space eight console waves evenly between the start and end signals.
+    # Keep the one-second CPU/RSS sampling clock independent of those writes.
+    sent = 0
     while True:
         if server.poll() is not None or time.monotonic() > first[0] + args.duration + 20:
             raise RuntimeError(f"server died or window stalled, see {folder}")
+        sample_at = samples[-1][0] + 1
+        wave_at = first[0] + args.duration * (sent + 1) / 9 if args.workload == "waves" and sent < 8 else math.inf
         try:
-            name, last = signals.get(timeout=1)
+            name, last = signals.get(timeout=max(0, min(sample_at, wave_at) - time.monotonic()))
         except queue.Empty:
-            samples.append(sample(server.pid))
+            if wave_at <= sample_at:
+                server.stdin.write("runwave\n")
+                server.stdin.flush()
+                sent += 1
+            else:
+                samples.append(sample(server.pid))
             continue
         if name != "BENCH_END":
             raise RuntimeError(f"clients failed during measurement, see {log.name}")
@@ -309,7 +327,7 @@ def main():
     parser.add_argument("--previous", action="store_true")
     parser.add_argument("--players", type=int, nargs="+", default=[8, 32])
     parser.add_argument("--map", choices=sorted(ARENAS), default="maze")
-    parser.add_argument("--workload", choices=["build", "idle", "flight"], default="build")
+    parser.add_argument("--workload", choices=["build", "idle", "flight", "waves"], default="build")
     parser.add_argument("--duration", type=int, default=60)
     parser.add_argument("--warmup", type=int, default=10)
     parser.add_argument("--hz", type=int, default=10)
@@ -322,6 +340,8 @@ def main():
     if not (1 <= min(args.players) <= max(args.players) <= 500 and 8 <= args.duration <= 86400
             and 1 <= args.hz <= 40 and 0 <= args.ramp_ms <= 1000 and args.warmup >= 1 and args.trials >= 1):
         parser.error("use 1–500 clients, 8–86400 s, 1–40 Hz, 0–1000 ms ramp, positive warmup/trials")
+    if args.workload == "waves" and args.duration < 18:
+        parser.error("eight manual waves require at least 18 seconds")
     cpus = sorted(os.sched_getaffinity(0))
     if len(cpus) < 2:
         parser.error("requires at least two available CPUs")
@@ -342,7 +362,7 @@ def main():
     if not args.no_build:
         subprocess.run(["cargo", "build", "--locked", "--release", "--bin", "oxide"], cwd=ROOT, check=True)
     subprocess.run(["javac", "-cp", jars[0], "-d", classes, HERE / "BenchLoadN.java",
-                    HERE / "BenchFlight.java"], check=True)
+                    HERE / "BenchFlight.java", HERE / "BenchWaves.java"], check=True)
     source = out / f"{args.map}.msav"
     entry = f"maps/default/{source.name}"
     with zipfile.ZipFile(jars[1]) as headless, zipfile.ZipFile(jars[0]) as client:

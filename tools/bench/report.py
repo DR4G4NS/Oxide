@@ -36,6 +36,30 @@ def validate_arena(data, arena, workload, count):
                 raise ValueError("invalid work site")
 
 
+# Expected non-campaign sandbox populations for waves one through eight.
+# A Dagger on Domain receives UnitEnvDeath and UnitDestroy on its first turn.
+WAVE_GROUPS = {
+    "archipelago": ("risso=13", "-", 13, 0),
+    "maze": ("crawler=11,dagger=20,mace=1", "-", 32, 0),
+    "domain": ("avert=9,merui=16,stell=20", "dagger=12", 45, 12),
+}
+WAVE_FIELDS = ("phases", "spawns", "units", "disabled", "rejections", "transient", "seen", "moved", "samples")
+
+
+def validate_waves(trace, arena, peak):
+    if not isinstance(trace, dict) or set(trace) != set(WAVE_FIELDS):
+        raise ValueError("missing wave trace")
+    units, disabled, count, rejected = WAVE_GROUPS[arena]
+    if (trace["phases"] != "1,2,3,4,5,6,7,8,9" or trace["spawns"] != 1
+            or trace["units"] != units or trace["disabled"] != disabled
+            or trace["seen"] != count or trace["rejections"] != rejected
+            or any(type(trace[key]) is not int for key in ("spawns", *WAVE_FIELDS[4:]))
+            or not 0 <= trace["transient"] <= rejected or not 0 < trace["moved"] <= count
+            or trace["samples"] < count + trace["moved"]
+            or type(peak) is not int or not 0 < peak <= count + rejected):
+        raise ValueError("unexpected wave, movement or environmental death evidence")
+
+
 def validate_flight(metrics, count):
     if (not isinstance(metrics, dict)
             or not all(type(metrics.get(key)) is int for key in FLIGHT_FIELDS[:-1])
@@ -67,6 +91,10 @@ def rows(report):
             if len(arena) not in (5, 6):
                 validate_arena(entry, config["map"], config["workload"], count)
             sites = entry.get("SITES") if config["workload"] == "build" else None
+            if config["workload"] == "waves":
+                validate_waves(entry.get("waves"), config["map"], entry.get("enemies"))
+            elif "waves" in entry:
+                raise ValueError("unexpected wave evidence")
             if config["workload"] == "flight":
                 validate_flight(entry.get("flight"), count)
             elif "flight" in entry:
@@ -111,6 +139,8 @@ def rows(report):
                 "entity_lz4_packets": traffic.get("entity", {}).get("lz4_packets", ""),
                 **{name: entry.get(name, "") for name in weapon_data},
                 **{f"flight_{key}": entry.get("flight", {}).get(key, "") for key in FLIGHT_FIELDS},
+                **{f"wave_{key}": entry.get("waves", {}).get(key, "") for key in WAVE_FIELDS},
+                "peak_enemies": entry.get("enemies", ""),
                 "preview_packets": entry.get("traffic", {}).get("preview", {}).get("packets", ""),
                 "states_s_client": round(entry["state_packets"] / count / config["duration"], 3),
                 **{key: entry[key] for key in ("pings", "replies", "min_states", "min_blocks", "max_state_gap_ms",
