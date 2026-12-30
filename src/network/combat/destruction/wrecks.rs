@@ -171,6 +171,9 @@ fn advance_wreck(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32, id: 
     w.vy *= friction;
     w.drag = 0.01;
     w.unit.elevation = w.elevation;
+    if stats.mine_tier >= 0 {
+        crate::network::units::mining::falling_work(world, &mut w.unit, dt);
+    }
     if stats.build_speed > 0. {
         crate::network::simulation::units::builder::falling_work(world, out, &mut w.unit, dt);
     }
@@ -202,7 +205,14 @@ fn advance_wreck(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32, id: 
             w.unit.elevation = w.elevation;
             w.unit.velocity_x = w.vx;
             w.unit.velocity_y = w.vy;
-            super::super::aim::command::descending(world, out, &mut w.unit, dt);
+            if matches!(
+                w.unit.authority,
+                crate::network::world::UnitAuthority::Logic { .. }
+            ) {
+                crate::network::units::descending_logic(world, &mut w.unit, dt);
+            } else {
+                super::super::aim::command::descending(world, out, &mut w.unit, dt);
+            }
             w.vx = w.unit.velocity_x;
             w.vy = w.unit.velocity_y;
         }

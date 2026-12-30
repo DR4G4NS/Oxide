@@ -48,7 +48,11 @@ impl Mining {
             .map(|r| (*r.key(), *r.value()))
             .collect();
         routes.retain(|(id, _)| {
-            let kind = world.enemies.get(id).map(|u| u.unit_type);
+            let kind = world
+                .enemies
+                .get(id)
+                .map(|u| u.unit_type)
+                .or_else(|| world.descending_controller(*id).map(|u| u.unit_type));
             let command = world.unit_orders.get(id).map(|o| o.command);
             kind.is_some_and(|k| active(k, command))
         });
@@ -56,7 +60,11 @@ impl Mining {
         let pending = world.game_state.extras.pending_mined_items.lock().clone();
         let deliveries = pending
             .into_iter()
-            .filter(|d| d.avatar.is_none() && world.enemies.contains_key(&d.unit_id))
+            .filter(|d| {
+                d.avatar.is_none()
+                    && (world.enemies.contains_key(&d.unit_id)
+                        || world.descending_controller(d.unit_id).is_some())
+            })
             .map(|d| Delivery {
                 id: d.unit_id,
                 item: d.item,

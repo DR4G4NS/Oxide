@@ -115,6 +115,39 @@ pub(crate) fn retreat(
     false
 }
 
+/// A CommandAI delegates repair, rebuilding and assistance to another
+/// controller. Only a change of command constructs that controller and
+/// initializes its two intervals. The mounts stay on the unit.
+pub(crate) fn work_command(world: &DynamicWorld, u: &EnemyUnit, command: u8) {
+    let weapons = &world.game_state.extras.weapons;
+    if !(1..=3).contains(&command) {
+        if let Some(mut state) = weapons.get_mut(&u.id) {
+            state.work_command = None;
+        }
+        return;
+    }
+    if weapons
+        .get(&u.id)
+        .is_some_and(|w| w.work_command == Some(command))
+    {
+        return;
+    }
+    let now = *world.game_state.simulation_time.read();
+    let phase = crate::network::units::controller_phase(world);
+    let mut w = weapons
+        .entry(u.id)
+        .or_insert_with(|| crate::state::weapons::Armament::new(u.unit_type));
+    w.work_command = Some(command);
+    w.tracking = Tracking {
+        scan_time: now - phase,
+        ..Default::default()
+    };
+    w.support = Support {
+        scan_time: now - phase,
+        ..Default::default()
+    };
+}
+
 /// A repair order uses a single acquisition timer. The damaged-tile
 /// search resets it before the ordinary combat scan could become due.
 /// The target point survives healing and removal up to the next scan.
@@ -125,59 +158,80 @@ pub(crate) fn repair(
     order: &UnitOrder,
     dt: f32,
 ) -> bool {
-    let Some(stats) = unit_stats(snapshot.unit_type) else {
+    let mut u = snapshot.clone();
+    waypoint::begin(world, out, &mut u, dt);
+    let active = repair_work(world, out, &mut u, order, dt, false);
+    active
+        || (u.x, u.y, u.velocity_x, u.velocity_y)
+            != (
+                snapshot.x,
+                snapshot.y,
+                snapshot.velocity_x,
+                snapshot.velocity_y,
+            )
+}
+
+pub(super) fn repair_work(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    u: &mut EnemyUnit,
+    order: &UnitOrder,
+    dt: f32,
+    descending: bool,
+) -> bool {
+    let Some(stats) = unit_stats(u.unit_type) else {
         return false;
     };
     let weapons = &world.game_state.extras.weapons;
     let mut state = weapons
-        .get(&snapshot.id)
-        .filter(|w| w.kind == snapshot.unit_type)
+        .get(&u.id)
+        .filter(|w| w.kind == u.unit_type)
         .map(|w| w.support)
         .unwrap_or_default();
-    let mut u = snapshot.clone();
-    waypoint::begin(world, out, &mut u, dt);
     let now = *world.game_state.simulation_time.read();
     if due(&mut state.scan_time, now, 15.) {
-        state.goal = repair_site(world, &u);
+        state.goal = repair_site(world, u);
     }
     let hold = order.stances & (1 << 6) != 0;
     let mut aim = None;
     if let Some((x, y)) = state.goal {
         state.retreat = 0.;
         if within(u.x, u.y, x, y, stats.range) {
-            let point = super::super::pointer(&u, (x, y));
+            let point = super::super::pointer(u, (x, y));
             world.weapon_aims.insert((false, u.id), point);
             aim = Some(point);
         }
         if !hold {
             let radius = stats.range * 0.65;
             if stats.circle_target {
-                attack_circle(world, &mut u, Target::position(x, y), &mut false, dt);
+                attack_circle(world, u, Target::position(x, y), &mut false, dt);
             } else if !within(u.x, u.y, x, y, radius) {
-                steering::approach(world, &mut u, (x, y), radius, 100., true, dt);
+                steering::approach(world, u, (x, y), radius, 100., true, dt);
             }
         }
         if !stats.circle_target {
             let rotation = arc_angle(x - u.x, y - u.y);
-            steering::look(&mut u, rotation, dt);
+            steering::look(u, rotation, dt);
         }
     } else {
         state.idle += dt;
         if hold {
             state.retreat = 0.;
         } else {
-            retreat(world, &mut u, &mut state, now, dt, false);
+            retreat(world, u, &mut state, now, dt, false);
         }
     }
-    waypoint::commit(world, &u);
-    let fired = mounts::update_with(world, out, &u, dt, velocity(world, u.id, dt), |w, m| {
+    if !descending {
+        waypoint::commit(world, u);
+    }
+    let fired = mounts::update_with(world, out, u, dt, velocity(world, u.id, dt), |w, m| {
         let point = if let Some(p) = aim {
             p
         } else if state.goal.is_none()
             && state.idle >= 300.
             && angle_distance(m.rotation, w.base_rotation) > 0.01
         {
-            let axis = mounts::axis(&u, w);
+            let axis = mounts::axis(u, w);
             let offset = crate::game::offset_degrees(u.rotation + w.base_rotation, 5.);
             (axis.0 + offset.0, axis.1 + offset.1)
         } else {
@@ -192,15 +246,7 @@ pub(crate) fn repair(
     if let Some(mut w) = weapons.get_mut(&u.id) {
         w.support = state;
     }
-    fired
-        || state.goal.is_some()
-        || (u.x, u.y, u.velocity_x, u.velocity_y)
-            != (
-                snapshot.x,
-                snapshot.y,
-                snapshot.velocity_x,
-                snapshot.velocity_y,
-            )
+    fired || state.goal.is_some()
 }
 
 /// Builders can track a hostile unit while working. Firing resumes when

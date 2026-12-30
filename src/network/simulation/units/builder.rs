@@ -357,6 +357,27 @@ pub(crate) fn autonomous(
     true
 }
 
+pub(crate) fn descending_command(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    unit: &mut EnemyUnit,
+    command: u8,
+    dt: f32,
+) {
+    let mode = command_mode(world, unit, command);
+    step(world, out, unit, mode, dt, true);
+}
+
+fn command_mode(world: &DynamicWorld, snapshot: &EnemyUnit, command: u8) -> BuilderMode {
+    if prebuilding(world, snapshot) {
+        BuilderMode::Prebuild
+    } else if command == 3 {
+        BuilderMode::Assist
+    } else {
+        BuilderMode::Rebuild
+    }
+}
+
 pub(crate) fn update(
     world: &DynamicWorld,
     out: &dyn FrameEmit,
@@ -364,13 +385,7 @@ pub(crate) fn update(
     command: u8,
     dt: f32,
 ) -> bool {
-    let mode = if prebuilding(world, snapshot) {
-        BuilderMode::Prebuild
-    } else if command == 3 {
-        BuilderMode::Assist
-    } else {
-        BuilderMode::Rebuild
-    };
+    let mode = command_mode(world, snapshot, command);
     drive(world, out, snapshot, mode, dt)
 }
 
@@ -457,7 +472,7 @@ fn step(
     } else {
         contribute(world, out, u, &mut state.credit, dt, unlimited)
     };
-    if prebuild || core {
+    if !descending && (prebuild || core) {
         prebuild::advance(world, u, &mut state.prebuild, dt);
     }
     if u.elevation >= 0.09 {

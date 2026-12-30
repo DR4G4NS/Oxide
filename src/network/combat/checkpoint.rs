@@ -77,6 +77,7 @@ pub(crate) fn valid_armament(a: &Armament) -> bool {
     let s = &a.support;
     let g = &a.guidance;
     a.mounts.len() == weapon_mounts(a.kind).len()
+        && a.work_command.is_none_or(|c| (1..=3).contains(&c))
         && a.mounts.iter().all(valid_mount)
         && a.tracking.main.as_ref().is_none_or(durable)
         && s.goal.is_none_or(point)

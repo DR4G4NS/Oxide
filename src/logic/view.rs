@@ -303,16 +303,8 @@ impl<'a> WorldView<'a> {
     /// itself is checked when the processor issues an order. A retained
     /// reference never puts a removed unit back in the active group.
     pub fn bind_unit_object(&self, state: &mut ExecutorState, unit_id: i32) -> Option<i32> {
-        let live = self
-            .world
-            .enemies
-            .get(&unit_id)
-            .map(|u| (u.team, u.unit_type));
-        let (team, kind) = live
-            .or_else(|| {
-                crate::network::combat::avatar::body(self.world, unit_id)
-                    .map(|p| (p.team, p.unit_type))
-            })
+        let (team, kind) = self
+            .with_body(unit_id, |u, _| (u.team, u.unit_type))
             .or_else(|| state.unit_refs.get(&unit_id).copied())?;
         if (team == self.processor_team() || state.privileged)
             && crate::game::unit_types::unit_type_logic_controllable(kind)
@@ -339,12 +331,15 @@ impl<'a> WorldView<'a> {
     /// and the current controller of any non-logic unit.
     pub fn ucontrol_unbind(&self, state: &ExecutorState) {
         if let Some(id) = state.bound_unit {
-            if self.world.enemies.get(&id).is_some_and(|unit| {
-                matches!(
-                    unit.authority,
-                    crate::network::world::UnitAuthority::Logic { .. }
-                )
-            }) {
+            if self
+                .with_body(id, |unit, _| {
+                    matches!(
+                        unit.authority,
+                        crate::network::world::UnitAuthority::Logic { .. }
+                    )
+                })
+                .unwrap_or(false)
+            {
                 crate::network::units::release_logic_control(self.world, id);
             }
         }
@@ -564,9 +559,8 @@ impl<'a> WorldView<'a> {
             .entry(unit_id)
             .or_default()
             .mine_tile = None;
-        if let Some(mut unit) = self.world.enemies.get_mut(&unit_id) {
-            unit.build_plans.clear();
-        }
+        self.world
+            .edit_active_body(unit_id, |u| u.build_plans.clear());
     }
 
     /// ucontrol flag: sets the bound unit's logic flag.
@@ -574,9 +568,7 @@ impl<'a> WorldView<'a> {
         let Some(unit_id) = state.bound_unit else {
             return;
         };
-        if let Some(mut unit) = self.world.enemies.get_mut(&unit_id) {
-            unit.flag = value;
-        }
+        self.world.edit_active_body(unit_id, |u| u.flag = value);
     }
 
     pub fn ucontrol_boost(&self, state: &ExecutorState, enabled: bool) {

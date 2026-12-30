@@ -22,11 +22,7 @@ pub(super) fn update(
     mut snapshot: EnemyUnit,
     delta_ticks: f32,
 ) -> bool {
-    use crate::network::combat::aim::command::support::Defense;
     let unit_id = snapshot.id;
-    let Some(stats) = crate::game::unit_types::unit_stats(snapshot.unit_type) else {
-        return false;
-    };
     let dt = delta_ticks.max(0.);
     let drag = crate::network::combat::terrain_drag(world, &snapshot);
     integrate_world_velocity(world, out, &mut snapshot, dt, drag);
@@ -37,8 +33,32 @@ pub(super) fn update(
         live.velocity_x = snapshot.velocity_x;
         live.velocity_y = snapshot.velocity_y;
     }
+    command(world, out, &mut snapshot, dt, false)
+}
+
+pub(crate) fn descending(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    unit: &mut EnemyUnit,
+    dt: f32,
+) {
+    command(world, out, unit, dt, true);
+}
+
+fn command(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    snapshot: &mut EnemyUnit,
+    dt: f32,
+    descending: bool,
+) -> bool {
+    use crate::network::{combat::aim::command::support::Defense, units::mining};
+    let unit_id = snapshot.id;
+    let Some(stats) = crate::game::unit_types::unit_stats(snapshot.unit_type) else {
+        return false;
+    };
     let now = *world.game_state.simulation_time.read();
-    let stances = if unit_uses_command_ai(Some(world), &snapshot) {
+    let stances = if unit_uses_command_ai(Some(world), snapshot) {
         let mut order = world
             .unit_orders
             .entry(unit_id)
@@ -81,22 +101,24 @@ pub(super) fn update(
         });
     target.item_elapsed += dt;
     target.ore_elapsed += dt;
-    if let Some(tile) = target.mine_tile {
-        if !crate::network::units::mining::advance_mine_tile(world, &snapshot, tile, dt) {
-            target.mine_tile = None;
-        }
+    if !descending
+        && target
+            .mine_tile
+            .is_some_and(|tile| !mining::advance_mine_tile(world, snapshot, tile, dt))
+    {
+        target.mine_tile = None;
     }
-    steering::visuals(world, &mut snapshot, target.mine_tile, dt);
+    steering::visuals(world, snapshot, target.mine_tile, dt);
     if let Some(mut live) = world.enemies.get_mut(&unit_id) {
         live.x = snapshot.x;
         live.y = snapshot.y;
         live.rotation = snapshot.rotation;
     }
-    let aim = (stats.mounts > 0).then(|| Defense::prepare(world, &snapshot, now, dt, true));
-    let worked = work(world, out, &mut snapshot, stats, stances, target, dt);
+    let aim = (stats.mounts > 0).then(|| Defense::prepare(world, snapshot, now, dt, true));
+    let worked = work(world, out, snapshot, stats, stances, target, dt);
     // MinerAI inherits AIController.shouldFire, independently of the
     // parent's hold-fire stance. It follows the ore while aiming.
-    let fired = aim.is_some_and(|a| a.fire(world, out, &snapshot, false));
+    let fired = aim.is_some_and(|a| a.fire(world, out, snapshot, false));
     worked || fired
 }
 
@@ -122,10 +144,11 @@ fn work(
         world.mono_mining_targets.insert(unit_id, target);
         return false;
     }
+    let stack = |unit: &EnemyUnit| unit.items.iter().copied().find(|&(_, amount)| amount > 0);
     let (carried_item, carried_amount) = world
         .enemies
         .get(&unit_id)
-        .and_then(|unit| unit.items.iter().copied().find(|&(_, amount)| amount > 0))
+        .map_or_else(|| stack(snapshot), |unit| stack(&unit))
         .unwrap_or((-1, 0));
     if target.returning {
         target.mine_tile = None;
@@ -150,6 +173,7 @@ fn work(
         );
         target.returning = false;
         world.mono_mining_targets.insert(unit_id, target);
+        snapshot.clear_stack();
         if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
             unit.clear_stack();
         }
@@ -187,6 +211,7 @@ fn work(
     {
         target.mine_tile = None;
         world.mono_mining_targets.insert(unit_id, target);
+        snapshot.clear_stack();
         if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
             unit.clear_stack();
         }

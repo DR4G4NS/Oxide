@@ -97,6 +97,8 @@ pub(crate) struct Armament {
     pub tracking: Tracking,
     pub support: Support,
     pub guidance: WaveGuidance,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_command: Option<u8>,
 }
 
 impl Armament {
@@ -115,6 +117,7 @@ impl Armament {
             tracking: Tracking::default(),
             support: Support::default(),
             guidance: WaveGuidance::default(),
+            work_command: None,
         }
     }
 }

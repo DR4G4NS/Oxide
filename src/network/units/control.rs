@@ -378,45 +378,15 @@ pub(crate) fn update_logic_controller(
         update_flight_wobble(&mut unit, now, delta_ticks);
         builder::preferred(&mut unit, unlimited, mining, delta_ticks);
     }
-    let goal = order.target_x.zip(order.target_y);
-    match order.logic_control {
-        logic_control::MOVE | logic_control::PATHFIND => {
-            if let Some(point) = goal {
-                if order.logic_control == logic_control::PATHFIND && unit.elevation < 0.09 {
-                    let step = unit_orders::flow::request(world, &unit, point, point);
-                    if step.should_move {
-                        let near = (step.dest_x - point.0).abs() <= 4.1
-                            && (step.dest_y - point.1).abs() <= 4.1;
-                        logic_move_to(
-                            world,
-                            &mut unit,
-                            step.dest_x,
-                            step.dest_y,
-                            1.,
-                            if near { 30. } else { 0. },
-                            delta_ticks,
-                        );
-                    }
-                } else {
-                    logic_accelerate_toward(world, &mut unit, point.0, point.1, delta_ticks);
-                }
-            }
-        }
-        logic_control::APPROACH => {
-            if let Some(point) = goal {
-                let radius = f32::from_bits(order.target_id as u32);
-                steering::approach(world, &mut unit, point, radius - 7., 7., true, delta_ticks);
-            }
-        }
-        logic_control::AUTO_PATHFIND => auto_path(world, &mut unit, delta_ticks),
-        logic_control::STOP => unit.build_plans.clear(),
-        _ => {}
-    }
-    if !shoot
-        || crate::game::unit_types::unit_stats(unit.unit_type).is_some_and(|s| !s.omni_movement)
-    {
-        builder::preferred(&mut unit, unlimited, mining, delta_ticks);
-    }
+    steer_logic(
+        world,
+        &mut unit,
+        &order,
+        delta_ticks,
+        unlimited,
+        mining,
+        shoot,
+    );
     let Some(mut live) = world
         .enemies
         .get_mut(&unit.id)
@@ -432,6 +402,105 @@ pub(crate) fn update_logic_controller(
         live.build_plans = unit.build_plans;
     }
     true
+}
+
+/// A native load can restore a LogicAI, or a processor can take over a
+/// valid descending aircraft. Position, drag and builder work have
+/// already run in its group slot. Advance this controller's clock here
+/// because the normal lease pass visits only the live unit map.
+pub(crate) fn descending_logic(world: &DynamicWorld, unit: &mut EnemyUnit, dt: f32) {
+    let UnitAuthority::Logic {
+        processor_pos,
+        processor_generation,
+        remaining_ticks,
+    } = unit.authority
+    else {
+        return;
+    };
+    let unlimited = crate::network::buildings::construction::work::unrestricted(world);
+    let (mining, shoot) = world
+        .game_state
+        .extras
+        .logic_controls
+        .get_mut(&unit.id)
+        .map(|mut c| {
+            c.tick(dt);
+            (c.mine_tile, c.aim.is_some_and(|a| a.shoot))
+        })
+        .unwrap_or_default();
+    if unit.elevation >= 0.09 {
+        update_flight_wobble(unit, *world.game_state.simulation_time.read(), dt);
+        crate::network::simulation::units::builder::preferred(unit, unlimited, mining, dt);
+    }
+    if remaining_ticks <= 0. || !processor_lease_valid(world, processor_pos, processor_generation) {
+        clear_replaced_controller(world, unit.id);
+        super::orders::reset_logic_clock(world, unit);
+        unit.authority = default_unit_authority(world, unit);
+        unit.mine_progress = 0.;
+        return;
+    }
+    unit.authority = UnitAuthority::Logic {
+        processor_pos,
+        processor_generation,
+        remaining_ticks: remaining_ticks - dt,
+    };
+    let order = world
+        .unit_orders
+        .get(&unit.id)
+        .map(|o| o.clone())
+        .unwrap_or_else(|| fresh_command_order(unit.id, 0));
+    steer_logic(world, unit, &order, dt, unlimited, mining, shoot);
+}
+
+fn steer_logic(
+    world: &DynamicWorld,
+    unit: &mut EnemyUnit,
+    order: &UnitOrder,
+    delta_ticks: f32,
+    unlimited: bool,
+    mining: Option<i32>,
+    shoot: bool,
+) {
+    use crate::network::simulation::units::builder;
+    let goal = order.target_x.zip(order.target_y);
+    match order.logic_control {
+        logic_control::MOVE | logic_control::PATHFIND => {
+            if let Some(point) = goal {
+                if order.logic_control == logic_control::PATHFIND && unit.elevation < 0.09 {
+                    let step = unit_orders::flow::request(world, unit, point, point);
+                    if step.should_move {
+                        let near = (step.dest_x - point.0).abs() <= 4.1
+                            && (step.dest_y - point.1).abs() <= 4.1;
+                        logic_move_to(
+                            world,
+                            unit,
+                            step.dest_x,
+                            step.dest_y,
+                            1.,
+                            if near { 30. } else { 0. },
+                            delta_ticks,
+                        );
+                    }
+                } else {
+                    logic_accelerate_toward(world, unit, point.0, point.1, delta_ticks);
+                }
+            }
+        }
+        logic_control::APPROACH => {
+            if let Some(point) = goal {
+                let radius = f32::from_bits(order.target_id as u32);
+                steering::approach(world, unit, point, radius - 7., 7., true, delta_ticks);
+            }
+        }
+        logic_control::AUTO_PATHFIND => auto_path(world, unit, delta_ticks),
+        logic_control::STOP => unit.build_plans.clear(),
+        _ => {}
+    }
+    if !shoot
+        || crate::game::unit_types::unit_stats(unit.unit_type).is_some_and(|s| !s.omni_movement)
+    {
+        builder::preferred(unit, unlimited, mining, delta_ticks);
+    }
 }
 
 fn auto_path(world: &DynamicWorld, unit: &mut EnemyUnit, dt: f32) {

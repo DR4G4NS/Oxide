@@ -16,9 +16,11 @@ use crate::{
 };
 use std::{fs, path::PathBuf};
 
+mod control;
 mod loader;
 mod orders;
 mod targets;
+mod work;
 
 fn body(out: &mut Vec<u8>, u: &EnemyUnit) {
     out.write_i(u.id).unwrap();

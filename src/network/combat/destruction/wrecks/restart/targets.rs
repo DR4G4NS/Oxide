@@ -10,7 +10,7 @@ use crate::network::{
 
 mod sensors;
 
-const TYPES: [i16; 20] = [
+pub(super) const TYPES: [i16; 20] = [
     15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 35, 36, 37, 50, 51, 52, 54, 58, 59, 60,
 ];
 

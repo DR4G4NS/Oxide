@@ -542,7 +542,7 @@ pub fn simulate_support_units(
     changed
 }
 
-mod miner;
+pub(crate) mod miner;
 pub use miner::simulate_mono_mining;
 #[cfg(test)]
 pub(crate) use miner::{miner_target_item, mono_target_item};

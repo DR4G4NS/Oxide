@@ -399,13 +399,24 @@ pub(in crate::network::combat) fn descending(
     if !crate::network::units::unit_uses_command_ai(Some(world), unit) {
         return wave::descending(world, out, unit, dt);
     }
-    steering::visuals(world, unit, None, dt);
-    let order = world
-        .unit_orders
-        .get(&unit.id)
-        .map(|o| o.clone())
-        .unwrap_or_else(|| crate::network::units::fresh_command_order(unit.id, 0));
-    steer(world, out, unit, order, dt, true);
+    use crate::network::{
+        simulation::units::{builder, miner},
+        units::unit_orders,
+    };
+    let order = unit_orders::current_order(world, unit);
+    support::work_command(world, unit, order.command);
+    match order.command {
+        1 => {
+            steering::visuals(world, unit, None, dt);
+            support::repair_work(world, out, unit, &order, dt, true);
+        }
+        2 | 3 => builder::descending_command(world, out, unit, order.command, dt),
+        4 => miner::descending(world, out, unit, dt),
+        _ => {
+            steering::visuals(world, unit, None, dt);
+            steer(world, out, unit, order, dt, true);
+        }
+    }
 }
 
 fn finish(world: &DynamicWorld, out: &dyn FrameEmit, order: &UnitOrder) {

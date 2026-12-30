@@ -127,9 +127,13 @@ impl WorldView<'_> {
                     range: range(&t)?,
                 })
             }
-            LObject::Unit(id) => {
-                let u = self.world.enemies.get(&id)?;
-                if u.health <= 0. || (!privileged && u.team != team) {
+            LObject::Unit(id) => self.with_body(id, |u, state| {
+                let valid = match state {
+                    BodyState::Falling { active } => active,
+                    BodyState::Standard => u.health > 0.,
+                    BodyState::Core => false,
+                };
+                if !valid || (!privileged && u.team != team) {
                     return None;
                 }
                 Some(Source {
@@ -139,7 +143,7 @@ impl WorldView<'_> {
                     y: u.y,
                     range: unit_stats(u.unit_type)?.max_range,
                 })
-            }
+            })?,
             _ => None,
         }
     }

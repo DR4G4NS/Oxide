@@ -122,7 +122,7 @@ mod orders;
 pub(crate) use orders::{
     acquire_logic_control, block_is_logic_processor, check_logic_control,
     clear_on_first_logic_takeover, clear_order_active_target, clear_replaced_controller,
-    clear_transient_logic_orders, default_unit_authority, fresh_command_order,
+    clear_transient_logic_orders, controller_phase, default_unit_authority, fresh_command_order,
     processor_lease_valid, queue_unit_target, refresh_logic_control, release_logic_control,
     reset_unit_authority, set_order_active_target, targets_equal, unit_bound_to_logic,
     unit_command_ai_reachable, unit_has_active_rts_command, unit_is_logic_controllable,
@@ -136,12 +136,12 @@ mod respawn_tests;
 #[cfg(test)]
 pub(crate) use control::apply_logic_unit_movement;
 pub(crate) use control::{
-    acquire_command_control, bound_chassis, bound_controlled, detach_unit_control,
-    integrate_unit_velocity, integrate_unit_velocity_drag, integrate_world_velocity,
-    logic_accelerate_toward, logic_move_at, logic_movement_snapshot, release_command_control,
-    switch_player_unit, switch_player_unit_with_snapshot, unit_move_physics,
-    unit_move_toward_angle, unit_possessed_by, update_flight_wobble, update_logic_controller,
-    LogicMovementSnapshot,
+    acquire_command_control, bound_chassis, bound_controlled, descending_logic,
+    detach_unit_control, integrate_unit_velocity, integrate_unit_velocity_drag,
+    integrate_world_velocity, logic_accelerate_toward, logic_move_at, logic_movement_snapshot,
+    release_command_control, switch_player_unit, switch_player_unit_with_snapshot,
+    unit_move_physics, unit_move_toward_angle, unit_possessed_by, update_flight_wobble,
+    update_logic_controller, LogicMovementSnapshot,
 };
 
 /// Official `UnitType` movement constants for LogicAI `moveAt`/`moveTo`.

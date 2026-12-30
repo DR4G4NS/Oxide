@@ -149,21 +149,23 @@ pub(super) fn receive(world: &DynamicWorld, transfer: MinedItem) -> bool {
             old.saturating_add(1).min(stats.item_capacity),
         );
     } else {
-        let Some(mut unit) = world.enemies.get_mut(&id) else {
+        let Some((owner, amount)) = world
+            .edit_active_body(id, |unit| {
+                let stats = unit_stats(unit.unit_type)?;
+                let old = unit
+                    .items
+                    .iter()
+                    .find(|&&(held, _)| held == item)
+                    .map_or(0, |entry| entry.1);
+                let amount = old.saturating_add(1).min(stats.item_capacity);
+                let owner = unit.authority;
+                unit.set_stack(item, amount);
+                Some((owner, amount))
+            })
+            .flatten()
+        else {
             return false;
         };
-        let Some(stats) = unit_stats(unit.unit_type) else {
-            return false;
-        };
-        let old = unit
-            .items
-            .iter()
-            .find(|&&(held, _)| held == item)
-            .map_or(0, |entry| entry.1);
-        let amount = old.saturating_add(1).min(stats.item_capacity);
-        let owner = unit.authority;
-        unit.set_stack(item, amount);
-        drop(unit);
         if let UnitAuthority::Player { player_id } = owner {
             mirror_stack(world, id, player_id, item, amount);
         }
@@ -206,15 +208,7 @@ pub(crate) fn tick(
     if !set_timer(world, s, if ready { 0. } else { progress }, false) {
         return false;
     }
-    // The mining effect and the two transfer coordinates share the
-    // simulation's random sequence even on a headless server.
-    let mut random = world.game_state.extras.destruction.lock();
-    let chance = 0.035 * added;
-    if chance >= 1. || random.rand.next_float() < chance {
-        random.rand.range(2.);
-        random.rand.range(2.);
-    }
-    drop(random);
+    super::sample_mining(world, added);
     if !ready {
         return false;
     }
@@ -231,10 +225,7 @@ pub(crate) fn tick(
     if deposit.is_none() && !accepts {
         return set_timer(world, s, 0., true);
     }
-    let (sx, sy) = {
-        let mut random = world.game_state.extras.destruction.lock();
-        (x + random.rand.range(4.), y + random.rand.range(4.))
-    };
+    let (sx, sy) = super::transfer_origin(world, x, y);
     if let Some((core, _, _)) = deposit {
         // addItem clamps a full matching stack before transferItemTo
         // removes the delivered piece.

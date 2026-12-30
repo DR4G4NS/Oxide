@@ -1639,6 +1639,17 @@ The Rust fixture repeats each case with a JSON restart before the target
 moves, then removes the target and compares two more turns.
 Run `cargo test --locked --lib aircraft_identity_survives_native_read -- --test-threads=1`.
 
+[CheckFallingControl](tools/inspect/CheckFallingControl.java) compares
+560 mlog programs in 80 flights. The four starting conditions are a
+live kill, a native reload, a foreign team and disabled unit control.
+The last two retry with world-processor privileges. Compare binding,
+`within`, `uradar`, `getBlock`, control, unbinding and the destruction
+of the processor itself. The 3,920 samples include 1,920 under LogicAI.
+Each sample compares position, rotation, velocity, altitude, vitals,
+flag, owner, timeout and the next random value. Rust also repeats
+each trace after restoring JSON at steps 12 and 31.
+Run `cargo test --locked --lib processors_bind_command -- --test-threads=1`.
+
 [CheckFallingBuild](tools/inspect/CheckFallingBuild.java) follows 36 more
 descents with small and large walls, insufficient copper, a nearby
 attacker, a team blueprint and prebuilding. Across 1,764 ticks and 1,800
@@ -1648,6 +1659,23 @@ Construction runs before the boundary correction and the landing test.
 A builder may spend its last tick on the wall even though its next
 controller update never runs. The traces also exercise the one-tile
 flight margin and velocity correction at the map edge.
+
+[CheckFallingWork](tools/inspect/CheckFallingWork.java) loads 92 more
+MSAV files with mining, repair, rebuild and assist orders. It checks
+4,600 states including motion, aim, the beam timer, deliveries, copper
+spent, the actual near or distant site, both build counters and the next
+Arc random draw. The cores receive 520 lead, 35 copper walls reach
+completion and the repair mounts shoot in 335 samples. Every trace also
+runs with three JSON restarts. In 33 of the 276 restarts an item is still
+in transit. Run
+`cargo test --locked --lib descending_workers_keep_actual_ore -- --test-threads=1`.
+
+Each case starts with fresh placement timestamps. A visible placement
+can draw a random pitch on the headless server, independently of game
+ticks. Calls within 32 ms do not advance the clock. A gap of at least
+480 ms draws again. The [clock test](src/state/destruction.rs) covers
+the boundaries without sleeping. Schedules on separate hosts can yield
+different sequences.
 
 [CheckFallingLoader](tools/inspect/CheckFallingLoader.java) follows a
 Manifold bound to a real unit cargo loader. Eight scenarios compare

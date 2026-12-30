@@ -95,8 +95,20 @@ CommandAI can receive orders and run its weapons after the descent step. It uses
 steering code without integrating velocity twice. The aircraft keeps
 its group slot and mount timers until it lands. The
 optional JSON `falls` entries preserve transient drag, this movement
-state and pending orphan removal. The payload step runs at the carrier's current pose, even
-during a fall. Building cargo is evaluated at impact.
+state and pending orphan removal. A processor may bind a visible aircraft
+but can only take over a valid controller. [LogicAI](src/network/units/control.rs)
+advances its own lease inside the descent turn. It shares steering with
+live units after the fall step has integrated velocity. Releasing control
+starts new search intervals. The optional `work_command` field on
+the weapon state identifies an active repair, rebuild or assist controller
+so JSON can resume its clock. [Mining](src/network/units/mining.rs)
+and construction run before impact. Both a player and an autonomous
+builder finishing a site update the objective and campaign counters.
+The [placement effect](src/network/buildings/construction.rs) uses a
+per-world monotonic clock for the pitch draw shared with combat. The
+last sound timestamp is transient. The payload step runs at the
+carrier's current pose, even during a fall. Building cargo is evaluated
+at impact.
 
 Portable buildings see their carrier's grid before their consumption
 update. [Drills](src/network/economy/drilling.rs), pumps and separators

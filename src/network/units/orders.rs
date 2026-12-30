@@ -126,13 +126,52 @@ pub(crate) fn unit_bound_to_logic(world: &DynamicWorld, unit_id: i32) -> bool {
         .is_some_and(|order| order.target_kind >= 6)
 }
 
+/// A native load can leave a valid controller on a descending unit.
+/// Read only the ownership fields here so an instruction never needs
+/// to clone a carrier's payloads or keep a guard while consulting a tile.
+fn subject(world: &DynamicWorld, id: i32) -> Option<(u8, i16, UnitAuthority)> {
+    if let Some(u) = world.enemies.get(&id) {
+        return (u.health > 0.).then_some((u.team, u.unit_type, u.authority));
+    }
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .visible_falls()
+        .find(|w| w.unit.id == id && w.controller_active && !w.orphan)
+        .map(|w| (w.unit.team, w.unit.unit_type, w.unit.authority))
+}
+
+impl DynamicWorld {
+    /// Change controller data or a held stack without switching entity
+    /// groups. The callback must only access the supplied body.
+    pub(crate) fn edit_active_body<T>(
+        &self,
+        id: i32,
+        apply: impl FnOnce(&mut EnemyUnit) -> T,
+    ) -> Option<T> {
+        if let Some(mut u) = self.enemies.get_mut(&id) {
+            return Some(apply(&mut u));
+        }
+        self.game_state
+            .extras
+            .destruction
+            .lock()
+            .wrecks
+            .iter_mut()
+            .find(|w| w.unit.id == id && w.controller_active && !w.orphan)
+            .map(|w| apply(&mut w.unit))
+    }
+}
+
 /// Rust counterpart of the `UnitController.isLogicControllable()`
 /// dispatch: Player => false, CommandAI => `!hasCommand()`, everything
 /// else (wave AI, LogicAI) => true. This is the authority-driven single
 /// source for logic-control eligibility; callers must not re-derive it
 /// from `unit_orders` key existence.
 pub(crate) fn unit_is_logic_controllable(world: &DynamicWorld, unit_id: i32) -> bool {
-    let authority = world.enemies.get(&unit_id).map(|unit| unit.authority);
+    let authority = subject(world, unit_id).map(|(_, _, a)| a);
     match authority {
         None | Some(UnitAuthority::Player { .. }) => false,
         Some(UnitAuthority::Command) => !unit_has_active_rts_command(world, unit_id),
@@ -185,19 +224,19 @@ pub(crate) fn acquire_logic_control(
             tile.generation
         })
         .unwrap_or(0);
-    if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
-        if matches!(unit.authority, UnitAuthority::Player { .. }) || unit.health <= 0.0 {
-            return false;
-        }
-        unit.authority = UnitAuthority::Logic {
-            processor_pos,
-            remaining_ticks,
-            processor_generation,
-        };
-        true
-    } else {
-        false
-    }
+    world
+        .edit_active_body(unit_id, |unit| {
+            if matches!(unit.authority, UnitAuthority::Player { .. }) {
+                return false;
+            }
+            unit.authority = UnitAuthority::Logic {
+                processor_pos,
+                remaining_ticks,
+                processor_generation,
+            };
+            true
+        })
+        .unwrap_or(false)
 }
 
 /// `LogicAI.logicControlTimeout` (LogicAI.java:18: `60f * 10f`) expressed in
@@ -258,9 +297,7 @@ pub(crate) fn clear_transient_logic_orders(world: &DynamicWorld, unit_id: i32) {
             order.target_id = -1;
         }
     }
-    if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
-        unit.mine_progress = 0.0;
-    }
+    world.edit_active_body(unit_id, |unit| unit.mine_progress = 0.);
 }
 
 /// Official `unit.clearBuilding()` (`BuilderComp.plans.clear()`, desktop
@@ -268,10 +305,35 @@ pub(crate) fn clear_transient_logic_orders(world: &DynamicWorld, unit_id: i32) {
 /// `checkLogicAI` path that runs it; a later processor refresh keeps the
 /// same LogicAI object and does not empty the queue.
 pub(crate) fn clear_builder_plans(world: &DynamicWorld, unit_id: i32) {
-    if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
+    world.edit_active_body(unit_id, |unit| {
         unit.cancel_restored_mining();
         unit.build_plans.clear();
-    }
+    });
+}
+
+/// AIController initializes two independent intervals even for LogicAI,
+/// whose processor commands do not use the ordinary target search.
+pub(crate) fn controller_phase(world: &DynamicWorld) -> f32 {
+    let mut state = world.game_state.extras.destruction.lock();
+    let phase = state.rand.next_float() * 40.;
+    state.rand.next_float();
+    phase
+}
+
+/// A reset to a fresh controller keeps the physical mounts. Its first
+/// automatic target search depends on the time of release.
+pub(super) fn reset_logic_clock(world: &DynamicWorld, unit: &EnemyUnit) {
+    let phase = controller_phase(world);
+    let now = *world.game_state.simulation_time.read();
+    let mut weapons = world
+        .game_state
+        .extras
+        .weapons
+        .entry(unit.id)
+        .or_insert_with(|| crate::state::weapons::Armament::new(unit.unit_type));
+    weapons.tracking.scan_time = now - phase;
+    weapons.guidance.initialized = crate::game::unit_types::unit_stats(unit.unit_type)
+        .is_some_and(|s| s.wave_ai != crate::game::unit_types::WaveAI::Builder);
 }
 
 /// First-acquisition cleanup of `UnitControlI.checkLogicAI` when the unit
@@ -280,6 +342,7 @@ pub(crate) fn clear_builder_plans(world: &DynamicWorld, unit_id: i32) {
 /// `unit.clearBuilding()`, and a brand-new LogicAI (empty control/plan/
 /// aim). Maps to dropping kinds 6-9, `mine_progress`, and `build_plans`.
 pub(crate) fn clear_on_first_logic_takeover(world: &DynamicWorld, unit_id: i32) {
+    controller_phase(world);
     clear_controller_memory(world, unit_id);
     clear_builder_plans(world, unit_id);
 }
@@ -335,21 +398,15 @@ pub(crate) fn check_logic_control(
     let Some(unit_id) = bound_unit else {
         return false;
     };
-    let Some(unit) = world.enemies.get(&unit_id) else {
+    let Some((unit_team, _, authority)) = subject(world, unit_id) else {
         return false;
     };
-    // unit.isValid(): dead units (health <= 0) are never controlled.
-    if unit.health <= 0.0 {
-        return false;
-    }
-    let unit_team = unit.team;
-    let remaining = match unit.authority {
+    let remaining = match authority {
         UnitAuthority::Logic {
             remaining_ticks, ..
         } => Some(remaining_ticks),
         _ => None,
     };
-    drop(unit);
     if unit_team != processor_team && !privileged {
         return false;
     }
@@ -401,15 +458,21 @@ pub(crate) fn check_logic_control(
 /// permanently lock the unit out of `isLogicControllable()`.
 pub(crate) fn release_logic_control(world: &DynamicWorld, unit_id: i32) {
     clear_replaced_controller(world, unit_id);
-    let Some(snapshot) = world.enemies.get(&unit_id).map(|unit| unit.clone()) else {
+    let Some(snapshot) = world
+        .enemies
+        .get(&unit_id)
+        .map(|unit| unit.clone())
+        .or_else(|| world.descending_controller(unit_id))
+    else {
         return;
     };
     let default = default_unit_authority(world, &snapshot);
-    if let Some(mut live) = world.enemies.get_mut(&unit_id) {
+    reset_logic_clock(world, &snapshot);
+    world.edit_active_body(unit_id, |live| {
         if !matches!(live.authority, UnitAuthority::Player { .. }) {
             live.authority = default;
         }
-    }
+    });
 }
 
 fn clear_controller_memory(world: &DynamicWorld, unit_id: i32) {
@@ -421,6 +484,7 @@ fn clear_controller_memory(world: &DynamicWorld, unit_id: i32) {
         weapons.tracking = Default::default();
         weapons.guidance = Default::default();
         weapons.support = Default::default();
+        weapons.work_command = None;
         weapons.turning_away = false;
     }
     clear_transient_logic_orders(world, unit_id);
@@ -428,10 +492,8 @@ fn clear_controller_memory(world: &DynamicWorld, unit_id: i32) {
 
 pub(crate) fn clear_replaced_controller(world: &DynamicWorld, unit_id: i32) {
     clear_controller_memory(world, unit_id);
-    let default_command = world
-        .enemies
-        .get(&unit_id)
-        .map(|unit| crate::network::economy::default_unit_command(unit.unit_type));
+    let default_command = subject(world, unit_id)
+        .map(|(_, kind, _)| crate::network::economy::default_unit_command(kind));
     if let (Some(mut order), Some(default_command)) =
         (world.unit_orders.get_mut(&unit_id), default_command)
     {
