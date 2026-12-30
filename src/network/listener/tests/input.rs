@@ -32,7 +32,7 @@ fn deposit_from_connection(
         &mut local,
         CORE,
         Action::Deposit,
-        &mut ChatRateLimiter::new(),
+        &ChatRateLimiter::new(),
         std::time::Instant::now(),
         |_, _| Ok(true),
     )
