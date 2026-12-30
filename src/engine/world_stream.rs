@@ -2,6 +2,7 @@ pub(crate) mod entity_content;
 pub(crate) mod exploration;
 pub(crate) mod markers;
 mod plans;
+mod template;
 use byteorder::{BigEndian, ReadBytesExt, WriteBytesExt};
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
@@ -634,14 +635,9 @@ pub fn replace_map_from_msav(
     compressed_template: &[u8],
     compressed_msav: &[u8],
 ) -> std::io::Result<Vec<u8>> {
-    let mut template = decompress_limited(compressed_template, "world stream")?;
-    let (metadata_start, metadata_end) = locate_network_metadata_range(&template)?;
-    let (content_start, content_end) = locate_network_content_range(&template)?;
-    let (map_start, map_end) = locate_network_map_range(&template)?;
-    let tail = locate_trailing_sections(&template, map_end)?;
+    let sections = template::sections(compressed_template)?;
     let extracted = extract_msav_regions(compressed_msav)?;
-    let map = extracted.map;
-    let msav_content = extracted.content;
+    let map = &extracted.map;
     let mut metadata = metadata_from_msav_meta(&extracted.meta)?;
     // SaveVersion records the title in mapname. NetworkIO sends a Map
     // with a name tag, even if the save has no matching installed editor map.
@@ -665,15 +661,7 @@ pub fn replace_map_from_msav(
         ));
     }
 
-    // Splice from the end of the stream backwards so earlier offsets stay valid:
-    // markers + custom chunks, then team blocks, then map, content and metadata.
-    let mut markers_and_custom = extracted.markers;
-    markers_and_custom.extend_from_slice(&extracted.custom);
-    template.splice(tail.markers_start.., markers_and_custom);
-    template.splice(tail.plans, extracted.team_blocks);
-    template.splice(map_start..map_end, map);
-    template.splice(content_start..content_end, msav_content);
-    template.splice(metadata_start..metadata_end, encoded_metadata);
+    let template = sections.assemble(&encoded_metadata, &extracted);
     let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
     encoder.write_all(&template)?;
     let compressed = encoder.finish()?;
@@ -2474,6 +2462,34 @@ mod tests {
                 "short base {len}"
             );
         }
+    }
+
+    #[test]
+    fn map_import_keeps_the_template_player_and_revalidates_every_save() {
+        let embedded = embedded_template();
+        let plans = TeamBlocks::default().encode().unwrap();
+        let mut map = short_format_map_with_building();
+        let first = fixture_msav_v4(&plans, &map, "first");
+        let second = fixture_msav_v4(&plans, &map, "second");
+        let base = replace_map_from_msav(embedded, &first).unwrap();
+        let named = personalize(embedded, 721, "Oxide 🛠", 0x129bfaff).unwrap();
+        let modified = replace_map_from_msav(&named, &second).unwrap();
+        assert_eq!(inspect(&modified).unwrap(), inspect(&named).unwrap());
+        assert_ne!(inspect(&modified).unwrap(), inspect(&base).unwrap());
+        assert_eq!(inspect_map(&base).unwrap(), inspect_map(&modified).unwrap());
+        assert!(inspect_metadata(&modified)
+            .unwrap()
+            .tags
+            .iter()
+            .any(|(name, value)| name == "name" && value == "second"));
+        let mut copy = embedded.to_vec();
+        assert_eq!(replace_map_from_msav(&copy, &first).unwrap(), base);
+        copy[0] ^= 0xff;
+        assert!(replace_map_from_msav(&copy, &first).is_err());
+        map.push(0);
+        let invalid = fixture_msav_v4(&plans, &map, "bad");
+        assert!(replace_map_from_msav(embedded, &invalid).is_err());
+        assert_eq!(replace_map_from_msav(embedded, &first).unwrap(), base);
     }
 
     #[test]
