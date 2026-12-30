@@ -37,6 +37,45 @@ fn velocity(world: &DynamicWorld, id: i32, dt: f32) -> Point {
     (v.0 / dt, v.1 / dt)
 }
 
+/// Coordinates and pooled bullets are Teamc targets without an attack
+/// order. A fresh AI may reuse a mount's reference before its first scan.
+fn retained(
+    world: &DynamicWorld,
+    team: u8,
+    m: &mut crate::state::weapons::Mount,
+    axis: Point,
+    range: f32,
+    dt: f32,
+    keep: bool,
+) -> Option<Target> {
+    if m.logic_point.is_none() && m.logic_bullet.is_none() {
+        return None;
+    }
+    if keep {
+        if let Some((x, y)) = m.logic_point {
+            let t = Target::position(x, y);
+            if t.within(axis, range) {
+                return Some(t);
+            }
+        }
+        if let Some((sample, _)) = m
+            .logic_bullet
+            .and_then(|id| crate::state::destruction::BulletSample::read(world, id))
+        {
+            let mut t = Target::from_bullet(sample);
+            if team != sample.team && t.within(axis, range) {
+                if dt > 0. {
+                    t.velocity = (t.velocity.0 / dt, t.velocity.1 / dt);
+                }
+                return Some(t);
+            }
+        }
+    }
+    m.logic_point = None;
+    m.logic_bullet = None;
+    None
+}
+
 impl Sight {
     fn get(world: &DynamicWorld, team: u8, lock: Lock, dt: f32) -> Option<Self> {
         let mut target = targeting::attack_lock(world, team, lock)?;
@@ -224,15 +263,16 @@ impl Search<'_> {
                 };
                 m.lock = sight.map(|t| t.lock);
                 m.idle = idle;
-                // A new controller owns no main target. Independent mounts
-                // retain a valid coordinate through the first scan interval.
-                m.logic_point = m.logic_point.filter(|&(x, y)| {
-                    !s.single_target && !scan && Target::position(x, y).within(axis, w.range)
-                });
-                if let Some(t) = sight
-                    .map(|s| s.target)
-                    .or_else(|| m.logic_point.map(|(x, y)| Target::position(x, y)))
-                {
+                let prior = retained(
+                    self.world,
+                    view.team,
+                    m,
+                    axis,
+                    w.range,
+                    self.dt,
+                    !s.single_target && !scan,
+                );
+                if let Some(t) = sight.map(|s| s.target).or(prior) {
                     let point =
                         predict(self.world.game_state.simulation_version, view, t, w.bullet);
                     let rotate = (!self.building && t.within(axis, w.range))

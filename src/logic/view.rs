@@ -426,6 +426,12 @@ impl<'a> WorldView<'a> {
         let Some(unit_id) = state.bound_unit else {
             return;
         };
+        let building = match *target {
+            LObject::Building(pos) => {
+                Some((pos, self.world.tiles.get(&pos).map_or(0, |t| t.generation)))
+            }
+            _ => None,
+        };
         let (unit, bullet, target) = match *target {
             LObject::Unit(id) => (Some(id), None, Target::sample_unit(self.world, id)),
             LObject::Bullet(id) => (None, Some(id), Target::sample_bullet(self.world, id)),
@@ -450,6 +456,7 @@ impl<'a> WorldView<'a> {
             .or_default();
         controller.aim = Some(LogicAim {
             unit: unit.filter(|_| target.is_some()),
+            building: building.filter(|_| target.is_some()),
             bullet: bullet.filter(|_| target.is_some()),
             target,
             shoot,
@@ -612,6 +619,7 @@ impl<'a> WorldView<'a> {
                 .entry(id)
                 .or_default()
                 .aim = Some(crate::state::game_state::LogicAim {
+                building: None,
                 target: Some(crate::network::combat::aim::Target::position(
                     x as f32 * 8.0,
                     y as f32 * 8.0,

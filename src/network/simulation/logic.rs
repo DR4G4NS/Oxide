@@ -154,6 +154,7 @@ pub(super) fn finish_aim(
             return None;
         }
         Some(LogicAim {
+            building: None,
             target: Some(Target::position(order.target_x?, order.target_y?)),
             unit: (order.target_id >= 0).then_some(order.target_id),
             bullet: None,
@@ -189,13 +190,7 @@ pub(super) fn finish_aim(
     } else {
         aim.target
     };
-    let order = Orders {
-        target,
-        logic: Some(turn),
-        boost,
-        shoot: aim.shoot,
-        hold: false,
-    };
+    let order = Orders::logic(world, target, aim, boost, turn);
     let result = drive(world, out, snapshot, order, delta_ticks);
     controls.entry(snapshot.id).or_default().shooting = result.shooting;
 }

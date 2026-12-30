@@ -3,7 +3,7 @@
 use super::*;
 use crate::network::{combat::checkpoint::replay, units::collision};
 
-fn projectile(view: &WorldView) -> i32 {
+pub(super) fn projectile(view: &WorldView) -> i32 {
     let state = super::super::bullet::execute(
         view.world,
         "bullet mark @dagger 0 12 14 90 @crux null 12 1 1",

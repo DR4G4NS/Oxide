@@ -37,6 +37,7 @@ DUAL_EXPORTS = {
     "CheckPlayerHistory": ("players",),
     "CheckPlayerNames": ("display",),
     "CheckRedirects": ("redirect",),
+    "CheckReleasedTargets": ("released",),
     "CheckScathe": ("scathe", "air-scathe"),
     "CheckSkirmish": ("skirmish",),
     "CheckTurretFire": ("firing", "turret-control"),

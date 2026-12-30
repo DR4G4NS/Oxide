@@ -230,8 +230,35 @@ pub(super) fn repair_work(
     if !descending {
         waypoint::commit(world, u);
     }
+    // With no damaged building, RepairAI still lets existing weapon
+    // targets update the aim before it releases the firing trigger.
+    let mut prior_aim = None;
     let fired = mounts::update_with(world, out, u, dt, mounts::Shooter::Local, |w, m| {
+        let inherited =
+            if state.goal.is_none() && w.ai_controllable && !w.no_attack && !stats.single_target {
+                let axis = mounts::axis(u, w);
+                let sight = m
+                    .lock
+                    .and_then(|lock| Sight::get(world, u.team, lock, dt))
+                    .filter(|s| s.target.within(axis, w.range));
+                m.lock = sight.map(|s| s.lock);
+                let other = retained(world, u.team, m, axis, w.range, dt, true);
+                sight.map(|s| s.target).or(other).map(|t| {
+                    super::super::predict_step(
+                        world.game_state.simulation_version,
+                        u,
+                        t,
+                        w.bullet,
+                        (velocity(world, u.id, dt), 1.),
+                    )
+                })
+            } else {
+                None
+            };
         let point = if let Some(p) = aim {
+            p
+        } else if let Some(p) = inherited {
+            prior_aim = Some(p);
             p
         } else if state.goal.is_none()
             && state.idle >= 300.
@@ -249,6 +276,9 @@ pub(super) fn repair_work(
             rotate: aim.is_some(),
         }
     });
+    if let Some(p) = prior_aim {
+        world.weapon_aims.insert((false, u.id), p);
+    }
     if let Some(mut w) = weapons.get_mut(&u.id) {
         w.support = state;
     }

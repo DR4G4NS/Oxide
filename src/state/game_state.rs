@@ -217,6 +217,10 @@ pub(crate) struct LocatedTarget {
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug)]
 pub(crate) struct LogicAim {
     pub unit: Option<i32>,
+    /// Origin and generation distinguish a building from a later occupant
+    /// of the same tile, even when both have the same position.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub building: Option<(i32, u64)>,
     /// Separate from unit IDs and flight IDs. A processor reference
     /// follows the pooled object through reset and reuse.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -1042,6 +1042,19 @@ report 2,305 shooting turns, 2,972 boosted turns in flight and 97 shots.
 Run `cargo test --locked --lib logic_controller_turns -- --test-threads=1`
 and the `CheckLogicOrders` JAR comparison.
 
+[CheckReleasedTargets](tools/inspect/CheckReleasedTargets.java) compares
+the firing command, aim and rotation of each independent weapon after
+a processor issues `ucontrol targetp` and releases the unit. The 23 types
+include four single-target controls. Each type runs 12 cases with units,
+buildings, bullets or a point, including team changes, loss of range,
+removal and rebuilding at the same coordinates before or after handoff.
+Each case interrupts the Rust simulation four times through JSON. With
+weapons on cooldown the JARs report 6,624 turns, 25,056 mount samples
+and 2,936 shooting turns, 2,432 of them after release. These are trigger
+states. See the controller runs above for projectiles actually fired.
+Run `cargo test --locked --lib independent_mounts -- --test-threads=1`
+and the `CheckReleasedTargets` JAR comparison.
+
 [CheckLogicHarvest](tools/inspect/CheckLogicHarvest.java) compares mine tile,
 elapsed work, inventory, position, velocity and facing over 8,800 turns
 of 11 unit types. The 110 routes include copper floors and beryllium walls,

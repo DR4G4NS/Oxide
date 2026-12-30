@@ -549,6 +549,7 @@ fn mount_lead_and_range_under_logic_control_match_moving_and_point_targets() {
                             .or_default();
                         c.boost = boost;
                         c.aim = Some(LogicAim {
+                            building: None,
                             target: Some(sight),
                             unit: None,
                             bullet: None,

@@ -23,7 +23,8 @@ DEFAULT_COST = 4
 COST = {
     "CheckBattery": 31, "CheckAttackOrders": 30, "CheckWaveAI": 23,
     "CheckFormation": 19, "CheckRecovery": 16, "CheckLogicBuilders": 14,
-    "CheckMarch": 14, "CheckPlayerSites": 14, "CheckTurretHits": 14,
+    "CheckLogicOrders": 14, "CheckMarch": 14, "CheckPlayerSites": 14,
+    "CheckTurretHits": 14,
     "CheckFallingOrders": 13, "CheckOrderFlow": 13, "CheckSectorResume": 13,
     "CheckAssistOrders": 12, "CheckConvoy": 12, "CheckEscort": 12,
     "CheckSurfaceTurns": 12, "CheckBaseGrowth": 11, "CheckCampaign": 11,
@@ -34,11 +35,12 @@ COST = {
     "CheckDrills": 9, "CheckFallingBuild": 9, "CheckLaunch": 9,
     "CheckLiveRules": 9, "CheckMixedDefense": 9, "CheckPrebuild": 9,
     "CheckSavedPlans": 9, "CheckWreckContacts": 9, "CheckBuilderOrders": 8,
-    "CheckDeployment": 8, "CheckLogicOrders": 8, "CheckTurretFire": 8,
+    "CheckDeployment": 8, "CheckTurretFire": 8,
     "CheckWaypoints": 8, "CheckAirTurrets": 7, "CheckAssemblyFlight": 7,
     "CheckCarriers": 7, "CheckCoreBuilders": 7, "CheckDefeat": 7,
     "CheckForce": 7, "CheckLineCargo": 7, "CheckLiquidRouting": 7,
     "CheckMinerFlight": 7, "CheckPayloadProduction": 7, "CheckPossession": 7,
+    "CheckReleasedTargets": 7,
     "CheckSkirmish": 7, "CheckSquadOrders": 7, "CheckUnitLimits": 7,
 }
 

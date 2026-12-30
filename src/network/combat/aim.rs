@@ -130,14 +130,17 @@ impl Target {
     }
     pub(crate) fn sample_bullet(world: &DynamicWorld, id: i32) -> Option<Self> {
         let (motion, _) = crate::state::destruction::BulletSample::read(world, id)?;
-        Some(Self {
+        Some(Self::from_bullet(motion))
+    }
+    fn from_bullet(motion: crate::state::destruction::BulletSample) -> Self {
+        Self {
             point: (motion.x, motion.y),
             velocity: motion.delta,
             radius: motion
                 .kind
                 .map_or(0., |kind| bullet_collision(kind).hit_size * 0.5),
             elevation: 0.,
-        })
+        }
     }
 
     pub fn within(self, origin: Point, range: f32) -> bool {
@@ -253,7 +256,7 @@ fn predict_step(
 pub(crate) struct Orders {
     pub target: Option<Target>,
     /// LogicAI can aim at a point or at a specific body regardless of the weapon's mask.
-    pub logic: Option<crate::network::units::LogicTurn>,
+    pub logic: Option<LogicOrder>,
     /// A boosting LogicAI still looks at its target with the trigger held.
     pub boost: bool,
     pub shoot: bool,
@@ -261,7 +264,51 @@ pub(crate) struct Orders {
     pub hold: bool,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct LogicOrder {
+    turn: crate::network::units::LogicTurn,
+    lock: Option<crate::state::weapons::Lock>,
+    bullet: Option<i32>,
+}
+
 impl Orders {
+    pub(crate) fn logic(
+        world: &DynamicWorld,
+        target: Option<Target>,
+        aim: crate::state::game_state::LogicAim,
+        boost: bool,
+        turn: crate::network::units::LogicTurn,
+    ) -> Self {
+        use crate::state::weapons::{Lock, ProjectileHit};
+        let lock = aim
+            .unit
+            .map(|id| {
+                let hit = if world.players.contains_key(&id) && !world.enemies.contains_key(&id) {
+                    ProjectileHit::Player(id)
+                } else {
+                    ProjectileHit::Unit(id)
+                };
+                super::targeting::lock_on(world, hit)
+            })
+            .or_else(|| {
+                aim.building.map(|(pos, generation)| Lock {
+                    hit: ProjectileHit::Building(pos),
+                    generation,
+                })
+            });
+        Self {
+            target,
+            logic: Some(LogicOrder {
+                turn,
+                lock,
+                bullet: aim.bullet,
+            }),
+            boost,
+            shoot: aim.shoot,
+            hold: false,
+        }
+    }
+
     pub fn attack(target: Target) -> Self {
         Self {
             target: Some(target),
@@ -346,7 +393,10 @@ pub(crate) fn drive(
         ((unit.velocity_x, unit.velocity_y), 1.)
     };
     let request = order.command(world, unit, first, step).map(|c| c.aim);
-    let look = if order.logic == Some(crate::network::units::LogicTurn::LastAim) {
+    let look = if order
+        .logic
+        .is_some_and(|c| c.turn == crate::network::units::LogicTurn::LastAim)
+    {
         // The mount has a final aim, but LogicAI returned before looking
         // toward that point in updateMovement.
         None
@@ -401,10 +451,17 @@ pub(crate) fn drive(
         mounts::Shooter::Local,
         |w, m| {
             if w.ai_controllable && !w.no_attack {
-                m.lock = None;
+                let independent = order.logic.filter(|_| !stats.single_target);
+                m.lock = independent.and_then(|c| c.lock);
+                m.logic_bullet = independent.and_then(|c| c.bullet);
                 m.logic_point = order
                     .target
-                    .filter(|t| order.logic.is_some() && !stats.single_target && t.radius == 0.)
+                    .filter(|t| {
+                        independent.is_some()
+                            && m.lock.is_none()
+                            && m.logic_bullet.is_none()
+                            && t.radius == 0.
+                    })
                     .map(|t| t.point);
             }
             if let Some(mut cmd) = order.command(world, unit, w, step) {

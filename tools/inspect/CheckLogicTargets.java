@@ -32,7 +32,7 @@ public final class CheckLogicTargets {
         }
     }
 
-    private static void issue(LExecutor exec,Object target,boolean shoot){
+    static void issue(LExecutor exec,Object target,boolean shoot){
         var zero=CheckLogicControl.num(0);
         new LExecutor.UnitControlI(LUnitControl.targetp,CheckLogicControl.obj(target),
             CheckLogicControl.num(shoot?1:0),zero,zero,zero).run(exec);

@@ -68,6 +68,8 @@ fn point((x, y): (f32, f32)) -> bool {
 fn valid_mount(m: &Mount) -> bool {
     m.lock.as_ref().is_none_or(durable)
         && m.logic_point.is_none_or(|p| point(p) && m.lock.is_none())
+        && m.logic_bullet
+            .is_none_or(|id| id > 0 && m.lock.is_none() && m.logic_point.is_none())
         && point(m.command.aim)
         && point(m.repair_end)
         && m.reload >= 0.
@@ -192,7 +194,7 @@ impl Saved {
     ) -> Vec<bolts::Saved> {
         let (flights, deliveries) = flights::Flights::capture(world);
         callbacks::retain_live(&mut self.rounds, world, &flights);
-        logic::retain_bullets(&mut self.logic, &flights);
+        logic::retain_bullets(&mut self.logic, &mut self.units, &flights);
         self.flights = Some(flights);
         self.effects = effects::Effects::capture(world);
         self.routes = Routes::capture(world, bodies);
@@ -253,7 +255,7 @@ impl Saved {
             ));
         }
         if !logic::valid(&self.logic, bodies, within)
-            || !logic::missing_bullets(&self.logic, self.flights.as_ref()).is_empty()
+            || !logic::missing_bullets(&self.logic, &self.units, self.flights.as_ref()).is_empty()
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -342,6 +344,14 @@ mod tests {
         assert!(cold["mounts"][0].get("logic_point").is_none());
         a = serde_json::from_value(cold).unwrap();
         assert!(a.mounts[0].logic_point.is_none());
+        assert!(a.mounts[0].logic_bullet.is_none());
+        a.mounts[0].logic_bullet = Some(0);
+        assert!(!valid_armament(&a));
+        a.mounts[0].logic_bullet = Some(1);
+        assert!(valid_armament(&a));
+        a.mounts[0].logic_point = Some((96., 88.));
+        assert!(!valid_armament(&a));
+        a.mounts[0].logic_bullet = None;
         a.mounts[0].logic_point = Some((f32::INFINITY, 1.));
         assert!(!valid_armament(&a));
         a.mounts[0].logic_point = Some((96., 88.));

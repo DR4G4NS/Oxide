@@ -254,9 +254,12 @@ before yielding movement. The replacement takes its first turn on the next
 tick. An unbound miner keeps its current tile on the body. It advances the
 beam at the position reached by velocity, before steering or flight wobble.
 A stop or first takeover clears that selection without resetting the clock.
-An independent mount's optional `logic_point` survives in JSON until
-a new scan or loss of range. `ucontrol targetp` distinguishes projectile
-IDs from unit IDs. It samples the motion of the shooter and target each
+Each independent mount can keep a coordinate, projectile slot or
+unit, player or building lock after release. These optional references
+survive JSON reloads until a new scan or loss of the target. A building
+lock includes the placement generation. A replacement at the same tile
+requires a fresh lock. `ucontrol targetp` distinguishes projectile IDs
+from unit IDs. It samples the motion of the shooter and target each
 turn, dividing their relative displacement by the current tick length for
 weapons that inherit velocity. A removed unit leaves its last position
 and displacement. Item transfer cooldowns belong to the unit and survive

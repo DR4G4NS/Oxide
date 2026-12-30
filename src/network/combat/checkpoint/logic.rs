@@ -1,7 +1,7 @@
 //! A unit's logic controller outlives individual instructions and program
 //! edits. JSON carries the remaining state alongside the unit's lease.
 //! Native MSAV reinitializes the controller through its usual reader.
-use super::{flights::Flights, point, EnemyUnit, GameState};
+use super::{flights::Flights, point, Armament, EnemyUnit, GameState};
 use crate::{
     game::block_names::block_name_from_id,
     network::{buildings::data::Object, world::UnitAuthority},
@@ -52,10 +52,19 @@ pub(super) fn capture(state: &GameState, bodies: &[EnemyUnit]) -> Vec<Control> {
 
 /// A projectile can expire between the controller turn and a save. Retain
 /// its last sample, but never attach a saved controller to a future shot.
-pub(super) fn missing_bullets(rows: &[Control], flights: Option<&Flights>) -> HashSet<i32> {
+pub(super) fn missing_bullets(
+    rows: &[Control],
+    units: &[(i32, Armament)],
+    flights: Option<&Flights>,
+) -> HashSet<i32> {
     let mut missing: HashSet<_> = rows
         .iter()
         .filter_map(|r| r.controller.as_ref()?.aim?.bullet)
+        .chain(
+            units
+                .iter()
+                .flat_map(|(_, a)| a.mounts.iter().filter_map(|m| m.logic_bullet)),
+        )
         .collect();
     if !missing.is_empty() {
         for id in flights.into_iter().flat_map(Flights::reference_ids) {
@@ -68,10 +77,19 @@ pub(super) fn missing_bullets(rows: &[Control], flights: Option<&Flights>) -> Ha
     missing
 }
 
-pub(super) fn retain_bullets(rows: &mut [Control], flights: &Flights) {
-    let missing = missing_bullets(rows, Some(flights));
+pub(super) fn retain_bullets(
+    rows: &mut [Control],
+    units: &mut [(i32, Armament)],
+    flights: &Flights,
+) {
+    let missing = missing_bullets(rows, units, Some(flights));
     if missing.is_empty() {
         return;
+    }
+    for (_, arm) in units {
+        for m in &mut arm.mounts {
+            m.logic_bullet = m.logic_bullet.filter(|id| !missing.contains(id));
+        }
     }
     for r in rows {
         if let Some(aim) = r.controller.as_mut().and_then(|c| c.aim.as_mut()) {
@@ -122,6 +140,9 @@ impl LogicControlState {
             })
             && self.aim.is_none_or(|a| {
                 a.unit.is_none_or(registered)
+                    && a.building.is_none_or(|(pos, _)| {
+                        within(pos) && a.unit.is_none() && a.bullet.is_none() && a.target.is_some()
+                    })
                     && a.bullet
                         .is_none_or(|id| id > 0 && a.unit.is_none() && a.target.is_some())
                     && a.target.is_none_or(|target| {
@@ -183,6 +204,7 @@ mod tests {
             build_credit: 1.25,
             target_timer: -0.25,
             aim: Some(LogicAim {
+                building: None,
                 unit: Some(820),
                 bullet: None,
                 target: Some(Target::position(1., 2.)),
@@ -241,7 +263,28 @@ mod tests {
         aim.bullet = Some(820);
         let rows = [row];
         assert!(valid(&rows, &bodies(), |p| p == 4));
-        assert_eq!(missing_bullets(&rows, None), HashSet::from([820]));
+        assert_eq!(missing_bullets(&rows, &[], None), HashSet::from([820]));
+    }
+
+    #[test]
+    fn independent_mounts_use_the_same_reference_pool_as_active_orders() {
+        let mut arms = [(821, Armament::new(17))];
+        arms[0].1.mounts[0].logic_bullet = Some(19);
+        assert_eq!(missing_bullets(&[], &arms, None), HashSet::from([19]));
+        let (world, _) = crate::network::combat::tests::test_world();
+        let (flights, _) = Flights::capture(&world);
+        retain_bullets(&mut [], &mut arms, &flights);
+        assert!(arms[0].1.mounts[0].logic_bullet.is_none());
+
+        let mut state = control();
+        let ok = |s: &LogicControlState| s.valid_for(|p| p == 4, |_| true);
+        let aim = state.aim.as_mut().unwrap();
+        aim.building = Some((4, 73));
+        assert!(!ok(&state)); // A unit and a building cannot share one lock.
+        state.aim.as_mut().unwrap().unit = None;
+        assert!(ok(&state));
+        state.aim.as_mut().unwrap().building = Some((5, 73));
+        assert!(!ok(&state));
     }
 
     #[test]
