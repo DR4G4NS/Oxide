@@ -5,7 +5,6 @@ use super::{apply_wave_rules_overrides, prepare_selected_round, Generation};
 use crate::{
     network::{
         combat::enemy::hostile_unit_count,
-        units::unit_order_has_active_rts_target,
         wire::persistence::{
             apply_loaded_team_cores, apply_loaded_team_items, apply_loaded_wave_rules,
             load_tiles_from,
@@ -174,22 +173,6 @@ fn restore(
     for order in loaded.unit_orders {
         world.unit_orders.insert(order.unit_id, order);
     }
-    // P0-01: checkpoints written before the authority field existed load
-    // units as DefaultAi; persisted ACTIVE RTS commands must keep Command
-    // authority. Default orders without targets stay at the unit default.
-    let rts_commanded: Vec<i32> = world
-        .unit_orders
-        .iter()
-        .filter(|order| unit_order_has_active_rts_target(order.value()))
-        .map(|order| *order.key())
-        .collect();
-    for unit_id in rts_commanded {
-        if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
-            if unit.authority == UnitAuthority::DefaultAi {
-                unit.authority = UnitAuthority::Command;
-            }
-        }
-    }
     if crate::network::core_inventory::normalize_loaded_inventories(
         world,
         loaded.core_team_order.is_some(),
@@ -238,7 +221,8 @@ fn restore(
 pub(crate) fn slot(store: &WorldStore, path: &Path, admin: &Administration) -> Result<()> {
     let _boundary = store.transition.lock();
     let old = store.load();
-    let saved = crate::network::wire::persistence::decode_checkpoint(&std::fs::read(path)?)?;
+    let bytes = std::fs::read(path)?;
+    let saved = crate::network::wire::persistence::decode_checkpoint(&bytes)?;
     let maps::SlotMap {
         name,
         template,
@@ -247,11 +231,13 @@ pub(crate) fn slot(store: &WorldStore, path: &Path, admin: &Administration) -> R
     } = maps::slot_map(&old, path, &saved)?;
     let loaded = crate::network::wire::persistence::materialize_checkpoint(
         saved,
+        &bytes,
         size,
         source
             .as_deref()
             .map(|b| (b, old.game_state.simulation_version)),
     )?;
+    drop(bytes);
     drop(source);
     let mode = loaded
         .map_start

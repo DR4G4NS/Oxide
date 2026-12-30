@@ -9361,6 +9361,55 @@ fn assembler_ai_spawns_drones_and_flies_them_to_the_perimeter() {
 }
 
 #[test]
+fn wave_factory_only_assigns_its_rally_to_commandable_units() {
+    use crate::network::world::{BuildingCommand, UnitAuthority};
+    for (pvp, rts) in [(false, false), (false, true), (true, false)] {
+        let world = erekir_test_world();
+        {
+            let mut rules = world.wave_rules.write();
+            rules.waves_enabled = true;
+            rules.pvp = pvp;
+            rules.team_rules.entry(2).or_default().rts_ai = rts;
+        }
+        let position = (10 << 16) | 10;
+        let mut factory = erekir_tile(position, 377, 0);
+        factory.team = 2;
+        world.building_commands.insert(
+            position,
+            BuildingCommand {
+                position,
+                target_x: 320.,
+                target_y: 160.,
+            },
+        );
+        spawn_factory_unit(&world, &DashMap::new(), &factory, 0);
+        let (id, authority) = world
+            .enemies
+            .iter()
+            .next()
+            .map(|u| (u.id, u.authority))
+            .unwrap();
+        let target = world
+            .unit_orders
+            .get(&id)
+            .and_then(|o| o.target_x.zip(o.target_y));
+        assert_eq!(
+            target,
+            (pvp || rts).then_some((320., 160.)),
+            "pvp={pvp}, rts={rts}"
+        );
+        assert_eq!(
+            authority,
+            if pvp || rts {
+                UnitAuthority::Command
+            } else {
+                UnitAuthority::DefaultAi
+            }
+        );
+    }
+}
+
+#[test]
 fn factory_spawned_unit_inherits_command_and_rally_point() {
     let world = erekir_test_world();
     let factory_pos = (10 << 16) | 10;

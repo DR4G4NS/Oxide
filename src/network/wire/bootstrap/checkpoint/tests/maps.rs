@@ -457,7 +457,8 @@ fn paused_legacy_avatar_reopens_before_first_turn_with_its_original_map() {
         // Exercise the body validator without combat/group references
         // that would independently reject a missing ID.
         for edit in 0..7 {
-            let mut data = decode_checkpoint(&fs::read(&named).unwrap()).unwrap();
+            let bytes = fs::read(&named).unwrap();
+            let mut data = decode_checkpoint(&bytes).unwrap();
             let PersistedWorldCompat::Current(ref mut saved) = data else {
                 panic!()
             };
@@ -478,7 +479,7 @@ fn paused_legacy_avatar_reopens_before_first_turn_with_its_original_map() {
                 _ => {}
             }
             let basis = (edit != 6).then_some((raw.as_slice(), version));
-            let loaded = materialize_checkpoint(data, (4, 4), basis).unwrap();
+            let loaded = materialize_checkpoint(data, &bytes, (4, 4), basis).unwrap();
             assert_eq!(loaded.enemies.len(), usize::from(edit == 5), "edit {edit}");
         }
         fs::remove_dir_all(dir).unwrap();

@@ -358,15 +358,70 @@ pub(super) fn load_tiles_from(
         Err(err) => return Err(err),
     };
     let saved = decode_checkpoint(&bytes)?;
-    materialize_checkpoint(saved, map_size.unwrap_or((MAP_WIDTH, MAP_HEIGHT)), source)
+    materialize_checkpoint(
+        saved,
+        &bytes,
+        map_size.unwrap_or((MAP_WIDTH, MAP_HEIGHT)),
+        source,
+    )
 }
 
 pub(super) fn decode_checkpoint(bytes: &[u8]) -> std::io::Result<PersistedWorldCompat> {
     serde_json::from_slice(bytes).map_err(|err| Error::new(ErrorKind::InvalidData, err))
 }
 
+// Before the authority field existed, an active RTS target was the only
+// record of CommandAI. A later save can explicitly store DefaultAi alongside
+// a leftover order. Only inspect field presence for ambiguous, valid orders.
+// Ignore the rest of the JSON without buffering another copy of the world.
+fn restore_legacy_commands(
+    bytes: &[u8],
+    enemies: &mut [EnemyUnit],
+    orders: &[UnitOrder],
+) -> std::io::Result<()> {
+    #[derive(serde::Deserialize)]
+    struct Roster {
+        enemies: Vec<Controller>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Controller {
+        id: i32,
+        authority: Option<serde::de::IgnoredAny>,
+    }
+
+    // As in the live order map the last valid record for an ID wins.
+    let mut active = HashSet::new();
+    for order in orders {
+        if unit_order_has_active_rts_target(order) {
+            active.insert(order.unit_id);
+        } else {
+            active.remove(&order.unit_id);
+        }
+    }
+    if !enemies
+        .iter()
+        .any(|u| u.authority == UnitAuthority::DefaultAi && active.contains(&u.id))
+    {
+        return Ok(());
+    }
+    let roster: Roster =
+        serde_json::from_slice(bytes).map_err(|e| Error::new(ErrorKind::InvalidData, e))?;
+    for unit in roster.enemies {
+        if unit.authority.is_some() {
+            active.remove(&unit.id);
+        }
+    }
+    for unit in enemies {
+        if unit.authority == UnitAuthority::DefaultAi && active.contains(&unit.id) {
+            unit.authority = UnitAuthority::Command;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn materialize_checkpoint(
     saved: PersistedWorldCompat,
+    bytes: &[u8],
     (map_width, map_height): (i32, i32),
     source: Option<(&[u8], crate::compat_target::SimulationVersion)>,
 ) -> std::io::Result<LoadedWorld> {
@@ -1155,6 +1210,7 @@ pub(super) fn materialize_checkpoint(
                 }
         })
         .collect();
+    restore_legacy_commands(bytes, &mut enemies, &unit_orders)?;
     if let Some(saved) = &combat {
         saved.validate_world(
             &enemies,

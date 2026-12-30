@@ -177,7 +177,13 @@ active map, use its exact JAR path instead of `all`, for example
 [The exporter](src/logic/tests/terrain_save.rs) starts hosting, applies
 native unit caps and runs 420 simulation ticks per selected map. It
 writes the live MSAV, restarts through JSON and sends the recovered
-MSAV and network world to the JAR. The JAR also decodes the block
+MSAV and network world to the JAR. The two SaveIO reads must retain
+each live unit ID, team, type and controller class. For a factory with
+a rally on an AI team, run `OXIDE_ACTIVE_CHECKPOINTS=maps/serpulo/hidden/55.msav`.
+A target alone must not change FlyingAI or GroundAI into CommandAI
+across a restart. The [legacy migration](src/network/wire/persistence.rs)
+infers command authority only when the JSON field is absent and the
+destination survived validation. The JAR also decodes the block
 snapshot batches from the active world. Maps without synchronized
 buildings must send none. Require a separate `OK active catalog`
 count per JAR.

@@ -568,6 +568,14 @@ document's base and uses its dimensions to validate the tile, entity and
 fog records. Older slots without a recorded base continue to use the
 configured map and must match its name if present.
 
+A live unit’s explicit controller survives a checkpoint even if an old
+rally is still in the order table. For an ambiguous active target,
+[the loader](src/network/wire/persistence.rs) checks field presence
+against the same bytes after validating the order. Only units without
+a recorded authority inherit command control. A player ID still expires
+with its session. [Unit factories](src/network/economy/factories.rs)
+apply rallies only to commandable passengers.
+
 The [world entity limit](src/state/mod.rs) applies to the combined native MSAV and network entity lists on both read and write. JSON allows up to 50,000 entries each for top-level units, player profiles and launch payloads. A passenger belongs to the carrier record. Profile counts include disconnected visitors across map changes. The writer checks the same limits as the reader before replacing a checkpoint, including separate limits for puddles, fires, flags and rules. Older readers cannot restore more than 4,096 units or 1,024 profiles.
 
 Native payloads contain no unit IDs. [World restoration](src/network/world.rs) reserves saved IDs before walking nested units and buildings to allocate missing ones. A carried factory can hold a reference to a product that is already active. JSON tracks that reference on the flying factory with `carried.released` and on a placed passenger with `restored_activity.live_output`. Placing the factory or handing the passenger to a belt keeps the same unit. A drop from a carrier gives it a new ID in its existing update and sync slots. An MSAV reload creates a separate passenger, just as the JAR does.

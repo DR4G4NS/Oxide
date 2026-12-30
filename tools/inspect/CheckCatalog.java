@@ -215,11 +215,22 @@ public final class CheckCatalog {
         maps++;
     }
 
+    record Controller(int team, int type, Class<?> owner) {}
+
+    static Map<Integer, Controller> controllers() {
+        var result = new TreeMap<Integer, Controller>();
+        for (var unit : mindustry.gen.Groups.unit) {
+            var current = new Controller(unit.team.id, unit.type.id, unit.controller().getClass());
+            if (result.put(unit.id, current) != null) throw new AssertionError("duplicate unit " + unit.id);
+        }
+        return result;
+    }
+
     // Optional extended run. The two inputs on each side of the host
     // restart are Rust MSAVs read with the release's actual SaveIO.
     static void playing(Path root, List<String> paths, String selection) throws Exception {
         boolean all = selection.equals("all");
-        int checked = 0, datagrams = 0, entries = 0, syncedMaps = 0;
+        int checked = 0, datagrams = 0, entries = 0, syncedMaps = 0, owners = 0;
         long firstCell = cells;
         int firstCenter = centers, firstUnit = units;
         var codec = new mindustry.net.ArcNetProvider.PacketSerializer();
@@ -230,7 +241,16 @@ public final class CheckCatalog {
                 CheckWorldSave.load(root.resolve(i + ".live"));
                 var before = new MapState(13);
                 var transientState = new CheckCheckpoint();
+                var previous = controllers();
                 CheckWorldSave.load(root.resolve(i + ".resume"));
+                var resumed = controllers();
+                if (!previous.keySet().equals(resumed.keySet())) throw new AssertionError("unit IDs changed");
+                for (var entry : previous.entrySet()) {
+                    var current = resumed.get(entry.getKey());
+                    if (!entry.getValue().equals(current))
+                        throw new AssertionError("unit " + entry + " reloaded as " + current);
+                    owners++;
+                }
                 before.compare("checkpoint");
                 transientState.compare("checkpoint");
                 Vars.logic.reset();
@@ -278,7 +298,7 @@ public final class CheckCatalog {
         System.out.println("OK active catalog build=" + Version.buildString() + " maps=" + checked
             + " tiles=" + (cells - firstCell) + " buildings=" + (centers - firstCenter)
             + " units=" + (units - firstUnit) + " syncedMaps=" + syncedMaps
-            + " frames=" + datagrams + " entries=" + entries);
+            + " frames=" + datagrams + " entries=" + entries + " controllers=" + owners);
     }
 
     public static void main(String[] args) throws Exception {

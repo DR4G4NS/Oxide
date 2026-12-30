@@ -194,6 +194,64 @@ fn map_logic_interleaves_terrain_filters_and_runs_without_a_processor() {
 }
 
 #[test]
+fn only_missing_controller_tags_inherit_live_commands_on_restart() {
+    use crate::network::{
+        units::{fresh_command_order, spawn_unit_world},
+        wire::persistence::tile_tests::checkpoint,
+    };
+    let source = source("[]");
+    let path = std::path::PathBuf::from(format!("target/command-{}.json", std::process::id()));
+    let world = boot(&path, &source);
+    let mut ids = Vec::new();
+    for i in 0..5 {
+        let id = spawn_unit_world(&world, 0, 2, 48. + i as f32 * 16., 128., 0.).unwrap();
+        ids.push(id);
+        let mut order = fresh_command_order(id, 0);
+        if i != 2 {
+            order.target_x = Some(104.);
+            if i != 3 {
+                order.target_y = Some(72.);
+            }
+        }
+        world.enemies.get_mut(&id).unwrap().authority = if i == 4 {
+            UnitAuthority::Command
+        } else {
+            UnitAuthority::DefaultAi
+        };
+        world.unit_orders.insert(id, order);
+    }
+    let save = checkpoint(&world);
+    let mut data: serde_json::Value = serde_json::from_slice(&fs::read(&save).unwrap()).unwrap();
+    for enemy in data["enemies"].as_array_mut().unwrap() {
+        if ids[1..4].contains(&(enemy["id"].as_i64().unwrap() as i32)) {
+            enemy.as_object_mut().unwrap().remove("authority").unwrap();
+        }
+    }
+    fs::write(&save, serde_json::to_vec(&data).unwrap()).unwrap();
+    let restored = boot(&save, &source);
+    fs::remove_file(save).unwrap();
+    let authority = |i: usize| restored.enemies.get(&ids[i]).unwrap().authority;
+    assert_eq!(
+        authority(0),
+        UnitAuthority::DefaultAi,
+        "explicit AI with an old rally"
+    );
+    assert_eq!(
+        authority(1),
+        UnitAuthority::Command,
+        "legacy active destination"
+    );
+    assert_eq!(authority(2), UnitAuthority::DefaultAi, "idle command");
+    assert_eq!(
+        authority(3),
+        UnitAuthority::DefaultAi,
+        "discarded partial destination"
+    );
+    assert_eq!(authority(4), UnitAuthority::Command);
+    assert!(!restored.unit_orders.contains_key(&ids[3]));
+}
+
+#[test]
 fn native_add_enforces_caps_once_but_checkpoint_restores_existing_units() {
     use crate::network::{units::spawn_unit_world, wire::persistence::tile_tests::checkpoint};
     let dir = std::path::PathBuf::from(format!(
