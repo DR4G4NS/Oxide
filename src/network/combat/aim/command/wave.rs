@@ -145,6 +145,9 @@ pub(crate) fn drive(
     mut u: EnemyUnit,
     dt: f32,
 ) -> bool {
+    // The physical worker can still have a plan after LogicAI unbinds.
+    // BuilderAI and falling bodies already advanced it on their own turn.
+    crate::network::simulation::units::builder::passive_work(world, out, &mut u, dt);
     update(world, out, lanes, &mut u, dt, false)
 }
 

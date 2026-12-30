@@ -1,4 +1,5 @@
 //! Drive compiled processor instructions through the ordinary unit tick.
+mod credit;
 use super::{builder_tests::builder_world, wave_tests::place, *};
 use crate::{
     game::unit_types::unit_name_from_id,

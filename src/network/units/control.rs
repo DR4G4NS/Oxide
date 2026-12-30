@@ -649,6 +649,15 @@ pub(crate) fn logic_movement_snapshot(
     ))
 }
 
+/// Release only the pilot's reservation when a session ends. The
+/// restored controller decides whether a physical plan can continue.
+pub(crate) fn release_player_control(world: &DynamicWorld, player: &mut SessionPlayer) {
+    crate::network::buildings::plans::pause_player_build_queue(world, player);
+    if matches!(player.controlled_unit, ControlledUnit::Standard(_)) {
+        switch_player_unit(world, player, None);
+    }
+}
+
 /// Performs the complete `PlayerComp.unit(newUnit)` transition as one
 /// authoritative operation. The unusual 158.1 ordering is observable:
 /// the incoming CommandAI's command is saved first, then that value is used
@@ -719,6 +728,9 @@ pub(crate) fn switch_player_unit_with_snapshot(
                 if let Some(saved) = player.last_command.filter(|saved| {
                     crate::network::decoders::unit_allows_command(old.unit_type, *saved)
                 }) {
+                    // Reissuing a supported command clears a physical
+                    // plan. Resetting to BuilderAI alone leaves it intact.
+                    crate::network::units::clear_builder_plans(world, old_id);
                     command = saved;
                 }
                 world
@@ -733,17 +745,16 @@ pub(crate) fn switch_player_unit_with_snapshot(
                         .is_some_and(|s| s.wave_ai == crate::game::unit_types::WaveAI::Builder)
                 }) {
                     use crate::state::game_state::{BuilderMode, BuilderState, Prebuild};
-                    world.game_state.extras.builders.insert(
-                        old_id,
-                        BuilderState {
-                            mode: BuilderMode::Core,
-                            prebuild: Prebuild {
-                                beam: Some(beam),
-                                ..Default::default()
-                            },
+                    let mut worker = world.game_state.extras.builders.entry(old_id).or_default();
+                    *worker = BuilderState {
+                        mode: BuilderMode::Core,
+                        credit: worker.credit,
+                        prebuild: Prebuild {
+                            beam: Some(beam),
                             ..Default::default()
                         },
-                    );
+                        ..Default::default()
+                    };
                 }
             }
         }

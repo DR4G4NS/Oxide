@@ -337,7 +337,13 @@ pub(crate) fn passive_work(
     u: &mut EnemyUnit,
     dt: f32,
 ) -> bool {
+    if !effective_unit_build_speed(u).is_some_and(|speed| speed > 0.) {
+        return false;
+    }
     if u.build_plans.is_empty() {
+        if !u.update_building {
+            return false;
+        }
         let mut state = world.game_state.extras.builders.entry(u.id).or_default();
         state.credit = (state.credit + dt).clamp(0., 10.);
         return false;
@@ -358,7 +364,20 @@ pub(crate) fn body_work(
     dt: f32,
 ) -> bool {
     let controls = &world.game_state.extras.builders;
-    let mut credit = controls.get(&u.id).map_or(0., |s| s.credit);
+    // A processor can take control of a restored aircraft during
+    // descent. Its body still works before the controller's own turn.
+    let mut credit = controls.get(&u.id).map(|s| s.credit).unwrap_or_else(|| {
+        if matches!(u.authority, UnitAuthority::Logic { .. }) {
+            world
+                .game_state
+                .extras
+                .logic_controls
+                .get(&u.id)
+                .map_or(0., |c| c.build_credit)
+        } else {
+            0.
+        }
+    });
     let built = contribute(world, out, u, &mut credit, dt, work::unrestricted(world));
     controls
         .entry(u.id)
@@ -391,9 +410,8 @@ fn step(
 ) -> bool {
     let core = mode == BuilderMode::Core;
     let prebuild = mode == BuilderMode::Prebuild;
-    if !u.update_building && !core && !prebuild {
-        return false;
-    }
+    // The previous controller can have paused the beam. It skips the
+    // work step, then BuilderAI re-enables it for the following turn.
     let Some(stats) = unit_stats(u.unit_type) else {
         return false;
     };
@@ -406,6 +424,7 @@ fn step(
     }
     let mut state = state.unwrap_or(BuilderState {
         mode,
+        credit: previous.map_or(0., |s| s.credit),
         ..Default::default()
     });
     if prebuild && state.prebuild.beam.is_none() {
@@ -422,8 +441,7 @@ fn step(
         integrate_world_velocity(world, out, u, dt, drag);
     }
     let built = if descending {
-        // The credit belongs to the body across a controller change.
-        state.credit = previous.map_or(0., |s| s.credit);
+        // The body has already received its update.
         false
     } else {
         contribute(world, out, u, &mut state.credit, dt, unlimited)

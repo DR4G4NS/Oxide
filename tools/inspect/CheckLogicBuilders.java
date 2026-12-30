@@ -145,6 +145,7 @@ public final class CheckLogicBuilders {
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"logic-build.bin"))))){
             while(in.available()>0)run(in);
         }
+        CheckWorkCredit.check(Path.of(args[0]));
         if(errors>0)throw new AssertionError("logic builds with errors "+errors);
         System.out.println("OK logic builds build="+Version.buildString()+" cases="+cases+" ticks="+ticks+" packets="+frames);
     }

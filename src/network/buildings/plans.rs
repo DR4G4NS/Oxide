@@ -25,17 +25,6 @@ pub(crate) fn detach_player_plans(world: &DynamicWorld, unit: i32, actor: i32) {
 
 pub(crate) fn pause_player_build_queue(world: &DynamicWorld, session: &SessionPlayer) {
     detach_player_plans(world, session.unit_id, session.id);
-    if let ControlledUnit::Standard(unit_id) = session.controlled_unit {
-        if let Some(mut unit) = world.enemies.get_mut(&unit_id).filter(|u| {
-            u.authority
-                == (crate::network::world::UnitAuthority::Player {
-                    player_id: session.id,
-                })
-        }) {
-            unit.update_building = false;
-            unit.build_plans.clear();
-        }
-    }
 }
 
 pub(crate) fn sync_unit_build_plans(

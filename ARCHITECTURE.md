@@ -223,6 +223,15 @@ nitrogen update. The construction lock covers a single queue and its
 ledger changes. Release it before resuming the group cursor. Detached
 work from older saves is settled before the power and building passes.
 
+A worker keeps its fractional construction time when the controller
+changes. A processor takes the unit's current time on first control and
+returns it on release. Switching workers keeps their counters separate.
+Detaching a player releases the site reservation. Restoring a supported
+command clears the old plan. A ship returning to BuilderAI instead keeps
+that plan and can resume it after the pilot leaves. Even a unit with an
+attack order [works on an existing plan](src/network/simulation/units/builder.rs)
+before its controller selects the next action.
+
 An [assistant](src/network/simulation/units/builder/leaders.rs) follows
 the physical builder. It can select a nearby work site through the team
 tree and independently track the nearest player who can build. That

@@ -168,3 +168,66 @@ fn a_handoff_can_retire_a_pending_stream_without_tearing_down_the_new_one() {
     release_player(&world, &connections, &admin, actor.id, actor.unit_id);
     assert!(world.strategy.joining.lock().is_empty());
 }
+
+#[test]
+fn only_the_departing_controller_can_release_a_workers_build_queue() {
+    use crate::{
+        network::{
+            buildings::construction::{apply_build_plans, player_turn},
+            session::release_player,
+            units::{spawn_unit_world, switch_player_unit},
+            world::{UnitAuthority, UnitBuildPlan},
+        },
+        state::administration::Administration,
+    };
+
+    let admin = Administration::new();
+    for kind in [21, 58, 59, 60] {
+        let (world, connections, _, _) = legacy_weapons_test_world();
+        let world = Arc::new(world);
+        let mut pilot = player();
+        pilot.x = 352.;
+        pilot.y = 832.;
+        let worker = spawn_unit_world(&world, kind, 1, pilot.x, pilot.y, 90.).unwrap();
+        switch_player_unit(&world, &mut pilot, Some(worker));
+        let unit = pilot.unit_id;
+        world.player_sessions.insert(unit, pilot.clone());
+        let plan = UnitBuildPlan {
+            position: (44 << 16) | 104,
+            block: 216,
+            config: vec![0],
+            ..Default::default()
+        };
+        apply_build_plans(&mut pilot, &[plan], &world, &connections, &admin, true).unwrap();
+        player_turn(&world, &connections, &pilot, 0.625);
+        release_player(&world, &connections, &admin, pilot.id + 1, unit);
+        assert!(world.player_sessions.contains_key(&unit));
+        assert_eq!(
+            world.strategy.player_plans.get(&unit).unwrap().credit,
+            0.625
+        );
+        assert_eq!(world.enemies.get(&worker).unwrap().build_plans.len(), 1);
+
+        release_player(&world, &connections, &admin, pilot.id, unit);
+        assert!(!world.player_sessions.contains_key(&unit));
+        assert!(!world.strategy.player_plans.contains_key(&unit));
+        assert_eq!(
+            world
+                .game_state
+                .extras
+                .builders
+                .get(&worker)
+                .unwrap()
+                .credit,
+            0.625
+        );
+        let body = world.enemies.get(&worker).unwrap();
+        if kind == 21 {
+            assert_eq!(body.authority, UnitAuthority::Command);
+            assert!(body.build_plans.is_empty());
+        } else {
+            assert_eq!(body.authority, UnitAuthority::DefaultAi);
+            assert_eq!(body.build_plans.len(), 1);
+        }
+    }
+}

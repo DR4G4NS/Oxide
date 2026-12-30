@@ -5715,20 +5715,12 @@ fn team_build_ai_skips_player_team_units_with_explicit_orders() {
     *world.game_state.core_items.write() = vec![100; 22];
     let site = (10 << 16) | 10;
     world.tiles.insert(site, wall_tombstone(site, 216));
-    // A persisted poly with an explicit order (here repair, command 1):
-    // vanilla CommandAI never falls back to BuilderAI, so the autonomous
-    // team build AI must not start its tombstone before the command path
-    // does (smoke_rebuild_158 join-order regression).
-    let poly = builder_poly(7, site, site, 216);
-    world.enemies.insert(7, poly);
-    world.unit_orders.insert(
-        7,
-        crate::network::world::UnitOrder {
-            unit_id: 7,
-            command: 1,
-            ..Default::default()
-        },
-    );
+    // A repair order cancels the old plan. The team AI must not pick
+    // its tombstone back up until rebuild is explicitly selected.
+    // CheckWorkCredit also tests a plan restored *after* a command.
+    world.enemies.insert(7, builder_poly(7, site, site, 216));
+    assert!(apply_set_unit_command(&world, &[7], 1));
+    assert!(world.enemies.get(&7).unwrap().build_plans.is_empty());
     update_builders(&world, 1);
     assert_eq!(
         world.tiles.get(&site).unwrap().production_progress,
@@ -5746,7 +5738,7 @@ fn team_build_ai_skips_player_team_units_with_explicit_orders() {
 }
 
 #[test]
-fn disconnect_pauses_player_unit_build_queue() {
+fn paused_rebuild_command_reactivates_the_worker_after_one_turn() {
     let world = erekir_test_world();
     *world.game_state.core_items.write() = vec![100; 22];
     let site = (8 << 16) | 8;
@@ -5755,12 +5747,13 @@ fn disconnect_pauses_player_unit_build_queue() {
     apply_set_unit_command(&world, &[7], 2);
     world.enemies.get_mut(&7).unwrap().update_building = false;
     *world.game_state.simulation_time.write() = 1000.;
-    update_builders(&world, 10);
-    assert_eq!(
-        world.tiles.get(&site).unwrap().production_progress,
-        0.0,
-        "updateBuilding false pauses the unit queue"
-    );
+    // BuilderComp skips the first contribution. BuilderAI then enables
+    // the physical worker again, even if the last pilot had paused.
+    update_builders(&world, 1);
+    assert_eq!(world.tiles.get(&site).unwrap().production_progress, 0.);
+    assert!(world.enemies.get(&7).unwrap().update_building);
+    update_builders(&world, 9);
+    assert_eq!(world.tiles.get(&site).unwrap().production_progress, 0.2);
 }
 
 #[test]

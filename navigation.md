@@ -885,6 +885,13 @@ compares technology locks, AI and PvP exemptions, editor and world
 processors, typed configuration, rotations and reuse of a plan for
 demolition. [CheckLogicBuilders](tools/inspect/CheckLogicBuilders.java)
 follows 120 builds and demolitions through 57,600 simulation ticks.
+[CheckWorkCredit](tools/inspect/CheckWorkCredit.java) also compares
+382 changes of controller or order across 19 builder types. Every one
+of 13,752 turns checks the physical work timer, processor control, plan,
+pause flag, block, exact progress and remaining copper. This includes
+reissuing a repair order, releasing a pilot, disconnecting and turning a
+worker back over to attack AI. Twenty additional checks confirm that a
+ship on dry land disappears even after a processor takes control.
 Run `cargo test --locked --lib logic_build_tests -- --test-threads=1`.
 
 [CheckLogicRoster](tools/inspect/CheckLogicRoster.java) follows six pilots,

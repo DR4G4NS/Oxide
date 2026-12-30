@@ -127,13 +127,7 @@ pub(crate) fn release_player(
             }
         }
         admin.unregister_session(&session.uuid, player_id);
-        crate::network::buildings::plans::pause_player_build_queue(world, &session);
-        if matches!(
-            session.controlled_unit,
-            crate::network::world::ControlledUnit::Standard(_)
-        ) {
-            crate::network::units::switch_player_unit(world, &mut session, None);
-        }
+        crate::network::units::release_player_control(world, &mut session);
     }
     // A client can disconnect during the world stream, before ConnectConfirm.
     joining::cancel_stream(world, player_id, unit_id);

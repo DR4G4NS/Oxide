@@ -1461,6 +1461,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckLogicPlans", f"OK logic orders build={target.build} scenarios=132 steps=3828 queued=2432 breaks=1384 references=80")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDER_FIXTURES", [
             "logic_builders_keep_movement_typed_configs_team_payments_and_break_refunds",
+            "builder_time_carries_across_processor_control_and_unbind",
         ], "CheckLogicBuilders", f"OK logic builds build={target.build} cases=120 ticks=57600 packets=183")
         fixture_probe(jar_path, tmp_path, "OXIDE_PLACEMENT_FIXTURES", [
             "placement_on_every_floor_respects_shorelines_resources_borders_and_visibility",

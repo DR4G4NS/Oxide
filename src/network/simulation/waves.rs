@@ -27,7 +27,7 @@ pub fn simulate_waves_and_enemies(
 
 /// The scheduler owns the complete non-editor unit group. Public simulation
 /// helpers can still advance just the autonomous controllers in isolation.
-pub(super) fn live(
+pub(crate) fn live(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
     delta_ticks: f32,

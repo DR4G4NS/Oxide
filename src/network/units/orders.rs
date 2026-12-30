@@ -287,8 +287,13 @@ pub(crate) fn processor_lease_valid(
 /// Does **not** touch [`EnemyUnit::build_plans`] (`BuilderComp.plans`):
 /// Java's `resetController()` leaves the placement queue alone. First
 /// LogicAI acquisition clears it separately via [`clear_builder_plans`].
-pub(crate) fn clear_transient_logic_orders(world: &DynamicWorld, unit_id: i32) {
-    world.game_state.extras.logic_controls.remove(&unit_id);
+pub(crate) fn clear_transient_logic_orders(world: &DynamicWorld, unit_id: i32) -> f32 {
+    let credit = world
+        .game_state
+        .extras
+        .logic_controls
+        .remove(&unit_id)
+        .map_or(0., |(_, c)| c.build_credit);
     if let Some(mut order) = world.unit_orders.get_mut(&unit_id) {
         if order.target_kind >= 6 {
             order.target_kind = 0;
@@ -298,6 +303,7 @@ pub(crate) fn clear_transient_logic_orders(world: &DynamicWorld, unit_id: i32) {
         }
     }
     world.edit_active_body(unit_id, |unit| unit.mine_progress = 0.);
+    credit
 }
 
 /// Official `unit.clearBuilding()` (`BuilderComp.plans.clear()`, desktop
@@ -355,8 +361,15 @@ pub(super) fn reset_logic_clock(world: &DynamicWorld, unit: &EnemyUnit) {
 /// aim). Maps to dropping kinds 6-9, `mine_progress`, and `build_plans`.
 pub(crate) fn clear_on_first_logic_takeover(world: &DynamicWorld, unit_id: i32) {
     controller_intervals(world);
-    clear_controller_memory(world, unit_id);
+    let credit = clear_controller_memory(world, unit_id);
     clear_builder_plans(world, unit_id);
+    world
+        .game_state
+        .extras
+        .logic_controls
+        .entry(unit_id)
+        .or_default()
+        .build_credit = credit;
 }
 
 /// Rust port of `UnitControlI.checkLogicAI` (desktop 158.1
@@ -428,12 +441,6 @@ pub(crate) fn check_logic_control(
     if remaining.is_none() {
         // First takeover — official "clear old state" (LExecutor.java:331-334).
         clear_on_first_logic_takeover(world, unit_id);
-        world
-            .game_state
-            .extras
-            .logic_controls
-            .entry(unit_id)
-            .or_default();
     }
     let ttl = if renew {
         LOGIC_CONTROL_TIMEOUT_TICKS
@@ -487,8 +494,10 @@ pub(crate) fn release_logic_control(world: &DynamicWorld, unit_id: i32) {
     });
 }
 
-fn clear_controller_memory(world: &DynamicWorld, unit_id: i32) {
-    world.game_state.extras.builders.remove(&unit_id);
+/// BuilderComp keeps its time when a new controller drops the old
+/// plans and targets. Return only that unit's elapsed work to the caller.
+fn clear_controller_memory(world: &DynamicWorld, unit_id: i32) -> f32 {
+    let work = world.game_state.extras.builders.remove(&unit_id);
     world.mono_mining_targets.remove(&unit_id);
     if let Some(mut weapons) = world.game_state.extras.weapons.get_mut(&unit_id) {
         // A new AI must acquire its own target. The physical mounts
@@ -499,11 +508,21 @@ fn clear_controller_memory(world: &DynamicWorld, unit_id: i32) {
         weapons.work_command = None;
         weapons.turning_away = false;
     }
-    clear_transient_logic_orders(world, unit_id);
+    let credit = clear_transient_logic_orders(world, unit_id);
+    work.map_or(credit, |(_, b)| b.credit)
 }
 
 pub(crate) fn clear_replaced_controller(world: &DynamicWorld, unit_id: i32) {
-    clear_controller_memory(world, unit_id);
+    let credit = clear_controller_memory(world, unit_id);
+    if credit > 0. {
+        world
+            .game_state
+            .extras
+            .builders
+            .entry(unit_id)
+            .or_default()
+            .credit = credit;
+    }
     let default_command = subject(world, unit_id)
         .map(|(_, kind, _)| crate::network::economy::default_unit_command(kind));
     if let (Some(mut order), Some(default_command)) =

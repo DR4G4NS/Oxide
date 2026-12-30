@@ -17,7 +17,14 @@ pub(super) fn receive(
     let body = session_builder_ref(player);
     let initial = match player.controlled_unit {
         ControlledUnit::Building(pos) => crate::network::buildings::build_tower::credit(world, pos),
-        _ => 0.,
+        // A different worker never inherits the departing pilot's queue.
+        ControlledUnit::Standard(id) => world
+            .game_state
+            .extras
+            .builders
+            .get(&id)
+            .map_or(0., |s| s.credit),
+        ControlledUnit::Core => 0.,
     };
     let mut row = world
         .strategy
@@ -297,6 +304,17 @@ fn advance_one(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32, id: i32) -
                 }
             }
         }
+    }
+    if let ControlledUnit::Standard(id) = actor.controlled_unit {
+        // Keep the physical timer when a pilot disconnects, switches
+        // workers or takes a checkpoint during a job.
+        world
+            .game_state
+            .extras
+            .builders
+            .entry(id)
+            .or_default()
+            .credit = queue.credit.clamp(0., 10.);
     }
     sync_unit_build_plans(
         world,
