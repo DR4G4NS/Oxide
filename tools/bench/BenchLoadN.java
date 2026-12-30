@@ -124,6 +124,7 @@ public final class BenchLoadN {
         Vars.indexer = new mindustry.ai.BlockIndexer();
         Vars.controlPath = new mindustry.ai.ControlPathfinder();
         Vars.pathfinder = new mindustry.ai.Pathfinder();
+        Vars.fogControl = new mindustry.game.FogControl();
     }
 
     // Use one official world reader. Other clients count the entire stream before confirming.
@@ -138,8 +139,8 @@ public final class BenchLoadN {
         var core = Objects.requireNonNull(team.core(), "missing starting core");
         x = core.x;
         y = core.y;
-        // Domain has a Bastion and the Erekir build catalog. Compare the
-        // same material on each server and check it in the received map ID.
+        // Erekir and Serpulo have different build catalogs. Validate the
+        // planet and wall alongside the received core and terrain digest.
         wall = Vars.state.rules.planet == mindustry.content.Planets.erekir
             ? Blocks.berylliumWall : Blocks.copperWall;
         sites = new ArrayList<>();
@@ -150,9 +151,18 @@ public final class BenchLoadN {
         sites.sort(Comparator.comparingDouble(cell -> cell.dst2(x, y)));
         if (build && sites.size() < players) throw new IOException("only " + sites.size() + " buildable cells");
         var terrain = ByteBuffer.allocate(Vars.world.width() * Vars.world.height() * 6);
+        int structures = 0, friendly = 0, hostile = 0, updating = 0, synced = 0;
         for (Tile tile : Vars.world.tiles) {
+            if (tile.build != null && tile.isCenter()) {
+                structures++;
+                if (tile.team() == team) friendly++;
+                if (tile.team() == Vars.state.rules.waveTeam) hostile++;
+                if (tile.block().update) updating++;
+                if (tile.block().flags.contains(mindustry.world.meta.BlockFlag.synced)) synced++;
+            }
             terrain.putShort(tile.floor().id).putShort(tile.overlay().id).putShort(tile.block().id);
         }
+        System.out.printf("BASE %d %d %d %d %d%n", structures, friendly, hostile, updating, synced);
         var hash = java.security.MessageDigest.getInstance("SHA-256").digest(terrain.array());
         System.out.printf("MAP %d %d %d %d %s %s %s %b%n", Vars.world.width(), Vars.world.height(),
             core.tileX(), core.tileY(), HexFormat.of().formatHex(hash), core.block.name, wall.name,

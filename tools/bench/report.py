@@ -16,10 +16,30 @@ ARENAS = {
     "archipelago": (500, 500, "core-nucleus", "copper-wall"),
     "maze": (256, 256, "core-shard", "copper-wall"),
     "domain": (494, 494, "core-bastion", "beryllium-wall"),
+    "origin": (600, 600, "core-acropolis", "beryllium-wall"),
+    "sector242": (600, 600, "core-nucleus", "copper-wall"),
+    "sector27": (600, 600, "core-nucleus", "copper-wall"),
+    "cruxscape": (414, 414, "core-nucleus", "copper-wall"),
+}
+
+
+# Counts from the first NetworkIO load, before any pilot receives a build order.
+BASE_FIELDS = ("structures", "friendly", "hostile", "updating", "synchronized")
+BASES = {
+    "archipelago": (90, 90, 0, 80, 13),
+    "domain": (1, 1, 0, 1, 0),
+    "maze": (1, 1, 0, 1, 0),
+    "origin": (18018, 584, 17434, 16351, 768),
+    "sector242": (29553, 1, 29552, 16508, 3424),
+    "sector27": (44812, 1869, 42943, 14833, 4241),
+    "cruxscape": (11807, 401, 11406, 5467, 1391),
 }
 
 
 def validate_arena(data, arena, workload, count):
+    # Archived default-map runs predate the BASE line.
+    if ("BASE" in data or arena not in WAVE_GROUPS) and data.get("BASE") != list(map(str, BASES[arena])):
+        raise ValueError("unexpected building counts on the starting map")
     fields = data.get("MAP", [])
     if len(fields) != 8 or fields[7] != "true" or not re.fullmatch("[0-9a-f]{64}", fields[4]):
         raise ValueError("missing map evidence or infinite resources")
@@ -83,12 +103,12 @@ def rows(report):
         if {entry["server"] for entry in pair} != {"java", "oxide"}:
             raise ValueError("missing server")
         if (first["profile"] != second["profile"] or first["MAP"] != second["MAP"]
-                or first.get("SITES") != second.get("SITES")):
+                or first.get("BASE") != second.get("BASE") or first.get("SITES") != second.get("SITES")):
             raise ValueError("different profile, loaded map or work sites")
         for entry in pair:
             arena = entry["MAP"]
             # Earlier reports lack core and wall names, some also lack a terrain hash.
-            if len(arena) not in (5, 6):
+            if len(arena) not in (5, 6) or config["map"] not in WAVE_GROUPS:
                 validate_arena(entry, config["map"], config["workload"], count)
             sites = entry.get("SITES") if config["workload"] == "build" else None
             if config["workload"] == "waves":
@@ -117,6 +137,7 @@ def rows(report):
                 "original_sha256": report.get("original_sha256", ""),
                 "loaded_sha256": arena[4] if len(arena) >= 6 else "",
                 "core": arena[5] if len(arena) == 8 else "", "wall": arena[6] if len(arena) == 8 else "",
+                **dict(zip(BASE_FIELDS, entry.get("BASE", [""] * len(BASE_FIELDS)), strict=True)),
                 "sites_sha256": hashlib.sha256(" ".join(sites).encode()).hexdigest() if sites else "",
                 "trial": index // len(config["players"]) + 1, "case": entry["case"],
                 "server": entry["server"], "clients": count, "workload": config["workload"],

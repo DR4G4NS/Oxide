@@ -5,12 +5,17 @@ import math
 from pathlib import Path
 from statistics import fmean
 
+if __package__:
+    from .report import BASE_FIELDS
+else:
+    from report import BASE_FIELDS
+
 
 # Every row in a table must share these conditions. Within a profile and
 # population also require the very same terrain, spawn equipment and sites.
 RUN = ("revision", "binary_sha256", "map", "workload", "warmup_s", "duration_s",
        "interval_ms", "input_hz")
-ARENA = ("original_sha256", "loaded_sha256", "core", "wall", "sites_sha256")
+ARENA = ("original_sha256", "loaded_sha256", "core", "wall", "sites_sha256", *BASE_FIELDS)
 METRICS = (
     ("CPU %", "cpu_pct"), ("RSS MiB", "rss_mean_mib"), ("TPS", "tps_mean"),
     ("RTT p95 ms", "rtt_p95_ms"), ("Up", "up_kib_s"), ("Down", "down_kib_s"),
@@ -39,7 +44,7 @@ def paired(rows):
         # The original exporter stored only the digest of the prepared map.
         arena = (row["map_sha256"], *(row.get(key, "") for key in ARENA))
         if arenas.setdefault((profile, players), arena) != arena:
-            raise ValueError("different terrain or work sites in repeated trials")
+            raise ValueError("different terrain, starting buildings or work sites in repeated trials")
         key = profile, players, row["server"]
         trial = int(row["trial"])
         group = groups.setdefault(key, {})

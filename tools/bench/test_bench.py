@@ -7,12 +7,13 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from bench import distribution, fixed_map, local_port, parse_clients, resources
-from report import rows
+from report import BASE_FIELDS, rows
 from table import stability, table
 
 
 TERRAIN = "ab" * 32
 DATA = f"""MAP 500 500 126 93 {TERRAIN} core-nucleus copper-wall true
+BASE 90 90 0 80 13
 SITES 123,93 129,93
 JOIN_US [10000, 50000]
 RTT_US [1000, 1500, 2000, 5000]
@@ -50,7 +51,7 @@ class BenchTest(unittest.TestCase):
 
     def test_benchmark_map_keeps_world_regions_and_other_tags(self):
         for version, original in [(4, {}), (5, {b"genfilters": b"[{class:scatter}]"}),
-                                  (7, {b"genfilters": b"[]"})]:
+                                  (7, {b"genfilters": b"[]"}), (13, {b"tags": b"sector"})]:
             tags = {b"name": b"Original", b"mapname": b"\xc0\x80", **original}
             head = b"MSAV" + version.to_bytes(4)
             meta = len(tags).to_bytes(2) + b"".join(
@@ -62,7 +63,9 @@ class BenchTest(unittest.TestCase):
             self.assertIn(b"genfilters\0\x02[]", fixed)
             self.assertIn(b"mapname\0\x02\xc0\x80", fixed)
             self.assertIn(b"BenchArena", fixed)
-            self.assertEqual(int.from_bytes(fixed[12:14]), 3)
+            self.assertEqual(int.from_bytes(fixed[12:14]), len(set(tags) | {b"genfilters"}))
+            if version == 13:
+                self.assertIn(b"tags\0\x06sector", fixed)
 
     def test_cpu_uses_the_whole_interval_and_all_threads(self):
         result = resources([(4, 10, 12), (5, 10.5, 18), (8, 16, 11)])
@@ -137,9 +140,22 @@ class BenchTest(unittest.TestCase):
             with self.subTest(old=old), self.assertRaises(ValueError):
                 parse_clients(DATA.replace(old, new), BUILD, 2)
 
+    def test_full_bases_are_required_on_large_sector_maps(self):
+        base = "18018 584 17434 16351 768"
+        raw = (DATA.replace("500 500", "600 600").replace("core-nucleus copper", "core-acropolis beryllium")
+               .replace("90 90 0 80 13", base))
+        args = SimpleNamespace(**(vars(BUILD) | {"map": "origin"}))
+        self.assertEqual(parse_clients(raw, args, 2)["BASE"], base.split())
+        for change in ("18018 584 17434 16351 0", "18018 584 0 16351 768", "1 1 0 1 0", ""):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                parse_clients(raw.replace(base, change), args, 2)
+        for change in ("MISSING", "BASE 1 1 0 1 0\nBASE"):
+            with self.assertRaises(ValueError):
+                parse_clients(raw.replace("BASE", change), args, 2)
+
     def test_erekir_uses_its_own_build_catalog(self):
         args = SimpleNamespace(**(vars(BUILD) | {"map": "domain"}))
-        raw = DATA.replace("500 500", "494 494").replace("core-nucleus", "core-bastion")
+        raw = DATA.replace("90 90 0 80 13", "1 1 0 1 0").replace("500 500", "494 494").replace("core-nucleus", "core-bastion")
         with self.assertRaises(ValueError):
             parse_clients(raw, args, 2)
         result = parse_clients(raw.replace("copper-wall", "beryllium-wall"), args, 2)
@@ -153,7 +169,7 @@ class BenchTest(unittest.TestCase):
 
     def test_wave_trace_requires_visible_enemies_and_accounts_for_env_deaths(self):
         args = SimpleNamespace(map="domain", workload="waves", duration=18, hz=10)
-        raw = (DATA.replace("500 500", "494 494").replace("core-nucleus copper", "core-bastion beryllium")
+        raw = (DATA.replace("90 90 0 80 13", "1 1 0 1 0").replace("500 500", "494 494").replace("core-nucleus copper", "core-bastion beryllium")
                .replace("SITES", "UNUSED").replace("80 20 8", "180 0 18")
                .replace("4 4 300000", "0 0 300000").replace("WEAPONS true", "WEAPONS false")
                .replace("8100 0", "8100 48"))
@@ -204,11 +220,11 @@ class BenchTest(unittest.TestCase):
         self.assertTrue(output.splitlines()[2].endswith(" 900.00 |"))
         legacy = [dict(row) for row in runs]
         for row in legacy:
-            for key in ("original_sha256", "loaded_sha256", "core", "wall", "sites_sha256"):
+            for key in ("original_sha256", "loaded_sha256", "core", "wall", "sites_sha256", *BASE_FIELDS):
                 del row[key]
         self.assertEqual(output, table(legacy))
         for change in (dict(trial=1), dict(interval_ms=200), dict(loaded_sha256="other"),
-                       dict(sites_sha256="other"), dict(server="unpaired"), dict(tps_mean="nan"),
+                       dict(sites_sha256="other"), dict(synchronized="0"), dict(server="unpaired"), dict(tps_mean="nan"),
                        dict(rtt_p95_ms=-1), dict(binary_sha256="other")):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 table(runs[:-1] + [dict(runs[-1], **change)])

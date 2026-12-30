@@ -23,9 +23,9 @@ import zipfile
 import zlib
 
 if __package__:
-    from .report import ARENAS, WAVE_FIELDS, validate_arena, validate_flight, validate_waves
+    from .report import ARENAS, WAVE_FIELDS, WAVE_GROUPS, validate_arena, validate_flight, validate_waves
 else:
-    from report import ARENAS, WAVE_FIELDS, validate_arena, validate_flight, validate_waves
+    from report import ARENAS, WAVE_FIELDS, WAVE_GROUPS, validate_arena, validate_flight, validate_waves
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -38,14 +38,22 @@ OXIDE = ROOT / "target/release/oxide"
 CLOCK_TICKS = os.sysconf("SC_CLK_TCK")
 
 
+EXTRA_SOURCES = {
+    "origin": "maps/erekir/origin.msav",
+    "sector242": "maps/serpulo/hidden/242.msav",
+    "sector27": "maps/serpulo/hidden/27.msav",
+    "cruxscape": "maps/serpulo/cruxscape.msav",
+}
+
+
 def fixed_map(payload):
     """Keep the pinned MSAV world body and suppress random spawn-time filters.
 
-    Maze, Archipelago and Domain use versions 4, 5 and 7. Preserve modified UTF-8 tag
+    Default maps use versions 4, 5 and 7, sectors use 13. Preserve modified UTF-8 tag
     bytes verbatim, including localized names, except the two selected tags.
     """
     raw = zlib.decompress(payload)
-    if raw[:4] != b"MSAV" or int.from_bytes(raw[4:8]) not in (4, 5, 7):
+    if raw[:4] != b"MSAV" or int.from_bytes(raw[4:8]) not in (4, 5, 7, 13):
         raise ValueError("unexpected benchmark map format")
     end = 12 + int.from_bytes(raw[8:12])
     pos = 14
@@ -120,7 +128,7 @@ def parse_clients(raw, args, count):
         name, _, value = line.partition(" ")
         if name in ("RTT_US", "TPS", "JOIN_US"):
             data[name] = json.loads(value)
-        if name in ("SITES", "MAP"):
+        if name in ("SITES", "MAP", "BASE"):
             if name in data:
                 raise ValueError(f"duplicate {name}")
             data[name] = value.split()
@@ -163,7 +171,7 @@ def parse_clients(raw, args, count):
             if len(fields) != 12 or fields[-1] != "true":
                 raise ValueError(f"failed client {value}")
             bots.append(list(map(int, fields[:-1])))
-    if not {"MAP", "JOIN_US", "RTT_US", "TPS", "worst_batch_ms", "firing"}.issubset(data):
+    if not {"MAP", "BASE", "JOIN_US", "RTT_US", "TPS", "worst_batch_ms", "firing"}.issubset(data):
         raise ValueError("incomplete client report")
     if len(traffic) != len(TRAFFIC) or sum(v["bytes"] for v in traffic.values()) != down:
         raise ValueError("missing traffic class or inconsistent download total")
@@ -340,6 +348,8 @@ def main():
     if not (1 <= min(args.players) <= max(args.players) <= 500 and 8 <= args.duration <= 86400
             and 1 <= args.hz <= 40 and 0 <= args.ramp_ms <= 1000 and args.warmup >= 1 and args.trials >= 1):
         parser.error("use 1–500 clients, 8–86400 s, 1–40 Hz, 0–1000 ms ramp, positive warmup/trials")
+    if args.workload == "waves" and args.map not in WAVE_GROUPS:
+        parser.error("manual waves require a default map with a known wave roster")
     if args.workload == "waves" and args.duration < 18:
         parser.error("eight manual waves require at least 18 seconds")
     cpus = sorted(os.sched_getaffinity(0))
@@ -364,7 +374,7 @@ def main():
     subprocess.run(["javac", "-cp", jars[0], "-d", classes, HERE / "BenchLoadN.java",
                     HERE / "BenchFlight.java", HERE / "BenchWaves.java"], check=True)
     source = out / f"{args.map}.msav"
-    entry = f"maps/default/{source.name}"
+    entry = EXTRA_SOURCES.get(args.map, f"maps/default/{source.name}")
     with zipfile.ZipFile(jars[1]) as headless, zipfile.ZipFile(jars[0]) as client:
         payload = headless.read(entry)
         if payload != client.read(entry):
@@ -389,7 +399,7 @@ def main():
                 pair.append(result)
                 report["runs"].append(result)
                 (out / "comparison.json").write_text(json.dumps(report, default=str, indent=2) + "\n")
-            if any(pair[0].get(field) != pair[1].get(field) for field in ("MAP", "SITES")):
+            if any(pair[0].get(field) != pair[1].get(field) for field in ("MAP", "BASE", "SITES")):
                 raise ValueError("map, spawn or work sites differ between servers")
 
 
