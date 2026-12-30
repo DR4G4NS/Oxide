@@ -4,6 +4,7 @@
 //! `spawn_runtime_commands` task that executes console/runtime commands
 //! (save/load/map cycle/team ops/kick) against the world store.
 
+mod moderation;
 mod restore;
 mod rounds;
 mod rules;
@@ -386,50 +387,8 @@ pub(crate) fn spawn_host_commands(
                     Err(err) => warn!("Could not select an autosave: {err}"),
                 },
                 RuntimeCommand::Kick { target, reason } => {
-                    use crate::network::packets::KickReason;
-                    let wanted = target.to_lowercase();
-                    let mut matched = 0;
-                    let sessions: Vec<_> = world
-                        .player_sessions
-                        .iter()
-                        .map(|player| (player.id, player.uuid.clone(), player.name.clone()))
-                        .collect();
-                    for (id, uuid, name) in sessions {
-                        let Some(connection) = connections
-                            .get(&connection_for_player(id))
-                            .map(|entry| entry.value().clone())
-                        else {
-                            continue;
-                        };
-                        let ip = connection.ip.to_string();
-                        let matches = if reason == KickReason::Banned {
-                            // An address ban also applies to previous users of
-                            // that address, even if their current IP differs.
-                            admin.banned_uuids.contains(&uuid) || admin.banned_ips.contains(&ip)
-                        } else {
-                            name.to_lowercase() == wanted || ip == target || uuid == target
-                        };
-                        if !matches {
-                            continue;
-                        }
-                        if !connection.disconnect(reason.clone()) {
-                            continue;
-                        }
-                        matched += 1;
-                        admin.handle_kicked(&uuid, &ip, reason.cooldown());
-                        let notice = match reason {
-                            KickReason::Kick => {
-                                format!("[scarlet]{name}[scarlet] has been kicked by the server.")
-                            }
-                            KickReason::Banned => format!("[scarlet]{name} has been banned."),
-                            _ => continue,
-                        };
-                        if let Ok(frame) = encode_typeio_string(&notice).and_then(|payload| {
-                            frame_generated_packet(SEND_MESSAGE_PACKET_ID, &payload, false)
-                        }) {
-                            broadcast(&connections, frame);
-                        }
-                    }
+                    let matched =
+                        moderation::kick_sessions(&store, &connections, &admin, &target, reason);
                     if matched == 0 {
                         warn!("No matching player for kick '{}'", target);
                     }
@@ -794,6 +753,7 @@ pub(crate) fn spawn_host_commands(
 
 #[cfg(test)]
 mod tests {
+    mod operator;
     use super::*;
     use crate::network::world::{
         DynamicWorld, EnemyUnit, PlayerCombatState, SessionPlayer, UnitAuthority,

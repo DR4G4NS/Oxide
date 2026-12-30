@@ -358,7 +358,7 @@ pub async fn handle_tcp(
                 close.wait_for(Option::is_some).await.ok().and_then(|value|value.clone())
             } => {
                 if let Some(reason)=reason {
-                    let message=kick_reason_frame(&reason)?;
+                    let message=store.registrations.close_frames(connection_id, kick_reason_frame(&reason)?);
                     tokio::time::timeout(crate::network::listener::TCP_TIMEOUT,writer.write_all(&message)).await??;
                 }
                 return Ok(());

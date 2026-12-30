@@ -1978,10 +1978,21 @@ pub struct PendingConnection {
 
 impl PendingConnection {
     pub(crate) fn disconnect(&self, reason: crate::network::packets::KickReason) -> bool {
+        self.disconnect_after(reason, || {})
+    }
+
+    /// Only the winning request stages its own final notice and tells the
+    /// other peers. No disk access or waiting for socket writes here.
+    pub(crate) fn disconnect_after(
+        &self,
+        reason: crate::network::packets::KickReason,
+        before: impl FnOnce(),
+    ) -> bool {
         self.disconnect.send_if_modified(|value| {
             if value.is_some() {
                 return false;
             }
+            before();
             *value = Some(reason);
             true
         })

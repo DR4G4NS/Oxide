@@ -15,7 +15,12 @@ const LAST: i32 = 499_999;
 struct Live {
     next: i32,
     by_wire: HashMap<i32, i32>,
-    by_slot: HashMap<i32, i32>,
+    by_slot: HashMap<i32, Slot>,
+}
+
+struct Slot {
+    wire: i32,
+    notice: Option<Vec<u8>>,
 }
 
 #[derive(Clone, Default)]
@@ -60,7 +65,7 @@ impl Registrations {
             }
         };
         live.by_wire.insert(wire, slot);
-        live.by_slot.insert(slot, wire);
+        live.by_slot.insert(slot, Slot { wire, notice: None });
         Some(Lease {
             slot,
             wire,
@@ -86,7 +91,33 @@ impl Registrations {
 
     /// Call only during the initial RegisterTCP write.
     pub(crate) fn wire_id(&self, slot: i32) -> Option<i32> {
-        self.0.lock().by_slot.get(&slot).copied()
+        self.0.lock().by_slot.get(&slot).map(|entry| entry.wire)
+    }
+
+    /// A console expulsion carries one final reliable message. Keep it
+    /// with the lease so the writer can skip the old snapshot queue.
+    pub(crate) fn stage_notice(&self, slot: i32, frame: &[u8]) -> bool {
+        let mut live = self.0.lock();
+        let Some(entry) = live.by_slot.get_mut(&slot) else {
+            return false;
+        };
+        entry.notice = Some(frame.to_vec());
+        true
+    }
+
+    pub(crate) fn close_frames(&self, slot: i32, kick: Vec<u8>) -> Vec<u8> {
+        let notice = self
+            .0
+            .lock()
+            .by_slot
+            .get_mut(&slot)
+            .and_then(|entry| entry.notice.take());
+        if let Some(mut frames) = notice {
+            frames.extend_from_slice(&kick);
+            frames
+        } else {
+            kick
+        }
     }
 
     /// Keep the lease valid through the single synchronous endpoint bind.
