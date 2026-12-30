@@ -53,9 +53,8 @@ struct Entry {
 pub(crate) struct MapCatalog(BTreeMap<String, Entry>);
 
 fn search_key(text: &str) -> String {
-    crate::state::administration::display::strip_colors(text)
-        .replace('_', " ")
-        .to_lowercase()
+    let plain = crate::state::administration::display::strip_colors(text);
+    super::arc_text::case_key(&plain.replace('_', " "))
 }
 
 impl MapCatalog {

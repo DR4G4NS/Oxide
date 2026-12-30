@@ -11,9 +11,7 @@ use crate::{
 };
 
 fn duplicate_name_key(name: &str) -> String {
-    strip_colors(name)
-        .trim_matches(|ch| ch <= ' ')
-        .to_lowercase()
+    crate::engine::arc_text::case_key(strip_colors(name).trim_matches(|ch| ch <= ' '))
 }
 
 /// A version mismatch reaches updatePlayerJoined. Earlier failures do not.

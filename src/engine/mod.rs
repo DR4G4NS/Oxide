@@ -3,6 +3,7 @@
 pub(crate) mod arc_json;
 pub(crate) mod arc_number;
 pub mod arc_rand;
+pub(crate) mod arc_text;
 pub mod base_parts;
 pub mod campaign_maps;
 pub mod entities;

@@ -44,7 +44,7 @@ impl PlayerRecord {
     fn lookup(&self, id: &str, query: &str) -> bool {
         id == query
             || self.ips.iter().any(|x| x == query)
-            || self.last_name.to_lowercase() == query.to_lowercase()
+            || crate::engine::arc_text::same_name(&self.last_name, query)
             || self.names.iter().any(|name| name == query)
             || strip_colors(&self.plain_name()) == query
     }

@@ -855,6 +855,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "broadcasts=243 kicks=12 timeouts=49")
         fixture_probe(jar_path, tmp_path, "OXIDE_JOIN_POLICY_FIXTURES", [
             "allowlist_custom_build_decisions_and_history_follow_connect_packet_order",
+            "login_names_match_the_live_roster_and_saved_history_without_case_expansion",
         ], "CheckJoinPolicy", f"OK admission build={target.build} cases=192 streams=14 notices=64 custom=6 joins=30")
         fixture_probe(jar_path, tmp_path, "OXIDE_SYNC_FIXTURES", [
             "paused_server_sends_current_health_in_chunks_and_observes_the_runtime_interval",

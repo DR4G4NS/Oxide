@@ -411,10 +411,15 @@ impl Administration {
     }
 
     pub fn find_connected_by_name(&self, name: &str) -> Option<ConnectedPlayer> {
-        let wanted = display::strip_colors(name).to_lowercase();
+        let wanted = display::strip_colors(name);
         self.connected_players
             .iter()
-            .find(|entry| display::strip_colors(&entry.value().name).to_lowercase() == wanted)
+            .find(|entry| {
+                crate::engine::arc_text::same_name(
+                    &display::strip_colors(&entry.value().name),
+                    &wanted,
+                )
+            })
             .map(|entry| entry.value().clone())
     }
 

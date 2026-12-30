@@ -95,12 +95,55 @@ public final class CheckJoinPolicy {
         records+=record.timesJoined;
         cases++;
     }
+    static void names(Path dir)throws Exception{
+        headless = true;
+        Config.whitelist.set(false);
+        Config.allowCustomClients.set(false);
+        int conflicts = 0;
+        try(var in = new DataInputStream(Files.newInputStream(dir.resolve("login-names.bin")))){
+            for(int i = 1; i <= 108; i++){
+                mindustry.gen.Groups.player.clear();
+                var existing = Player.create();
+                existing.name = in.readUTF();
+                existing.con = new Peer();
+                existing.con.uuid = "present-" + i;
+                existing.con.usid = "present-device";
+                mindustry.gen.Groups.player.add(existing);
+                netServer.admins.updatePlayerJoined(existing.uuid(), "192.0.2.1", existing.name);
+                var record = netServer.admins.getInfo(existing.uuid());
+                var p = new ConnectPacket();
+                p.uuid = "joining-" + i;
+                p.usid = "joining-device";
+                p.version = Version.build;
+                p.versionType = "official";
+                p.locale = "es";
+                p.name = in.readUTF();
+                p.mods = new Seq<>();
+                Config.strict.set(in.readBoolean());
+                CheckRoundState.context = "names " + i + " " + existing.name + " vs " + p.name;
+                CheckRoundState.eq("history", in.readBoolean(), netServer.admins.findByName(p.name).contains(record));
+                CheckRoundState.eq("admin lookup", in.readBoolean(),
+                    existing.plainName().equalsIgnoreCase(arc.util.Strings.stripColors(p.name)));
+                var peer = new Peer();
+                net.handleServerReceived(peer, p);
+                boolean duplicate = in.readBoolean();
+                CheckRoundState.eq("connection", duplicate ? KickReason.nameInUse : null, peer.reason);
+                CheckRoundState.eq("stream", !duplicate, peer.streamed);
+                if(duplicate) conflicts++;
+            }
+            CheckRoundState.eq("end of names", -1, in.read());
+        }
+        CheckRoundState.eq("duplicates", 36, conflicts);
+        System.out.println("OK names=108 duplicates=" + conflicts);
+    }
+
     public static void main(String[] args)throws Exception{
         Path folder=Path.of(args[0]);
         init(folder);
         try(var in=new DataInputStream(Files.newInputStream(folder.resolve("admission.bin")))){
             while(in.available()>0)trial(in);
         }
+        names(folder);
         System.out.println("OK admission build="+Version.buildString()+" cases="+cases+" streams="+welcomes+
             " notices="+notices+" custom="+custom+" joins="+records);
     }
