@@ -11,20 +11,21 @@ use super::*;
 pub(crate) fn unit_order_has_active_rts_target(order: &UnitOrder) -> bool {
     match order.target_kind {
         0 => order.target_x.is_some(),
-        // A retired building keeps its place until the next AI update.
+        // Older checkpoints marked a retired building with ID -1.
         1 => order.target_id >= 0 || order.target_x.is_some(),
+        UnitOrderTarget::RETIRED_BUILDING => true,
         2 => order.target_id >= 0,
         _ => false,
     }
 }
 
-/// Whether the unit currently follows an active RTS command, independent of
-/// who owns the controller.
+/// CommandAI.hasCommand tests only targetPos. An attack target can hold
+/// a queue slot before the controller has resolved its first destination.
 pub(crate) fn unit_has_active_rts_command(world: &DynamicWorld, unit_id: i32) -> bool {
     world
         .unit_orders
         .get(&unit_id)
-        .is_some_and(|order| unit_order_has_active_rts_target(&order))
+        .is_some_and(|o| o.rts_kind() && o.target_x.is_some())
 }
 
 /// `CommandAI.maxCommandQueueSize` (CommandAI.java:19: `maxCommandQueueSize
@@ -51,23 +52,20 @@ pub(crate) fn targets_equal(a: &UnitOrderTarget, b: &UnitOrderTarget) -> bool {
     }
 }
 
-/// Makes `target` the order's ACTIVE command — `CommandAI.commandTarget`
-/// (`attackTarget = moveTo`, CommandAI.java:590-593) for kinds 1-2 and
-/// `CommandAI.commandPosition` (`targetPos = pos; attackTarget = null`,
-/// CommandAI.java:567-580) for positions.
-///
-/// Java keeps a one-update transient for kinds 1-2 (`attackTarget` set,
-/// `targetPos` still null, `hasCommand()` false) until `defaultBehavior`
-/// materializes `targetPos` (CommandAI.java:256-261). Logic never reads that
-/// transient: `Logic.updateEntities` runs unit updates before building
-/// updates, so `isLogicControllable()` at the LogicBlock phase always sees
-/// the post-update state (ParCommandTiming158). The Rust order therefore
-/// materializes coordinates eagerly here — no separate transient slot.
+/// A point takes effect immediately. An attack replaces the entity
+/// reference only. The previous destination (if any) remains visible
+/// until the controller computes the new one on its next turn.
 pub(crate) fn set_order_active_target(order: &mut UnitOrder, target: UnitOrderTarget) {
+    if target.kind == 0 {
+        order.target_x = Some(target.x);
+        order.target_y = Some(target.y);
+    } else if !order.rts_kind() {
+        // Processor registers are not a previous CommandAI destination.
+        order.target_x = None;
+        order.target_y = None;
+    }
     order.target_kind = target.kind;
     order.target_id = target.id;
-    order.target_x = Some(target.x);
-    order.target_y = Some(target.y);
 }
 
 /// Clears the ACTIVE target only (`targetPos = null; attackTarget = null`)

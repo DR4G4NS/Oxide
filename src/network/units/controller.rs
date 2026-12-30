@@ -128,7 +128,7 @@ pub(crate) fn write_controller_for(
     // TypeIO.writeController: attackTarget and targetPos are independent flags.
     let has_attack = order
         .as_ref()
-        .is_some_and(|order| matches!(order.target_kind, 1 | 2) && order.target_id >= 0);
+        .is_some_and(|order| order.rts_kind() && order.target_kind != 0 && order.target_id >= 0);
     let has_pos = order
         .as_ref()
         .is_some_and(|order| order.target_x.is_some() && order.target_y.is_some());
@@ -144,7 +144,7 @@ pub(crate) fn write_controller_for(
     if has_attack {
         let order = order.as_ref().unwrap();
         // TypeIO: 1 = Building, 0 = Unit.
-        output.write_b(u8::from(order.target_kind == 1))?;
+        output.write_b(u8::from(order.target_kind != 2))?;
         output.write_i(order.target_id)?;
     }
     // CommandAI.init selects the type default even with no queued target.
@@ -161,7 +161,7 @@ pub(crate) fn write_controller_for(
     output.write_b(u8::try_from(queue.len()).unwrap_or(u8::MAX))?;
     for target in queue.iter().take(u8::MAX as usize) {
         match target.kind {
-            1 => {
+            1 | UnitOrderTarget::RETIRED_BUILDING => {
                 output.write_b(0)?; // Building
                 output.write_i(target.id)?;
             }

@@ -738,13 +738,25 @@ pub struct UnitOrderTarget {
     pub y: f32,
 }
 
+impl UnitOrderTarget {
+    /// Retain a demolished building's tile for wire/save output. A
+    /// replacement at the same position must never satisfy this lock.
+    pub(crate) const RETIRED_BUILDING: u8 = 3;
+}
+
+impl UnitOrder {
+    pub(crate) fn rts_kind(&self) -> bool {
+        matches!(self.target_kind, 0..=2 | UnitOrderTarget::RETIRED_BUILDING)
+    }
+}
+
 /// P0-01: the single authoritative answer to "who controls this unit".
 ///
 /// `UnitOrder` keeps describing WHAT the unit was told to do (command,
 /// target, queue, stances) and must never be used on its own to decide
 /// control ownership — the official split is `Unit.controller` (who)
 /// versus `CommandAI.hasCommand()` (what; 158.1: `targetPos != null`, see
-/// [`crate::network::units::unit_order_has_active_rts_target`]). The mere
+/// [`crate::network::units::unit_has_active_rts_command`]). The mere
 /// existence of a `UnitOrder` therefore never implies an active RTS
 /// command: factory and wave spawns carry default orders without targets.
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]

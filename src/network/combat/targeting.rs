@@ -150,7 +150,14 @@ fn locked_if(
             .enemies
             .get(&id)
             .filter(|u| u.team != team && u.health > 0.0 && accept(u))
-            .map(|u| Target::unit(&u)),
+            .map(|u| Target::unit(&u))
+            .or_else(|| {
+                world
+                    .restored_flight_target(id)
+                    .filter(|u| u.team != team && accept(u))
+                    .as_ref()
+                    .map(Target::unit)
+            }),
         ProjectileHit::Player(id) => super::avatar::body(world, id)
             .filter(|u| u.team != team && accept(u))
             .as_ref()
@@ -294,7 +301,7 @@ fn best_unit(
     };
     let mut best = Choice::new();
     let mut consider = |u: &EnemyUnit, hit: ProjectileHit| {
-        if u.team == team || u.team == 0 || u.health <= 0.0 {
+        if u.team == team || u.team == 0 {
             return;
         }
         let Some(body) = unit_stats(u.unit_type) else {
@@ -317,6 +324,11 @@ fn best_unit(
         best.offer(priority, score, u.id, hit);
     };
     for u in world.enemies.iter() {
+        if u.health > 0. {
+            consider(&u, ProjectileHit::Unit(u.id));
+        }
+    }
+    for u in world.restored_flight_targets() {
         consider(&u, ProjectileHit::Unit(u.id));
     }
     if air {

@@ -200,7 +200,7 @@ pub(crate) fn current_order(world: &DynamicWorld, snapshot: &EnemyUnit) -> UnitO
 }
 
 pub(crate) fn drives_chassis(order: &UnitOrder) -> bool {
-    order.command == 1 || (matches!(order.command, 0 | 5..=9) && order.target_kind <= 2)
+    order.command == 1 || (matches!(order.command, 0 | 5..=9) && order.rts_kind())
 }
 
 pub(crate) fn drive_current(
@@ -228,6 +228,9 @@ pub(crate) fn drive_current(
 /// the fields used at order reception. Payloads, inventory and weapon
 /// runtime can be large and are irrelevant to air/ground eligibility.
 pub(crate) struct OrderedUnit {
+    // Group membership is sufficient to accept a packet. Only the
+    // controller turn checks Healthc.isValid and drops a dead target.
+    valid: bool,
     pub team: u8,
     pub elevation: f32,
     pub x: f32,
@@ -236,29 +239,42 @@ pub(crate) struct OrderedUnit {
 
 pub(crate) fn order_target_unit(world: &DynamicWorld, id: i32) -> Option<OrderedUnit> {
     if let Some(u) = world.enemies.get(&id) {
-        return (u.health > 0.).then_some(OrderedUnit {
+        return Some(OrderedUnit {
+            valid: u.health > 0.,
             team: u.team,
             elevation: u.elevation,
             x: u.x,
             y: u.y,
         });
     }
-    if !world
+    if world
         .player_sessions
         .get(&id)
         .is_some_and(|s| s.controlled_unit == ControlledUnit::Core)
     {
-        return None;
+        if let Some(p) = world.players.get(&id).filter(|p| !p.dead && p.health > 0.) {
+            return Some(OrderedUnit {
+                valid: true,
+                team: p.team,
+                elevation: 1.,
+                x: p.x,
+                y: p.y,
+            });
+        }
     }
     world
-        .players
-        .get(&id)
-        .filter(|p| !p.dead && p.health > 0.)
-        .map(|p| OrderedUnit {
-            team: p.team,
-            elevation: 1.,
-            x: p.x,
-            y: p.y,
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .visible_falls()
+        .find(|w| w.unit.id == id)
+        .map(|w| OrderedUnit {
+            valid: w.controller_active,
+            team: w.unit.team,
+            elevation: w.elevation,
+            x: w.unit.x,
+            y: w.unit.y,
         })
 }
 
@@ -269,11 +285,11 @@ pub(crate) fn order_target_unit(world: &DynamicWorld, id: i32) -> Option<Ordered
 pub(crate) fn retire_order_target(world: &DynamicWorld, position: i32) {
     for mut order in world.unit_orders.iter_mut() {
         if order.target_kind == 1 && order.target_id == position {
-            order.target_id = -1;
+            order.target_kind = UnitOrderTarget::RETIRED_BUILDING;
         }
         for next in &mut order.queue {
             if next.kind == 1 && next.id == position {
-                next.id = -1;
+                next.kind = UnitOrderTarget::RETIRED_BUILDING;
             }
         }
     }
@@ -322,8 +338,8 @@ pub(crate) fn advance_unit_order(world: &DynamicWorld, unit_id: i32) {
         // hasCommand() becomes false. Only RTS kinds release Command
         // authority; logic kinds 6-9 belong to the (later) LogicAI model
         // and stay untouched.
-        let was_active_rts = matches!(order.target_kind, 1 | 2)
-            || order.target_kind == 0 && order.target_x.is_some();
+        let was_active_rts =
+            order.rts_kind() && (order.target_kind != 0 || order.target_x.is_some());
         clear_order_active_target(&mut order);
         drop(order);
         world.game_state.extras.formation_slots.remove(&unit_id);
@@ -346,6 +362,9 @@ pub(crate) fn advance_unit_order(world: &DynamicWorld, unit_id: i32) {
     }
     let next = order.queue.remove(0);
     let target = (next.x, next.y);
+    // finishPath has consumed the previous position, even if the next
+    // attack will only acquire a destination on the following turn.
+    clear_order_active_target(&mut order);
     set_order_active_target(&mut order, next);
     drop(order);
     if let Some(team) = world.enemies.get(&unit_id).map(|u| u.team) {
@@ -372,9 +391,10 @@ pub(crate) fn prune_invalid_queued_targets(world: &DynamicWorld, sampled: &mut U
         .queue
         .iter()
         .filter_map(|target| match target.kind {
+            UnitOrderTarget::RETIRED_BUILDING => Some((target.kind, target.id)),
             1 => (!order_target_building_exists(world, target.id)).then_some((1, target.id)),
             2 => order_target_unit(world, target.id)
-                .is_none()
+                .is_none_or(|u| !u.valid)
                 .then_some((2, target.id)),
             _ => None,
         })
@@ -408,8 +428,9 @@ pub(crate) fn boost_should_land_near_target(world: &DynamicWorld, unit: &EnemyUn
     if let Some((kind, id, stances, point)) = order {
         let target = match kind {
             1 => ordered_opposing_building(world, unit, id).map(|(_, x, y)| (x, y)),
-            2 => order_target_unit(world, id)
-                .and_then(|target| (target.team != unit.team).then_some((target.x, target.y))),
+            2 => order_target_unit(world, id).and_then(|target| {
+                (target.valid && target.team != unit.team).then_some((target.x, target.y))
+            }),
             _ if stances & (1_u32 << 3) != 0 => point,
             _ => None,
         };

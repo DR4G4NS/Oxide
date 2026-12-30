@@ -1624,6 +1624,15 @@ commands, ten missile launches, 1,786 nonempty AI targets and 96 leader
 references. The Rust producer repeats every run
 with JSON restarts before steps 13 and 34 and requires identical bytes.
 
+[CheckFallingTargets](tools/inspect/CheckFallingTargets.java) follows
+20 aircraft types as targets in 160 native saves. It checks orders
+received after a kill or reload and saved attack references with the
+attacker on either side of the target in the entity list. The 800 samples
+include 2,400 enemy searches with air, ground and combined filters.
+The Rust fixture repeats each case with a JSON restart before the target
+moves, then removes the target and compares two more turns.
+Run `cargo test --locked --lib aircraft_identity_survives_native_read -- --test-threads=1`.
+
 [CheckFallingBuild](tools/inspect/CheckFallingBuild.java) follows 36 more
 descents with small and large walls, insufficient copper, a nearby
 attacker, a team blueprint and prebuilding. Across 1,764 ticks and 1,800
@@ -1720,15 +1729,17 @@ It measures the original and clipped positions and the next queued destination.
 The final stop command discards the queue and preserves both velocity
 components. Run `cargo test --locked --lib formation_tests -- --test-threads=1`.
 
-[CheckOrderTargets](tools/inspect/CheckOrderTargets.java) issues 720
-direct and queued commands through the original InputHandler. The 3,600
-observations include 792 active targets and 1,002 queued entries. Each
-command carries a fallback point distinct from its target. The fixture
-moves an enemy, releases a possessed unit, changes the cargo of each
-Erekir core ship, and replaces walls with and without another order.
-The controller tracks the current body and drops the old building even
-if its replacement has the same block, team and coordinates.
-Run `cargo test --locked --lib command_targets_follow_live_pilots -- --test-threads=1`.
+[CheckOrderTargets](tools/inspect/CheckOrderTargets.java) runs 1,512
+scenarios through the original InputHandler. It compares 7,560 observations
+of direct commands, redirects and queues, including 2,172 active
+references, 2,496 queued entries and 456 observations with a target
+but no destination. The command carries a fallback point distinct from
+its target. The fixture moves an enemy, releases a possessed unit, changes
+the cargo of each Erekir core ship and replaces walls. It compares 7,848
+serialized controllers, including the interval after removing a wall,
+its replacement in the same cell and both native reads. Checkpoint recovery
+keeps the stale and replacement orders distinct until the next AI turn.
+Run `cargo test --locked --lib attack_tests::targets -- --test-threads=1`.
 
 [CheckFieldResume](tools/inspect/CheckFieldResume.java) breaks the force
 fields of a Quasar, an Oct and a phase missile. The Oct carries another

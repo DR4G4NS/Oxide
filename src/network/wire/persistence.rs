@@ -1038,6 +1038,9 @@ pub(super) fn materialize_checkpoint(
             sanitize_unit_payloads(&mut unit, &mut ordered_unit_ids, 1);
         }
     }
+    let valid_target = |kind: u8, id: i32| {
+        kind <= 2 || kind == UnitOrderTarget::RETIRED_BUILDING && within_map(id)
+    };
     let unit_orders: Vec<_> = saved_unit_orders
         .into_iter()
         .filter(|order| {
@@ -1047,10 +1050,10 @@ pub(super) fn materialize_checkpoint(
                 && order.stances & !((1_u32 << 30) - 1) == 0
                 && order.payload_cooldown.is_finite()
                 && (0.0..=60.0).contains(&order.payload_cooldown)
-                && order.target_kind <= 2
+                && valid_target(order.target_kind, order.target_id)
                 && order.queue.len() <= 100
                 && order.queue.iter().all(|target| {
-                    target.kind <= 2
+                    valid_target(target.kind, target.id)
                         && target.id >= -1
                         && target.x.is_finite()
                         && target.y.is_finite()

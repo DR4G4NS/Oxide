@@ -93,6 +93,30 @@ impl DynamicWorld {
             .map(Wreck::snapshot)
     }
 
+    /// A native save carries health, but the transient death flag starts
+    /// clear. Target searches still see those units until kill or impact.
+    /// Release the destruction lock before evaluating any weapon or AI.
+    pub(in crate::network::combat) fn restored_flight_targets(&self) -> Vec<EnemyUnit> {
+        self.game_state
+            .extras
+            .destruction
+            .lock()
+            .visible_falls()
+            .filter(|w| w.controller_active)
+            .map(Wreck::snapshot)
+            .collect()
+    }
+
+    pub(in crate::network::combat) fn restored_flight_target(&self, id: i32) -> Option<EnemyUnit> {
+        self.game_state
+            .extras
+            .destruction
+            .lock()
+            .visible_falls()
+            .find(|w| w.unit.id == id && w.controller_active)
+            .map(Wreck::snapshot)
+    }
+
     pub(crate) fn synced_units(&self) -> Vec<EnemyUnit> {
         self.synced_with_avatars(Vec::new())
     }

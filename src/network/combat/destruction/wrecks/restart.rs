@@ -18,6 +18,7 @@ use std::{fs, path::PathBuf};
 
 mod loader;
 mod orders;
+mod targets;
 
 fn body(out: &mut Vec<u8>, u: &EnemyUnit) {
     out.write_i(u.id).unwrap();

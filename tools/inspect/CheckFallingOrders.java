@@ -133,6 +133,7 @@ public final class CheckFallingOrders {
             CheckFallingSave.bodies!=13474||CheckFallingSave.replicated!=13474||
             CheckFallingSave.mounts!=12985||CheckFallingSave.shooting!=6238)
             throw new AssertionError("incomplete builder trace");
+        new CheckFallingTargets().run(dir);
         System.out.println("OK falling orders build="+Version.buildString()+" cases="+cases+
             " ticks="+ticks+" attacks="+attacks+" queued="+queued+
             " missiles="+missiles+" bodies="+CheckFallingSave.bodies+" syncs="+CheckFallingSave.replicated+

@@ -51,8 +51,10 @@ impl Sight {
     fn ordered(world: &DynamicWorld, u: &EnemyUnit, order: &UnitOrder, dt: f32) -> Option<Self> {
         let id = order.target_id;
         let hit = match order.target_kind {
-            2 if world.enemies.contains_key(&id) => ProjectileHit::Unit(id),
-            2 => ProjectileHit::Player(id),
+            2 if !world.enemies.contains_key(&id) && world.players.contains_key(&id) => {
+                ProjectileHit::Player(id)
+            }
+            2 => ProjectileHit::Unit(id),
             1 if id != -1 => ProjectileHit::Building(id),
             _ => return None,
         };

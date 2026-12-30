@@ -1,6 +1,8 @@
 import arc.Core;
 import arc.math.geom.Vec2;
 import arc.util.Time;
+import arc.util.io.Reads;
+import arc.util.io.Writes;
 import java.io.*;
 import java.nio.file.*;
 import mindustry.Vars;
@@ -11,13 +13,17 @@ import mindustry.entities.EntityCollisions;
 import mindustry.game.Team;
 import mindustry.gen.*;
 import mindustry.input.InputHandler;
+import mindustry.io.TypeIO;
 import mindustry.world.Tile;
 import mindustry.world.blocks.payloads.BuildPayload;
 
 /** Exercise order reception and the next four controller turns. Keep the
  * fallback point distinct from both the player and the building. */
 final class CheckOrderTargets {
-    int cases, samples, active, queued, differences, reported;
+    int cases, samples, active, queued, differences, pending, previousActive, previousQueued;
+    final int[] reported = new int[4];
+    int sequence, streams, bytes;
+    boolean retired;
     String label;
     boolean failed;
     java.lang.reflect.Method finish;
@@ -25,7 +31,7 @@ final class CheckOrderTargets {
     void compare(String field, double rust, double official) {
         if (rust == official) return;
         differences++;
-        if (!failed && ++reported <= 32)
+        if (!failed && ++reported[sequence] <= 9)
             System.err.println(label + " " + field + " Oxide=" + rust + " JAR=" + official);
         failed = true;
     }
@@ -37,7 +43,28 @@ final class CheckOrderTargets {
         compare("id", id, key);
     }
 
-    void check(DataInputStream in, CommandAI ai, int t) throws IOException {
+    byte[] controller(DataInputStream in, CommandAI ai) throws IOException {
+        var official = new ByteArrayOutputStream();
+        TypeIO.writeController(Writes.get(new DataOutputStream(official)), ai);
+        int length = in.readUnsignedShort();
+        byte[] rust = new byte[length];
+        in.readFully(rust);
+        int mismatch = java.util.Arrays.mismatch(rust, official.toByteArray());
+        compare("controller first differing byte", mismatch, -1);
+        streams++;
+        bytes += official.size();
+        return official.toByteArray();
+    }
+
+    void transition(DataInputStream in, CommandAI ai) throws IOException {
+        byte[] saved = controller(in, ai);
+        var source = new DataInputStream(new ByteArrayInputStream(saved));
+        var restored = (CommandAI) TypeIO.readController(Reads.get(source), null);
+        if (source.read() != -1) throw new AssertionError(label + " trailing controller bytes");
+        controller(in, restored);
+    }
+
+    void check(DataInputStream in, CommandAI ai) throws IOException {
         int tag = in.readUnsignedByte();
         target(tag, in.readInt(), ai.attackTarget);
         if (ai.attackTarget != null) active++;
@@ -53,10 +80,15 @@ final class CheckOrderTargets {
                 compare("queued y", in.readFloat(), current instanceof Vec2 v ? v.y : -1f);
             }
         }
-        // commandTarget computes its first position during defaultBehavior.
-        if (t != 0 || tag == 0) {
-            compare("x", in.readFloat(), ai.targetPos == null ? -1f : ai.targetPos.x);
-            compare("y", in.readFloat(), ai.targetPos == null ? -1f : ai.targetPos.y);
+        compare("x", in.readFloat(), ai.targetPos == null ? -1f : ai.targetPos.x);
+        compare("y", in.readFloat(), ai.targetPos == null ? -1f : ai.targetPos.y);
+        compare("hasCommand", in.readUnsignedByte(), ai.hasCommand() ? 1 : 0);
+        compare("isLogicControllable", in.readUnsignedByte(), ai.isLogicControllable() ? 1 : 0);
+        if (ai.attackTarget != null && ai.targetPos == null) pending++;
+        controller(in, ai);
+        if (sequence < 2 && !retired) {
+            if (ai.attackTarget != null) previousActive++;
+            previousQueued += ai.commandQueue.size;
         }
         samples++;
     }
@@ -67,7 +99,8 @@ final class CheckOrderTargets {
 
     void trace(DataInputStream in, Player commander) throws Exception {
         int kind = in.readShort(), type = in.readShort(), mode = in.readUnsignedByte();
-        boolean queue = in.readBoolean();
+        sequence = in.readUnsignedByte();
+        boolean queue = sequence == 1 || sequence == 3;
         int actor = in.readInt(), id = in.readInt(), floor = in.readShort();
         Vars.state = new GameState();
         Vars.state.rules.unitCap = 1000;
@@ -108,18 +141,33 @@ final class CheckOrderTargets {
         }
         CheckPathfinder.pack();
         int[] ids = {actor};
-        if (queue)
+        if (sequence == 1 || sequence == 2)
             InputHandler.commandUnits(commander, ids, null, null, new Vec2(96, 266), false, true);
-        for (int i = 0; i < (queue ? 2 : 1); i++)
+        for (int i = 0; i < (sequence == 1 ? 2 : 1); i++)
             InputHandler.commandUnits(commander, ids, wall, foe, new Vec2(141, 176), queue, true);
-        String at = "actor=" + kind + " target=" + type + " mode=" + mode + " queued=" + queue;
+        if (sequence == 3) {
+            for (int i = 0; i < 2; i++)
+                InputHandler.commandUnits(commander, ids, null, null, new Vec2(170, 240), true, true);
+        }
+        String at = "actor=" + kind + " target=" + type + " mode=" + mode + " sequence=" + sequence;
         failed = false;
         label = at + " on command";
-        check(in, ai, 0);
+        retired = wall != null && mode == 5;
+        check(in, ai);
+        if (retired) {
+            var tile = wall.tile;
+            tile.setAir();
+            label = at + " after removal";
+            transition(in, ai);
+            tile.setBlock(Vars.content.block(type), side, 0);
+            InputHandler.commandUnits(commander, ids, tile.build, null, new Vec2(141, 176), true, true);
+            label = at + " after replacement";
+            transition(in, ai);
+        }
         for (int t = 1; t <= 4; t++) {
             label = at + " tick=" + t;
             if (t == 2) {
-                if (wall != null && mode >= 2) {
+                if (wall != null && mode >= 2 && !retired) {
                     var tile = wall.tile;
                     tile.setAir();
                     if (mode >= 3) {
@@ -138,7 +186,7 @@ final class CheckOrderTargets {
                     }
                 }
             }
-            if (t == 3 && queue) finish.invoke(ai);
+            if (t == 3 && sequence == 1) finish.invoke(ai);
             Vars.state.updateId++;
             Time.delta = 1f;
             Time.update();
@@ -147,7 +195,7 @@ final class CheckOrderTargets {
             Vars.state.teams.updateTeamStats();
             unit.update();
             CheckPathfinder.work();
-            check(in, ai, t);
+            check(in, ai);
         }
         cases++;
     }
@@ -163,8 +211,11 @@ final class CheckOrderTargets {
             while (in.available() > 0) trace(in, commander);
         }
         System.out.println("Order targets cases=" + cases + " samples=" + samples + " active=" + active +
-            " queued=" + queued + " differences=" + differences);
-        if (differences > 0 || cases != 720 || samples != 3600 || active != 792 || queued != 1002)
+            " queued=" + queued + " pending=" + pending + " streams=" + streams + " bytes=" + bytes +
+            " differences=" + differences);
+        if (differences > 0 || cases != 1512 || samples != 7560 || streams != 7848 ||
+                previousActive != 792 || previousQueued != 1002 || active != 2172 ||
+                queued != 2496 || pending != 456 || bytes != 136740)
             throw new AssertionError("command target comparison failed");
     }
 }

@@ -366,11 +366,10 @@ fn compare_command_timing_fixture(fixture: &Value) -> Result<(), String> {
 
     let probe = validate_common(fixture)?;
     for scenario in ["building", "unit", "vec2", "invalid"] {
-        for phase in ["t2", "t3", "t4"] {
+        for phase in ["t0", "t1", "t2", "t3", "t4"] {
             timing_phase(fixture, &probe, scenario, phase)?;
         }
     }
-    timing_phase(fixture, &probe, "vec2", "t1")?;
 
     let world = Arc::new(parity_bare_world("parity-command-timing.json"));
     let unit_id = 3_000_001;
@@ -427,11 +426,32 @@ fn compare_command_timing_fixture(fixture: &Value) -> Result<(), String> {
         crate::network::units::release_logic_control(world, unit_id);
     };
 
-    let snapshot = |world: &DynamicWorld| -> (bool, bool) {
-        let has_command = world.enemies.get(&unit_id).is_some_and(|unit| {
-            unit.authority == UnitAuthority::Command && unit_has_active_rts_command(world, unit_id)
-        });
-        (has_command, unit_is_logic_controllable(world, unit_id))
+    let snapshot = |world: &DynamicWorld| {
+        let commanded = world
+            .enemies
+            .get(&unit_id)
+            .is_some_and(|unit| unit.authority == UnitAuthority::Command);
+        let (attack, position) = world
+            .unit_orders
+            .get(&unit_id)
+            .map_or((false, false), |order| {
+                (
+                    matches!(order.target_kind, 1 | 2) && order.target_id >= 0,
+                    order.target_x.is_some() && order.target_y.is_some(),
+                )
+            });
+        vec![
+            (
+                "has_command",
+                commanded && unit_has_active_rts_command(world, unit_id),
+            ),
+            ("attack_target", commanded && attack),
+            ("target_pos", commanded && position),
+            (
+                "logic_controllable",
+                unit_is_logic_controllable(world, unit_id),
+            ),
+        ]
     };
 
     let unit_tick = |world: &DynamicWorld| {
@@ -514,59 +534,42 @@ fn compare_command_timing_fixture(fixture: &Value) -> Result<(), String> {
         world.tiles.remove(&wall_position);
     };
 
-    struct TimingRun {
-        t1: (bool, bool),
-        t2: (bool, bool),
-        t3: (bool, bool, bool),
-        t4: (bool, bool),
-    }
-
-    let run_scenario = |world: &DynamicWorld, issue: &dyn Fn(&DynamicWorld)| -> TimingRun {
+    let run_scenario = |world: &DynamicWorld, issue: &dyn Fn(&DynamicWorld)| {
         reset_unit(world);
+        let before = snapshot(world);
         issue(world);
-        let t1 = snapshot(world);
+        let on_receipt = snapshot(world);
         unit_tick(world);
-        let t2 = snapshot(world);
+        let after_update = snapshot(world);
         let became_logic = ucontrol_tick(world);
-        let t3_has = snapshot(world);
+        let mut logic = snapshot(world);
+        logic.push(("ucontrol_became_logic", became_logic));
         unit_tick(world);
-        let t4 = snapshot(world);
-        TimingRun {
-            t1,
-            t2,
-            t3: (t3_has.0, t3_has.1, became_logic),
-            t4,
-        }
+        [
+            ("t0", before),
+            ("t1", on_receipt),
+            ("t2", after_update),
+            ("t3", logic),
+            ("t4", snapshot(world)),
+        ]
     };
-
-    let building = run_scenario(&world, &issue_building);
-    let unit_target = run_scenario(&world, &issue_unit);
-    let vec2 = run_scenario(&world, &issue_vec2);
-    let invalid = run_scenario(&world, &issue_invalid);
-
     let mut failures = Vec::new();
     for (name, run) in [
-        ("building", &building),
-        ("unit", &unit_target),
-        ("vec2", &vec2),
-        ("invalid", &invalid),
+        ("building", run_scenario(&world, &issue_building)),
+        ("unit", run_scenario(&world, &issue_unit)),
+        ("vec2", run_scenario(&world, &issue_vec2)),
+        ("invalid", run_scenario(&world, &issue_invalid)),
     ] {
-        for (phase, has, logic, ucontrol) in [
-            ("t2", run.t2.0, run.t2.1, None),
-            ("t3", run.t3.0, run.t3.1, Some(run.t3.2)),
-            ("t4", run.t4.0, run.t4.1, None),
-        ] {
-            if let Err(message) =
-                check_timing_phase(fixture, &probe, name, phase, has, logic, ucontrol)
-            {
-                failures.push(message);
+        for (phase, fields) in run {
+            for (field, actual) in fields {
+                let expected = timing_bool(fixture, &probe, name, phase, field)?;
+                if actual != expected {
+                    failures.push(format!(
+                        "{name}.{phase}.{field}: java 158.1 = {expected}, rust = {actual}"
+                    ));
+                }
             }
         }
-    }
-    if let Err(message) =
-        check_timing_phase(fixture, &probe, "vec2", "t1", vec2.t1.0, vec2.t1.1, None)
-    {
-        failures.push(message);
     }
 
     if !failures.is_empty() {
@@ -576,49 +579,6 @@ fn compare_command_timing_fixture(fixture: &Value) -> Result<(), String> {
         ));
     }
     Ok(())
-}
-
-// ---------------------------------------------------------------------------
-// Logic move timing probe (ParLogicMoveTiming158): ucontrol move tick N/N+1/N+2
-// ---------------------------------------------------------------------------
-
-fn check_timing_phase(
-    fixture: &Value,
-    probe: &str,
-    scenario: &str,
-    phase: &str,
-    actual_has: bool,
-    actual_logic: bool,
-    actual_ucontrol: Option<bool>,
-) -> Result<(), String> {
-    let prefix = format!("{scenario}.{phase}");
-    let expect_has = timing_bool(fixture, probe, scenario, phase, "has_command")?;
-    let expect_logic = timing_bool(fixture, probe, scenario, phase, "logic_controllable")?;
-    let mut failures = Vec::new();
-    if actual_has != expect_has {
-        failures.push(format!(
-            "{prefix}.has_command: java 158.1 = {expect_has}, rust = {actual_has}"
-        ));
-    }
-    if actual_logic != expect_logic {
-        failures.push(format!(
-            "{prefix}.logic_controllable: java 158.1 = {expect_logic}, rust = {actual_logic}"
-        ));
-    }
-    if let Some(actual_ucontrol) = actual_ucontrol {
-        let expect_ucontrol =
-            timing_bool(fixture, probe, scenario, phase, "ucontrol_became_logic")?;
-        if actual_ucontrol != expect_ucontrol {
-            failures.push(format!(
-                "{prefix}.ucontrol_became_logic: java 158.1 = {expect_ucontrol}, rust = {actual_ucontrol}"
-            ));
-        }
-    }
-    if failures.is_empty() {
-        Ok(())
-    } else {
-        Err(failures.join("; "))
-    }
 }
 
 fn timing_phase(fixture: &Value, probe: &str, scenario: &str, phase: &str) -> Result<(), String> {
@@ -631,7 +591,12 @@ fn timing_phase(fixture: &Value, probe: &str, scenario: &str, phase: &str) -> Re
     let phase_value = block.get(phase).and_then(Value::as_object).ok_or_else(|| {
         format!("parity error: fixture '{probe}' is missing '{scenario}.{phase}'")
     })?;
-    for field in ["has_command", "logic_controllable"] {
+    for field in [
+        "has_command",
+        "logic_controllable",
+        "attack_target",
+        "target_pos",
+    ] {
         if !phase_value.contains_key(field) {
             return Err(format!(
                 "parity error: fixture '{probe}' is missing required field '{scenario}.{phase}.{field}'"
@@ -669,8 +634,8 @@ fn timing_bool(
 
 #[test]
 fn command_timing_matches_java_1581() {
-    // P1-A1: CommandAI attackTarget/targetPos transient — Logic observes
-    // post-unit-update state only (T2+); same-tick ucontrol gate matches.
+    // Receipt can precede the first destination and the first logic
+    // update. Compare each field at all five observation points.
     compare_command_timing_fixture(&fixture("command-timing.json"))
         .unwrap_or_else(|error| panic!("{error}"));
 }

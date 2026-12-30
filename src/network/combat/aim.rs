@@ -115,7 +115,9 @@ impl Target {
             .get(&id)
             .filter(|u| u.health > 0.0)
             .map(|u| Self::unit(&u));
-        found.or_else(|| super::avatar::body(world, id).as_ref().map(Self::unit))
+        found
+            .or_else(|| super::avatar::body(world, id).as_ref().map(Self::unit))
+            .or_else(|| world.restored_flight_target(id).as_ref().map(Self::unit))
     }
     pub fn within(self, origin: Point, range: f32) -> bool {
         crate::game::within(

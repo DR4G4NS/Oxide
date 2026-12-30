@@ -81,11 +81,12 @@ JSON checkpoints and secondary missiles carry this state.
 
 [Falling bodies](src/network/combat/destruction/wrecks/checkpoint.rs)
 retain their inventory and payloads. An ordered snapshot combines them
-with the active group before native serialization and entity sync. Only
-the live table supplies ordinary unit targets. Native loads reconstruct
-drag from the type and retire a former core avatar on its first update.
-They reset the transient death flag. A restored CommandAI can receive
-orders and run its weapons after the descent step. It uses the same
+with the active group before native serialization and entity sync.
+A native load reconstructs drag and clears the transient death flag.
+During the remaining descent, enemy searches can select the aircraft
+and command orders can follow it until the next kill or impact. A former
+core avatar without an owner retires on its first update. A restored
+CommandAI can receive orders and run its weapons after the descent step. It uses the same
 steering code without integrating velocity twice. The aircraft keeps
 its group slot and mount timers until it lands. The
 optional JSON `falls` entries preserve transient drag, this movement
@@ -119,6 +120,14 @@ of its own missiles by generation, including split rounds. On placement
 the missiles follow its new tile. Updating one carried turret cannot
 overwrite the aim of another at the shared empty tile. Player locks expire
 with the owning session.
+
+[Attack orders](src/network/units/orders.rs) keep the target reference
+and the current destination separate. A new reference occupies the active
+slot immediately. Until the controller computes its destination, processors
+and the network can still see the previous point or no point at all. A
+demolished building retains its tile in the active slot or queue until
+the unit's next turn. JSON preserves its retired state. A native save
+carries the tile alone, so a native load resolves the occupant again.
 
 [Logic controllers](src/network/combat/checkpoint/logic.rs) retain the active
 mine tile, boost, firing target, last build plan and fractional progress for

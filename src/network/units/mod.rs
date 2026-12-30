@@ -116,10 +116,8 @@ pub(crate) use rules::{
     WaveRules, WaveSpawn, DEFAULT_INITIAL_WAVE_SPACING, DEFAULT_WAVE_SPACING,
 };
 
-/// Official `CommandAI.hasCommand()` (158.1: `targetPos != null`) evaluated
-/// against the persisted order. A command is active only for RTS target
-/// kinds (0 = position, 1 = building, 2 = unit) whose target datum is
-/// populated; kinds 6-9 are logic bindings and never RTS commands. A
+/// Queue ownership and the current destination are independent. A
+/// processor asks the controller whether its destination is set.
 mod orders;
 pub(crate) use orders::{
     acquire_logic_control, block_is_logic_processor, check_logic_control,
@@ -686,11 +684,17 @@ mod authority_tests {
         world
             .enemies
             .insert(3_000_200, unit(3_000_200, 1, UnitAuthority::Command));
-        for (kind, id, x) in [(0_u8, -1_i32, Some(96.0_f32)), (1, 42, None), (2, 7, None)] {
+        for (kind, id) in [(0_u8, -1_i32), (1, 42), (2, 7)] {
             let mut order = default_order(3_000_200);
             order.target_kind = kind;
             order.target_id = id;
-            order.target_x = x;
+            if kind != 0 {
+                world.unit_orders.insert(3_000_200, order.clone());
+                assert!(unit_order_has_active_rts_target(&order));
+                assert!(unit_is_logic_controllable(&world, 3_000_200));
+            }
+            order.target_x = Some(96.);
+            order.target_y = Some(80.);
             world.unit_orders.insert(3_000_200, order);
             assert!(
                 !unit_is_logic_controllable(&world, 3_000_200),
@@ -820,6 +824,9 @@ mod authority_tests {
         let mut order = default_order(3_000_700);
         order.target_kind = 2; // attack-unit target that no longer exists
         order.target_id = 3_000_999;
+        // Retain the last destination of a target lost after an AI turn.
+        order.target_x = Some(120.);
+        order.target_y = Some(112.);
         world.unit_orders.insert(3_000_700, order);
         assert!(!unit_is_logic_controllable(&world, 3_000_700));
         // The dead-target path advances the order: with an empty queue the
@@ -1454,15 +1461,12 @@ mod command_timing_tests {
     fn p1a1_logic_gate_sees_post_unit_update_not_transient() {
         let world = timing_world();
         issue_building(&world);
-        // Rust materializes immediately — active before the unit tick.
-        assert!(
-            unit_has_active_rts_command(&world, UNIT),
-            "Rust eager slot is active right after commandTarget"
-        );
-        assert!(
-            !unit_is_logic_controllable(&world, UNIT),
-            "logic gate would block ucontrol if it ran before the unit tick"
-        );
+        let initial = world.unit_orders.get(&UNIT).unwrap().clone();
+        assert!(unit_order_has_active_rts_target(&initial));
+        assert_eq!(initial.target_id, WALL);
+        assert!(initial.target_x.is_none() && initial.target_y.is_none());
+        assert!(!unit_has_active_rts_command(&world, UNIT));
+        assert!(unit_is_logic_controllable(&world, UNIT));
 
         unit_tick(&world);
         assert!(
