@@ -2,7 +2,7 @@ use super::*;
 use crate::network::{
     codec::Writes,
     outbound::NOOP,
-    simulation::{campaign, simulate_support_units, units::finish_elevation},
+    simulation::{campaign, simulate_support_units, units::pilot_elevation},
     units::{fresh_command_order, mining::advance_mining_transfers},
 };
 
@@ -60,8 +60,8 @@ fn travel(data: &mut Vec<u8>, kind: i16, near: bool) -> i32 {
             interrupted += 1;
         }
         advance_mining_transfers(&world, dt);
+        pilot_elevation(&world, dt);
         simulate_support_units(&world, &NOOP, dt);
-        finish_elevation(&world, dt);
         let unit = world.enemies.get(&id).unwrap().clone();
         let mine = world.mono_mining_targets.get(&id).unwrap().mine_tile;
         data.write_i(mine.unwrap_or(-1)).unwrap();

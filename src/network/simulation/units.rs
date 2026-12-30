@@ -28,7 +28,7 @@ use crate::network::protocol::*;
 use crate::network::simulation::{
     simulate_enemy_statuses, simulate_logic_fire, simulate_logic_mining,
 };
-use crate::network::units::controller::{controlling_player_for_unit, unit_is_player_controlled};
+use crate::network::units::controller::unit_is_player_controlled;
 use crate::network::units::mining::{heal_building_for_team, nearest_mineable_ore};
 use crate::network::units::unit_orders::{
     advance_unit_order, apply_ordered_unit_movement, builder_unit_hit_size,
@@ -311,9 +311,9 @@ pub fn simulate_unit_elevation(world: &DynamicWorld, delta_ticks: f32) -> bool {
     elevations(world, delta_ticks, true)
 }
 
-/// Only player input is pending. CommandAI, its work controllers and
-/// LogicAI already changed height before firing on their own turns.
-pub(crate) fn finish_elevation(world: &DynamicWorld, delta_ticks: f32) -> bool {
+/// Apply remote boost requests before the unit pass. Autonomous controllers
+/// change height later, after steering and before firing on their own turn.
+pub(crate) fn pilot_elevation(world: &DynamicWorld, delta_ticks: f32) -> bool {
     elevations(world, delta_ticks, false)
 }
 

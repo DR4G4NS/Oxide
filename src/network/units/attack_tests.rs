@@ -166,6 +166,9 @@ fn compare(version: SimulationVersion, automatic: bool) {
                     data.write_f(foe.y).unwrap();
                 }
                 collision::sample_motion(&world, 1.);
+                if s.can_boost {
+                    crate::network::simulation::units::pilot_elevation(&world, 1.);
+                }
                 if pulse {
                     let mut unit = world.enemies.get_mut(&id).unwrap();
                     tick_unit_statuses_with_floor(&mut unit, &world, 1.);
@@ -175,9 +178,6 @@ fn compare(version: SimulationVersion, automatic: bool) {
                 assert!(changed || automatic);
                 if pulse {
                     crate::network::combat::enemy::apply_enemy_support_abilities(&world, &NOOP, 1.);
-                }
-                if s.can_boost {
-                    crate::network::simulation::units::finish_elevation(&world, 1.);
                 }
                 super::wave_tests::focus::finish(&world, id, kind);
                 let u = world.enemies.get(&id).unwrap().clone();

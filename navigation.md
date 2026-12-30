@@ -375,6 +375,14 @@ Among 1,920 steps, 916 have different player and body positions.
 The test includes 768 external displacements, 384 samples beyond the last
 packet interval and 88 packets claiming death or a different unit.
 
+[CheckPilotLift](tools/inspect/CheckPilotLift.java) runs 16 remote pilots
+through 6,144 complete entity updates in play and editor mode. It checks
+2,592 client snapshots and 13,824 mount observations while taking off,
+flying over a wall and landing. Trigger filtering uses the height when
+the packet arrives. Warmup, reload and the 137 shots use the height
+after the player update. Run
+`cargo test --locked --lib pilot_lift_precedes -- --test-threads=1`.
+
 [CheckPhysics](tools/inspect/CheckPhysics.java) starts 2, 8, 32 and 100
 remote ships on the same spot. It compares the positions after the
 asynchronous physics step, player update and unit interpolation. In 54,376

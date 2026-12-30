@@ -49,6 +49,9 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
         // unit movement pass so an invalid/ expired lease never moves.
         dirty |= simulate_logic_control_leases(world, delta);
     }
+    // Remote input latched the trigger against the previous height.
+    // Groups.player now updates lift before weather and Groups.unit.
+    dirty |= super::units::pilot_elevation(world, delta);
     // P1-06: Java `Logic.updateEntities` runs `Groups.unit.update()`
     // before `Groups.build.update()`. Allied movement therefore uses
     // last tick's `ucontrol` / CommandAI orders; this tick's logic
@@ -111,7 +114,6 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
         crate::network::combat::finish_player_combat(world, out, delta, false)
     };
 
-    dirty |= super::units::finish_elevation(world, delta);
     campaign::discoveries(world, out);
     crate::logic::roster::end(world);
     if check_outcome {

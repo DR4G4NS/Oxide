@@ -9,7 +9,7 @@ use super::*;
 use crate::network::{
     combat::aim,
     core_inventory::core_item_capacity,
-    simulation::{simulate_allied_units, units::finish_elevation},
+    simulation::{simulate_allied_units, units::pilot_elevation},
     world::UnitBuildPlan,
 };
 
@@ -120,8 +120,8 @@ fn sample(
         mounts::advance_scheduled(&w, &NOOP, dt);
         collision::sample_motion(&w, dt);
         mining::advance_mining_transfers(&w, dt);
+        pilot_elevation(&w, dt);
         simulate_allied_units(&w, &NOOP, dt);
-        finish_elevation(&w, dt);
         let u = w.enemies.get(&id).unwrap().clone();
         let tile = if miner {
             w.mono_mining_targets.get(&id).unwrap().mine_tile

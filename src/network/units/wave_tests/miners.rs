@@ -3,7 +3,7 @@
 use super::*;
 use crate::network::{
     combat::aim,
-    simulation::{simulate_allied_units, units::finish_elevation},
+    simulation::{simulate_allied_units, units::pilot_elevation},
 };
 
 #[test]
@@ -65,8 +65,8 @@ fn route(data: &mut Vec<u8>, version: SimulationVersion, kind: i16, hold: bool) 
         }
         collision::sample_motion(&w, 1.);
         mining::advance_mining_transfers(&w, 1.);
+        pilot_elevation(&w, 1.);
         simulate_allied_units(&w, &NOOP, 1.);
-        finish_elevation(&w, 1.);
         focus::finish(&w, id, kind);
         let u = w.enemies.get(&id).unwrap().clone();
         let fire = aim::firing(&w, &u, None);

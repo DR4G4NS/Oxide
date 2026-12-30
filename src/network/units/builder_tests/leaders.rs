@@ -177,6 +177,7 @@ fn run(admin: &Administration, kind: i16, mode: u8, data: &mut Vec<u8>, seen: &m
             let off = mode >= 12 && (20..70).contains(&tick);
             supply(w, if off { 0. } else { 1. });
         }
+        pilot_elevation(w, 1.);
         if !conflict {
             player_turn(w, &events, &pilot, 1.);
         }
@@ -184,7 +185,6 @@ fn run(admin: &Administration, kind: i16, mode: u8, data: &mut Vec<u8>, seen: &m
             w.game_state.extras.destruction.lock().rand.set_seed(1111);
         }
         simulate_allied_units(w, &events, 1.);
-        finish_elevation(w, 1.);
         advance_sites(w, &events, 1.);
         let u = w.enemies.get(&id).unwrap().clone();
         let (block, _) = sample(w, &u, SITE, data);

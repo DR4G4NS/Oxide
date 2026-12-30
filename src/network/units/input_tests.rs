@@ -1,5 +1,6 @@
 //! Feed the same builder queue and manual trigger through ordinary
 //! authoritative input, construction and weapon paths.
+mod lift;
 use super::{authority_tests::session, builder_tests::builder_world, wave_tests::place};
 use crate::{
     game::{content::unit_movement, mounts::weapon_mounts, unit_types::RULES_ENV_DEFAULT},

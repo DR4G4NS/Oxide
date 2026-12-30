@@ -1,6 +1,6 @@
 //! Exercise active weapons while CommandAI chooses when to land.
 use super::*;
-use crate::network::{combat::aim, simulation::units::finish_elevation};
+use crate::network::{combat::aim, simulation::units::pilot_elevation};
 
 fn trace(
     data: &mut Vec<u8>,
@@ -76,13 +76,13 @@ fn trace(
         data.write_f(x).unwrap();
         world.enemies.get_mut(&foe).unwrap().x = x;
         collision::sample_motion(&world, dt);
+        pilot_elevation(&world, dt);
         {
             let mut u = world.enemies.get_mut(&id).unwrap();
             tick_unit_statuses_with_floor(&mut u, &world, dt);
         }
         let before = world.enemies.get(&id).unwrap().clone();
         unit_orders::drive_order(&world, &NOOP, &before, dt);
-        finish_elevation(&world, dt);
         let u = world.enemies.get(&id).unwrap().clone();
         let point = aim::focus(&world, id, None);
         for v in [
