@@ -202,14 +202,20 @@ comparisons.
 For a per-building comparison, add `OXIDE_PRODUCTION_REPORT=target/production`
 to the active command. The optional
 [production trace](tools/inspect/TraceCatalogProduction.java) records
-two TSVs under each `<build>-<edition>` directory. `production.tsv` pairs
+three TSVs under each `<build>-<edition>` directory. `production.tsv` pairs
 the running JAR and the JAR's read of the Oxide MSAV by map and origin.
 The summary counts progress differences above 0.002 ticks and different
 passenger types separately from missing or replaced buildings. Keep the
 raw values for diagnosing update order and rounding. Inventory columns use
 content IDs and amounts. Native efficiency is quantized and an unbuffered
 power module does not retain its live fraction. `survivors.tsv` groups
-units by team, type and controller. A missing group has count zero.
+units by team, type, controller and health sign. A missing group has
+count zero. A falling aircraft can still belong to the unit group with
+nonpositive health. The transient death flag can be clear after SaveIO
+loads it. `positions.tsv` lists each body with coordinates, velocity,
+elevation, health, shield, flag, controller building position and cargo.
+Compare IDs for units from the same native save. The two servers can
+assign different IDs to new units.
 
 For a second comparison, use a new report directory and add
 `OXIDE_MATCH_PROJECTORS=1`. The native map omits the initial random

@@ -61,25 +61,36 @@ final class TraceCatalogProduction {
         }
     }
 
-    private record Sample(Map<Integer, Machine> machines, Map<String, Integer> units) {
+    private record Sample(Map<Integer, Machine> machines, Map<String, Integer> units, List<String> bodies) {
         static Sample read() {
             var machines = new TreeMap<Integer, Machine>();
             var units = new TreeMap<String, Integer>();
+            var bodies = new ArrayList<String>();
             for (var t : Vars.world.tiles) {
                 if (t.isCenter() && t.build instanceof UnitBuild b) machines.put(t.pos(), Machine.read(b));
             }
             for (var u : Groups.unit) {
-                var key = u.team.id + "\t" + u.type.name + "\t" + u.controller().getClass().getSimpleName();
+                // A falling unit is still in Groups.unit. SaveIO restores its health
+                // and elevation, but the transient dead flag can be clear on read.
+                var control = u.controller();
+                var key = u.team.id + "\t" + u.type.name + "\t" + control.getClass().getSimpleName()
+                    + "\t" + (u.health <= 0f ? "nonpositive" : "positive");
                 units.merge(key, 1, Integer::sum);
+                int processor = control instanceof mindustry.ai.types.LogicAI logic && logic.controller != null
+                    ? logic.controller.pos() : -1;
+                bodies.add(key + "\t" + u.id + "\t" + u.x + "\t" + u.y + "\t" + u.vel.x + "\t" + u.vel.y
+                    + "\t" + u.elevation + "\t" + u.health + "\t" + u.shield + "\t" + u.flag + "\t" + processor
+                    + "\t" + (u.stack.item == null ? -1 : u.stack.item.id) + "\t" + u.stack.amount);
             }
-            return new Sample(machines, units);
+            return new Sample(machines, units, bodies);
         }
 
-        void write(String source, BufferedWriter plants, BufferedWriter survivors) throws IOException {
+        void write(String source, BufferedWriter plants, BufferedWriter survivors, BufferedWriter positions) throws IOException {
             for (var e : machines.entrySet()) {
                 int pos = e.getKey();
                 plants.write(source + "\t" + (pos >> 16) + "\t" + (short)pos + "\t" + e.getValue().fields() + "\n");
             }
+            for (var line : bodies) positions.write(source + "\t" + line + "\n");
             for (var e : units.entrySet()) survivors.write(source + "\t" + e.getKey() + "\t" + e.getValue() + "\n");
         }
     }
@@ -94,9 +105,12 @@ final class TraceCatalogProduction {
         Files.createDirectories(out);
         int total = 0, absent = 0, progress = 0, cargo = 0, population = 0;
         try (var plants = Files.newBufferedWriter(out.resolve("production.tsv"));
+             var positions = Files.newBufferedWriter(out.resolve("positions.tsv"));
              var survivors = Files.newBufferedWriter(out.resolve("survivors.tsv"))) {
             plants.write("map\tsource\tx\ty\tblock\tteam\tplan\tprogress\tpayload\tpayX\tpayY\tscale\tefficiency\tenabled\titems\tliquids\n");
-            survivors.write("map\tsource\tteam\ttype\tcontroller\tcount\n");
+            var unitKey = "map\tsource\tteam\ttype\tcontroller\thealthSign\t";
+            survivors.write(unitKey + "count\n");
+            positions.write(unitKey + "id\tx\ty\tvx\tvy\televation\thealth\tshield\tflag\tprocessor\titem\tamount\n");
             // Loading a Rust save also resets the JAR's world, timers and RNG.
             // Finish every independent map replay before loading the first one.
             for (var entry : samples.entrySet()) {
@@ -105,11 +119,11 @@ final class TraceCatalogProduction {
                 CheckWorldSave.load(root.resolve(i + ".live"));
                 var jar = entry.getValue();
                 var oxide = Sample.read();
-                jar.write(paths.get(i) + "\tjar", plants, survivors);
-                oxide.write(paths.get(i) + "\toxide", plants, survivors);
-                var positions = new TreeSet<>(jar.machines.keySet());
-                positions.addAll(oxide.machines.keySet());
-                for (int pos : positions) {
+                jar.write(paths.get(i) + "\tjar", plants, survivors, positions);
+                oxide.write(paths.get(i) + "\toxide", plants, survivors, positions);
+                var sites = new TreeSet<>(jar.machines.keySet());
+                sites.addAll(oxide.machines.keySet());
+                for (int pos : sites) {
                     Machine a = jar.machines.get(pos), b = oxide.machines.get(pos);
                     if (a == null || b == null || a.block != b.block || a.team != b.team) {
                         absent++;
