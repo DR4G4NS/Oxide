@@ -132,6 +132,7 @@ fn run(
     // A beam can destroy a unit immediately, while pickup swaps the final
     // body into its slot. A launcher appended here can still fly this tick.
     let mut cargo = crate::network::units::cargo::Turns::default();
+    let mut landings = None;
     let mut turn = |id| {
         let pilot = work.as_ref().and_then(|apply| apply(id));
         if statuses.as_mut().is_some_and(|ticks| !ticks.turn(id, true)) {
@@ -142,7 +143,7 @@ fn run(
                 super::units::controlled_turn(world, out, delta_ticks, p);
                 true
             } else {
-                super::units::allied_turn(world, out, delta_ticks, id, false);
+                super::units::allied_turn(world, out, delta_ticks, id, false, &mut landings);
                 false
             }
         } else {

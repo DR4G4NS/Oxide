@@ -1008,6 +1008,14 @@ turns to shoot. A boosting Nova can still turn to face that target while
 its weapons are disabled. Run
 `cargo test --locked --lib mount_lead_and_range -- --test-threads=1`.
 
+[CheckControllerTurns](tools/inspect/CheckControllerTurns.java) runs
+`Unit.update` on 14 types after `ucontrol` changes their movement,
+boost or target. Its 8,192 turns include fractional steps, 1,206 turns
+aloft under boost and 129 shots. The weapon update can fire on the same
+step that Nova, Pulsar, Quasar or Vela descends below the flight threshold.
+Run `cargo test --locked --lib logic_controller_turns -- --test-threads=1`
+and the `CheckLogicOrders` JAR comparison.
+
 [CheckBombDrops](tools/inspect/CheckBombDrops.java) puts live units
 and buildings under Horizon and Quad. A second target can trigger the
 weapons while the pilot keeps aiming at a distant point. The comparison

@@ -132,6 +132,7 @@ public final class CheckLogicOrders {
         CheckBulletReferences.compare(dir);
         miningClock();
         CheckBombDrops.compare(dir);
+        CheckControllerTurns.compare(dir);
         System.out.println("OK LogicAI flight+mining ticks=480");
     }
 }

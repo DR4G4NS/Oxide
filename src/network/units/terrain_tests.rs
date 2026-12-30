@@ -678,7 +678,8 @@ fn run_flow(logic: bool) {
                         &crate::network::outbound::NOOP,
                         &u,
                         1.,
-                        Some(1000. + tick as f32)
+                        Some(1000. + tick as f32),
+                        &mut None
                     ));
                 } else if !apply_ordered_unit_movement(&world, &u, 1.) {
                     unit_orders::waypoint::idle(&world, &mut u, 1.);
@@ -807,7 +808,8 @@ fn logic_auto_path_uses_core_fields_and_wave_exclusion_radius() {
                     &crate::network::outbound::NOOP,
                     &u,
                     1.,
-                    Some(1000. + tick as f32)
+                    Some(1000. + tick as f32),
+                    &mut None
                 ));
                 if s.can_boost {
                     crate::network::simulation::simulate_unit_elevation(&world, 1.);

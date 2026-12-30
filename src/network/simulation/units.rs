@@ -100,9 +100,10 @@ pub fn simulate_allied_units(
     delta_ticks: f32,
 ) -> bool {
     let mut changed = false;
+    let mut landings = None;
     let landed = crate::network::combat::update_unit_group(world, out, delta_ticks, |allied_id| {
         let piloted = unit_is_player_controlled(world, allied_id);
-        changed |= allied_turn(world, out, delta_ticks, allied_id, piloted);
+        changed |= allied_turn(world, out, delta_ticks, allied_id, piloted, &mut landings);
     });
     changed || landed
 }
@@ -113,6 +114,7 @@ pub(super) fn allied_turn(
     delta_ticks: f32,
     allied_id: i32,
     piloted: bool,
+    landings: &mut Option<terrain::Landings>,
 ) -> bool {
     let mut changed = false;
     let Some(mut snapshot) = world.enemies.get(&allied_id).map(|unit| unit.clone()) else {
@@ -144,6 +146,7 @@ pub(super) fn allied_turn(
             &snapshot,
             delta_ticks,
             Some(now),
+            landings,
         ) && !ramming
         {
             changed = true;
@@ -305,7 +308,6 @@ pub(super) fn controlled_turn(
 }
 
 pub fn simulate_unit_elevation(world: &DynamicWorld, delta_ticks: f32) -> bool {
-    use crate::network::units::terrain::{solid_under, Landings};
     let ids = world.updating_unit_ids();
     let mut landings = None;
     let mut changed = false;
@@ -313,7 +315,12 @@ pub fn simulate_unit_elevation(world: &DynamicWorld, delta_ticks: f32) -> bool {
         let Some(snapshot) = world
             .enemies
             .get(&id)
-            .filter(|u| boost_properties(u.unit_type).is_some())
+            // A processor updates elevation during its own controller
+            // turn. It can give new instructions later in this same frame.
+            .filter(|u| {
+                !matches!(u.authority, UnitAuthority::Logic { .. })
+                    && boost_properties(u.unit_type).is_some()
+            })
             .map(|unit| unit.clone())
         else {
             continue;
@@ -358,14 +365,6 @@ pub fn simulate_unit_elevation(world: &DynamicWorld, delta_ticks: f32) -> bool {
         let wants_boost = controlled_boosting
             .or(builder_boost.flatten())
             .unwrap_or_else(|| {
-                if matches!(snapshot.authority, UnitAuthority::Logic { .. }) {
-                    return world
-                        .game_state
-                        .extras
-                        .logic_controls
-                        .get(&id)
-                        .is_some_and(|c| c.boost);
-                }
                 let mining = world
                     .unit_orders
                     .get(&id)
@@ -377,28 +376,13 @@ pub fn simulate_unit_elevation(world: &DynamicWorld, delta_ticks: f32) -> bool {
                     || (unit_has_stance(world, id, 5)
                         && !boost_should_land_near_target(world, &snapshot))
             });
-        let obstruction = !wants_boost
-            && (solid_under(world, &snapshot)
-                || snapshot.elevation >= 0.09
-                    && landings
-                        .get_or_insert_with(|| Landings::new(world))
-                        .occupied(world, &snapshot));
-        let target = f32::from(wants_boost || obstruction);
+        let elevation =
+            terrain::next_elevation(world, &mut landings, &snapshot, wants_boost, delta_ticks);
         let Some(mut unit) = world.enemies.get_mut(&id) else {
             continue;
         };
-        let (_, rise, descent) = boost_properties(unit.unit_type).unwrap();
-        let rate = if target > unit.elevation {
-            rise
-        } else {
-            descent
-        };
         let before = unit.elevation;
-        if unit.elevation < target {
-            unit.elevation = (unit.elevation + rate * delta_ticks.max(0.0)).min(target);
-        } else {
-            unit.elevation = (unit.elevation - rate * delta_ticks.max(0.0)).max(target);
-        }
+        unit.elevation = elevation;
         changed |= (unit.elevation - before).abs() > f32::EPSILON;
     }
     changed

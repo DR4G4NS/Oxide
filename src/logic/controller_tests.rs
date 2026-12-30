@@ -25,7 +25,7 @@ pub(super) fn processor_world() -> crate::network::world::DynamicWorld {
     world
 }
 
-fn issue(view: &WorldView, id: i32, source: &str) {
+pub(super) fn issue(view: &WorldView, id: i32, source: &str) {
     let mut state = ExecutorState::new(compile(source).unwrap(), vec![]);
     state.bound_unit = Some(id);
     state.run_tick(Some(view), 1);

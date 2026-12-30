@@ -158,6 +158,31 @@ impl Landings {
     }
 }
 
+/// LogicAI changes elevation in its own turn, before testing if the
+/// weapons can fire. Reuse a landing index across the controller pass.
+pub(crate) fn next_elevation(
+    world: &DynamicWorld,
+    landings: &mut Option<Landings>,
+    unit: &EnemyUnit,
+    boost: bool,
+    dt: f32,
+) -> f32 {
+    let Some((_, rise, descent)) = crate::network::combat::boost_properties(unit.unit_type) else {
+        return unit.elevation;
+    };
+    let should_rise = boost
+        || solid_under(world, unit)
+        || unit.elevation >= 0.09
+            && landings
+                .get_or_insert_with(|| Landings::new(world))
+                .occupied(world, unit);
+    if should_rise {
+        (unit.elevation + rise * dt.max(0.)).min(1.)
+    } else {
+        (unit.elevation - descent * dt.max(0.)).max(0.)
+    }
+}
+
 /// resetLegs chooses a new stride both on entry and on unloading.
 pub(super) fn initial_stride(world: &DynamicWorld, u: &EnemyUnit, distance: f32, unloaded: bool) {
     if let Some(body) = Body::sample(u) {

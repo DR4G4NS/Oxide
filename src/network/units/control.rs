@@ -326,6 +326,7 @@ pub(crate) fn apply_logic_unit_movement(
         snapshot,
         delta_ticks,
         None,
+        &mut None,
     )
 }
 
@@ -347,27 +348,33 @@ pub(crate) fn update_logic_controller(
     snapshot: &EnemyUnit,
     delta_ticks: f32,
     time: Option<f32>,
+    landings: &mut Option<terrain::Landings>,
 ) -> bool {
     if !unit_bound_to_logic(world, snapshot.id) {
         return false;
     }
-    let Some(order) = world
+    let order = world
         .unit_orders
         .get(&snapshot.id)
         .map(|order| order.clone())
-    else {
-        return false;
-    };
+        .unwrap_or_else(|| fresh_command_order(snapshot.id, 0));
     let drag = crate::network::combat::terrain_drag(world, snapshot);
     let mut unit = snapshot.clone();
     integrate_world_velocity(world, out, &mut unit, delta_ticks, drag);
     use crate::network::{buildings::construction::work, simulation::units::builder};
-    let (mining, shoot, mut credit) = world
+    let (mining, shoot, boost, mut credit) = world
         .game_state
         .extras
         .logic_controls
         .get(&unit.id)
-        .map(|c| (c.mine_tile, c.aim.is_some_and(|a| a.shoot), c.build_credit))
+        .map(|c| {
+            (
+                c.mine_tile,
+                c.aim.is_some_and(|a| a.shoot),
+                c.boost,
+                c.build_credit,
+            )
+        })
         .unwrap_or_default();
     let unlimited = work::unrestricted(world);
     builder::contribute(world, out, &mut unit, &mut credit, delta_ticks, unlimited);
@@ -387,6 +394,9 @@ pub(crate) fn update_logic_controller(
         mining,
         shoot,
     );
+    if matches!(unit.authority, UnitAuthority::Logic { .. }) {
+        unit.elevation = terrain::next_elevation(world, landings, &unit, boost, delta_ticks);
+    }
     let Some(mut live) = world
         .enemies
         .get_mut(&unit.id)
