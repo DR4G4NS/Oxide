@@ -1,3 +1,4 @@
+mod leaders;
 use super::{authority_tests::authority_world, *};
 use crate::{
     engine::typeio::TeamBlockPlan,

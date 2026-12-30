@@ -19,6 +19,14 @@ const CELL: i32 = (72 << 16) | 59;
 const CORE: i32 = (20 << 16) | 20;
 const KINDS: [i16; 15] = [35, 36, 37, 58, 59, 60, 5, 6, 7, 8, 21, 22, 23, 24, 30];
 
+pub(super) fn snapshot(world: &crate::network::world::DynamicWorld, data: &mut Vec<u8>) {
+    let packets = crate::network::wire::encode_block_snapshots(world, &Default::default()).unwrap();
+    assert_eq!(packets.len(), 1);
+    let packet = crate::network::codec::read_tcp_packet(packets[0].as_slice()).unwrap();
+    data.write_s((packet.len() - 1) as i16).unwrap();
+    data.extend_from_slice(&packet[1..]);
+}
+
 #[test]
 fn signed_avatar_ids_keep_paused_plans_and_builder_references() {
     use crate::network::protocol::{initial_unit_for_connection, player_id_for_connection};
@@ -265,20 +273,10 @@ fn player_build_speeds_material_stalls_and_ranges_use_the_live_builder() {
                         .unwrap();
                     }
                     if t == 60 || t == 360 {
-                        let snapshot = active.is_some();
+                        let record_snapshot = active.is_some();
                         drop(tile);
-                        if snapshot {
-                            let packets = crate::network::wire::encode_block_snapshots(
-                                &world,
-                                &Default::default(),
-                            )
-                            .unwrap();
-                            assert_eq!(packets.len(), 1);
-                            let packet =
-                                crate::network::codec::read_tcp_packet(packets[0].as_slice())
-                                    .unwrap();
-                            data.write_s((packet.len() - 1) as i16).unwrap();
-                            data.extend_from_slice(&packet[1..]);
+                        if record_snapshot {
+                            snapshot(&world, &mut data);
                             snapshots += 1;
                         } else {
                             data.write_s(0).unwrap();

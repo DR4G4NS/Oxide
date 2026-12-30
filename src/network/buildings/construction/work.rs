@@ -14,11 +14,23 @@ pub(crate) struct Worker {
     pub multiplier: f32,
 }
 
-/// The player owns the queue. A tower can perform the final update on
+/// The player owns the queue. A helper can perform the final update on
 /// the same site without taking control of that player's future plans.
 pub(super) enum Turn {
     Player(f32),
-    Tower(Worker, f32),
+    Helper(Worker, f32),
+}
+
+/// Completion names the last pilot that actually contributed. A helper
+/// receives credit for an entirely autonomous or freshly loaded site.
+pub(crate) fn credited(world: &DynamicWorld, position: i32, worker: BuilderRef) -> BuilderRef {
+    world
+        .tiles
+        .get(&position)
+        .filter(|t| is_construct_block(t.block))
+        .map(|t| t.modifiers.last_builder)
+        .filter(|id| *id != BuilderRef::None)
+        .unwrap_or(worker)
 }
 
 impl Turn {
@@ -35,7 +47,7 @@ impl Turn {
                 player::Builder::resolve(w, p, team),
                 rate,
             ),
-            Self::Tower(worker, speed) => (
+            Self::Helper(worker, speed) => (
                 worker.id,
                 Some(player::Builder::helper(speed, worker.multiplier)),
                 rules.build_speed_for(team).max(0.),
@@ -296,14 +308,16 @@ pub(crate) fn contribute(
     };
     if active {
         claim_idle(world, u.team, p.position, p.block);
-    }
-    if active && matches!(u.id, BuilderRef::Building(_)) {
         let shared = world.pending_builds.get(&p.position).map(|b| b.clone());
-        if let Some(b) = shared {
-            if b.team != u.team || b.block != p.block || b.activity != BuildActivity::Place {
+        if let Some(mut b) = shared {
+            if b.team != u.team || b.block != p.block {
                 return Progress::Blocked;
             }
-            return if advance_site(world, out, b, &rules, Turn::Tower(u, speed), 0.) {
+            // Work belongs to this turn, including the last tick on a
+            // previous order when the pilot has just reversed direction.
+            // Only change the local copy, never the player's next order.
+            b.activity = BuildActivity::Place;
+            return if advance_site(world, out, b, &rules, Turn::Helper(u, speed), 0.) {
                 Progress::Building
             } else {
                 Progress::Blocked

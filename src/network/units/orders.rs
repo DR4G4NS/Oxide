@@ -321,8 +321,23 @@ pub(crate) fn controller_intervals(world: &DynamicWorld) -> (f32, f32) {
 /// A reset to a fresh controller keeps the physical mounts. Its first
 /// automatic target search depends on the time of release.
 pub(super) fn reset_logic_clock(world: &DynamicWorld, unit: &EnemyUnit) {
-    let (phase, _) = controller_intervals(world);
+    let (phase, secondary) = controller_intervals(world);
     let now = *world.game_state.simulation_time.read();
+    let stats = crate::game::unit_types::unit_stats(unit.unit_type);
+    let builder = stats.is_some_and(|s| s.wave_ai == crate::game::unit_types::WaveAI::Builder);
+    if builder
+        && matches!(
+            default_unit_authority(world, unit),
+            UnitAuthority::DefaultAi
+        )
+    {
+        crate::network::simulation::units::builder::initialize(
+            world,
+            unit.id,
+            crate::state::game_state::BuilderMode::Core,
+            now - secondary,
+        );
+    }
     let mut weapons = world
         .game_state
         .extras
@@ -330,8 +345,7 @@ pub(super) fn reset_logic_clock(world: &DynamicWorld, unit: &EnemyUnit) {
         .entry(unit.id)
         .or_insert_with(|| crate::state::weapons::Armament::new(unit.unit_type));
     weapons.tracking.scan_time = now - phase;
-    weapons.guidance.initialized = crate::game::unit_types::unit_stats(unit.unit_type)
-        .is_some_and(|s| s.wave_ai != crate::game::unit_types::WaveAI::Builder);
+    weapons.guidance.initialized = stats.is_some() && !builder;
 }
 
 /// First-acquisition cleanup of `UnitControlI.checkLogicAI` when the unit

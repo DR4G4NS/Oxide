@@ -23,7 +23,7 @@ const TARGETS: [(i16, i16); 4] = [(44, 56), (82, 73), (62, 45), (70, 94)];
 const NITROGEN: i16 = 9;
 
 #[derive(Default)]
-struct Frames(RefCell<Vec<Vec<u8>>>);
+pub(super) struct Frames(pub(super) RefCell<Vec<Vec<u8>>>);
 impl FrameEmit for Frames {
     fn broadcast(&self, bytes: Vec<u8>) {
         let packet = read_packet(&bytes[2..]).unwrap();
@@ -456,7 +456,7 @@ fn build_tower_native_save_reopens_active_construction_and_queued_configuration(
 }
 
 #[test]
-fn build_tower_assists_a_player_at_the_site_and_credits_the_final_worker() {
+fn build_tower_assists_a_player_at_the_site_and_preserves_the_participating_pilot() {
     use super::{authority_tests::session, builder_tests::builder_world};
     use crate::{
         network::{
@@ -481,6 +481,8 @@ fn build_tower_assists_a_player_at_the_site_and_credits_the_final_worker() {
     w.player_sessions.insert(actor.unit_id, actor.clone());
     let events = Frames::default();
     let power = HashMap::from([(POS, 1.)]);
+    let mut data = Vec::new();
+    data.write_i(actor.unit_id).unwrap();
     for breaking in [false, true] {
         let plan = UnitBuildPlan {
             position: dest,
@@ -495,11 +497,22 @@ fn build_tower_assists_a_player_at_the_site_and_credits_the_final_worker() {
         simulate_constructions(&w, &events, 1.);
         simulate_breaks(&w, &events, 1.);
         assert!(is_construct_block(w.tiles.get(&dest).unwrap().block));
+        let mut turns = Vec::new();
         for _ in 0..120 {
             *w.game_state.simulation_time.write() += 1.;
             set_liquid(&mut w.tiles.get_mut(&POS).unwrap(), NITROGEN, 10.);
             tower::advance(&w, &events, 1., &power);
-            if !is_construct_block(w.tiles.get(&dest).map_or(0, |t| t.block)) {
+            let (block, progress) = w
+                .tiles
+                .get(&dest)
+                .map_or((0, 0.), |t| (t.block, t.production_progress));
+            let active = is_construct_block(block);
+            turns.push((
+                block,
+                if active { progress } else { 0. },
+                items_for_team(&w, 1)[0],
+            ));
+            if !active {
                 break;
             }
         }
@@ -512,9 +525,20 @@ fn build_tower_assists_a_player_at_the_site_and_credits_the_final_worker() {
         let frames = events.0.take();
         assert_eq!(frames.len(), 2);
         assert_eq!(frames[0][1], 2);
-        assert_eq!(frames[1][7], 1);
-        assert_eq!(&frames[1][8..12], &POS.to_be_bytes()[..]);
+        data.write_us(turns.len() as u16).unwrap();
+        for (block, progress, stock) in turns {
+            data.write_f(f32::from(block)).unwrap();
+            data.write_f(progress).unwrap();
+            data.write_f(stock as f32).unwrap();
+        }
+        data.write_us(frames[1].len() as u16).unwrap();
+        data.extend_from_slice(&frames[1]);
+        assert_eq!(frames[1][7], 2);
+        assert_eq!(&frames[1][8..12], &actor.unit_id.to_be_bytes()[..]);
         apply_build_plans(&mut actor, &[], &w, &events, &admin, true).unwrap();
         tower::advance(&w, &events, 1., &power);
+    }
+    if let Some(dir) = std::env::var_os("OXIDE_BUILDER_FIXTURES") {
+        std::fs::write(std::path::Path::new(&dir).join("tower-helper.bin"), data).unwrap();
     }
 }

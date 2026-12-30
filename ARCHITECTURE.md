@@ -218,10 +218,21 @@ site can charge a scarce material. A pilot's [hold](src/network/economy/payload/
 updates after mining and before remote interpolation. This applies to
 both core ships and possessed carriers. In editor mode a player still
 advances the hold and its guns, while bullets wait for physics to resume.
-A piloted build tower runs in the building group after its power and nitrogen update. The construction lock
-covers a single queue and its ledger changes. Release it before resuming
-the group cursor. Detached work from older saves and outstanding help are
-settled before the power and building passes.
+A piloted build tower runs in the building group after its power and
+nitrogen update. The construction lock covers a single queue and its
+ledger changes. Release it before resuming the group cursor. Detached
+work from older saves is settled before the power and building passes.
+
+An [assistant](src/network/simulation/units/builder/leaders.rs) follows
+the physical builder. It can select a nearby work site through the team
+tree and independently track the nearest player who can build. That
+player's active order takes precedence, including demolition. Each helper
+spends its own time against the site's material ledger in its group turn.
+The [finish packet](src/network/buildings/construction/work.rs) names
+the last player-controlled builder to work on the site. If there was
+none, it names the unit or tower that finished the job. This reference
+expires on replacement or reload. The ledger survives both JSON and
+MSAV round trips.
 
 [Terrain changes](src/network/buildings/construction/terrain.rs) go through
 the same live ore and spawn indexes for builders and world processors.
@@ -638,6 +649,7 @@ Until subclass-typed state exists:
 | ConstructBlock 5..=20 | `stored_item` | `ConstructBuild.previous.id` (air = 0) |
 | ConstructBlock 5..=20 | `stored_amount` | `ConstructBuild.current.id` |
 | ConstructBlock 5..=20 | `payload_accum` | triples of accumulator / totalAccumulator / itemsLeft |
+| ConstructBlock 5..=20 | `modifiers.last_builder` | transient player-controlled unit or building for the finish packet |
 
 ## Recipe for porting a building
 

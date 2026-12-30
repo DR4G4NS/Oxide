@@ -89,28 +89,7 @@ pub struct UnitBuildPlan {
     pub config: Vec<u8>,
 }
 
-/// Builder reference shared by the player's queue and construction events.
-/// A proxy owned by a building is addressed by tile, even when the player's
-/// avatar still has a valid entity ID.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum BuilderRef {
-    #[default]
-    None,
-    Building(i32),
-    Unit(i32),
-}
-
-impl From<i32> for BuilderRef {
-    fn from(id: i32) -> Self {
-        // Core ships in existing saves can have signed IDs.
-        // Only the explicit no-unit sentinel means there is no builder.
-        if id == -1 {
-            Self::None
-        } else {
-            Self::Unit(id)
-        }
-    }
-}
+pub(crate) use crate::game::building::BuilderRef;
 
 /// The client replaces the visible plans on every snapshot. Only the
 /// controlled body owns work time. Neither the identity nor this transient

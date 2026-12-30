@@ -409,6 +409,24 @@ pub(crate) fn active_player_plan(
     (construction_is_instant(world) || body.distance(&plan).1).then_some(plan)
 }
 
+/// BuilderAI observes the player group. A build tower limits its check
+/// to its own team. In either case a paused or queued order is inert.
+pub(crate) fn competing_break(world: &DynamicWorld, team: Option<u8>, position: i32) -> bool {
+    if world.strategy.player_plans.is_empty() {
+        return false;
+    }
+    let pilots: Vec<_> = world
+        .player_sessions
+        .iter()
+        .map(|entry| entry.clone())
+        .collect();
+    pilots.iter().any(|pilot| {
+        let owner = team.unwrap_or_else(|| player_team(world, pilot));
+        active_player_plan(world, owner, pilot)
+            .is_some_and(|p| p.breaking && p.position == position)
+    })
+}
+
 pub(crate) fn apply_build_plans(
     player: &mut SessionPlayer,
     plans: &[BuildPlan],
@@ -1606,10 +1624,10 @@ pub(crate) fn advance_sites(
                 .filter(|unit| {
                     unit.team == pending.team
                         && pending.builder.controlled_unit.standard_id() != Some(unit.id)
-                        && !matches!(unit.authority, UnitAuthority::Player { .. })
+                        // Active controllers have already worked during
+                        // their physical turn, before choosing another plan.
+                        && !matches!(unit.authority, UnitAuthority::Player { .. } | UnitAuthority::Logic { .. })
                         && unit.update_building
-                        // A command builder already credited this ghost during
-                        // its construction phase, before selecting a new plan.
                         && !world.game_state.extras.builders.contains_key(&unit.id)
                         && unit_has_place_plan(unit, key)
                         && unit_within_build_range(unit, key)
@@ -1649,6 +1667,7 @@ fn advance_site(
     let mut changed = false;
     let reverse = pending.activity == BuildActivity::Deconstruct;
     let instant = construction_is_instant(world);
+    let pilot = matches!(turn, work::Turn::Player(rate) if rate>0.);
     let (by, body, contribution) = turn.resolve(world, &pending.builder, pending.team, rules);
     let total = construction_ticks(pending.block, rules.build_cost_multiplier);
     let before = pending.remaining_ticks;
@@ -1668,7 +1687,9 @@ fn advance_site(
         } else {
             0.
         } + help / total;
-        if let Some(value) = resources::advance(world, &pending, rules, increment) {
+        if let Some(value) =
+            resources::advance(world, &pending, rules, increment, pilot.then_some(by))
+        {
             pending.remaining_ticks = total * (1. - value);
             value
         } else {
@@ -1695,6 +1716,11 @@ fn advance_site(
         changed = true;
     }
     if ready {
+        let by = if pilot {
+            by
+        } else {
+            work::credited(world, key, by)
+        };
         let result = if reverse {
             abort_pending_construct(world, out, by, pending)
         } else {
@@ -1982,6 +2008,7 @@ fn advance_break(
     turn: work::Turn,
 ) -> bool {
     let key = operation.position;
+    let pilot = matches!(turn, work::Turn::Player(rate) if rate>0.);
     let (by, body, work) = turn.resolve(world, &operation.builder, operation.team, rules);
     if !construction_is_instant(world) {
         if work <= 0. {
@@ -1993,7 +2020,9 @@ fn advance_break(
         let cost =
             crate::game::content::block_build_time(operation.block) * rules.build_cost_multiplier;
         let step = builder.increment(cost, work);
-        let Some(progress) = dismantle::player_step(world, &operation, rules, step) else {
+        let Some(progress) =
+            dismantle::player_step(world, &operation, rules, step, pilot.then_some(by))
+        else {
             world.pending_breaks.remove(&key);
             return false;
         };
@@ -2005,6 +2034,11 @@ fn advance_break(
             return true;
         }
     }
+    let by = if pilot {
+        by
+    } else {
+        work::credited(world, key, by)
+    };
     if let Err(err) = finish_pending_break_as(world, out, operation, by) {
         warn!("Could not finish pending deconstruction: {}", err);
     }

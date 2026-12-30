@@ -1495,6 +1495,8 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckPlayerQueue", f"OK player queues build={target.build} cases=80 ticks=24000 completed=76")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDER_FIXTURES", [
             "assistants_share_one_construction_and_follow_a_moving_core_player",
+            "commanded_assist_follows_player_queues_and_honours_dismantling",
+            "build_tower_assists_a_player_at_the_site",
         ], "CheckAssistOrders", f"OK assist orders build={target.build} ticks=15840 finishes=22 copper=528")
         fixture_probe(jar_path, tmp_path, "OXIDE_WAVE_FIXTURES", [
             "wave_formations_retarget_heal_unload_and_guide_live_salvos",

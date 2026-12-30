@@ -1368,6 +1368,23 @@ world processors before and after the site. Both read its planned block
 and progress. Only the earlier processor sees the active demolition in
 48 of 96 updates.
 
+[CheckAssistOrders](tools/inspect/CheckAssistOrders.java) compares
+15,840 updates of the autonomous assistants. Its
+[pilot cases](tools/inspect/CheckBuildLeaders.java) add 21,000 turns
+with five helper types. An Alpha or a possessed Poly can build, pause,
+reverse direction or ask for a block to be dismantled while a unit is
+rebuilding it. The comparison includes 41 site snapshots and all 48
+finish packets. In 37 of these the packet names the pilot. Two more
+orders let a build tower do the remaining work after the pilot starts.
+The oracle installs the game's Logic listener so completion also
+removes overlapping reconstruction plans.
+
+Of 72 simultaneous building choices, 61 follow a unit other than the
+nearest. Compare the team tree and the player group separately. Another
+3,840 samples check the first work scan of the six core ships at two
+different world times. Run
+`cargo test --locked --lib commanded_assist_follows -- --test-threads=1`.
+
 [CheckBuilderTurns](tools/inspect/CheckBuilderTurns.java) runs an Alpha
 and a world processor in a survival match. Across 540 updates it compares
 demolition, progress and both material counts against core inventory.

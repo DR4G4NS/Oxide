@@ -450,10 +450,7 @@ impl Tower {
         }
         self.break_scan = now;
         let pos = plan.position;
-        let players: Vec<_> = w.player_sessions.iter().map(|s| s.clone()).collect();
-        if !players.iter().any(|s| {
-            active_player_plan(w, t.team, s).is_some_and(|p| p.breaking && p.position == pos)
-        }) {
+        if !super::construction::competing_break(w, Some(t.team), pos) {
             return false;
         }
         self.plans.remove(0);
@@ -527,6 +524,7 @@ impl Tower {
             team: t.team,
         };
         let mut changed = false;
+        let _work = (!self.plans.is_empty()).then(|| w.persistence_lock.lock());
         while self.credit >= 1. && !self.plans.is_empty() {
             self.credit -= 1.;
             let plan = &self.plans[0];

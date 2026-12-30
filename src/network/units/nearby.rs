@@ -310,6 +310,26 @@ pub(crate) struct Health {
     pub max: f32,
 }
 
+/// Partition before movement and test current hitboxes. Allies that do
+/// not qualify for a particular ability or order still split tree nodes.
+pub(crate) fn visit_allies(
+    world: &DynamicWorld,
+    entries: &[Entry<Health>],
+    rect: [f32; 4],
+    mut visit: impl FnMut(&Entry<Health>),
+) {
+    let mut sampled = entries.to_vec();
+    {
+        let motion = world.game_state.extras.unit_motion.lock();
+        for entry in &mut sampled {
+            if let Some(sample) = motion.get(&entry.value.id).filter(|_| !entry.value.core) {
+                (entry.x, entry.y) = sample.position;
+            }
+        }
+    }
+    Index::team(world, &sampled).visit_rect(entries, rect, &mut visit);
+}
+
 pub(crate) fn allied_health(world: &DynamicWorld, team: u8) -> Vec<Entry<Health>> {
     use crate::{
         game::unit_types::unit_stats,

@@ -1,5 +1,6 @@
 //! Builders perform work on their previous plan before looking
 //! for a leader, returning to safety or choosing the next team blueprint.
+mod leaders;
 pub(crate) mod prebuild;
 use super::*;
 use crate::{
@@ -66,6 +67,9 @@ pub(crate) fn contribute(
     let Some(speed) = effective_unit_build_speed(u).filter(|s| *s > 0.) else {
         return false;
     };
+    // The queue can finish the same ledger a player just updated.
+    // Never carry this lock into controller selection or unit movement.
+    let _work = (!u.build_plans.is_empty()).then(|| world.persistence_lock.lock());
     u.build_plans.retain(|p| {
         // effective_block exposes the intended result while the player
         // owns the construction. The builder can still work on that ghost.
@@ -233,101 +237,6 @@ fn acquire(
     }
 }
 
-fn helper_target(
-    world: &DynamicWorld,
-    u: &EnemyUnit,
-    leader: Option<BuilderLead>,
-) -> Option<(BuilderLead, UnitBuildPlan)> {
-    let now = std::time::Instant::now();
-    let mut best = world
-        .pending_builds
-        .iter()
-        .filter(|b| {
-            b.team == u.team
-                && b.activity == BuildActivity::Place
-                && leader.is_none_or(|p| p == BuilderLead::Player(b.builder.id))
-                && now.duration_since(b.last_seen) <= std::time::Duration::from_millis(300)
-        })
-        .filter_map(|b| {
-            let (x, y) = unit_plan_world(b.position);
-            let d = (x - u.x).powi(2) + (y - u.y).powi(2);
-            (d < 1500. * 1500.).then(|| {
-                (
-                    d,
-                    BuilderLead::Player(b.builder.id),
-                    UnitBuildPlan {
-                        breaking: false,
-                        position: b.position,
-                        block: b.block,
-                        rotation: b.rotation,
-                        config: b.config.clone(),
-                    },
-                )
-            })
-        })
-        .min_by(|(a, _, p), (b, _, q)| a.total_cmp(b).then(p.position.cmp(&q.position)));
-    for other in world.enemies.iter() {
-        if other.team != u.team || other.id == u.id || !other.update_building || other.health <= 0.
-        {
-            continue;
-        }
-        let Some(plan) = other.build_plans.first().filter(|p| {
-            !p.breaking
-                && leader.is_none_or(|v| v == BuilderLead::Unit(other.id))
-                && unit_within_build_range(&other, p.position)
-        }) else {
-            continue;
-        };
-        let d = (u.x - other.x).powi(2) + (u.y - other.y).powi(2);
-        if (leader.is_none() && d >= 1500. * 1500.)
-            || best.as_ref().is_some_and(|(prev, ..)| d >= *prev)
-        {
-            continue;
-        }
-        // Acquisition requires a live construction. A retained leader
-        // still owns its plan until the next validation pass.
-        if leader.is_some()
-            || world
-                .tiles
-                .get(&plan.position)
-                .is_some_and(|t| construction::is_construct_block(t.block) && t.team == u.team)
-        {
-            best = Some((d, BuilderLead::Unit(other.id), plan.clone()));
-        }
-    }
-    best.map(|(_, id, p)| (id, p))
-}
-
-fn nearest_player(world: &DynamicWorld, u: &EnemyUnit) -> Option<i32> {
-    world
-        .players
-        .iter()
-        .filter(|p| !p.dead && p.team == u.team)
-        .map(|p| ((p.x - u.x).powi(2) + (p.y - u.y).powi(2), p.unit_id))
-        .min_by(|(a, i), (b, j)| a.total_cmp(b).then(i.cmp(j)))
-        .map(|(_, id)| id)
-}
-
-fn follow_player(world: &DynamicWorld, u: &mut EnemyUnit, id: i32, dt: f32) {
-    let Some((x, y, kind)) = world
-        .players
-        .iter()
-        .find(|p| p.unit_id == id && !p.dead && p.team == u.team)
-        .map(|p| {
-            (
-                p.x,
-                p.y,
-                crate::network::combat::avatar::core_ship_type(world, &p),
-            )
-        })
-    else {
-        return;
-    };
-    let size = unit_hit_size(kind);
-    let d = size + unit_hit_size(u.unit_type) / 2. + 60.;
-    steering::approach(world, u, (x, y), d, 100., u.elevation >= 0.09, dt);
-}
-
 fn prebuilding(world: &DynamicWorld, u: &EnemyUnit) -> bool {
     let rules = world.wave_rules.read();
     rules.team_rule(u.team).prebuild_ai && rules.is_ai_team(u.team)
@@ -362,10 +271,13 @@ pub(crate) fn autonomous(
 /// credit survives the new CommandAI delegate.
 pub(crate) fn delegate(world: &DynamicWorld, unit: &EnemyUnit, command: u8, assist_scan: f32) {
     let mode = command_mode(world, unit, command);
-    if mode == BuilderMode::Prebuild {
-        return;
+    if mode != BuilderMode::Prebuild {
+        initialize(world, unit.id, mode, assist_scan);
     }
-    let mut state = world.game_state.extras.builders.entry(unit.id).or_default();
+}
+
+pub(crate) fn initialize(world: &DynamicWorld, id: i32, mode: BuilderMode, assist_scan: f32) {
+    let mut state = world.game_state.extras.builders.entry(id).or_default();
     *state = BuilderState {
         mode,
         assist_scan,
@@ -571,12 +483,30 @@ fn work_order(
     };
     let mut moving = false;
     let mut lost = false;
-    if let Some(leader) = state.primary {
+    let player = state
+        .player
+        .and_then(|id| leaders::tracked(world, u.team, id));
+    if player.is_none() {
+        state.player = None;
+    }
+    // The chosen pilot can start a new plan between idle scans, even
+    // while the assistant is still copying another builder.
+    let retained;
+    let leader = if player.as_ref().is_some_and(|lead| lead.plan.is_some()) {
+        player.as_ref()
+    } else {
+        retained = state
+            .primary
+            .and_then(|lead| leaders::lookup(world, u.team, lead));
+        retained.as_ref()
+    };
+    state.primary = leader.map(|lead| lead.lead);
+    if let Some(leader) = leader {
         state.retreat.retreat = 0.;
         state.blueprint = None;
         u.build_plans.clear();
-        if let Some((_, plan)) = helper_target(world, u, Some(leader)) {
-            u.build_plans.push(plan);
+        if let Some(plan) = leader.plan.as_ref() {
+            u.build_plans.push(plan.clone());
         } else {
             state.primary = None;
             lost = true;
@@ -588,8 +518,24 @@ fn work_order(
         if !core {
             state.retreat.retreat = 0.;
         }
+        // One interval drives both idle acquisition and the check for
+        // a player actively undoing the selected reconstruction.
+        if !p.breaking
+            && due(&mut state.assist_scan, now, 40.)
+            && construction::competing_break(world, None, p.position)
+        {
+            let pos = p.position;
+            u.build_plans.remove(0);
+            construction::remove_team_plan(world, u.team, (pos >> 16) as i16, pos as i16);
+            return (false, true);
+        }
+        let valid = if p.breaking {
+            construction::replacement::break_allowed(world, u.team, p.position)
+        } else {
+            work::valid(world, u.team, p)
+        };
         if cancelled(world, u, state, p)
-            || !work::valid(world, u.team, p)
+            || !valid
             || hold && !unlimited && !at_goal(u, p, stats.build_range - 8.)
         {
             u.build_plans.remove(0);
@@ -601,13 +547,13 @@ fn work_order(
             moving = !within(u.x, u.y, target.0, target.1, range);
         }
     } else if !lost {
-        if let Some(player) = state.player.filter(|_| !hold) {
-            follow_player(world, u, player, dt);
+        if let Some(player) = player.filter(|_| !hold) {
+            moving = player.move_toward(world, u, dt);
         }
         if due(&mut state.assist_scan, now, 20.) {
-            state.primary = helper_target(world, u, None).map(|(leader, _)| leader);
+            state.primary = leaders::acquire(world, u);
             if state.mode == BuilderMode::Assist {
-                state.player = nearest_player(world, u);
+                state.player = leaders::nearest_player(world, u);
             }
         }
         if (core || state.mode == BuilderMode::Rebuild) && state.primary.is_none() {

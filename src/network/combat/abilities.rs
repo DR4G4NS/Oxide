@@ -186,20 +186,6 @@ impl Target {
         };
         // Healthy and distant units still participate in the subdivisions.
         let candidates = if s.limit >= 0 {
-            // Team trees are built before movement. Query the old branches
-            // using the current hitboxes, including earlier movers that
-            // crossed a split before this capped heal.
-            let mut sampled = entries.clone();
-            {
-                let motion = world.game_state.extras.unit_motion.lock();
-                for entry in &mut sampled {
-                    if let Some(sample) = motion.get(&entry.value.id).filter(|_| !entry.value.core)
-                    {
-                        (entry.x, entry.y) = sample.position;
-                    }
-                }
-            }
-            let index = nearby::Index::team(world, &sampled);
             let mut selected = Vec::new();
             let rect = [
                 owner.x - s.range,
@@ -207,7 +193,7 @@ impl Target {
                 s.range * 2.,
                 s.range * 2.,
             ];
-            index.visit_rect(&entries, rect, &mut |t| selected.push(*t));
+            nearby::visit_allies(world, &entries, rect, |t| selected.push(*t));
             selected
         } else {
             entries

@@ -2,6 +2,29 @@
 //! subclass revision. A boost belongs to an instance and ends on replacement.
 use serde::{Deserialize, Serialize};
 
+/// Builder reference shared by the player's queue and construction events.
+/// A proxy owned by a building is addressed by tile, even when the player's
+/// avatar still has a valid entity ID.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum BuilderRef {
+    #[default]
+    None,
+    Building(i32),
+    Unit(i32),
+}
+
+impl From<i32> for BuilderRef {
+    fn from(id: i32) -> Self {
+        // Core ships in existing saves can have signed IDs.
+        // Only the explicit no-unit sentinel means there is no builder.
+        if id == -1 {
+            Self::None
+        } else {
+            Self::Unit(id)
+        }
+    }
+}
+
 /// Consumption is sampled after the carrier's power graph has run. These
 /// bytes stay frozen between samples, even if the power module changes.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -42,6 +65,10 @@ pub struct BuildingModifiers {
     pub storage_efficiency: [u8; 2],
     #[serde(skip_serializing_if = "Option::is_none")]
     pub carried: Option<CarriedConsumption>,
+    /// The last player-controlled unit to work on this particular site.
+    /// A helper can finish the site later. The reference ends at reload.
+    #[serde(skip)]
+    pub last_builder: BuilderRef,
 }
 
 impl Default for BuildingModifiers {
@@ -57,6 +84,7 @@ impl Default for BuildingModifiers {
             visible_flags: 0,
             storage_efficiency: [0; 2],
             carried: None,
+            last_builder: BuilderRef::None,
         }
     }
 }
@@ -112,7 +140,10 @@ impl BuildingModifiers {
     }
 
     pub fn is_default(&self) -> bool {
-        *self == Self::default()
+        Self {
+            last_builder: BuilderRef::None,
+            ..*self
+        } == Self::default()
     }
 
     pub fn valid(self) -> bool {

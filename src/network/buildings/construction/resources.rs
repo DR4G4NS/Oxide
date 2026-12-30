@@ -107,6 +107,7 @@ pub(super) fn advance(
     pending: &PendingBuild,
     rules: &WaveRules,
     increment: f32,
+    pilot: Option<super::BuilderRef>,
 ) -> Option<f32> {
     let reverse = pending.activity == super::BuildActivity::Deconstruct;
     let (mut progress, mut rows) = {
@@ -148,6 +149,9 @@ pub(super) fn advance(
             .filter(|t| is_construct_block(t.block) && t.stored_amount == i32::from(pending.block))
         {
             store(&mut t, rows, reverse);
+            if let Some(by) = pilot {
+                t.modifiers.last_builder = by;
+            }
         }
     }
     Some(progress)
@@ -184,4 +188,37 @@ pub(super) fn settle(world: &DynamicWorld, pending: &PendingBuild, rules: &WaveR
         }
     }
     true
+}
+
+#[test]
+fn pilot_credit_is_local_to_the_live_site_and_leaves_both_save_formats_unchanged() {
+    use super::BuilderRef;
+    for boosted in [false, true] {
+        let mut tile = DynamicTile {
+            team: 1,
+            block: super::construct_block_id(217),
+            stored_amount: 217,
+            payload_accum: vec![0.5, 4., 20.],
+            production_progress: 0.1875,
+            ..Default::default()
+        };
+        if boosted {
+            tile.modifiers.apply_boost(1.5, 60.);
+        }
+        let json = serde_json::to_vec(&tile).unwrap();
+        let mut native = Vec::new();
+        tile.write_site_ledger(&mut native).unwrap();
+        for by in [BuilderRef::Unit(-77), BuilderRef::Building(12 << 16 | 4)] {
+            tile.modifiers.last_builder = by;
+            let encoded = serde_json::to_vec(&tile).unwrap();
+            assert_eq!(encoded, json);
+            let restored: DynamicTile = serde_json::from_slice(&encoded).unwrap();
+            assert_eq!(restored.modifiers.last_builder, BuilderRef::None);
+            assert_eq!(restored.production_progress, tile.production_progress);
+            assert_eq!(restored.payload_accum, tile.payload_accum);
+            let mut saved = Vec::new();
+            tile.write_site_ledger(&mut saved).unwrap();
+            assert_eq!(saved, native);
+        }
+    }
 }

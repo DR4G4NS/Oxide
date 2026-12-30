@@ -80,6 +80,7 @@ pub(super) fn player_step(
     p: &PendingBreak,
     rules: &WaveRules,
     amount: f32,
+    pilot: Option<BuilderRef>,
 ) -> Option<f32> {
     if !active(world, p) {
         if effective_block(world, p.position) != p.block {
@@ -108,6 +109,9 @@ pub(super) fn player_step(
     let mut t = world.tiles.get_mut(&p.position)?;
     t.production_progress = next;
     resources::store(&mut t, rows, true);
+    if let Some(by) = pilot {
+        t.modifiers.last_builder = by;
+    }
     world.persistence_dirty.store(true, Ordering::Relaxed);
     Some(next)
 }
@@ -181,7 +185,7 @@ fn finish(
         world,
         out,
         Removal {
-            unit: u.id,
+            unit: work::credited(world, pos, u.id),
             team: u.team,
             block,
             position: pos,
@@ -215,21 +219,21 @@ pub(super) fn advance(
             work::claim_idle(world, u.team, pos, block);
         }
     }
-    if matches!(u.id, BuilderRef::Building(_))
-        && existing
-            .as_ref()
-            .is_some_and(|v| v.team == u.team && is_construct_block(v.block))
+    if existing
+        .as_ref()
+        .is_some_and(|v| v.team == u.team && is_construct_block(v.block))
     {
-        let turn = work::Turn::Tower(u, speed);
+        let turn = work::Turn::Helper(u, speed);
         let pending = world.pending_breaks.get(&pos).map(|v| v.clone());
         let build = world.pending_builds.get(&pos).map(|v| v.clone());
         let rules = world.wave_rules.read().clone();
         let helped = if let Some(op) = pending.filter(|v| v.team == u.team && active(world, v)) {
             Some(advance_break(world, out, op, &rules, turn))
         } else {
-            build
-                .filter(|b| b.activity == BuildActivity::Deconstruct && b.team == u.team)
-                .map(|b| advance_site(world, out, b, &rules, turn, 0.))
+            build.filter(|b| b.team == u.team).map(|mut b| {
+                b.activity = BuildActivity::Deconstruct;
+                advance_site(world, out, b, &rules, turn, 0.)
+            })
         };
         if let Some(changed) = helped {
             return if changed {

@@ -318,7 +318,7 @@ fn initialize_spawn(world: &DynamicWorld, u: &EnemyUnit, added: Option<bool>) {
     let Some(stats) = unit_stats(u.unit_type) else {
         return;
     };
-    let phase = {
+    let (phase, secondary) = {
         let mut state = world.game_state.extras.destruction.lock();
         let rng = &mut state.rand;
         if stats.crawl {
@@ -328,9 +328,7 @@ fn initialize_spawn(world: &DynamicWorld, u: &EnemyUnit, added: Option<bool>) {
         if stats.wave_ai == WaveAI::Missile {
             return;
         }
-        let scan = rng.next_float() * 40.;
-        rng.next_float(); // secondary target interval
-        scan
+        (rng.next_float() * 40., rng.next_float() * 60.)
     };
     let Some(unloaded) = added else { return };
     initial_legs(world, u, unloaded);
@@ -341,7 +339,16 @@ fn initialize_spawn(world: &DynamicWorld, u: &EnemyUnit, added: Option<bool>) {
         )
     {
         let mut weapons = crate::state::weapons::Armament::new(u.unit_type);
-        weapons.tracking.scan_time = *world.game_state.simulation_time.read() - phase;
+        let now = *world.game_state.simulation_time.read();
+        if stats.wave_ai == WaveAI::Builder {
+            crate::network::simulation::units::builder::initialize(
+                world,
+                u.id,
+                crate::state::game_state::BuilderMode::Core,
+                now - secondary,
+            );
+        }
+        weapons.tracking.scan_time = now - phase;
         weapons.guidance.initialized = stats.wave_ai != WaveAI::Builder;
         world.game_state.extras.weapons.insert(u.id, weapons);
     }
