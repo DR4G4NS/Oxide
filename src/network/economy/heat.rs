@@ -1,6 +1,8 @@
 //! Heat travels across shared edges. A conductor reads the current output of
 //! each neighbor before asking it to update. Only the first visit in a tick
 //! advances it, including in networks with a closed path.
+pub(crate) mod contacts;
+mod seen;
 use super::{
     crafting::{self, Craft},
     offset_position,
@@ -29,8 +31,8 @@ fn conductor(id: i16) -> bool {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Conductor {
     heat: f32,
-    // Direct inputs suffice to test a return path. Do not materialize a
-    // copy of the entire upstream network in every building.
+    // Keep direct edges for older readers. Exact return paths are
+    // shared between conductors and saved once for the entire world.
     inputs: Vec<i32>,
 }
 impl Conductor {
@@ -104,6 +106,7 @@ struct Link {
 struct Network {
     nodes: HashMap<i32, DynamicTile>,
     links: HashMap<i32, Vec<Link>>,
+    visited: HashMap<i32, seen::Seen>,
     updated: HashSet<i32>,
     pending: Vec<i32>,
     revision: u64,
@@ -153,10 +156,15 @@ impl Network {
             }
             body.insert(k, area);
         }
+        let history = w.strategy.heat.lock();
+        let mut visited = HashMap::new();
         let mut links = HashMap::new();
         for (&k, t) in &nodes {
             if matches!(t.block, 315 | 324) || block_stats(t.block).heat_output > 0. {
                 continue;
+            }
+            if conductor(t.block) && extra.is_none() {
+                visited.insert(k, history.prior(&nodes, t));
             }
             let mut contacts = HashMap::new();
             for &p in &body[&k] {
@@ -196,12 +204,25 @@ impl Network {
                     split,
                 });
             }
-            row.sort_unstable_by_key(|l| (nodes[&l.source].generation, l.source));
+            // Only real contacts can contribute. Placement, rotation and
+            // removal change their order independently of generation.
+            let peers = history.peers(t).unwrap_or_default();
+            row.sort_unstable_by_key(|l| {
+                (
+                    peers
+                        .iter()
+                        .position(|&p| p == l.source)
+                        .unwrap_or(usize::MAX),
+                    nodes[&l.source].generation,
+                    l.source,
+                )
+            });
             links.insert(k, row);
         }
         Self {
             nodes,
             links,
+            visited,
             updated: HashSet::new(),
             pending: Vec::new(),
             revision: w
@@ -210,22 +231,11 @@ impl Network {
         }
     }
     fn cycle(&self, source: i32, target: i32) -> bool {
-        if !conductor(self.nodes[&target].block) || !conductor(self.nodes[&source].block) {
-            return false;
-        }
-        let mut stack = vec![source];
-        let mut seen = HashSet::new();
-        while let Some(key) = stack.pop() {
-            if key == target {
-                return true;
-            }
-            if seen.insert(key) {
-                if let Some(state) = self.nodes.get(&key).and_then(Conductor::get) {
-                    stack.extend_from_slice(&state.inputs);
-                }
-            }
-        }
-        false
+        conductor(self.nodes[&target].block)
+            && self
+                .visited
+                .get(&source)
+                .is_some_and(|path| path.contains(self.nodes[&target].identity()))
     }
 
     fn contribution(&self, key: i32, l: Link) -> f32 {
@@ -269,6 +279,9 @@ impl Network {
                 } else {
                     true
                 };
+            if relay && *index == 0 && active {
+                self.visited.insert(*pos, seen::Seen::default());
+            }
             if let Some(&link) = self
                 .links
                 .get(pos)
@@ -280,6 +293,13 @@ impl Network {
                 if conductor(self.nodes[&link.source].block) {
                     if relay {
                         inputs.push(link.source);
+                        // Take the neighbour's current ancestry before
+                        // the recursive visit, even on a blocked return.
+                        let prior = self.visited[&link.source].clone();
+                        self.visited
+                            .get_mut(pos)
+                            .unwrap()
+                            .visit(self.nodes[&link.source].identity(), &prior);
                     }
                     if self.updated.insert(link.source) {
                         work.push((link.source, 0, 0., vec![]));
@@ -288,6 +308,15 @@ impl Network {
             } else {
                 let (p, _, heat, inputs) = work.pop().unwrap();
                 if relay {
+                    // A disabled relay loses its heat but retains the
+                    // ancestry of its last enabled calculation.
+                    let inputs = if active {
+                        inputs
+                    } else {
+                        Conductor::get(&self.nodes[&p])
+                            .map(|c| c.inputs.clone())
+                            .unwrap_or_default()
+                    };
                     let target = self.nodes.get_mut(&p).unwrap();
                     self.pending.push(p);
                     target.mass_driver_rotation = heat;
@@ -407,6 +436,11 @@ impl Turns {
                 changed |= Conductor::get(&live) != Conductor::get(result);
                 live.mass_driver_rotation = result.mass_driver_rotation;
                 live.building_data = result.building_data.clone();
+                drop(live);
+                w.strategy
+                    .heat
+                    .lock()
+                    .updated(result, net.visited[&pos].clone());
             }
         }
         changed

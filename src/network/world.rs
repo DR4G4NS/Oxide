@@ -520,6 +520,9 @@ pub(crate) struct TerrainEdits {
     /// Active slot order, sleeping IDs and the previous idle time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub building_order: Option<crate::state::physics::BuildingOrder>,
+    /// Ordered heat contacts and shared snapshots of upstream conductors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heat: Option<crate::network::economy::heat::contacts::Snapshot>,
 }
 
 /// Identity and configuration actually sent to a joining player. Health,
@@ -598,6 +601,7 @@ impl TerrainEdits {
             indexed_metals: None,
             site_order: Vec::new(),
             building_order: None,
+            heat: None,
             floors: sorted_layer(&state.extras.floor_overrides),
             overlays: sorted_layer(&state.extras.overlay_overrides),
         }
@@ -623,6 +627,7 @@ impl TerrainEdits {
             && self.indexed_metals.is_none()
             && self.site_order.is_empty()
             && self.building_order.is_none()
+            && self.heat.is_none()
     }
 }
 

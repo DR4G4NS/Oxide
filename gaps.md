@@ -86,6 +86,14 @@ lower-left panel. This affects the drawing counter after a split.
 identity sets for this case. It also compares 24 placement sequences
 without sharing any identities. Drawing queues are transient.
 
+In a closed loop of heat conductors the order can also determine which
+return paths an upstream relay has seen when a neighbour reads it.
+[CheckThermalRoutes](tools/inspect/CheckThermalRoutes.java) checks both
+live placement and a bulk rebuild with the observed JVM hashes. The
+second turn of the same circuit can deliver 0 or 0.15 heat to the
+splitter. A JSON restart preserves the order and the partial return
+paths. A new native load assigns fresh identities.
+
 ### Ground destinations without waves
 
 With `randomWaveAI` enabled and waves disabled, the official pathfinder

@@ -51,6 +51,9 @@ pub(crate) struct Strategy {
     /// A carried Regen Projector may have committed the shared repairs
     /// before the first placed projector in the same simulation update.
     pub carried_regen: std::sync::atomic::AtomicBool,
+    /// Thermal inputs retain their read order and the return paths
+    /// already visible when each conductor last sampled its neighbours.
+    pub heat: parking_lot::Mutex<crate::network::economy::heat::contacts::Contacts>,
     pub frame_hostiles: parking_lot::Mutex<Option<u32>>,
     pub winner: parking_lot::Mutex<Option<u8>>,
     pub activity: parking_lot::Mutex<super::administration::hosting::Activity>,

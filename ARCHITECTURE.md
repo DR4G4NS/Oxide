@@ -360,6 +360,14 @@ To prevent a nonterminating sequence of world edits, Oxide allows up to
 one extra visit per map cell beyond the initial group size. No tile guard
 or group lock crosses an update callback.
 
+A heat relay reads each neighbour's output and records the return paths
+it sees **before** updating that neighbour. A neighbour on the same
+update stack can still have a partial set of inputs. Changes later in
+the frame must leave earlier reads intact. [The persistent trie](src/network/economy/heat/seen.rs)
+shares unchanged branches between relays. A JSON save writes each shared
+branch once. The decoder accepts only backward references with decreasing
+split bits, bounding the depth by the width of a packed position.
+
 A [JSON checkpoint](src/network/buildings/activity/checkpoint.rs) stores
 the resulting order, sleeping positions and partial idle timers when
 the default registration order would lose state. Saving reconciles a
@@ -732,7 +740,7 @@ Until subclass-typed state exists:
 | Generic and attribute crafters 181–192, 195–197, 199, 211, 330 and 332 | `building_data` / `production_progress` / `liquid_inventory` | `Craft` retains fractional progress, warmup, sampled efficiency, fractional item output and neighbor selection. Elapsed ticks remain available to older checkpoints. The native tail stores progress and warmup, plus the cultivator padding. |
 | Generators 308–314 and 320–322 | `building_data` / `production_progress` / `liquid_inventory` | `LiveGenerator` retains the last power sample, fuel time, warmup and modifiers. Native saves keep the production factor and signed burn fraction. Legacy saves retain the remaining fuel ticks. |
 | Separators 193 and 194 | `building_data` / `production_progress` | `Separator` preserves fractional progress, warmup, the next weighted draw and the dump cursor. Native saves include the seed from revision 1. Older checkpoints retain elapsed ticks. |
-| Thermal production 200–208, 210 and 212–215 | `building_data` / `mass_driver_rotation` | `Craft` stores heat separately from progress and warmup. `Conductor` records direct inputs for cycle checks and mirrors its output to the legacy field. Shared edges and rotation determine delivery. |
+| Thermal production 200–208, 210 and 212–215 | `building_data` / `mass_driver_rotation` | `Craft` stores heat separately from progress and warmup. `Conductor` retains direct inputs for older readers and mirrors its output to the legacy field. Shared edges and rotation determine delivery. [Heat contacts](src/network/economy/heat/contacts.rs) retain neighbour order and the upstream conductors visible at each read. |
 | Reactors 323 and 324 | `building_data` / `output_liquid_amount` / `transport_progress` / `liquid_inventory` | `LiveGenerator` tracks efficiency, heat, warmup and instability. Separate tanks store coolant and neoplasm. The native tails keep each reactor’s own progress fields. |
 | Pumps 283–285, 295, 329 and 331 | `building_data` / `liquid_inventory` / `power_stored` | Pump efficiency, warmup and the sand consumption clock survive JSON checkpoints. The native body has separate liquid tanks, power status where applicable and no progress tail. |
 | Radar 251 | `production_progress` / `building_data` | Saves and snapshots share the discovery progress. `Radar` retains smoothed power and the last announced radius between updates. |

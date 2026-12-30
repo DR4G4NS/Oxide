@@ -1242,7 +1242,9 @@ pub(crate) fn initialize_proximity(world: &DynamicWorld) {
     let routers: Vec<_> = world
         .tiles
         .iter()
-        .filter(|tile| super::router::Router::uninitialized(tile))
+        .filter(|tile| {
+            super::router::Router::uninitialized(tile) || world.strategy.heat.lock().missing(tile)
+        })
         .map(|tile| tile.value().clone())
         .collect();
     for tile in routers {

@@ -511,7 +511,8 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckHeatTurns", f"OK heat turns build={target.build} layouts=24 frames=4608 sampled=12244 hot=12249 off=2100")
         fixture_probe(jar_path, tmp_path, "OXIDE_HEAT_FIXTURES", [
             "thermal_routes_follow_rotation_partial_overlap_reverse_order_and_cycles",
-        ], "CheckThermalRoutes", f"OK thermal build={target.build} cases=12 ticks=7200 snapshots=270 reloads=54")
+        ], "CheckThermalRoutes", f"OK thermal build={target.build} cases=32 ticks=19200 snapshots=780 reloads=156",
+            readback_key="OXIDE_HEAT_READBACK")
         fixture_probe(jar_path, tmp_path, "OXIDE_SEPARATOR_FIXTURES", [
             "separator_material_sequence_tracks_tile_seed_block_snapshots_and_save_versions",
         ], "CheckSeparators", f"OK separation build={target.build} cases=20 ticks=21600 snapshots=180 reloads=40 drops=817")

@@ -144,6 +144,15 @@ pub(crate) fn apply_loaded_tiles(world: &DynamicWorld, loaded: &LoadedWorld) {
     if let Some(order) = &loaded.terrain.building_order {
         *extras.buildings.lock() = order.restore();
     }
+    if let Some(saved) = &loaded.terrain.heat {
+        let within = |p: i32| {
+            (0..world.width).contains(&(p >> 16))
+                && (0..world.height).contains(&i32::from(p as i16))
+        };
+        if let Some(contacts) = saved.restore(&world.tiles, within) {
+            *world.strategy.heat.lock() = contacts;
+        }
+    }
     crate::network::units::mining::reload_ores(world);
 }
 
@@ -865,6 +874,16 @@ pub(super) fn materialize_checkpoint(
     }
     info!("Loaded {} persisted dynamic tiles", tiles.len());
     if terrain
+        .heat
+        .as_ref()
+        .is_some_and(|heat| heat.restore(&tiles, within_map).is_none())
+    {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "invalid thermal contacts",
+        ));
+    }
+    if terrain
         .building_order
         .as_ref()
         .is_some_and(|order| !crate::network::buildings::activity::checkpoint::valid(order, &tiles))
@@ -1517,6 +1536,7 @@ pub fn snapshot_persisted_world(
     };
     let mut terrain = TerrainEdits::capture(state);
     if let Some(w) = cores.live_world() {
+        terrain.heat = w.strategy.heat.lock().save(&snapshot);
         terrain.building_order =
             crate::network::buildings::activity::checkpoint::capture(state, &snapshot);
         if let Some(sites) = w.strategy.target_sites.read().as_ref() {

@@ -1165,9 +1165,16 @@ and an atmospheric concentrator. It compares the processor readings,
 source controls and final temperatures across 4,608 frames in both
 directions with fixed and fractional updates. Conductors reached through
 another building publish their results immediately and run once per frame.
-[CheckThermalRoutes](tools/inspect/CheckThermalRoutes.java) covers partial
-contact, orientation, splits and cycles over 7,200 ticks with 270 periodic
-snapshots and 54 native reloads. In mixed survival both clients start with
+[CheckThermalRoutes](tools/inspect/CheckThermalRoutes.java) compares
+partial contacts, rotations, splits and cycles. Live placement covers
+7,200 ticks, 270 periodic snapshots and 54 native reloads. A map load
+adds 12,000 ticks, 510 snapshots and 102 reloads. Each direction of a
+four-conductor loop runs with five sets of JVM identities. Rust uses
+only the hashes to reconstruct the order and checks each port before
+comparing every heat sensor and sync body. The [startup tests](src/network/economy/tests/thermal_routes/restart.rs)
+also reopen JSON while the return path is still changing.
+
+In mixed survival both clients start with
 a cold source. A switch enables the source, which reaches 1,000 heat. The
 processor mirrors the concentrator reading in a vault. The clients require
 333 units after the split and a periodic snapshot after 360 ticks.
