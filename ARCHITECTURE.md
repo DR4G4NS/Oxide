@@ -363,7 +363,11 @@ or group lock crosses an update callback.
 A heat relay reads each neighbour's output and records the return paths
 it sees **before** updating that neighbour. A neighbour on the same
 update stack can still have a partial set of inputs. Changes later in
-the frame must leave earlier reads intact. [The persistent trie](src/network/economy/heat/seen.rs)
+the frame must leave earlier reads intact. Afflict and Malign use the last
+heat sample for consumption, then read a new one on their building
+turn, even while disabled. They advance incoming conductors through
+the same [heat network](src/network/economy/heat.rs) as crafters.
+[The persistent trie](src/network/economy/heat/seen.rs)
 shares unchanged branches between relays. A JSON save writes each shared
 branch once. The decoder accepts only backward references with decreasing
 split bits, bounding the depth by the width of a packed position.

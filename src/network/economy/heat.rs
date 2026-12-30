@@ -139,7 +139,7 @@ impl Network {
         } else {
             w.tiles
                 .iter()
-                .filter(|t| handles(t.block) || Some(t.position) == extra)
+                .filter(|t| contacts::tracks(t.block) || Some(t.position) == extra)
                 .map(|t| (t.position, t.clone()))
                 .collect()
         };
@@ -334,8 +334,7 @@ impl Network {
     }
 }
 
-/// Query heat for consumers updated separately, such as turrets. This read
-/// must not advance a conductor outside the building update phase.
+/// A query outside the building pass must leave all relay turns pending.
 pub(crate) fn erekir_heat_at(w: &DynamicWorld, pos: i32) -> f32 {
     let net = Network::new(w, Some(pos));
     net.links
@@ -397,7 +396,7 @@ impl Turns {
         }
         let block = t.block;
         let producer = block_stats(block).heat_output > 0. || matches!(block, 315 | 324 | 418);
-        let mut changed = if block == 315 {
+        let changed = if block == 315 {
             super::generators::update(w, out, t, delta, energy)
         } else if block == 418 {
             if let Some(mut tile) = w.tiles.get_mut(&k).filter(|q| q.identity() == t.identity()) {
@@ -424,10 +423,33 @@ impl Turns {
                 net.nodes.insert(k, live.clone());
             }
         }
+        net.publish(w) || changed
+    }
+
+    /// Turrets read the previous output of each incoming relay and
+    /// advance it before the next building in the group. They share the
+    /// same per-frame latch as crafters and ordinary conductor turns.
+    pub(crate) fn turret(&mut self, w: &DynamicWorld, t: &DynamicTile) -> (f32, bool) {
+        let net = self.network(w, t);
+        if net
+            .nodes
+            .get(&t.position)
+            .is_none_or(|n| n.identity() != t.identity())
+        {
+            return (0., false);
+        }
+        let heat = net.input(w, t.position);
+        (heat, net.publish(w))
+    }
+}
+
+impl Network {
+    fn publish(&mut self, w: &DynamicWorld) -> bool {
+        let mut changed = false;
         // Publish recursively updated conductors now. A processor that
         // follows this building can read them before their normal slots.
-        for pos in net.pending.drain(..) {
-            let result = &net.nodes[&pos];
+        for pos in self.pending.drain(..) {
+            let result = &self.nodes[&pos];
             if let Some(mut live) = w
                 .tiles
                 .get_mut(&pos)
@@ -440,7 +462,7 @@ impl Turns {
                 w.strategy
                     .heat
                     .lock()
-                    .updated(result, net.visited[&pos].clone());
+                    .updated(result, self.visited[&pos].clone());
             }
         }
         changed

@@ -508,7 +508,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckCrafters", f"OK crafters build={target.build} cases=90 ticks=64800 snapshots=540 reloads=90")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "heat_sources_relays_and_consumers_share_live_turns_with_processors",
-        ], "CheckHeatTurns", f"OK heat turns build={target.build} layouts=24 frames=4608 sampled=12244 hot=12249 off=2100")
+            "heat_turrets_sample_the_previous_output_and_trigger_the_first_relay_visit",
+        ], "CheckHeatTurns", f"OK heat turns build={target.build} layouts=24 frames=4608 sampled=12244 hot=12249 off=2100 "
+            "gunLayouts=96 gunFrames=18432 supplied=11106 powered=7870 retained=374")
         fixture_probe(jar_path, tmp_path, "OXIDE_HEAT_FIXTURES", [
             "thermal_routes_follow_rotation_partial_overlap_reverse_order_and_cycles",
         ], "CheckThermalRoutes", f"OK thermal build={target.build} cases=32 ticks=19200 snapshots=780 reloads=156",

@@ -53,13 +53,14 @@ pub(crate) fn simulate_turrets(
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
     let mut run = defense_driver(world, out, delta);
+    let mut thermal = crate::network::economy::heat::Turns::default();
     crate::network::buildings::activity::advance(
         world,
         delta,
         crate::game::turrets::combat_turret,
         |tile| {
             let energy = power.get(&tile.position).copied().unwrap_or(0.);
-            run(tile, energy)
+            run(tile, energy, &mut thermal)
         },
     )
 }
@@ -70,9 +71,9 @@ pub(crate) fn defense_driver<'a>(
     world: &'a DynamicWorld,
     out: &'a dyn crate::network::outbound::FrameEmit,
     delta: f32,
-) -> impl FnMut(DynamicTile, f32) -> bool + 'a {
+) -> impl FnMut(DynamicTile, f32, &mut crate::network::economy::heat::Turns) -> bool + 'a {
     let mut shots = None;
-    move |tile, energy| {
+    move |tile, energy, thermal| {
         if matches!(tile.block, 255 | 256) {
             let contacts = shots.get_or_insert_with(|| super::contacts::order(world));
             super::force::base::step(world, out, &tile, delta, energy, contacts)
@@ -81,6 +82,20 @@ pub(crate) fn defense_driver<'a>(
             super::force::step(world, out, tile, delta, energy, contacts)
         } else if let Some(spec) = crate::game::turrets::support(tile.block) {
             defense::step(world, out, tile, spec, delta, energy)
+        } else if crate::game::turrets::turret(tile.block).is_some_and(|s| s.heat > 0.)
+            && (tile.enabled || !crate::game::content::block_stats(tile.block).no_update_disabled)
+        {
+            let (heat, changed) = thermal.turret(world, &tile);
+            driver::step(
+                world,
+                out,
+                tile,
+                delta,
+                driver::Phase::Heated {
+                    power: energy,
+                    heat,
+                },
+            ) || changed
         } else {
             driver::step(world, out, tile, delta, driver::Phase::Building(energy))
         }

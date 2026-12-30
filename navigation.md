@@ -1165,6 +1165,12 @@ and an atmospheric concentrator. It compares the processor readings,
 source controls and final temperatures across 4,608 frames in both
 directions with fixed and fractional updates. Conductors reached through
 another building publish their results immediately and run once per frame.
+[Afflict and Malign](src/network/economy/tests/thermal_routes/turrets.rs)
+exercise all 24 placement orders with two sources and two relays.
+Across 18,432 turns the JARs check source and relay temperatures, heat
+received by the turret, potential and actual efficiency, and reload.
+In 374 turns a turret still works on its previous sample when the
+incoming heat has just fallen to zero.
 [CheckThermalRoutes](tools/inspect/CheckThermalRoutes.java) compares
 partial contacts, rotations, splits and cycles. Live placement covers
 7,200 ticks, 270 periodic snapshots and 54 native reloads. A map load

@@ -52,6 +52,7 @@ struct Gun<'a> {
 pub(super) enum Phase {
     Delayed(crate::state::weapons::ScheduledBarrel),
     Building(f32),
+    Heated { power: f32, heat: f32 },
 }
 
 pub(super) fn step(
@@ -159,7 +160,8 @@ fn drive<'a>(
     };
     match phase {
         Phase::Delayed(r) => gun.delayed(r),
-        Phase::Building(power) => gun.update(power),
+        Phase::Building(power) => gun.update(power, None),
+        Phase::Heated { power, heat } => gun.update(power, Some(heat)),
     }
     gun.control.potential = gun.potential;
     gun.control.efficiency = gun.efficiency;
@@ -236,7 +238,7 @@ impl Gun<'_> {
         c.fired = false;
     }
 
-    fn update(&mut self, power: f32) {
+    fn update(&mut self, power: f32, incoming: Option<f32>) {
         if self.stats.power > 0.0 {
             self.tile.power_stored = power.clamp(0.0, 1.0);
         }
@@ -245,6 +247,10 @@ impl Gun<'_> {
             self.tile.rotation = ((self.rotation / 90.0 + 0.5).floor() as i32).rem_euclid(4) as u8;
         }
         if !self.tile.enabled {
+            // A disabled Afflict or Malign still samples the network.
+            if let Some(heat) = incoming {
+                self.control.heat = heat;
+            }
             self.efficiency = 0.0;
             self.potential = 0.0;
             self.control.optional_efficiency = 0.0;
@@ -264,7 +270,9 @@ impl Gun<'_> {
             }
         }
         if self.stats.heat > 0.0 {
-            self.control.heat = erekir_heat_at(self.world, self.tile.position);
+            // Consumption above uses the previous turn's sample.
+            self.control.heat =
+                incoming.unwrap_or_else(|| erekir_heat_at(self.world, self.tile.position));
         }
         let ammo = self.loaded();
         self.reload(ammo);

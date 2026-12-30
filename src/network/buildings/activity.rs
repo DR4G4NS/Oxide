@@ -373,7 +373,7 @@ pub(crate) fn simulate_active_buildings(
                 Turn::Generator => generators::update(world, out, tile, delta, energy),
                 Turn::Liquid => liquids::advance(world, out, tile, delta, supply),
                 Turn::Economy(step) => step.advance(world, tile, delta, supply),
-                Turn::Defense => defend(tile, energy),
+                Turn::Defense => defend(tile, energy, &mut thermal),
                 Turn::Consumption => false,
             };
             changed || updated
