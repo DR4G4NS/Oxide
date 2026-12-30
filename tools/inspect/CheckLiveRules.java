@@ -116,6 +116,15 @@ public final class CheckLiveRules {
                 match(key + "/load", expected, JsonIO.read(Rules.class, in.readUTF()));
                 if (!expected.mode().name().equals(in.readUTF())) throw new AssertionError(key + " mode");
             }
+            for (var mode : Gamemode.all) {
+                for (int i = 0; i < 6; i++) {
+                    var source = in.readUTF();
+                    if (JsonIO.read(Rules.class, source).editor != in.readBoolean())
+                        throw new AssertionError("native editor flag " + source);
+                    match(mode + "/editor/" + i, hosted(source, mode),
+                        JsonIO.read(Rules.class, in.readUTF()));
+                }
+            }
             if (in.read() != -1) throw new AssertionError("trailing data");
         }
         int messageCount = messages(Path.of(args[0]));
@@ -124,6 +133,6 @@ public final class CheckLiveRules {
         CheckPacketSizes.check(Path.of(args[0]));
         System.out.println("OK live rules build=" + Version.buildString() + " maps=" + fields.size()
             + " frames=" + fields.size() + " reloads=" + fields.size() + " planets=" + Vars.content.planets().size
-            + " messages=" + messageCount);
+            + " messages=" + messageCount + " editor=" + (6 * Gamemode.all.length));
     }
 }

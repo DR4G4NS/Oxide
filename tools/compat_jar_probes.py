@@ -674,7 +674,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "large_rule_packets_check_serialized_and_decoded_lengths_separately",
             "headless_messages_and_clientdata_obey_processor_privileges_and_compilation_rules",
             "processor_rules_use_runtime_content_and_persist_without_rebroadcasting",
-        ], "CheckLiveRules", f"OK live rules build={target.build} maps=118 frames=118 reloads=118 planets=7 messages=250")
+        ], "CheckLiveRules", f"OK live rules build={target.build} maps=118 frames=118 reloads=118 planets=7 messages=250 editor=30")
         fixture_probe(jar_path, tmp_path, "OXIDE_TIME_FIXTURES", [
             "logic_globals_and_simulation_timers_share_fractional_steps_after_load",
             "tick_tags_round_via_the_same_decimal_reader_as_logic_constants",

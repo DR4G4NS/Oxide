@@ -129,6 +129,32 @@ fn manifest_rules_survive_map_set_rules_and_checkpoint() {
             .write_utf(&format!("{:?}", loaded.effective_mode()).to_ascii_lowercase())
             .unwrap();
     }
+    // The host preset applies after native building registration. An
+    // omitted flag in editor mode exercises both values on the same map.
+    for mode in modes {
+        for editor in [None, Some(false), Some(true)] {
+            let mut map = base.clone();
+            let mut arc = "{spawns:[{type:dagger,amount:2}],env:16".to_owned();
+            if let Some(value) = editor {
+                map["editor"] = json!(value);
+                arc.push_str(&format!(",editor:{value}"));
+            }
+            arc.push('}');
+            for raw in [map.to_string(), arc] {
+                let source = MapRuleSource::parse(&raw);
+                let registered = source.loaded_in_editor();
+                assert_eq!(registered, editor.unwrap_or_default());
+                let (rules, warnings) = hosted_map_rules(source, mode);
+                assert!(warnings.is_empty(), "{warnings:?}");
+                assert_eq!(rules.editor, editor.unwrap_or(mode == GameMode::Editor));
+                fixture.write_utf(&raw).unwrap();
+                fixture.write_bool(registered).unwrap();
+                fixture
+                    .write_utf(&serialize_live_rules_json(&raw, &rules))
+                    .unwrap();
+            }
+        }
+    }
     if let Some(path) = std::env::var_os("OXIDE_RULE_FIXTURES") {
         std::fs::write(PathBuf::from(path).join("rules.bin"), fixture).unwrap();
     }

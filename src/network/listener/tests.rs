@@ -5317,29 +5317,20 @@ fn official_sharded_unit_cap_uses_rules_and_core_modifier() {
         enabled: true,
         extra_data: Vec::new(),
     };
-    assert_eq!(sharded_unit_cap("{}", std::slice::from_ref(&core)), 8);
-    for (offset, cap) in [(-4, 4), (-10, 0)] {
+    let cap = |raw: &str| {
+        sharded_unit_cap(
+            &crate::network::units::parse_wave_rules(raw),
+            std::slice::from_ref(&core),
+        )
+    };
+    assert_eq!(cap("{}"), 8);
+    for (offset, expected) in [(-4, 4), (-10, 0)] {
         let json = format!("{{unitCap:{offset}}}");
-        assert_eq!(sharded_unit_cap(&json, std::slice::from_ref(&core)), cap);
+        assert_eq!(cap(&json), expected);
     }
-    assert_eq!(
-        sharded_unit_cap(
-            r#"{"unitCap":12,"unitCapVariable":true}"#,
-            std::slice::from_ref(&core)
-        ),
-        20
-    );
-    assert_eq!(
-        sharded_unit_cap(
-            r#"{"unitCap":12,"unitCapVariable":false}"#,
-            std::slice::from_ref(&core)
-        ),
-        12
-    );
-    assert_eq!(
-        sharded_unit_cap(r#"{"disableUnitCap":true}"#, std::slice::from_ref(&core)),
-        i32::MAX
-    );
+    assert_eq!(cap(r#"{"unitCap":12,"unitCapVariable":true}"#), 20);
+    assert_eq!(cap(r#"{"unitCap":12,"unitCapVariable":false}"#), 12);
+    assert_eq!(cap(r#"{"disableUnitCap":true}"#), i32::MAX);
 }
 
 #[test]

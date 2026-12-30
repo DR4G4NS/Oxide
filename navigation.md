@@ -2408,7 +2408,9 @@ of a placement bug.
 [Its Rust fixture](src/network/wire/bootstrap/rule_tests.rs) takes both manifests
 as input. It tests each field in a map, a live ArcNet `SetRules` frame and a
 reloaded checkpoint. It also checks the effective mode and the sector count of
-each vanilla planet. Run `python3 tools/smoke/smoke_rules.py` for real client
+each vanilla planet. Another 30 map loads compare the saved editor flag with
+the effective rules of each preset. They include explicit true, false and
+omitted values in JSON and Arc syntax. Run `python3 tools/smoke/smoke_rules.py` for real client
 joins, hot edits, discovery, reconnects, a saved world and a fresh match with
 the same administration data.
 

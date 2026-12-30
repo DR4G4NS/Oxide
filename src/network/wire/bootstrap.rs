@@ -461,7 +461,7 @@ fn prepare_selected_round(
     {
         wave_rules.weather = wave_rules.preset_weather(&base_map, rand::random());
     }
-    let sharded_unit_cap = sharded_unit_cap(&metadata.rules, &base_map.buildings);
+    let sharded_unit_cap = sharded_unit_cap(&wave_rules, &base_map.buildings);
     // Coreless custom maps are valid in the official server; retain the
     // legacy origin only as a spawn fallback rather than rejecting the map.
     let core_position = base_map

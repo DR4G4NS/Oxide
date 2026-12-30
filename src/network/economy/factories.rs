@@ -834,29 +834,22 @@ pub(crate) fn team_unit_cap(world: &DynamicWorld, team: u8) -> i32 {
 }
 
 pub(crate) fn sharded_unit_cap(
-    rules: &str,
+    rules: &WaveRules,
     buildings: &[crate::engine::world_stream::NetworkBuilding],
 ) -> i32 {
-    let parsed = crate::network::units::parse_wave_rules(rules);
-    if parsed.disable_unit_cap {
+    if rules.disable_unit_cap {
         return i32::MAX;
     }
     // Signed offsets on campaign maps reduce the core bonus. Clamp
     // only the combined cap, matching the live team calculation.
-    let rule_cap = parsed.unit_cap;
-    if !parsed.unit_cap_variable {
+    let rule_cap = rules.unit_cap;
+    if !rules.unit_cap_variable {
         return rule_cap.max(0);
     }
     let core_modifier = buildings
         .iter()
         .filter(|building| building.team == 1)
-        .map(|building| match building.block {
-            339 => 8,
-            340 => 16,
-            341 => 24,
-            342..=344 => 15,
-            _ => 0,
-        })
+        .map(|building| core_unit_modifier(building.block))
         .sum::<i32>();
     rule_cap.saturating_add(core_modifier).max(0)
 }
