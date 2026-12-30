@@ -1,17 +1,19 @@
 //! Routers select a neighbor before deciding whether to send. A probe must
 //! never change a downstream conveyor, gate, core inventory or flow counter.
+mod gates;
 pub(crate) mod proximity;
 use super::{construction::project_at, data::BuildingData};
 use crate::{
     game::{arc_angle, building::transport, content::block_stats},
     network::{
         economy::{
-            accept_logistics_item_from, building_center, configured_item, conveyor_facing_edge,
-            offset_position, spec::can_receive, tile_relative_to,
+            accept_logistics_item_from, building_center, offset_position, spec::can_receive,
         },
         world::{core_team_at_position, ControlledUnit, DynamicTile, DynamicWorld},
     },
 };
+pub(super) use gates::Delivery;
+pub(crate) use gates::Selector;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -79,82 +81,6 @@ pub(crate) fn insert(t: &mut DynamicTile, source: Option<i32>, item: i16) -> boo
 
 pub(crate) fn instant(block: i16) -> bool {
     block_stats(block).instant_transfer
-}
-
-/// Only an actual tie advances a side selector. A single open side and a
-/// successful straight transfer leave the corresponding bit unchanged.
-pub(crate) fn route(
-    world: &DynamicWorld,
-    t: &DynamicTile,
-    from: i32,
-    item: i16,
-    depth: u8,
-    send: bool,
-) -> bool {
-    let position = t.position;
-    let (prior, edge) = project_at(world, from, |source| {
-        (
-            instant(source.block),
-            conveyor_facing_edge(source, position).unwrap_or(from),
-        )
-    })
-    .unwrap_or((false, from));
-    let Some(forward) = tile_relative_to(edge, t.position) else {
-        return false;
-    };
-    let gate = matches!(t.block, 268 | 269);
-    let axis = if gate { (forward + 2) % 4 } else { forward };
-    let straight = offset_position(t.position, forward);
-    let open = |p| {
-        if let Some((block, team)) = project_at(world, p, |other| (other.block, other.team)) {
-            if prior && instant(block) || (gate && team != t.team) {
-                return false;
-            }
-        } else if core_team_at_position(world, p) != Some(t.team) {
-            return false;
-        }
-        can_receive(world, p, item, Some(t.position), depth)
-    };
-    let send_to = |p| {
-        if project_at(world, p, |other| other.team).is_some_and(|team| team != t.team) {
-            return false;
-        }
-        !send || accept_logistics_item_from(world, p, item, Some(t.position), depth)
-    };
-    let direct = if gate {
-        open(straight)
-    } else {
-        let selected = configured_item(&t.config) == Some(item);
-        if (selected != (t.block == 265)) == t.enabled {
-            return open(straight) && send_to(straight);
-        }
-        false
-    };
-    if direct && (t.block == 269) != t.enabled {
-        return send_to(straight);
-    }
-    let a = offset_position(t.position, (axis + 3) % 4);
-    let b = offset_position(t.position, (axis + 1) % 4);
-    let mask = 1 << axis;
-    let (to, tie) = match (open(a), open(b)) {
-        (false, false) => return direct && send_to(straight),
-        (true, false) => (a, false),
-        (false, true) => (b, false),
-        (true, true) => (if t.rotation & mask == 0 { a } else { b }, true),
-    };
-    if !send_to(to) {
-        return false;
-    }
-    if tie && send {
-        if let Some(mut live) = world
-            .tiles
-            .get_mut(&t.position)
-            .filter(|b| b.block == t.block && b.generation == t.generation)
-        {
-            live.rotation ^= mask;
-        }
-    }
-    true
 }
 
 pub(in crate::network) fn edge_offsets(block: i16) -> impl ExactSizeIterator<Item = (i32, i32)> {

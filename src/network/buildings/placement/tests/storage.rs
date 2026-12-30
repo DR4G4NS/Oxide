@@ -64,3 +64,35 @@ fn adjacent_storage_matches_unindexed_capacity_through_team_changes() {
     place(vault, "air", 0);
     assert_eq!(capacity(1), with_container);
 }
+
+#[test]
+fn filling_an_outlet_after_selection_cannot_redirect_the_item_or_spend_the_tie() {
+    use crate::network::buildings::{
+        construction::{self, replacement::set_network_block},
+        router::Delivery,
+    };
+    let mut world = super::test_world();
+    world.core_position = -1;
+    world.floors.fill(33);
+    construction::index_world(&mut world);
+    construction::initialize_proximity(&world);
+    let pos = |x, y| (x << 16) | y;
+    let (tap, gate, store, outlet) = (pos(16, 16), pos(16, 17), pos(14, 16), pos(17, 17));
+    for (at, block) in [(tap, 270), (store, 345), (gate, 269), (outlet, 266)] {
+        set_network_block(&world, at, block, 1);
+    }
+    let stock = |n| world.tiles.get_mut(&store).unwrap().inventory = vec![(9, n)];
+    stock(299);
+    let transfer = Delivery::plan(&world, tap, gate, 269, 9).unwrap();
+    stock(300);
+    assert!(!transfer.send(&world, 9));
+    assert_eq!(world.tiles.get(&gate).unwrap().rotation, 0);
+    assert_eq!(world.tiles.get(&outlet).unwrap().stored_amount, 0);
+    assert_eq!(world.tiles.get(&store).unwrap().inventory, [(9, 300)]);
+    // A new offer can now take the only available outlet.
+    assert!(Delivery::plan(&world, tap, gate, 269, 9)
+        .unwrap()
+        .send(&world, 9));
+    assert_eq!(world.tiles.get(&gate).unwrap().rotation, 0);
+    assert_eq!(world.tiles.get(&outlet).unwrap().stored_item, 9);
+}

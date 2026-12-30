@@ -6,8 +6,8 @@ use crate::{
     network::{
         core_inventory::core_item_capacity,
         economy::{
-            accept_logistics_item_from, configured_item, inventory_add, inventory_count,
-            items_for_team, items_for_team_mut, spec::can_receive, storage_linked_to_core,
+            configured_item, inventory_add, inventory_count, items_for_team, items_for_team_mut,
+            spec::can_receive, storage_linked_to_core,
         },
         world::{DynamicTile, DynamicWorld},
     },
@@ -325,10 +325,21 @@ fn distribute(
         {
             break;
         }
+        // A gate may also border the source. Removing the item first
+        // would make a full container eligible as its own destination.
+        let Some(delivery) = router::Delivery::plan(
+            world,
+            t.position,
+            ports[to].position(),
+            ports[to].block,
+            item,
+        ) else {
+            break;
+        };
         if !ports[from].take(world, t.team, item) {
             break;
         }
-        if !accept_logistics_item_from(world, ports[to].position(), item, Some(t.position), 0) {
+        if !delivery.send(world, item) {
             ports[from].refund(world, t.team, item);
             break;
         }

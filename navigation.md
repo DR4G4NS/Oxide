@@ -1559,6 +1559,16 @@ immediately. The Serpulo unloaders move 83 items each, the directional
 ones zero. The fixture also reloads the JSON building state four times
 per layout and checks 16 periodic block snapshots.
 
+[Return paths](src/network/economy/tests/unloader/returning.rs) put
+a container or vault next to both an unloader and its downstream
+gate. The source can accept a return when it has a spare slot. Resolve
+the route while a full source still holds the item, before opening a
+slot. A refusal leaves the selector unchanged. Across 32 layouts and
+15,360 updates the JAR observes 768 forward and 944 side deliveries.
+The fixture includes a sorter before the gate, compares the stock and
+the side selector each tick, then checks 128 periodic block snapshots
+through JSON restoration.
+
 [TraceProduction](tools/inspect/TraceProduction.java) reads the official
 production counters and records item and liquid unlock events. The drills,
 crafters, separators, pumps and generators report these alongside their

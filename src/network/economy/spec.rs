@@ -155,7 +155,9 @@ fn offer(
         return false;
     }
     if router::instant(t.block) {
-        return source.is_some_and(|from| router::route(world, &t, from, item, depth + 1, send));
+        return source.is_some_and(|from| {
+            router::Selector::read(&t).route(world, from, item, depth + 1, send)
+        });
     }
     if is_plain_conveyor(t.block) {
         return super::transport::offer_plain_conveyor(world, t, item, source, send);

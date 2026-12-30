@@ -1,3 +1,5 @@
+mod returning;
+
 use super::{ducts::record, erekir_test_world, erekir_tile, sorter_config};
 use crate::network::{
     buildings::block_footprint,

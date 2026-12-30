@@ -1080,8 +1080,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "unloader_balances_four_neighbors_and_core_access_over_960_ticks",
             "changed_core_access_waits_for_the_next_proximity_update",
+            "unloaders_resolve_the_gate_before_opening_a_slot_in_the_source",
         ], "CheckUnloader", f"OK unloader build={target.build} ticks=5760 campaign=1920 "
-           "taken=172 permissions=1920 sent=166")
+           "taken=172 permissions=1920 sent=166 loops=32 loopTicks=15360")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "unit_barriers_regenerate_intercept_reflect_push_and_remove_missiles",
         ], "CheckBarriers", f"OK barriers build={target.build} shots=61440 bodies=960 absorbed={10416 if args.previous else 10499} reflected=2384 pushed=200 safe=270")
