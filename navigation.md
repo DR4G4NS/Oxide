@@ -254,6 +254,41 @@ byte for byte. A different draw fails this diagnostic. Check
 `verifiedIdentities` against the selected map count. Neither the tables
 nor the comparison flags affect the server executable.
 
+To compare [opening flights](tools/inspect/CheckMapFlights.java) on
+stock sectors, start a fresh JVM for each map. The first pass records
+the contact inputs. On replay both editions must match those inputs.
+The [Rust trace](src/logic/tests/terrain_save/flights.rs) observes all
+128 original units before tick one and after every step through 420.
+It also follows the nine Oct deployed by two processors in sector 111
+from tick two. Each of 57,659 samples per JAR checks the unit ID,
+type, position, velocity, rotation, mining timer and tile, cargo and
+controller building. The JAR selects its own roster. Other deployments
+are still checked by the ordinary turn comparison.
+
+```sh
+(
+  set -eu
+  export CARGO_INCREMENTAL=0 OXIDE_MATCH_PROJECTORS=1 OXIDE_RECORD_IDENTITIES=1
+  for profile in 160.9 160.5; do
+    args=(--shard maps --server-jar ".cache/mindustry/server-$profile.jar")
+    if [[ $profile == 160.5 ]]; then args+=(--previous); fi
+    for sector in 13 16 20 111 246; do
+      dir="target/opening-$profile-$sector"
+      export OXIDE_ACTIVE_CHECKPOINTS="maps/serpulo/hidden/$sector.msav"
+      OXIDE_PRODUCTION_REPORT="$dir/first" bash tools/compat_jar_gate.sh "${args[@]}"
+      OXIDE_PRODUCTION_REPORT="$dir/replay" OXIDE_COMPARE_FLIGHTS=1 \
+        OXIDE_OBSERVED_IDENTITIES="$dir/first/$profile-desktop/identities" \
+        bash tools/compat_jar_gate.sh "${args[@]}"
+    done
+  done
+)
+```
+
+The `flightSamples` totals by sector are 10,104, 1,684, 4,210, 22,295
+and 19,366. The synchronized runs establish behaviour under matching
+inputs. Independent native loads can still give mines and factories
+different downstream consumers. See [building identity](gaps.md#building-identity-across-processes).
+
 [CheckChains](tools/inspect/CheckChains.java) and
 [CheckSleeping](tools/inspect/CheckSleeping.java) compare 311,040 and
 56,160 building turns with each JAR. Rust serializes and restores the

@@ -100,6 +100,14 @@ stock. [Smelter transfers](tools/inspect/TraceCraftPorts.java) use
 the same ordering for new production and stored items. JSON preserves
 the order and cursor. Independent native loads can still supply different
 factories first, including the silicon smelters in Geothermal Stronghold.
+This can also change where miners fly. The
+[opening flight comparison](tools/inspect/CheckMapFlights.java) matches
+projector charges and building identities. With independent neighbour
+orders on sector 111, Mono units can head for different ore after the
+same opening moves. The flight comparison uses a fresh process per map.
+The JVM's entity counter can carry over from a previous map. Oxide also
+reserves ranges for network players, so new IDs can differ even when
+all saved IDs and their order agree.
 
 The same ordering can select a different root for tileable displays
 when both arms of an L are present before linking and there is no

@@ -1,3 +1,4 @@
+mod flights;
 mod identities;
 
 use super::*;
@@ -349,6 +350,7 @@ fn save_running_map(
         world.enemies.len(),
         avatars.len()
     );
+    let mut flights = flights::Flights::start(world, name);
     let mut power = None;
     let mut turns = Vec::new();
     let outgoing = CapturedPackets::default();
@@ -360,6 +362,9 @@ fn save_running_map(
         );
         let dt = world.game_state.simulation_time.advance(1.);
         power = frame::update(world, &outgoing, dt).power;
+        if let Some(trace) = &mut flights {
+            trace.observe(world, step + 1);
+        }
         // Count actual network deployments before combat removes any
         // units. A survivor count cannot distinguish a death from a
         // missing spawn, and depends on the physics random stream.
@@ -401,6 +406,9 @@ fn save_running_map(
         turns.write_s(kind).unwrap();
     }
     write("turns", turns);
+    if let Some(flights) = flights {
+        write("flights", flights.bytes);
+    }
     crate::network::combat::assert_registered(world);
     let supply = power.unwrap_or_else(|| compute_power_efficiency(world));
     let frames =

@@ -1104,27 +1104,50 @@ def test_active_catalog() -> None:
         check("other cases keep the normal test profile",
               "--config" not in probes.fixture_command("another_test"))
         build = current_build()
-        for mode, reported, turns, identities, accepted in (
+        flights = dict(OXIDE_COMPARE_FLIGHTS="1", OXIDE_MATCH_PROJECTORS="1",
+                       OXIDE_OBSERVED_IDENTITIES="identities",
+                       OXIDE_ACTIVE_CHECKPOINTS="maps/serpulo/hidden/111.msav")
+        check("opening flight counts include new Oct from tick two", probes.expected_flights(flights) == 22295)
+        for key in flights.keys() - {"OXIDE_COMPARE_FLIGHTS"}:
+            with contextlib.redirect_stderr(io.StringIO()):
+                try:
+                    probes.expected_flights({k: v for k, v in flights.items() if k != key})
+                except SystemExit:
+                    rejected = True
+                else:
+                    rejected = False
+            check(f"opening flight requires {key}", rejected)
+        for mode, reported, turns, identities, accepted, *flight_count in (
                 ("all", 114, 114, None, True), ("all", 1, 114, None, False), ("all", 114, 1, None, False),
                 ("maps/default/canyon.msav", 1, 1, None, True),
                 ("maps/default/canyon.msav", 114, 1, None, False),
                 ("maps/default/canyon.msav", 1, 114, None, False),
                 ("all", 114, 114, 114, True), ("all", 114, 114, 113, False),
                 ("maps/default/canyon.msav", 1, 1, 114, False),
-                ("maps/default/canyon.msav", 1, 1, 1, True)):
+                ("maps/default/canyon.msav", 1, 1, 1, True),
+                (flights["OXIDE_ACTIVE_CHECKPOINTS"], 1, 1, 1, True, 22295),
+                (flights["OXIDE_ACTIVE_CHECKPOINTS"], 1, 1, 1, False, 22294)):
             os.environ["OXIDE_ACTIVE_CHECKPOINTS"] = mode
+            if flight_count:
+                os.environ.update(flights)
+            else:
+                os.environ.pop("OXIDE_COMPARE_FLIGHTS", None)
             if identities is None:
                 os.environ.pop("OXIDE_OBSERVED_IDENTITIES", None)
             else:
                 os.environ["OXIDE_OBSERVED_IDENTITIES"] = "recorded/identities"
             expected = 114 if mode == "all" else 1
             output = [subprocess.CompletedProcess([], 0, "1 passed; 0 failed", "")]
-            for count, simulated, matched in ((expected, expected, expected), (reported, turns, identities)):
+            for count, simulated, matched, samples in (
+                    (expected, expected, expected, 22295),
+                    (reported, turns, identities, flight_count[0] if flight_count else None)):
                 message = f"OK active catalog build={build} maps={count} tiles=1\nchecked"
                 output.append(subprocess.CompletedProcess([], 0, message, ""))
                 clocks = f"OK catalog turns build={build} maps={simulated} ticks={simulated * 420} deployments=0"
                 if identities is not None:
                     clocks += f" verifiedIdentities={matched}"
+                if flight_count:
+                    clocks += f" flightSamples={samples}"
                 output.append(subprocess.CompletedProcess([], 0, clocks, ""))
             passed = True
             with patch.object(subprocess, "run", side_effect=output), contextlib.redirect_stdout(io.StringIO()), \

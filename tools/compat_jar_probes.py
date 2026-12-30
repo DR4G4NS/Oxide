@@ -91,6 +91,21 @@ def needs_jar(probe: str, env_key: str) -> bool:
     }
 
 
+def expected_flights(env: dict[str, str]) -> int | None:
+    if env.get("OXIDE_COMPARE_FLIGHTS") != "1":
+        return None
+    initial = {13: 24, 16: 4, 20: 10, 111: 44, 246: 46}
+    counts = {f"maps/serpulo/hidden/{sector}.msav": size * 421
+              for sector, size in initial.items()}
+    counts["maps/serpulo/hidden/111.msav"] += 9 * 419
+    selected = env.get("OXIDE_ACTIVE_CHECKPOINTS")
+    if selected not in counts:
+        fail("flight comparison requires one of " + ", ".join(counts))
+    if env.get("OXIDE_MATCH_PROJECTORS") != "1" or not env.get("OXIDE_OBSERVED_IDENTITIES"):
+        fail("flight comparison requires matched projector charges and recorded identities")
+    return counts[selected]
+
+
 def check_fixture(jar: Path, directory: Path, env_key: str, tests: list[str],
                   probe: str, marker: str, *, readback_key: str | None = None,
                   server: Path | None = None, build: str, jvm: ProbeJvm | None = None) -> None:
@@ -98,6 +113,7 @@ def check_fixture(jar: Path, directory: Path, env_key: str, tests: list[str],
     required = [marker]
     if probe == "CheckCatalog":
         env["OXIDE_CATALOG_PROFILE"] = build
+        samples = expected_flights(env)
         if "OXIDE_ACTIVE_CHECKPOINTS" in env:
             if env.get("OXIDE_RECORD_IDENTITIES") == "1" and not env.get("OXIDE_PRODUCTION_REPORT"):
                 fail("recording contact identities requires OXIDE_PRODUCTION_REPORT")
@@ -163,7 +179,8 @@ def check_fixture(jar: Path, directory: Path, env_key: str, tests: list[str],
             expected = f"OK catalog turns build={build} maps={count} ticks={count * 420} "
             observed = "OXIDE_OBSERVED_IDENTITIES" in env
             matched = f"verifiedIdentities={count}" in turns.stdout.split()
-            if turns.returncode or expected not in turns.stdout or (observed and not matched):
+            flights = samples is None or f"flightSamples={samples}" in turns.stdout.split()
+            if turns.returncode or expected not in turns.stdout or (observed and not matched) or not flights:
                 fail(f"{edition} CheckCatalogTurns failed:\n{turns.stdout}\n{turns.stderr}")
             print(f"[{edition}] {turns.stdout.strip()}")
         if readback_key:
