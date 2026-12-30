@@ -4,7 +4,7 @@ use super::{cargo, data::BuildingData, router, stack};
 use crate::{
     game::{building::transport, content::block_stats},
     network::{
-        core_inventory::core_item_capacity,
+        core_inventory::delivery,
         economy::{
             configured_item, inventory_add, inventory_count, items_for_team, items_for_team_mut,
             spec::can_receive, storage_linked_to_core,
@@ -153,11 +153,7 @@ impl Port {
 
     fn fill(&self, world: &DynamicWorld, team: u8, item: i16) -> (i32, f32) {
         let (n, cap) = if self.core {
-            let cap = if world.wave_rules.read().core_incinerates {
-                i32::MAX / 2
-            } else {
-                core_item_capacity(world, team)
-            };
+            let cap = delivery::max_accepted(world, team);
             (
                 items_for_team(world, team)
                     .get(item as usize)

@@ -15,12 +15,20 @@ fn non_buildable(block: i16, item: i16) -> bool {
     block_stats(block).incinerate_non_buildable && item_stats(item).is_some_and(|s| !s.buildable)
 }
 
-fn limit(cap: i32, burn: bool) -> i32 {
+fn limit(burn: bool, capacity: impl FnOnce() -> i32) -> i32 {
     if burn {
         i32::MAX / 2
     } else {
-        cap
+        capacity()
     }
+}
+
+/// CoreBuild.getMaximumAccepted is also the inventory level used by
+/// infinite-resource teams. At that level acceptStack returns zero even
+/// when the core can still burn single items offered by a conveyor.
+pub(crate) fn max_accepted(w: &DynamicWorld, team: u8) -> i32 {
+    let burn = w.wave_rules.read_recursive().core_incinerates;
+    limit(burn, || super::core_item_capacity(w, team))
 }
 
 /// A linked storage building forwards single items to its particular core.
@@ -111,7 +119,7 @@ fn deposit(w: &DynamicWorld, team: u8, block: i16, item: i16, amount: i32, op: O
     items.resize(ITEM_COUNT, 0);
     let stored = &mut items[item as usize];
     *stored = (*stored).max(0);
-    let room = limit(cap, burn).saturating_sub(*stored).max(0);
+    let room = limit(burn, || cap).saturating_sub(*stored).max(0);
     let accepted = match op {
         // SetPropI uses removeStack for both the core and linked storage.
         Operation::Set if amount <= *stored => {

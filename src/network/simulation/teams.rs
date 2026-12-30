@@ -7,7 +7,7 @@ use crate::{
     network::{
         buildings::construction::building_world_center,
         combat::rts,
-        core_inventory::{core_item_capacity, ITEM_COUNT},
+        core_inventory::{delivery, ITEM_COUNT},
         economy::items_for_team_mut,
         outbound::FrameEmit,
         units::{reinforce, spawn_unit_world},
@@ -52,17 +52,8 @@ pub(super) fn sample(world: &DynamicWorld) -> u32 {
 }
 
 fn fill(world: &DynamicWorld, team: u8, all: bool) -> bool {
-    let (burn, planet) = {
-        let r = world.wave_rules.read();
-        (r.core_incinerates, r.planet.clone())
-    };
-    // The rule asks for CoreBuild.getMaximumAccepted, which is deliberately
-    // larger than storage capacity when excess deliveries are incinerated.
-    let cap = if burn {
-        i32::MAX / 2
-    } else {
-        core_item_capacity(world, team)
-    };
+    let planet = world.wave_rules.read().planet.clone();
+    let cap = delivery::max_accepted(world, team);
     let mut items = items_for_team_mut(world, team);
     let mut dirty = items.len() < ITEM_COUNT;
     if dirty {

@@ -72,6 +72,43 @@ public final class CheckMinerFlight {
         deposits+=deltas.core(item);
     }
 
+    static int limits(Path root)throws Exception{
+        int ticks=0;
+        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(root.resolve("miner-limits.bin"))))){
+            for(int trial=0;trial<8;trial++){
+                var core=arena(40,(34<<16)|34);
+                Vars.state.rules.coreIncinerates=in.readBoolean();
+                var item=Vars.content.item(1);
+                int stock=in.readInt(), amount=in.readInt();
+                core.items.set(item,stock);
+                Time.time=1000f;
+                Time.setInternalTime(1000f);
+                var unit=Vars.content.unit(20).create(Team.sharded);
+                unit.set(264f,272f);
+                unit.id=4000+amount;
+                unit.rotation=110f;
+                unit.stack.set(item,amount);
+                unit.command().command(UnitCommand.mineCommand);
+                for(int tick=1;tick<=420;tick++){
+                    Time.delta=1f;
+                    Time.update();
+                    Time.time=1000f+tick;
+                    unit.update();
+                    var key="limit trial="+trial+" step="+tick;
+                    if(in.readInt()!=unit.stack.amount || in.readInt()!=core.items.get(item)
+                        || in.readInt()!=(unit.mineTile==null?-1:unit.mineTile.pos())){
+                        throw new AssertionError(key+" cargo="+unit.stack.amount+" stock="+core.items.get(item)+" ore="+unit.mineTile);
+                    }
+                    CheckTerrain.equal(key+" x",in.readFloat(),unit.x);
+                    CheckTerrain.equal(key+" y",in.readFloat(),unit.y);
+                    ticks++;
+                }
+            }
+            if(in.read()!=-1)throw new AssertionError("trailing miner limits");
+        }
+        return ticks;
+    }
+
     public static void main(String[] args)throws Exception{
         Version.init();
         CheckTerrain.init();
@@ -83,6 +120,6 @@ public final class CheckMinerFlight {
         CheckMinerSchedule.run(args[0]);
         CheckWorkerLift.compare(Path.of(args[0]), "miner");
         System.out.println("OK miner flight build="+Version.buildString()+" ticks=46080 delivered="+deliveries
-            +" counters="+counters+" extracted="+produced+" deposited="+deposits);
+            +" counters="+counters+" extracted="+produced+" deposited="+deposits+" limitTicks="+limits(Path.of(args[0])));
     }
 }

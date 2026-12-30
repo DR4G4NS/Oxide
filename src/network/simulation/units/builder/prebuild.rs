@@ -3,11 +3,7 @@
 use super::*;
 use crate::{
     game::content::{block_build_time, block_requirements, block_size, block_stats},
-    network::{
-        core_inventory::{core_item_capacity, delivery},
-        units::mining,
-        world::team_core_snapshot,
-    },
+    network::{core_inventory::delivery, units::mining, world::team_core_snapshot},
     state::{game_state::Prebuild, weapons::Armament},
 };
 
@@ -223,9 +219,7 @@ fn gather(
         job.mining = false;
         return;
     };
-    if !world.wave_rules.read().core_incinerates
-        && items.amount(item as usize) >= core_item_capacity(world, u.team)
-    {
+    if items.amount(item as usize) >= delivery::max_accepted(world, u.team) {
         clear(world, u.id);
         job.beam = None;
         return;

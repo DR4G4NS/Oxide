@@ -168,7 +168,8 @@ SAVE_EXPORTS = {
         "logic-harvest-{build}.bin": 1,
     },
     "CheckMinerFlight": {
-        "miner-flight.bin": 1, "miner-scans.bin": 1, "armed-miners-{build}.bin": 1,
+        "miner-flight.bin": 1, "miner-scans.bin": 1, "miner-limits.bin": 1,
+        "armed-miners-{build}.bin": 1,
         "miner-lift-{build}.bin": 1,
     },
     "CheckMissileFlight": {

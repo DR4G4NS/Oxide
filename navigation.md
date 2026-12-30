@@ -1603,7 +1603,13 @@ autonomous miners to a near and a distant deposit for 46,080 ticks. The
 92,160 counter readings distinguish the 2,775 extracted items from the
 2,390 that reach the core before the traces end. Rust reopens its
 controller state 48 times in these traces, including the first pending
-pickup of each flight. [CheckArmedMiners](tools/inspect/CheckArmedMiners.java)
+pickup of each flight. Eight more Mono cases check 3,360 turns at and
+one item below the core's stack admission limit. With incineration,
+a team with `fillItems` reaches 1,073,741,823 units of each resource,
+including the lead on sector 13. A miner drops its load at that limit.
+A conveyor can still send a single item to the incinerator.
+
+[CheckArmedMiners](tools/inspect/CheckArmedMiners.java)
 runs another 16 routes and 5,760 updates with a moving enemy. The two
 profiles match the JAR's 3,044 firing ticks and 224 complete sync records.
 The probe also injects a hold-fire bit into CommandAI. MinerAI keeps firing

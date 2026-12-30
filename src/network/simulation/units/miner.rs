@@ -215,12 +215,12 @@ fn work(
         target.item = miner_target_item(world, stats, team, stances);
     }
     if target.item.is_some_and(|item| {
-        !world.wave_rules.read().core_incinerates
-            && items_for_team(world, team)
-                .get(item as usize)
-                .copied()
-                .unwrap_or(0)
-                >= crate::network::core_inventory::core_item_capacity(world, team)
+        let max = crate::network::core_inventory::delivery::max_accepted(world, team);
+        items_for_team(world, team)
+            .get(item as usize)
+            .copied()
+            .unwrap_or(0)
+            >= max
     }) {
         target.mine_tile = None;
         snapshot.clear_stack();

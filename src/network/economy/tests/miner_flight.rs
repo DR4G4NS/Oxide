@@ -110,3 +110,61 @@ fn miner_flight_to_distant_and_nearby_ore_matches_entire_pickup_and_return_cycle
         std::fs::write(std::path::Path::new(&dir).join("miner-flight.bin"), data).unwrap();
     }
 }
+
+/// Sector 13 starts its Mono units with lead already in their stacks.
+/// An infinite-resource team can fill its core to the incineration limit.
+#[test]
+fn miner_stops_and_drops_cargo_at_the_core_stack_limit_in_both_modes() {
+    let mut data = Vec::new();
+    let mut counters = [0; 4];
+    for burn in [false, true] {
+        for at_limit in [true, false] {
+            for amount in [7, 20] {
+                let mut world = erekir_test_world();
+                world.floors.fill(33);
+                world.overlays[34 * 40 + 34] = 168;
+                world.wave_rules.write().core_incinerates = burn;
+                let cap = crate::network::core_inventory::core_item_capacity(&world, 1);
+                assert_eq!(cap, 4000);
+                let limit = if burn { i32::MAX / 2 } else { cap };
+                let qty = if at_limit { limit } else { limit - 1 };
+                *world.game_state.core_items.write() = vec![0; 22];
+                world.game_state.core_items.write()[1] = qty;
+                let id = 4000 + amount;
+                let mut body = ground_unit_on_tile(id, 20, (33 << 16) | 34, 100., 1.);
+                body.team = 1;
+                body.x = 264.;
+                body.y = 272.;
+                body.rotation = 110.;
+                body.items = vec![(1, amount)];
+                world.enemies.insert(id, body);
+                world.unit_orders.insert(id, fresh_command_order(id, 4));
+                data.write_bool(burn).unwrap();
+                data.write_i(qty).unwrap();
+                data.write_i(amount).unwrap();
+                for tick in 1..=420 {
+                    *world.game_state.simulation_time.write() = tick as f32 + 1000.;
+                    advance_mining_transfers(&world, 1.);
+                    simulate_support_units(&world, &NOOP, 1.);
+                    let u = world.enemies.get(&id).unwrap().clone();
+                    let target = *world.mono_mining_targets.get(&id).unwrap();
+                    let stock = world.game_state.core_items.read()[1];
+                    let carried = inventory_count(&u.items, 1);
+                    data.write_i(carried).unwrap();
+                    data.write_i(stock).unwrap();
+                    data.write_i(target.mine_tile.unwrap_or(-1)).unwrap();
+                    data.write_f(u.x).unwrap();
+                    data.write_f(u.y).unwrap();
+                    if tick == 1 {
+                        assert_eq!(target.item, Some(1));
+                        counters[2 * usize::from(burn) + usize::from(at_limit)] += carried;
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(counters, [27, 0, 27, 0]);
+    if let Some(dir) = std::env::var_os("OXIDE_BUILDING_FIXTURES") {
+        std::fs::write(std::path::Path::new(&dir).join("miner-limits.bin"), data).unwrap();
+    }
+}
