@@ -388,14 +388,16 @@ pub(crate) fn encode_state_snapshot_for(
 
 /// StateSnapshot visits Teams.present in team ID order, checking each
 /// team's current core list. This includes cores owned by derelict.
-pub(crate) fn state_snapshot_teams(_state: &GameState, world: Option<&DynamicWorld>) -> Vec<u8> {
+pub(crate) fn state_snapshot_teams(state: &GameState, world: Option<&DynamicWorld>) -> Vec<u8> {
     let Some(world) = world else {
         return vec![1];
     };
     let registered = crate::network::world::registered_core_teams(world);
-    // Legacy/custom worlds without an MSAV core have no Teams.active entry;
-    // preserve the port's compatibility snapshot using connected teams.
-    if registered.is_empty() && !world.strategy.map_has_cores {
+    // Old single-core checkpoints lack a registry but have a live
+    // health mirror. A coreless MSAV can retain a loadout at zero
+    // health. Neither the loadout nor connected players imply a core.
+    let legacy = !world.strategy.map_has_cores && *state.core_health.read() > 0.;
+    if registered.is_empty() && legacy {
         let mut teams = vec![1u8];
         if world.wave_rules.read().pvp {
             teams.extend(world.players.iter().map(|entry| entry.value().team));
@@ -414,11 +416,7 @@ pub(crate) fn state_snapshot_teams(_state: &GameState, world: Option<&DynamicWor
                     .any(|core| core.health > 0.0)
         })
         .collect();
-    if present.is_none()
-        && !world.strategy.map_has_cores
-        && !world.wave_rules.read().pvp
-        && teams.is_empty()
-    {
+    if present.is_none() && legacy && !world.wave_rules.read().pvp && teams.is_empty() {
         teams.push(1);
     }
     teams

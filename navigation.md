@@ -2422,6 +2422,10 @@ through a pause before its inventory appears. The layouts include the
 neutral team, teams with only a building or a unit, upgrades, core loss,
 and packets with 255 and 256 teams. The latter carries every module but
 the one-byte team count wraps to zero on both official builds.
+Another 48 layouts begin without a core. Across 336 packets they send
+100 inventory modules. A loadout alone contributes none. The test adds
+a core during a pause, resumes the world, then removes the core. A legacy
+save with a live core at the origin can still supply the inventory.
 
 [CheckRoundState](tools/inspect/CheckRoundState.java) compares the active
 [rules and roster](src/network/units/team_tests/rounds.rs) in 328 paused

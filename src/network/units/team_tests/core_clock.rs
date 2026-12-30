@@ -99,7 +99,75 @@ fn core_stock_uses_the_present_teams_before_the_update() {
             data.extend_from_slice(&packet);
         }
     }
+    coreless(&mut data);
     if let Some(dir) = std::env::var_os("OXIDE_CORE_FIXTURES") {
         std::fs::write(std::path::Path::new(&dir).join("core-clock.bin"), data).unwrap();
     }
+}
+
+// A real MSAV without cores has an origin for spawn fallback and zero
+// health. A legacy checkpoint without the registry can have a live core
+// at that very same coordinate.
+#[test]
+fn state_snapshot_distinguishes_an_empty_map_from_a_legacy_core_at_the_origin() {
+    let mut w = authority_world();
+    w.core_position = 0;
+    stock(&w, 1);
+    for (health, count) in [(0., 0), (100., 1), (0., 0)] {
+        *w.game_state.core_health.write() = health;
+        let packet = encode_state_snapshot_for(&w.game_state, Some(&w)).unwrap();
+        assert_eq!(packet[37], count);
+        assert_eq!(packet.len(), 38 + 21 * usize::from(count));
+    }
+}
+
+fn coreless(data: &mut Vec<u8>) {
+    use crate::network::buildings::construction::replacement::set_block;
+    let mut totals = (0, 0, 0);
+    for team in [0u8, 1, 2, 3, 128, 255] {
+        for flags in 0..8 {
+            let mut w = authority_world();
+            w.core_position = 0;
+            *w.game_state.core_health.write() = 0.;
+            w.floors.fill(33);
+            // A retained loadout by itself must not be visible.
+            stock(&w, 1);
+            let waves = flags & 1 != 0;
+            let pvp = flags & 2 != 0;
+            let wall = flags & 4 != 0;
+            *w.wave_rules.write() = parse_wave_rules(
+                &serde_json::json!({"waves":waves, "pvp":pvp, "waveTeam":2,
+                    "waveTimer":false, "canGameOver":false})
+                .to_string(),
+            );
+            if wall {
+                place(&w, (16 << 16) | 16, 216, team);
+            }
+            for step in 0..7 {
+                match step {
+                    2 => {
+                        set_block(&w, WEST, 339, team, 0).unwrap();
+                        stock(&w, team);
+                    }
+                    5 => set_block(&w, WEST, 0, 0, 0).unwrap(),
+                    _ => {}
+                }
+                let paused = matches!(step, 0 | 2 | 3 | 5);
+                w.game_state.is_paused.store(paused, Ordering::Relaxed);
+                if paused {
+                    frame::paused(&w, &NOOP);
+                } else {
+                    *w.game_state.simulation_time.write() += 1.;
+                    frame::update(&w, &NOOP, 1.);
+                }
+                let packet = encode_state_snapshot_for(&w.game_state, Some(&w)).unwrap();
+                totals.0 += 1;
+                totals.1 += usize::from(packet[37]);
+                totals.2 += packet.len() - 37;
+                data.write_s(packet.len() as i16).unwrap();
+                data.extend_from_slice(&packet);
+            }
+        }
+    }
+    assert_eq!(totals, (336, 100, 2436));
 }
