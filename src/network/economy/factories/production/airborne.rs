@@ -89,7 +89,7 @@ impl Pending {
         dt: f32,
         center: (f32, f32),
     ) -> (f32, bool) {
-        let cycle = Cycle::sample(w, t, dt, t.power_stored);
+        let cycle = Cycle::sample(w, t, dt, Some(t.power_stored));
         let changed = match cycle.advance(t, center) {
             Step::Wait(changed) => changed,
             Step::Depart(changed) => changed | self.depart(w, t, cycle.delta, center),

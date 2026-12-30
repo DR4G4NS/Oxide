@@ -1,6 +1,8 @@
 //! Compare an observer before and after every factory plan and upgrade.
 //! The last sample after completion also checks the extra consumption
 //! opportunity when the output is already held by a reconstructor.
+mod offer;
+
 use super::*;
 use crate::network::{
     buildings::{activity, block_footprint, placement::after_placement},

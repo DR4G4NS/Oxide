@@ -11,6 +11,7 @@ import mindustry.gen.*;
 import mindustry.logic.*;
 import mindustry.world.blocks.logic.LogicBlock.LogicBuild;
 import mindustry.world.blocks.payloads.UnitPayload;
+import mindustry.world.blocks.payloads.PayloadConveyor.PayloadConveyorBuild;
 import mindustry.world.blocks.units.UnitBlock.UnitBuild;
 import mindustry.world.blocks.units.UnitFactory.UnitFactoryBuild;
 
@@ -119,6 +120,61 @@ public final class CheckUnitProduction {
         }
     }
 
+    static void queued(DataInputStream in) throws Exception {
+        Groups.clear();
+        Time.clear();
+        Time.setInternalTime(0);
+        Vars.state = new GameState();
+        Vars.state.rules.unitCap = 8;
+        Vars.indexer = new BlockIndexer();
+        Vars.world.setGenerating(true);
+        Vars.world.resize(32,32).fill();
+        block = in.readShort();
+        int input = in.readShort();
+        boolean loaded = in.readBoolean();
+        UnitBuild maker = null;
+        PayloadConveyorBuild lane = null;
+        for (int n=0;n<2;n++) {
+            var tile = Vars.world.tile(in.readInt());
+            tile.setBlock(Vars.content.block(in.readShort()),Team.sharded,in.readUnsignedByte());
+            tile.build.placed();
+            if (tile.build instanceof UnitBuild b) maker = b;
+            else lane = (PayloadConveyorBuild)tile.build;
+        }
+        Vars.world.setGenerating(false);
+        maker.updateProximity();
+        lane.updateProximity();
+        if (lane.next != maker) throw new AssertionError("misaligned receiver");
+        if (loaded) lane.item = new UnitPayload(Vars.content.unit(10).create(Team.sharded));
+        if (maker instanceof UnitFactoryBuild factory) factory.currentPlan = 0;
+        else maker.payload = new UnitPayload(Vars.content.unit(input).create(Team.sharded));
+        maker.progress = in.readFloat();
+        int liquid = in.readShort();
+        float amount = in.readFloat();
+        if (liquid>=0) maker.liquids.add(Vars.content.liquid(liquid),amount);
+        for (int count=in.readInt();count>0;count--)
+            maker.items.add(Vars.content.item(in.readShort()),in.readInt());
+
+        for (tick=1;tick<=420;tick++) {
+            Time.delta = 1f;
+            Time.update();
+            Vars.state.updateId++;
+            maker.power.status = in.readFloat();
+            Groups.build.update();
+            check("queued progress",in.readFloat(),maker.progress);
+            check("queued input",in.readFloat(),liquid<0 ? 0f : maker.liquids.get(Vars.content.liquid(liquid)));
+            check("queued efficiency",in.readFloat(),maker.efficiency);
+            check("queued stock",in.readInt(),maker.items.total());
+            int kind = in.readShort();
+            check("queued cargo",kind,maker.payload == null ? -1 : maker.payload.unit.type.id);
+            if (kind>=0) {
+                check("queued x",in.readFloat(),maker.payVector.x);
+                check("queued y",in.readFloat(),maker.payVector.y);
+            }
+            check("waiting conveyor",in.readBoolean() ? 1 : 0,lane.item == null ? 0 : 1);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Version.init();
         CheckTerrain.init();
@@ -134,8 +190,13 @@ public final class CheckUnitProduction {
             for(trial=0;trial<cases;trial++) replay(code,in);
             if(in.read()!=-1) throw new AssertionError("trailing unit production");
         }
+        int layouts = trial;
+        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"queued-unit.bin"))))) {
+            for(trial=0;trial<32;trial++) queued(in);
+            if(in.read()!=-1) throw new AssertionError("trailing queued production");
+        }
         if (!errors.isEmpty()) throw new AssertionError(errors);
-        System.out.println("OK unit production build="+Version.buildString()+" layouts="+trial+" steps="+steps+
-            " working="+working+" output="+output+" wet="+wet+" saves="+saves);
+        System.out.println("OK unit production build="+Version.buildString()+" layouts="+layouts+" steps="+steps+
+            " working="+working+" output="+output+" wet="+wet+" saves="+saves+" queued="+trial+" queuedTicks="+(420*trial));
     }
 }

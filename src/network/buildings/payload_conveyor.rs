@@ -492,6 +492,12 @@ impl Sweep<'_> {
                 self.jobs.push(Job::Send(id, q.identity()));
                 if conveyor(q.block) {
                     self.jobs.push(Job::Tick(q.identity()));
+                } else if crate::network::economy::is_unit_payload_block(q.block) {
+                    // The receiver takes a tile step before testing
+                    // acceptance. Send re-reads both identities afterward.
+                    self.changed |= crate::network::economy::production_before_offer(
+                        self.world, self.out, q, self.delta,
+                    );
                 }
                 return;
             }

@@ -124,4 +124,3 @@ public final class CheckCatalogTurns {
             + " ticks=" + (checked * 420) + " deployments=" + deployed + " coreShips=" + ships);
     }
 }
-

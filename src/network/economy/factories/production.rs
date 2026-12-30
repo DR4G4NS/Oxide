@@ -53,22 +53,23 @@ enum Step {
 }
 
 impl Cycle {
-    fn sample(w: &DynamicWorld, t: &DynamicTile, dt: f32, power: f32) -> Self {
-        let demand = unit_power_request(w, t);
+    // A conveyor can invoke just the production step between two
+    // complete building updates. In that case the last consumption
+    // sample remains in effect, even for a rejected cargo offer.
+    fn sample(w: &DynamicWorld, t: &DynamicTile, dt: f32, power: Option<f32>) -> Self {
+        let demand = power.is_some() && unit_power_request(w, t);
         let rules = w.wave_rules.read();
         let delta = dt.max(0.) * t.modifiers.time_scale;
         let cheat = rules.team_rule(t.team).cheat;
         let cost = rules.unit_cost_multiplier.max(0.)
             * rules.team_rule(t.team).unit_cost_multiplier.max(0.);
         let speed = rules.unit_build_speed_for(t.team).max(0.);
-        let mut efficiency = if !demand {
-            0.
-        } else if cheat {
-            1.
-        } else if stocked(t, &rules, delta) {
-            power.clamp(0., 1.)
-        } else {
-            0.
+        let mut efficiency = match power {
+            None => t.modifiers.base_efficiency.unwrap_or_default(),
+            Some(_) if !demand => 0.,
+            Some(_) if cheat => 1.,
+            Some(supply) if stocked(t, &rules, delta) => supply.clamp(0., 1.),
+            Some(_) => 0.,
         };
 
         let operation = if let Some(recipe) = reconstructor_recipe(t.block) {
@@ -81,7 +82,7 @@ impl Cycle {
                 _ => None,
             };
             let needed = recipe.liquid_rate * delta * cost;
-            let remaining = if needed > 0. && !cheat {
+            let remaining = if power.is_some() && needed > 0. && !cheat {
                 let available = stored_liquid_amount(t, recipe.liquid_id);
                 efficiency = efficiency.min((available / needed).clamp(0., 1.));
                 (efficiency > 0.)
@@ -203,10 +204,29 @@ pub(crate) fn unit_production_turn(
     dt: f32,
     power: f32,
 ) -> bool {
-    let key = t.position;
     if airborne::refresh_placed(w, &t) {
         return true;
     }
+    produce(w, out, t, dt, Some(power))
+}
+
+pub(crate) fn production_before_offer(
+    w: &DynamicWorld,
+    out: &dyn FrameEmit,
+    t: DynamicTile,
+    dt: f32,
+) -> bool {
+    produce(w, out, t, dt, None)
+}
+
+fn produce(
+    w: &DynamicWorld,
+    out: &dyn FrameEmit,
+    t: DynamicTile,
+    dt: f32,
+    power: Option<f32>,
+) -> bool {
+    let key = t.position;
     let cycle = Cycle::sample(w, &t, dt, power);
     let step = {
         let Some(mut live) = w

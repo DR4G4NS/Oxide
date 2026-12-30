@@ -111,7 +111,7 @@ pub(crate) use factories::{
     unit_factory_item_capacity, unit_factory_recipe,
 };
 pub(crate) use factories::{
-    production::{unit_power_request, unit_production_turn},
+    production::{production_before_offer, unit_power_request, unit_production_turn},
     team_unit_count,
 };
 

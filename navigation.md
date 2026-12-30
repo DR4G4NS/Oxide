@@ -2570,6 +2570,16 @@ can move inward on arrival, then start consuming on the next update.
 JSON keeps that decision. Native saves retain the efficiency bytes and
 recompute eligibility when the machine updates.
 
+[Queued payloads](src/logic/tests/processor/unit_production/offer.rs)
+add 32 layouts and 13,440 steps to that JAR probe. When a conveyor
+attempts a transfer, a factory or reconstructor advances first, even if
+it cannot take the payload. This step reuses the last efficiency sample.
+The fixtures compare stock, liquids, payload type and movement as power
+changes before and after the offer in both placement orders. The sector
+55 setup starts the additive reconstructor at 195.598 with a crawler.
+With another crawler waiting, the Atrax finishes on tick 398 and leaves
+on tick 415. With an empty conveyor it finishes on tick 406.
+
 [CheckLineCargo](tools/inspect/CheckLineCargo.java) follows ten occupied
 machines through four conveyor types, two payload drivers and both
 deconstructors. It also checks the loader and unloader with compatible
