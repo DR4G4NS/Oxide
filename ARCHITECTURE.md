@@ -662,10 +662,12 @@ explicit pause survives a hot switch. A paused host still owns its sockets.
    compilation budget and up to 128 assertions including word boundaries.
    Conditions independent of captures record one bit per byte position
    over the full input. [Backreferences](src/state/administration/names/look/captures.rs)
-   track the last complete span of each referenced group. Paths at the
-   same offset and state with identical registers merge. Conditions
-   sharing those registers use a bounded [stack of alternatives](src/state/administration/names/look/captures/queue.rs)
-   in pattern order. A completed condition commits its captures before
+   track the last complete span of each referenced group. The compiler
+   measures [lookbehind windows](src/state/administration/names/pattern/window.rs)
+   before it simplifies the groups. Paths at the same offset and state
+   with identical registers merge when no nested condition can publish
+   a capture. Other paths use a bounded [stack of alternatives](src/state/administration/names/look/captures/queue.rs)
+   in pattern order and check for cycles on the current path. A completed condition commits its captures before
    the caller checks its polarity. Later alternatives and search starts
    can read them until this name check ends. Exceeding a search budget
    rejects this attempt without a ban or an IP cooldown.

@@ -505,7 +505,16 @@ of the same names (11 matches). Run
 to check the search limit, its effect on another login at the same address
 and the cooldown for an actual match.
 
-Rust repeats each pattern after an administration file reload. The stored
+The [lookbehind comparison](src/state/administration/names/comparison/windows.rs)
+combines greedy and lazy runs with alternatives, assertions and references.
+It checks 8,000 searches on 100 short names and 80 rejected patterns.
+The JDK can accept a long run with a wrapped 32-bit search window or
+reject a repeated group before any search. Set
+`OXIDE_EXHAUSTIVE_NAMES=1` on the four-JAR commands to broaden this
+table to 1,780 valid patterns, 178,000 searches and 66,951 matches.
+The same 80 invalid expressions must still fail at registration.
+
+Rust repeats each accepted pattern after an administration file reload. The stored
 spelling is also the key for removal. A filter that exceeded the compilation
 budget only after expansion can still load with its legacy matcher.
 Run `cargo test --locked --lib administration::names:: -- --test-threads=1`.

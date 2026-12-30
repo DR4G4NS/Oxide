@@ -1,5 +1,6 @@
 use super::*;
 mod references;
+mod windows;
 
 const PATTERNS: &[&str] = &[
     "^k.$",
@@ -642,6 +643,9 @@ fn assertion_plans_bound_memory_and_reject_unsupported_syntax() {
         r"(?<!)(",
         r"(?=a{5000000})",
         r"(?<=(a)\1)b",
+        r"(?<=a.*?b)c",
+        r"(?<=(?:a|b){2})c",
+        r"(?<=(ab)+)c",
         r"(a)(?<=\1)",
         r"(?<name>x)\k<other>",
         r"(a)(b)(c)(d)(e)\1\2\3\4\5",
@@ -698,6 +702,11 @@ fn captures_are_recalled_with_the_flags_at_each_reference() {
 fn captures_enter_and_leave_atomic_lookarounds_in_pattern_order() {
     for (p, yes, no) in [
         (r"(?=(a))\1", "a", "b"),
+        (r"(?:b|(?<!(a.*b)).)+\1$", "abab", "aabb"),
+        (r"(?<=a.*b)c", "abc", "ac"),
+        (r"(?<=[ab]{2})c", "abc", "ac"),
+        (r"(?<=a?b*c?)", "x", ""),
+        (r"(?<=(a?b*c?))\1", "x", ""),
         // A completed assertion can affect a later alternative or start.
         (r"^(?:(?=(a))b|\1)$", "a", "b"),
         (r"^(?:(?!(a))b|\1)$", "A", "ab"),

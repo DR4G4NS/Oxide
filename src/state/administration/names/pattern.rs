@@ -4,6 +4,7 @@
 //! atoms, leaving repetition, nesting and set operations to regex-syntax.
 use super::case;
 mod references;
+mod window;
 pub(super) use references::Comparison;
 use regex_syntax::ast::{
     self, AssertionKind, Ast, ClassPerl, ClassPerlKind, ClassSetItem, ClassUnicode,
@@ -145,7 +146,11 @@ pub(super) enum Slot {
     Capture(u32),
     Reference(u32, Comparison),
     Ahead(bool),
-    Behind { positive: bool, utf16: bool },
+    Behind {
+        positive: bool,
+        utf16: bool,
+        maximum: Option<i32>,
+    },
     Boundary(bool),
     LineStart,
     LineEnd(bool),
@@ -181,6 +186,7 @@ impl Rewrite<'_> {
                 Slot::Behind {
                     positive: rest.as_bytes()[3] == b'=',
                     utf16: self.last_pair.is_none_or(|at| at < start),
+                    maximum: window::maximum(group, self.source),
                 },
             )
         } else {

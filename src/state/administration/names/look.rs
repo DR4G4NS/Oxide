@@ -27,11 +27,33 @@ pub(super) struct Filter {
 enum Direction {
     Forward,
     Reverse,
-    Utf16,
+    Behind(Window),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Window {
+    utf16: bool,
+    maximum: i32,
+}
+
+impl Window {
+    fn width(self) -> usize {
+        usize::try_from(self.maximum).unwrap_or(usize::MAX)
+    }
+
+    // When Java's signed window wraps below zero, subtracting it
+    // from an end offset can put the lower bound past that offset.
+    // Only positions at or above this UTF-16 length wrap back into range.
+    fn first_end(self) -> usize {
+        if self.utf16 && self.maximum < 0 {
+            (self.maximum & i32::MAX) as usize
+        } else {
+            0
+        }
+    }
 }
 
 struct Pass {
-    window: Option<usize>,
     nfa: NFA,
     reverse: bool,
     conditions: Vec<Condition>,
@@ -39,7 +61,7 @@ struct Pass {
     // The referenced groups owned by this pass and by nested assertions.
     stores: u8,
     descendants: u8,
-    behind: Option<usize>,
+    behind: Option<Window>,
 }
 
 enum Condition {
@@ -80,7 +102,7 @@ pub(super) fn compile(source: &str) -> Result<Matcher, String> {
         slots,
         remaining: FILTER_SIZE_LIMIT,
     };
-    plan.compile(expr, Direction::Forward, true)?;
+    plan.compile(expr, Direction::Forward)?;
     Ok(Matcher::Positions(Filter {
         passes: plan.passes,
         words: words.then(|| std::sync::LazyLock::force(&WORDS)),
@@ -102,7 +124,7 @@ impl Plan {
         dir: Direction,
         positive: bool,
     ) -> Result<Condition, String> {
-        let row = self.compile(expr, dir, false)?;
+        let row = self.compile(expr, dir)?;
         let index = row - usize::from(self.words);
         Ok(if self.passes[index].has_registers {
             Condition::Probe {
@@ -128,7 +150,7 @@ impl Plan {
         expr.kind().subs().iter().any(|child| self.depends(child))
     }
 
-    fn compile(&mut self, expr: Hir, dir: Direction, outer: bool) -> Result<usize, String> {
+    fn compile(&mut self, expr: Hir, dir: Direction) -> Result<usize, String> {
         let mut conditions = vec![];
         // An assertion that shares a capture with another pass has to
         // run in pattern order. Independent lookaheads still use the
@@ -158,7 +180,10 @@ impl Plan {
                 _ => (),
             }
         }
-        let behind = (!outer && has_registers && dir != Direction::Reverse).then(|| width(&expr));
+        let behind = match dir {
+            Direction::Behind(window) => Some(window),
+            _ => None,
+        };
         if behind.is_some()
             && conditions
                 .iter()
@@ -166,7 +191,6 @@ impl Plan {
         {
             return Err("backreference has no maximum length in lookbehind".into());
         }
-        let window = (dir == Direction::Utf16).then(|| width(&expr));
         let nfa = NFA::compiler()
             .configure(NFA::config().nfa_size_limit(Some(self.remaining)))
             .build_from_hir(&expr)
@@ -188,7 +212,6 @@ impl Plan {
             descendants,
             behind,
             reverse: scan == Direction::Reverse,
-            window,
             conditions,
         });
         Ok(index)
@@ -209,7 +232,9 @@ impl Plan {
                 Hir::literal(text.chars().rev().collect::<String>().into_bytes())
             }
             HirKind::Literal(text) => Hir::literal(text.0),
-            HirKind::Class(class) if dir == Direction::Utf16 => surrogate_class(class),
+            HirKind::Class(class) if matches!(dir, Direction::Behind(w) if w.utf16) => {
+                surrogate_class(class)
+            }
             HirKind::Class(class) => Hir::class(class),
             HirKind::Look(look) => Hir::look(look),
             HirKind::Capture(cap) => {
@@ -232,15 +257,18 @@ impl Plan {
                     Slot::Ahead(positive) => {
                         self.assertion(*cap.sub, Direction::Reverse, positive)?
                     }
-                    Slot::Behind { positive, utf16 } => self.assertion(
-                        *cap.sub,
-                        if utf16 {
-                            Direction::Utf16
-                        } else {
-                            Direction::Forward
-                        },
+                    Slot::Behind {
                         positive,
-                    )?,
+                        utf16,
+                        maximum,
+                    } => {
+                        let maximum = maximum.ok_or("lookbehind has no definite maximum length")?;
+                        self.assertion(
+                            *cap.sub,
+                            Direction::Behind(Window { utf16, maximum }),
+                            positive,
+                        )?
+                    }
                     Slot::Boundary(positive) => Condition::At { pass: 0, positive },
                     Slot::LineStart => Condition::Start,
                     Slot::LineEnd(multi) => Condition::End(multi),
@@ -300,18 +328,6 @@ fn surrogate_class(class: regex_syntax::hir::Class) -> Hir {
         Hir::alternation(vec![normal, Hir::literal([LOW])])
     } else {
         normal
-    }
-}
-
-fn width(expr: &Hir) -> usize {
-    match expr.kind() {
-        HirKind::Look(_) | HirKind::Empty => 0,
-        HirKind::Capture(c) => width(&c.sub),
-        HirKind::Literal(s) => std::str::from_utf8(&s.0).map_or(1, |s| s.chars().count()),
-        HirKind::Class(_) => 1,
-        HirKind::Repetition(r) => width(&r.sub).saturating_mul(r.max.unwrap_or(u32::MAX) as usize),
-        HirKind::Concat(parts) => parts.iter().map(width).fold(0, usize::saturating_add),
-        HirKind::Alternation(parts) => parts.iter().map(width).max().unwrap_or(0),
     }
 }
 
@@ -409,6 +425,8 @@ impl Pass {
         let mut seen = vec![usize::MAX; self.nfa.states().len()];
         let mut pending = Vec::new();
         let mut next = Vec::new();
+        let window = self.behind.filter(|w| w.utf16);
+        let first_end = window.map_or(0, Window::first_end);
         let mut pair_end = 0;
         let mut units = 0;
         for pos in 0..=scan.len() {
@@ -416,7 +434,7 @@ impl Pass {
             let boundary = scan.is_char_boundary(pos);
             let input = scan.as_bytes().get(pos).copied();
             if boundary {
-                if self.window.is_some() {
+                if window.is_some() {
                     if pos != 0 {
                         units += 1 + usize::from(pos == pair_end);
                     }
@@ -429,10 +447,7 @@ impl Pass {
                 pending.push((self.nfa.start_anchored(), units + 1));
             }
             while let Some((id, start)) = pending.pop() {
-                if self
-                    .window
-                    .is_some_and(|max| units.saturating_sub(start) > max)
-                {
+                if window.is_some_and(|w| units.saturating_sub(start) > w.width()) {
                     continue;
                 }
                 let half = start > units;
@@ -444,7 +459,7 @@ impl Pass {
                 *last = pos;
                 match self.nfa.state(id) {
                     State::Match { .. } => {
-                        if !boundary {
+                        if !boundary || units < first_end {
                             continue;
                         }
                         if outer {
@@ -489,7 +504,7 @@ impl Pass {
             }
             // The most recent start reaches each state first. An older
             // one can only expire sooner within the lookbehind window.
-            if self.window.is_some() {
+            if window.is_some() {
                 next.reverse();
             }
             std::mem::swap(&mut pending, &mut next);

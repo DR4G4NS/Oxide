@@ -7,13 +7,18 @@ use std::collections::HashSet;
 
 type Step = (usize, StateID, Registers);
 
+enum Choice {
+    Visit(Step),
+    Leave(Step),
+}
+
 struct Assertion {
     pass: usize,
     positive: bool,
     resume: Step,
     start: usize,
     remaining: usize,
-    choices: Vec<Step>,
+    choices: Vec<Choice>,
     seen: HashSet<Step>,
 }
 
@@ -29,7 +34,7 @@ impl Assertion {
             self.start -= 3;
         } else {
             let c = text[..self.start].chars().next_back().unwrap();
-            self.start -= if pass.window.is_some() && c.len_utf16() == 2 {
+            self.start -= if pass.behind.is_some_and(|w| w.utf16) && c.len_utf16() == 2 {
                 1
             } else {
                 c.len_utf8()
@@ -44,6 +49,7 @@ pub(super) struct Queue {
     pending: Vec<Vec<Thread>>,
     nested: Vec<Assertion>,
     published: Registers,
+    units: Vec<u16>,
     count: usize,
     histories: usize,
     steps: usize,
@@ -51,8 +57,28 @@ pub(super) struct Queue {
 }
 
 impl Queue {
-    pub fn new(len: usize, ordered: bool) -> Self {
+    pub fn new(text: &str, passes: &[Pass]) -> Self {
+        let len = text.len();
+        let ordered = passes.last().unwrap().descendants != 0;
+        let mut units = Vec::new();
+        if passes
+            .iter()
+            .any(|p| p.has_registers && p.behind.is_some_and(|w| w.first_end() > 0))
+        {
+            // The caller already enforces the wire's u16 byte length.
+            units.resize(len + 1, 0);
+            let mut pos = 0;
+            for (at, c) in text.char_indices() {
+                units[at] = pos;
+                if c.len_utf16() == 2 {
+                    units[at + 3] = pos + 1;
+                }
+                pos += c.len_utf16() as u16;
+            }
+            units[len] = pos;
+        }
         Self {
+            units,
             pending: if ordered {
                 Vec::new()
             } else {
@@ -88,7 +114,7 @@ impl Queue {
         self.steps -= 1;
         self.count += 1;
         if let Some(top) = self.nested.last_mut() {
-            top.choices.push((at, next, saved));
+            top.choices.push(Choice::Visit((at, next, saved)));
         } else {
             self.pending[at].push((next, saved));
         }
@@ -102,12 +128,25 @@ impl Queue {
         positive: bool,
         resume: Step,
     ) -> Result<(), &'static str> {
+        if let Some(window) = rule.behind {
+            if self
+                .units
+                .get(resume.0)
+                .is_some_and(|&units| usize::from(units) < window.first_end())
+            {
+                return if positive {
+                    Ok(())
+                } else {
+                    self.add(resume.0, resume.1, resume.2)
+                };
+            }
+        }
         self.nested.push(Assertion {
             pass,
             positive,
             resume,
             start: resume.0,
-            remaining: rule.behind.unwrap_or(0),
+            remaining: rule.behind.map_or(0, |w| w.width()),
             choices: Vec::new(),
             seen: HashSet::new(),
         });
@@ -161,8 +200,16 @@ impl Queue {
     ) -> Result<Option<Step>, &'static str> {
         while let Some(top) = self.nested.last_mut() {
             let pass = &passes[top.pass];
-            if let Some(mut step) = top.choices.pop() {
+            if let Some(choice) = top.choices.pop() {
                 self.count -= 1;
+                let mut step = match choice {
+                    Choice::Visit(step) => step,
+                    Choice::Leave(step) => {
+                        top.seen.remove(&step);
+                        self.histories -= 1;
+                        continue;
+                    }
+                };
                 if pass.behind.is_some() && step.0 > top.resume.0 {
                     continue;
                 }
@@ -177,6 +224,14 @@ impl Queue {
                 self.histories += 1;
                 if self.histories > FRONTIER {
                     return Err(LIMIT);
+                }
+                if pass.descendants != 0 {
+                    // Reject cycles on this path, but let a later branch
+                    // revisit it. Even a failing branch can change the
+                    // captures published by an inner assertion. Reuse
+                    // the frontier slot this step just vacated.
+                    top.choices.push(Choice::Leave(step));
+                    self.count += 1;
                 }
                 return Ok(Some(step));
             }

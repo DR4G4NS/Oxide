@@ -93,7 +93,7 @@ pub(super) fn search(
     if text.len() > u16::MAX as usize {
         return Err(LIMIT);
     }
-    let mut queue = Queue::new(text.len(), passes.last().unwrap().descendants != 0);
+    let mut queue = Queue::new(text, passes);
     let mut seen = HashSet::new();
     for outer in 0..=text.len() {
         seen.clear();

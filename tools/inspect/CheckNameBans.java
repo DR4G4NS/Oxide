@@ -100,6 +100,25 @@ public final class CheckNameBans {
         cases(Path.of(args[0], "patterns.bin"), admin, 285, 74955, 11916, 0, 0);
         cases(Path.of(args[0], "references.bin"), admin, 48, 15840, 379, 0, 0);
         cases(Path.of(args[0], "assertions.bin"), admin, 80, 26346, 2544, 54, 11);
+        boolean exhaustive = "1".equals(System.getenv("OXIDE_EXHAUSTIVE_NAMES"));
+        int windows = exhaustive ? 1780 : 80;
+        cases(Path.of(args[0], "windows.bin"), admin, windows, windows * 100, exhaustive ? 66951 : 278, 0, 0);
+        int rejected = 0;
+        try (var in = new DataInputStream(Files.newInputStream(Path.of(args[0], "invalid-windows.bin")))) {
+            while (in.available() > 0) {
+                String pattern = text(in);
+                admin.bannedNames.clear();
+                try {
+                    admin.addNameBan(pattern);
+                    throw new AssertionError("accepted invalid lookbehind " + pattern);
+                } catch (java.util.regex.PatternSyntaxException ex) {
+                    if (!ex.getDescription().contains("Look-behind")) throw ex;
+                    rejected++;
+                }
+            }
+        }
+        if (rejected != 80) throw new AssertionError("rejected " + rejected + " invalid lookbehinds");
+        System.out.println("OK lookbehind accepted=" + windows + " rejected=" + rejected);
         System.out.println("OK name bans build=" + Version.buildString()
             + " checks=" + checked + " banned=" + matched);
     }

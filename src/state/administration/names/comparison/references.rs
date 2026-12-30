@@ -129,7 +129,7 @@ fn name_backreferences_replay_numeric_named_and_repeated_groups_after_restart() 
     assert_eq!((ASSERTIONS.len(), names.len(), hits), (80, 330, 2555));
 }
 
-fn compare(names: &[&str], patterns: &[&str], file: &str) -> usize {
+pub(super) fn compare(names: &[&str], patterns: &[&str], file: &str) -> usize {
     let mut output = Vec::new();
     output.extend((names.len() as u32).to_be_bytes());
     for name in names {

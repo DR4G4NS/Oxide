@@ -1,5 +1,5 @@
 //! Console name bans use a finite automaton compiled on installation. A
-//! connection never compiles an operator expression or runs a backtracker.
+//! connection only evaluates a precompiled plan with bounded work.
 
 use super::Administration;
 use regex::{Regex, RegexBuilder};
