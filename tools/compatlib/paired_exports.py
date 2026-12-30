@@ -52,11 +52,15 @@ DUAL_EXPORTS = {
 }
 
 
-# These tests create native saves and their expected traces without any
-# JAR input. Both editions open the same saves. Only the properties series
-# depends on the simulation profile. Thirteen of the 65 airlift saves are
-# mid-ride checkpoints. Check both counts before publishing either copy.
+# These probes combine common files and profile-specific traces without
+# any JAR input. Thirteen of the 65 airlift saves are mid-ride checkpoints.
+# Check both counts before publishing either copy.
 SAVE_EXPORTS = {
+    "CheckMissileFlight": {
+        "missiles.bin": 1, "missile-locks.bin": 1, "missile-owner.bin": 1,
+        "clock-{build}.bin": 1, "mscan-{build}.bin": 1, "builder-lock-{build}.bin": 1,
+        "missile-impacts-{build}.bin": 1, "missile-turns-{build}.bin": 1,
+    },
     "CheckFallingOrders": {
         "orders-*.bin": 126, "orders-*.msav": 126,
         "flight-targets.bin": 1, "flight-*.msav": 160,

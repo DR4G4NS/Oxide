@@ -1025,6 +1025,21 @@ def test_dual_exports() -> None:
                 rejected = True
             check(f"reject {case} dual output", rejected and not (pool / "CheckEscort").exists())
 
+        shared = {"missiles.bin", "missile-locks.bin", "missile-owner.bin"}
+        stems = ("clock", "mscan", "builder-lock", "missile-impacts", "missile-turns")
+        specific = {b: {f"{s}-{b}.bin" for s in stems} for b in builds}
+
+        def missiles(directory):
+            for name in shared.union(*specific.values()):
+                (directory / name).write_bytes(b"trace")
+
+        for release in builds:
+            target = pool / release / "missiles"
+            target.mkdir()
+            probes.share_export(pool, "CheckMissileFlight", release, target, missiles)
+            check(f"missile traces for {release} exclude the other simulation profile",
+                  {p.name for p in target.iterdir()} == shared | specific[release])
+
         def saves(output):
             (output / "shared.msav").write_bytes(b"common")
             for release in builds:
