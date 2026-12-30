@@ -21,6 +21,7 @@ mod callbacks;
 mod effects;
 mod flights;
 mod formation;
+mod healing;
 mod logic;
 mod mining;
 #[cfg(test)]
@@ -50,6 +51,8 @@ pub(crate) struct Saved {
     transport: Vec<transport::Pending>,
     #[serde(default, skip_serializing_if = "mining::Mining::empty")]
     mining: mining::Mining,
+    #[serde(default, skip_serializing_if = "healing::Healing::empty")]
+    healing: healing::Healing,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     rounds: Vec<ScheduledShot>,
 }
@@ -159,6 +162,7 @@ impl Saved {
             routes: Routes::default(),
             transport: Vec::new(),
             mining: mining::Mining::default(),
+            healing: healing::Healing::default(),
             effects: effects::Effects::default(),
             units,
             builders: builders::capture(state, bodies),
@@ -179,6 +183,7 @@ impl Saved {
         self.routes = Routes::capture(world, bodies);
         self.transport = transport::capture(world);
         self.mining = mining::Mining::capture(world);
+        self.healing = healing::Healing::capture(world);
         deliveries
     }
 
@@ -194,6 +199,12 @@ impl Saved {
             (0..dimensions.0).contains(&(p >> 16))
                 && (0..dimensions.1).contains(&i32::from(p as i16))
         };
+        if !self.healing.valid(within) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid building healing checkpoint",
+            ));
+        }
         if !self.routes.valid(bodies, dimensions) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -256,6 +267,7 @@ impl Saved {
         std::mem::take(&mut self.effects).restore(&mut world.game_state.extras.destruction.lock());
         callbacks::install(&self.rounds, world);
         std::mem::take(&mut self.mining).install(world);
+        std::mem::take(&mut self.healing).install(world);
         std::mem::take(&mut self.routes).install(world);
         self.restore(&world.game_state);
     }

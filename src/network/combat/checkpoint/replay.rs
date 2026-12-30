@@ -65,6 +65,8 @@ pub(crate) fn interrupt(w: &DynamicWorld) {
     extras.logic_transfer_times.clear();
     w.mono_mining_targets.clear();
     extras.pending_mined_items.lock().clear();
+    extras.pending_regen.lock().clear();
+    w.heal_suppression.clear();
     extras.entry_targets.clear();
     extras.payload_transfers.clear();
     {

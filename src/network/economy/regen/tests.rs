@@ -213,6 +213,12 @@ fn overlapping_projectors_batch_repairs_and_sample_consumers_before_the_scan() {
                 data.write_f(hp).unwrap();
                 before.push(t.health);
             }
+            if matches!(
+                tick,
+                3 | 43 | 132 | 295 | 410 | 482 | 594 | 719 | 721 | 859 | 1188 | 1364
+            ) {
+                crate::network::combat::checkpoint::replay::interrupt(&w);
+            }
             assert!(advance(&w, dt, &power));
             counts[0] += 1;
             for (i, &(key, block, team)) in TARGETS.iter().enumerate() {
@@ -390,3 +396,5 @@ fn late_repair_follows_the_cell_across_suppression_and_replacement_until_map_res
         .start_hosting("next".into(), crate::state::game_state::GameMode::Sandbox);
     assert!(w.game_state.extras.pending_regen.lock().is_empty());
 }
+
+mod restart;

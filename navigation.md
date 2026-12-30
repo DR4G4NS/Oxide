@@ -147,6 +147,14 @@ orders. The test checks 3,840 updates including hydrogen use, repairs,
 power interruptions, shield recovery, fog radius changes and the
 processor's health and efficiency readings.
 
+[CheckRegen](tools/inspect/CheckRegen.java) follows 12 layouts over
+17,280 ticks. Rust interrupts the simulation's combat state 12 times
+per layout. Each JAR checks 46,757 repairs, 288 sync bodies and
+24 native reloads. [The restart tests](src/network/economy/regen/tests/restart.rs)
+carry a repair across a replacement and six updates, including the
+last suppressed turn with zero ticks remaining. They reject repeated
+cells, out-of-map positions and values outside the vanilla catalog.
+
 [CheckProjectorTurns](tools/inspect/CheckProjectorTurns.java) changes
 the construction order of four pulse sources, a Duo, an idle belt and
 a world processor across 32 layouts and 8,160 frames. Both JARs check
