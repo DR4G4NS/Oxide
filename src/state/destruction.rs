@@ -1,7 +1,10 @@
 //! Transient effects that can outlive a removed unit. Their delays use the
 //! simulation clock and stop while paused, just like pending weapon shots.
 
+mod references;
 use crate::engine::arc_rand::ArcRand;
+pub(crate) use references::BulletSample;
+use references::References;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Explosion {
@@ -145,6 +148,8 @@ pub(crate) struct CoreLoss {
 pub(crate) struct BulletTimers {
     free: Vec<[f32; 3]>,
     retired: Vec<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "References::is_empty")]
+    pub references: References,
 }
 
 impl BulletTimers {
@@ -160,16 +165,41 @@ impl BulletTimers {
                 .flatten()
                 .all(|v| v.is_finite())
     }
-    pub fn release(&mut self, timers: [f32; 3]) {
+    pub(crate) fn valid_references(
+        &self,
+        next: i32,
+        live: &std::collections::HashSet<i32>,
+        known: impl Fn(i16) -> bool,
+    ) -> bool {
+        self.references
+            .valid(next, live, self.free.len(), self.retired.len(), known)
+    }
+
+    pub fn retire(&mut self, id: i32, timers: [f32; 3], read: impl FnOnce() -> BulletSample) {
+        let i = self.retired.len();
+        self.references
+            .retire(id, (i < Self::LIMIT).then_some(i), read);
+        self.release(timers);
+    }
+
+    fn release(&mut self, timers: [f32; 3]) {
         if self.retired.len() < Self::LIMIT {
             self.retired.push(timers);
         }
     }
     pub fn next_frame(&mut self) {
+        self.references
+            .recycle(self.free.len(), self.retired.len(), Self::LIMIT);
         self.free
             .extend(self.retired.drain(..).take(Self::LIMIT - self.free.len()));
     }
-    pub fn take(&mut self) -> [f32; 3] {
+    pub fn allocate(&mut self, id: i32) -> [f32; 3] {
+        if !self.free.is_empty() {
+            self.references.reuse(self.free.len() - 1, id);
+        }
+        self.take()
+    }
+    fn take(&mut self) -> [f32; 3] {
         self.free.pop().unwrap_or_default()
     }
 }

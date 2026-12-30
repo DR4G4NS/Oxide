@@ -134,8 +134,16 @@ impl Flights {
         aims.sort_unstable_by_key(|a| a.0);
         let next = w.next_projectile_id.load(Ordering::Relaxed);
         let effects = extras.destruction.lock();
-        let timers = effects.timers.clone();
+        let mut timers = effects.timers.clone();
         let lightning = effects.next_lightning;
+        drop(effects);
+        if !timers.references.is_empty() {
+            let live = slots
+                .iter()
+                .filter_map(|(id, p)| p.as_ref()?.motion.as_ref().map(|_| *id))
+                .collect();
+            timers.references.retain_flights(&live);
+        }
         (
             Self {
                 next,
@@ -155,6 +163,10 @@ impl Flights {
             .filter_map(|(id, p)| p.as_ref()?.motion.as_ref().map(|_| *id))
     }
 
+    pub(super) fn reference_ids(&self) -> impl Iterator<Item = i32> + '_ {
+        self.sampled_ids().chain(self.timers.references.keys())
+    }
+
     pub(super) fn live_ids(&self) -> impl Iterator<Item = (i32, i16)> + '_ {
         self.slots
             .iter()
@@ -167,6 +179,12 @@ impl Flights {
         let mut unique = |id: i32| id > 0 && id < self.next && ids.insert(id);
         (1..i32::MAX).contains(&self.next)
             && self.timers.valid()
+            && (self.timers.references.is_empty()
+                || self
+                    .timers
+                    .valid_references(self.next, &self.sampled_ids().collect(), |kind| {
+                        bullet_stats(kind).is_some()
+                    }))
             && self.aims.iter().all(|&(k, p)| keys.insert(k) && point(p))
             && self.slots.iter().filter(|(_, s)| s.is_none()).count() == cargo
             && self

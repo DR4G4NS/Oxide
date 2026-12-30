@@ -1031,6 +1031,16 @@ with a beam attached. This run follows beam creation and skips contact
 damage. Run `cargo test --locked --lib targetp_samples -- --test-threads=1`
 or the `CheckLogicOrders` comparison with the JARs.
 
+[CheckBulletReferences](tools/inspect/CheckBulletReferences.java) follows
+four script references through all 24 expiry orders, with stationary and
+moving projectiles. Each trial runs twice. The second run includes eight
+JSON interruptions on the Rust side. The probe checks 101,376 sensor
+values, 288 allocations through an older reference, edits through that
+reference and 1,056 controller turns. The four type-dependent queries
+on free slots are [recorded separately](gaps.md#queries-between-projectile-flights).
+Run `cargo test --locked --lib targetp_follows_projectile -- --test-threads=1`
+and the `CheckLogicOrders` JAR comparison.
+
 [CheckRepairOrders](tools/inspect/CheckRepairOrders.java) compares
 9,000 steering and firing ticks for Poly, Mega and Quad. A second test
 lets Poly and Mega idle for 100 ticks before introducing a damaged wall.

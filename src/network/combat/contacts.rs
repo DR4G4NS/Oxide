@@ -104,9 +104,7 @@ pub(super) fn record(world: &DynamicWorld, id: i32, shot: BulletContact) {
 /// fields can charge again for the same object. A projector checks absorbed.
 pub(super) fn intercept(world: &DynamicWorld, id: i32, absorbed: bool) -> Option<Projectile> {
     if let Some(p) = Group::intercept(world, id) {
-        if let Some(m) = p.motion {
-            m.retire(world);
-        }
+        p.retire(world, id);
         record(world, id, view(&p, absorbed));
         Some(p)
     } else {

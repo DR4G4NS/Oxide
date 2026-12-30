@@ -58,7 +58,7 @@ pub(super) fn missing_bullets(rows: &[Control], flights: Option<&Flights>) -> Ha
         .filter_map(|r| r.controller.as_ref()?.aim?.bullet)
         .collect();
     if !missing.is_empty() {
-        for id in flights.into_iter().flat_map(Flights::sampled_ids) {
+        for id in flights.into_iter().flat_map(Flights::reference_ids) {
             missing.remove(&id);
             if missing.is_empty() {
                 break;

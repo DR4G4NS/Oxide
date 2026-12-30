@@ -129,12 +129,13 @@ impl Target {
         Some(target)
     }
     pub(crate) fn sample_bullet(world: &DynamicWorld, id: i32) -> Option<Self> {
-        let p = world.projectiles.get(&id)?;
-        let motion = p.motion?;
+        let (motion, _) = crate::state::destruction::BulletSample::read(world, id)?;
         Some(Self {
             point: (motion.x, motion.y),
             velocity: motion.delta,
-            radius: bullet_collision(p.bullet_id).hit_size * 0.5,
+            radius: motion
+                .kind
+                .map_or(0., |kind| bullet_collision(kind).hit_size * 0.5),
             elevation: 0.,
         })
     }

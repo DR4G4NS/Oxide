@@ -59,6 +59,16 @@ Oxide accepts the empty stack and completes the removal.
 examples at the read boundary and exercises the complete lifecycle
 on 12 saves with initialized stacks.
 
+### Queries between projectile flights
+
+[CheckBulletReferences](tools/inspect/CheckBulletReferences.java) observes
+a removed projectile after the pooling pass and before the next allocation.
+The object has no type in that interval. The four JARs throw
+`NullPointerException` for `@maxHealth`, `@range`, `@speed` and `@size`
+in all 384 such queries per JAR. Oxide returns null for those fields.
+The timer pool holds up to 5,000 free objects. Oxide drops the reference
+on overflow. Reads of a discarded object beyond that limit are unverified.
+
 ### Repeated replacements during a building update
 
 A processor replacing an earlier building can move the update cursor back

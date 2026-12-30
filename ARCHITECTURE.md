@@ -270,6 +270,15 @@ computes its RPC from the projectile and muzzle. Saved bytes can never
 supply an outbound frame. Native saves still use the Mindustry unit record
 and omit the transient bullets.
 
+[Projectile references](src/state/destruction/references.rs) give processors
+a stable object key separate from the flight ID. The key moves with the
+interval timer slot. It holds the final sample until the next pooling
+pass and then follows whichever shot takes that slot. An ordinary weapon
+can take a slot previously exposed by the `bullet` instruction. Only
+exposed objects need this extra record. JSON keeps these records with
+the timers and validates unique slots, live flight IDs and sample bounds
+before installation. The reverse lookup is rebuilt on read.
+
 The [destruction queue](src/network/combat/checkpoint/effects.rs)
 saves the delay and insertion order for damage, liquid spills, reactor
 ignitions and team cleanup. The core removal callback waits until the
