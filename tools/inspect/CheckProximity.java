@@ -51,7 +51,7 @@ public final class CheckProximity {
             if (i < 4) {
                 int j = layouts[variant][i];
                 var p = Vars.world.tile(coords[j][0], coords[j][1]);
-                p.setBlock(receiver, Team.sharded, 0);
+                p.setBlock(block.id == 259 && j == 2 ? block : receiver, Team.sharded, 0);
                 ports[j] = p.build;
             }
         }
@@ -170,7 +170,7 @@ public final class CheckProximity {
             + " placements=12 reloads=12 replacements=24 rotations=48 ticks=11520 snapshots=96"
             + " blocks=" + Vars.content.blocks().size + " edges=" + edges + TraceCraftPorts.record(Path.of(args[0]))
             + TraceBridgePorts.record(Path.of(args[0]))
-            + TracePumpPorts.record(Path.of(args[0]))
-            + TraceMinePorts.record(Path.of(args[0])));
+            + TraceFluidPorts.record(Path.of(args[0]))
+            + TraceItemPorts.record(Path.of(args[0])));
     }
 }

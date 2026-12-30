@@ -7,10 +7,10 @@ use crate::network::{
 };
 
 mod bridges;
-mod mines;
+mod fluids;
+mod items;
 mod outlets;
 mod outputs;
-mod pumps;
 
 const PORT_LAYOUTS: [[usize; 4]; 4] = [[1, 0, 2, 3], [2, 3, 1, 0], [0, 3, 1, 2], [3, 2, 1, 0]];
 

@@ -10,10 +10,19 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 pub(crate) fn orders_outputs(block: i16) -> bool {
-    matches!(block, 193 | 194 | 262 | 263 | 293 | 294)
-        || crate::network::economy::drilling::handles(block)
-        || crate::network::economy::crafting::handles(block)
-        || crate::network::economy::is_pump(block)
+    use crate::network::economy::{crafting, drilling, is_pump};
+    // Each of these buildings distributes through its proximity list.
+    // Directional ducts, conveyors and the surge stack use a fixed face.
+    matches!(
+        block,
+        193 | 194 // separators
+        | 259 | 271 | 282 // stack terminal, mass driver and cargo unload point
+        | 262 | 263 | 293 | 294 // item and liquid bridges
+        | 320 | 322 | 324 // generators with a liquid output
+        | 409 | 412 | 414 // payload unloader and sandbox sources
+    ) || drilling::handles(block)
+        || crafting::handles(block)
+        || is_pump(block)
 }
 
 // A crafter which consumes or generates heat uses the same ordered

@@ -496,11 +496,12 @@ scan before it joins. Every transfer still checks the live footprint and
 team. An unlinked bridge also follows this order. Its incoming links
 exclude a face by the touching cell, even when the neighbour's center
 lies on a different row and column. A pump uses the remaining pressure
-after each transfer to calculate its next one. Bridges, pumps, drills,
-separators and non-thermal crafters use the optional
-`terrain.heat.outputs` array, so older readers can continue to validate
-the original `sites` array. Loading an older checkpoint rebuilds missing
-lists.
+after each transfer to calculate its next one. The same contact list
+serves drills, separators, generator waste outlets, sandbox sources,
+plastanium terminals, mass drivers and unloading points. The optional
+`terrain.heat.outputs` array stores these orders for buildings outside
+the heat network. Older readers can continue to validate the original
+`sites` array. Loading an older checkpoint rebuilds missing lists.
 
 A [JSON checkpoint](src/network/buildings/activity/checkpoint.rs) stores
 the resulting order, sleeping positions and partial idle timers when

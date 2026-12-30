@@ -92,9 +92,9 @@ building generation or origin instead. The first outlet among pre-existing
 neighbours can therefore differ between two processes, including two JVMs.
 Oxide JSON checkpoints retain the actual ordered list and per-item cursors
 of routers. Item and liquid bridges can also prefer different neighbours
-when several outlets are already present. A [pump](tools/inspect/TracePumpPorts.java)
+when several outlets are already present. A [pump](tools/inspect/TraceFluidPorts.java)
 can retain a different amount of liquid when its outlets start at
-different pressures. [Drills and separators](tools/inspect/TraceMinePorts.java)
+different pressures. [Drills, separators and other item outputs](tools/inspect/TraceItemPorts.java)
 can send the same item to different neighbours while reporting identical
 stock. [Smelter transfers](tools/inspect/TraceCraftPorts.java) use
 the same ordering for new production and stored items. JSON preserves

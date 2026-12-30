@@ -39,7 +39,13 @@ pub(super) fn arrange(
             place(world, CENTER, block, None);
         }
         if let Some(&j) = layout.get(i) {
-            place(world, ports[j], receiver, ids.map(|h| h[j]));
+            // A stack terminal needs an inbound segment behind it.
+            let peer = if block == 259 && j == 2 {
+                block
+            } else {
+                receiver
+            };
+            place(world, ports[j], peer, ids.map(|h| h[j]));
         }
     }
     let center = world.tiles.get(&CENTER).unwrap().clone();

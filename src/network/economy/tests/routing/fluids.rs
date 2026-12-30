@@ -7,21 +7,23 @@ use super::{
 use crate::{
     game::content::block_stats,
     network::{
-        buildings::base::set_liquid,
+        buildings::{base::set_liquid, payload_loader},
         codec::Reads,
-        economy::{liquids, stored_liquid_amount},
+        economy::{generators, liquids, stored_liquid_amount},
         outbound::NOOP,
         world::DynamicWorld,
     },
 };
-use std::path::PathBuf;
+use std::{collections::HashMap, path::PathBuf};
 
-fn step(world: &DynamicWorld, ports: [i32; 4], fluid: i16, tick: i32) -> [f32; 5] {
+fn step(world: &DynamicWorld, block: i16, ports: [i32; 4], fluid: i16, tick: i32) -> [f32; 5] {
     *world.game_state.simulation_time.write() = tick as f32;
     let mut expected = 0.;
     for (i, p) in ports.iter().enumerate() {
         let fraction = if tick % 64 < 8 {
             1.
+        } else if block == 414 && i as i32 == tick % 4 {
+            63. / 64.
         } else {
             ((tick + i as i32 * 7) % 17) as f32 / 16.
         };
@@ -32,12 +34,27 @@ fn step(world: &DynamicWorld, ports: [i32; 4], fluid: i16, tick: i32) -> [f32; 5
     }
     let source = {
         let mut t = world.tiles.get_mut(&CENTER).unwrap();
-        let cap = block_stats(t.block).liquid_capacity;
+        let mut cap = block_stats(t.block).liquid_capacity;
+        // Producer modules keep their local power status, independent
+        // of the coverage passed to the snapshot writer.
+        if matches!(block, 320 | 322 | 324) {
+            t.power_stored = 0.375;
+        }
+        if t.block == 324 {
+            cap *= 0.5;
+        }
+        if t.block == 414 {
+            t.config = vec![5, 4, 0, fluid as u8];
+        }
         set_liquid(&mut t, fluid, cap);
         expected += cap;
         t.clone()
     };
-    liquids::advance(world, &NOOP, source, 1., Some(1.));
+    match source.block {
+        320 | 322 | 324 => generators::advance(world, &NOOP, source, 1., 0.),
+        409 => payload_loader::advance(world, &NOOP, 1., &HashMap::from([(CENTER, 1.)])),
+        _ => liquids::advance(world, &NOOP, source, 1., Some(1.)),
+    };
     let stock = [CENTER, ports[0], ports[1], ports[2], ports[3]]
         .map(|p| stored_liquid_amount(&world.tiles.get(&p).unwrap(), fluid));
     assert!((stock.iter().sum::<f32>() - expected).abs() < 0.0001);
@@ -45,21 +62,28 @@ fn step(world: &DynamicWorld, ports: [i32; 4], fluid: i16, tick: i32) -> [f32; 5
 }
 
 #[test]
-fn pump_output_pressure_tracks_the_filling_order_and_reopening_of_all_four_ports() {
+fn liquid_output_pressure_tracks_the_filling_order_and_reopening_of_all_four_ports() {
     let data = std::env::var_os("OXIDE_PORT_READBACK")
-        .map(|dir| std::fs::read(PathBuf::from(dir).join("pump-ports.bin")).unwrap());
+        .map(|dir| std::fs::read(PathBuf::from(dir).join("fluid-ports.bin")).unwrap());
     let mut oracle = data.as_deref();
     let mut snapshots = 0;
-    let mut wrong = [[0usize; 6]; 3];
-    for (kind, block) in [283, 284, 285, 295, 329, 331].into_iter().enumerate() {
-        let fluid = block_stats(block).pump_liquid.max(0);
+    let mut wrong = [[0usize; 11]; 3];
+    for (kind, block) in [283, 284, 285, 295, 329, 331, 320, 322, 324, 409, 414]
+        .into_iter()
+        .enumerate()
+    {
+        let fluid = if block == 324 {
+            4
+        } else {
+            block_stats(block).pump_liquid.max(0)
+        };
         for variant in 0..PORT_LAYOUTS.len() {
             let mut world = erekir_test_world();
-            world.floors.fill(if block >= 329 { 33 } else { 21 });
+            world.floors.fill(if block >= 320 { 33 } else { 21 });
             let (ports, different) = arrange(&world, block, 289, fluid, variant, &mut oracle);
             wrong[0][kind] += usize::from(different);
             for tick in 1..=480 {
-                let stock = step(&world, ports, fluid, tick);
+                let stock = step(&world, block, ports, fluid, tick);
                 if let Some(r) = oracle.as_mut() {
                     let expected = std::array::from_fn::<_, 5, _>(|_| r.read_f().unwrap());
                     wrong[1][kind] += usize::from(stock != expected);
@@ -72,6 +96,9 @@ fn pump_output_pressure_tracks_the_filling_order_and_reopening_of_all_four_ports
         }
     }
     assert!(oracle.is_none_or(|r| r.is_empty()));
-    assert_eq!(snapshots, 96);
-    assert_eq!(wrong, [[0; 6]; 3], "order, liquid amounts, snapshot bodies");
+    assert_eq!(snapshots, 176);
+    assert_eq!(
+        wrong, [[0; 11]; 3],
+        "order, liquid amounts, snapshot bodies"
+    );
 }

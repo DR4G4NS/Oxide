@@ -1027,22 +1027,27 @@ that face when the link clears. The 7,680 steps include 5,440 with an
 incoming link and 64 complete receiver sync bodies. Checking those bodies
 alone would miss a delivery to the wrong neighbour.
 
-[TracePumpPorts](tools/inspect/TracePumpPorts.java) measures the pressure
-at all four outlets of six pump types. It fills each source before its
-turn to isolate transfers from production. Each reader checks 24 orders,
-11,520 turns with varying outlet pressure, including full closures, and
-96 sync bodies. The Rust test also checks the total volume every turn.
+[TraceFluidPorts](tools/inspect/TraceFluidPorts.java) measures six pumps,
+three generators, a payload unloader and a liquid source. Each reader
+checks 21,120 turns over 44 layouts with partial and blocked outlets
+and 176 sync bodies. Each turn also checks volume conservation. The
+neoplasia reactor starts half full to avoid an explosion on closure.
+The liquid source faces a nearly full receiver to measure pressure
+loss after a small transfer.
 
-[TraceMinePorts](tools/inspect/TraceMinePorts.java) fills ten mining
-blocks and two separators before each turn. Each reader observes 3,744
-deliveries over 23,040 turns with rotating closures. The test checks
-the receiving router separately from the 192 source sync bodies.
+[TraceItemPorts](tools/inspect/TraceItemPorts.java) measures ten mining
+blocks, two separators, a plastanium terminal, a mass driver, a cargo
+unload point, a payload unloader and an item source. Each reader checks
+15,972 deliveries over 32,640 turns with rotating closures. The stack
+terminal and payload unloader alternate full inventories with a single
+item. The test checks the receiving routers separately from the 272
+source sync bodies.
 
 [CheckDrills](tools/inspect/CheckDrills.java) includes twelve rebuilt ore
 layouts among its 80 cases. Run the corresponding Rust checks together.
 
 ```bash
-cargo test --locked --lib -- --test-threads=1 rebuilt_map_drills per_item_router_cycles router_placement_native smelter_output bridge_outputs_follow pump_output_pressure mine_and_separator_outputs drill_trace_checks_mixed
+cargo test --locked --lib -- --test-threads=1 rebuilt_map_drills per_item_router_cycles router_placement_native smelter_output bridge_outputs_follow liquid_output_pressure item_outputs drill_trace_checks_mixed
 ```
 
 ### Logic source and execution
