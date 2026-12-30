@@ -85,6 +85,9 @@ struct Groups {
 /// Rev. 15 stores the two independent orders, never live socket identity.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct SavedGroups {
+    /// Older checkpoints reconstruct the counter from visible IDs alone.
+    #[serde(default)]
+    pub next_id: i32,
     all: Vec<Member>,
     sync: Vec<Member>,
 }
@@ -100,7 +103,8 @@ impl SavedGroups {
                 .iter()
                 .all(|&m| belongs(m) && !matches!(m, Member::Player(_)) && seen.insert(m))
         };
-        self.all.len() <= HAZARDS + crate::state::MAX_WORLD_ENTITIES
+        self.next_id >= 0
+            && self.all.len() <= HAZARDS + crate::state::MAX_WORLD_ENTITIES
             && self.sync.len() <= HAZARDS + crate::state::MAX_WORLD_ENTITIES
             && valid(&self.all, Member::world)
             && valid(&self.sync, Member::sync)
@@ -213,10 +217,7 @@ impl SyncGroup {
         self.0.lock().sync.order(values, key);
     }
 
-    pub fn checkpoint(&self, members: &HashSet<Member>) -> Option<SavedGroups> {
-        if members.is_empty() {
-            return None;
-        }
+    pub fn checkpoint(&self, members: &HashSet<Member>, next_id: i32) -> SavedGroups {
         let group = self.0.lock();
         let saved = |slots: &Slots| {
             slots
@@ -228,7 +229,7 @@ impl SyncGroup {
         };
         let all = saved(&group.all);
         let sync = saved(&group.sync);
-        (!sync.is_empty() || !all.is_empty()).then_some(SavedGroups { all, sync })
+        SavedGroups { next_id, all, sync }
     }
 
     pub fn restore(&self, saved: SavedGroups) {
@@ -244,7 +245,7 @@ impl SyncGroup {
 
 #[cfg(test)]
 mod tests {
-    use super::{Member::*, SyncGroup};
+    use super::{HashSet, Member::*, SavedGroups, SyncGroup};
 
     #[test]
     fn world_turn_removal_and_creation_apply_before_the_next_callback() {
@@ -300,7 +301,7 @@ mod tests {
         }
         group.remove(Weather(9));
         let saved = [Unit(41), Launch(15), Fire(10)].into_iter().collect();
-        let mut order = group.checkpoint(&saved).unwrap();
+        let mut order = group.checkpoint(&saved, 42);
         assert!(order.valid());
         assert_eq!(order.sync, [Unit(41), Fire(10)]);
         assert_eq!(order.all, [Fire(10), Launch(15)]);
@@ -315,6 +316,21 @@ mod tests {
         assert_eq!(restarted.0.lock().sync.actors, [Fire(10)]);
         order.all[1] = Unit(41);
         assert!(!order.valid());
+    }
+
+    #[test]
+    fn checkpoint_keeps_the_next_entity_id_even_with_empty_groups() {
+        let group = SyncGroup::default();
+        let saved = group.checkpoint(&HashSet::new(), 3_000_137);
+        let mut json = serde_json::to_value(saved).unwrap();
+        let read =
+            |v: &serde_json::Value| serde_json::from_value::<SavedGroups>(v.clone()).unwrap();
+        assert_eq!(read(&json).next_id, 3_000_137);
+        json["next_id"] = serde_json::json!(-1);
+        assert!(!read(&json).valid());
+        json.as_object_mut().unwrap().remove("next_id");
+        assert_eq!(read(&json).next_id, 0);
+        assert!(read(&json).valid());
     }
 
     #[test]

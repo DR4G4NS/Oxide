@@ -210,6 +210,11 @@ fn restore(
         world.restore_assembler_drones(loaded.assembler_drones);
         *world.team_build_plans.write() = loaded.team_build_plans;
         if let Some(groups) = loaded.entity_groups {
+            // Live units, launch packets and held cargo may already have
+            // reserved a higher ID when reading an older checkpoint.
+            world
+                .next_enemy_id
+                .fetch_max(groups.next_id, Ordering::Relaxed);
             world.strategy.synced.restore(groups);
         }
     }

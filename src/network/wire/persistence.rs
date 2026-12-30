@@ -1605,7 +1605,10 @@ pub fn snapshot_persisted_world(
         rules_json,
     };
     if let Some(w) = cores.live_world() {
-        saved.entity_groups = w.strategy.synced.checkpoint(&group_members(&saved));
+        saved.entity_groups = Some(w.strategy.synced.checkpoint(
+            &group_members(&saved),
+            w.next_enemy_id.load(Ordering::Relaxed),
+        ));
     }
     saved
 }
