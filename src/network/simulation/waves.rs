@@ -138,13 +138,29 @@ fn run(
         if statuses.as_mut().is_some_and(|ticks| !ticks.turn(id, true)) {
             return;
         }
-        let piloted = if live {
+        let occupied = if live {
             if let Some(p) = pilot {
                 super::units::controlled_turn(world, out, delta_ticks, p);
                 true
             } else {
-                super::units::allied_turn(world, out, delta_ticks, id, false, &mut landings);
-                false
+                let Some(unit) = world.enemies.get(&id).map(|u| u.clone()) else {
+                    return;
+                };
+                // If LogicAI resets during this turn, the replacement AI
+                // first gets to act on the next pass through Groups.unit.
+                let was_logic = matches!(
+                    unit.authority,
+                    crate::network::world::UnitAuthority::Logic { .. }
+                );
+                super::units::allied_turn(
+                    world,
+                    out,
+                    delta_ticks,
+                    unit,
+                    super::units::Slot::Live,
+                    &mut landings,
+                );
+                was_logic
             }
         } else {
             crate::network::units::controller::unit_is_player_controlled(world, id)
@@ -158,7 +174,7 @@ fn run(
                 crate::network::world::UnitAuthority::Player { .. }
                     | crate::network::world::UnitAuthority::Logic { .. }
             )
-            || piloted
+            || occupied
             || crate::network::units::unit_uses_command_ai(Some(world), &enemy);
         if controlled && !crate::network::units::terrain::ensure_passable(world, out, &mut enemy) {
             return;

@@ -9,7 +9,7 @@ use crate::{
             simulate_allied_units, simulate_logic_control_leases, simulate_unit_elevation,
         },
         units::collision,
-        world::EnemyUnit,
+        world::{next_building_generation, EnemyUnit, UnitAuthority},
     },
 };
 
@@ -37,9 +37,52 @@ fn commands(step: usize, stationary: bool) -> &'static [&'static str] {
     }
 }
 
+// Modes 6 and 7 expire on integral and fractional steps. Modes 8 and 9
+// remove or replace the host. Mode 10 uses the full ten-second timeout.
+// Explicit unbind (11) happens before the controller runs.
+fn release_command(step: usize, mode: u8) -> &'static [&'static str] {
+    match step {
+        0 if mode == 10 => &["idle 0 0 0", "target 17 16 1", "boost 1 0 0"],
+        0 => &["move 19 19 0", "boost 1 0 0", "target 17 16 1"],
+        16 if mode == 11 => &["unbind 0 0 0"],
+        22 if !matches!(mode, 8 | 10) => &["approach 10 14 1", "target 8 11 1"],
+        _ => &[],
+    }
+}
+
+fn expire(view: &WorldView, id: i32, mode: u8) {
+    let world = view.world;
+    match mode {
+        6 | 7 => {
+            let mut unit = world.enemies.get_mut(&id).unwrap();
+            let UnitAuthority::Logic {
+                remaining_ticks, ..
+            } = &mut unit.authority
+            else {
+                panic!("expected LogicAI at the lease boundary");
+            };
+            *remaining_ticks = if mode == 6 { 0. } else { 0.125 };
+        }
+        8 => {
+            world.tiles.remove(&view.processor_pos).unwrap();
+        }
+        9 => {
+            world.tiles.get_mut(&view.processor_pos).unwrap().generation =
+                next_building_generation()
+        }
+        _ => (),
+    }
+}
+
 fn trace(data: &mut Vec<u8>, version: SimulationVersion, kind: i16, mode: u8) -> [usize; 4] {
     let mut world = controller_tests::processor_world();
     world.game_state.simulation_version = version;
+    world
+        .game_state
+        .is_hosting
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    world.wave_rules.write().can_game_over = false;
+    world.wave_rules.write().waves_enabled = false;
     let view = WorldView {
         world: &world,
         processor_pos: (2 << 16) | 2,
@@ -68,13 +111,25 @@ fn trace(data: &mut Vec<u8>, version: SimulationVersion, kind: i16, mode: u8) ->
     data.write_s(kind).unwrap();
     data.write_b(mode).unwrap();
     let mut counts = [0; 4];
-    for step in 0..128 {
-        let dt = if matches!(mode, 1 | 4) {
+    let steps = match mode {
+        10 => 608,
+        6.. => 32,
+        _ => 128,
+    };
+    for step in 0..steps {
+        let dt = if matches!(mode, 1 | 4 | 7) {
             [0.25, 1.25, 0.5, 2.][step % 4]
         } else {
             1.
         };
-        let script: &[&str] = if mode == 5 {
+        let script: &[&str] = if mode >= 6 {
+            world.game_state.extras.destruction.lock().rand =
+                crate::engine::arc_rand::ArcRand::new(721 + step as i64);
+            if step == 16 {
+                expire(&view, id, mode);
+            }
+            release_command(step, mode)
+        } else if mode == 5 {
             match step {
                 0 => &["target 17 16 0"],
                 12 => &["target 17 16 1"],
@@ -99,13 +154,45 @@ fn trace(data: &mut Vec<u8>, version: SimulationVersion, kind: i16, mode: u8) ->
             controller_tests::issue(&view, id, &format!("ucontrol {cmd} 0 0"));
         }
         *world.game_state.simulation_time.write() += dt;
-        mounts::advance_scheduled(&world, &NOOP, dt);
-        simulate_logic_control_leases(&world, dt);
-        collision::sample_motion(&world, dt);
-        crate::network::simulation::simulate_enemy_statuses(&world, &NOOP, dt);
-        simulate_allied_units(&world, &NOOP, dt);
-        simulate_unit_elevation(&world, dt);
+        if mode >= 6 {
+            world
+                .game_state
+                .world_ticks
+                .store(step as u64 + 1, std::sync::atomic::Ordering::Relaxed);
+            crate::network::simulation::frame::update(&world, &NOOP, dt);
+            let release = match mode {
+                7 => 17,
+                10 => 600,
+                _ => 16,
+            };
+            if step == release {
+                assert!(matches!(
+                    world.enemies.get(&id).unwrap().authority,
+                    UnitAuthority::Command
+                ));
+                crate::network::combat::checkpoint::replay::interrupt(&world);
+            }
+        } else {
+            mounts::advance_scheduled(&world, &NOOP, dt);
+            simulate_logic_control_leases(&world, dt);
+            collision::sample_motion(&world, dt);
+            crate::network::simulation::simulate_enemy_statuses(&world, &NOOP, dt);
+            simulate_allied_units(&world, &NOOP, dt);
+            simulate_unit_elevation(&world, dt);
+        }
         let u = world.enemies.get(&id).unwrap().clone();
+        if mode >= 6 {
+            let left = match u.authority {
+                UnitAuthority::Logic {
+                    remaining_ticks, ..
+                } => Some(remaining_ticks),
+                _ => None,
+            };
+            data.write_bool(left.is_some()).unwrap();
+            if let Some(timer) = left {
+                data.write_f(timer).unwrap();
+            }
+        }
         let (x, y) = aim::focus(&world, id, None);
         for value in [
             u.x,
@@ -140,7 +227,7 @@ fn trace(data: &mut Vec<u8>, version: SimulationVersion, kind: i16, mode: u8) ->
                 data.write_f(f).unwrap();
             }
             data.write_i(m.shots).unwrap();
-            if step == 127 {
+            if step + 1 == steps {
                 counts[3] += m.shots as usize;
             }
         }
@@ -167,6 +254,16 @@ fn logic_controller_turns_combine_movement_boost_aim_and_launches() {
             }
         }
         assert_eq!(counts, [8192, 3633, 1206, 129], "{}", version.name());
+        let mut release = [0; 4];
+        for kind in [0, 5, 6, 7, 8, 15, 16, 17] {
+            for mode in 6..=11 {
+                let sample = trace(&mut data, version, kind, mode);
+                for (n, extra) in release.iter_mut().zip(sample) {
+                    *n += extra;
+                }
+            }
+        }
+        assert_eq!(release, [6144, 2305, 2972, 97], "{}", version.name());
         if let Some(dir) = std::env::var_os("OXIDE_LOGIC_FIXTURES") {
             std::fs::write(
                 std::path::Path::new(&dir).join(format!("logic-pilots-{}.bin", version.name())),

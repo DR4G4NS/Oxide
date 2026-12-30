@@ -1031,6 +1031,14 @@ its weapons are disabled. Run
 boost or target. Its 8,192 turns include fractional steps, 1,206 turns
 aloft under boost and 129 shots. The weapon update can fire on the same
 step that Nova, Pulsar, Quasar or Vela descends below the flight threshold.
+A second set compares 6,144 live turns on eight types. It covers fractional
+and full 600-tick timeouts, processor removal, replacement in the same tile,
+explicit unbinding and reacquisition. Each of 48 runs interrupts the Rust
+combat state through JSON at handoff. The final logic turn updates weapon
+aim before checking the lease. It cannot steer, change boost or turn the
+chassis toward the requested aim after expiry. Independent Zenith mounts
+can still fire at the old coordinates until the next target scan. The JARs
+report 2,305 shooting turns, 2,972 boosted turns in flight and 97 shots.
 Run `cargo test --locked --lib logic_controller_turns -- --test-threads=1`
 and the `CheckLogicOrders` JAR comparison.
 

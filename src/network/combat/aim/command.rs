@@ -224,8 +224,15 @@ impl Search<'_> {
                 };
                 m.lock = sight.map(|t| t.lock);
                 m.idle = idle;
-                if let Some(sight) = sight {
-                    let t = sight.target;
+                // A new controller owns no main target. Independent mounts
+                // retain a valid coordinate through the first scan interval.
+                m.logic_point = m.logic_point.filter(|&(x, y)| {
+                    !s.single_target && !scan && Target::position(x, y).within(axis, w.range)
+                });
+                if let Some(t) = sight
+                    .map(|s| s.target)
+                    .or_else(|| m.logic_point.map(|(x, y)| Target::position(x, y)))
+                {
                     let point =
                         predict(self.world.game_state.simulation_version, view, t, w.bullet);
                     let rotate = (!self.building && t.within(axis, w.range))

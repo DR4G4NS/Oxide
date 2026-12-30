@@ -43,11 +43,6 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
         dirty |= weather::schedule(world, delta);
         dirty |= teams::update(world, out);
         dirty |= objectives::advance(world, out, delta);
-        // P0-03 / P1-B1: LogicAI lease + processor validity — the Rust
-        // counterpart of the timeout block at the top of
-        // `LogicAI.updateMovement` (LogicAI.java:59-64). Runs before the
-        // unit movement pass so an invalid/ expired lease never moves.
-        dirty |= simulate_logic_control_leases(world, delta);
     }
     // Remote input latched the trigger against the previous height.
     // Groups.player now updates lift before weather and Groups.unit.

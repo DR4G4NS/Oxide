@@ -22,7 +22,7 @@ public final class CheckControllerTurns {
 
     private void check(String key, float rust, float jar){
         if(Math.abs(rust - jar) <= 0.0005f) return;
-        if(diff.merge(kind + "/" + key, 1, Integer::sum) == 1)
+        if(diff.merge(kind + "/" + mode + "/" + key, 1, Integer::sum) == 1)
             System.err.println(where + " " + key + " Rust=" + rust + " JAR=" + jar);
     }
 
@@ -36,6 +36,8 @@ public final class CheckControllerTurns {
         Time.setInternalTime(0);
         kind = in.readShort();
         mode = in.readUnsignedByte();
+        var host = Vars.world.tile(2,2);
+        if(host.build == null) host.setBlock(mindustry.content.Blocks.microProcessor, Team.sharded, 0);
         var u = Vars.content.unit(kind).create(Team.sharded);
         u.id = 1340 + kind;
         u.set(96,128);
@@ -45,16 +47,34 @@ public final class CheckControllerTurns {
         u.updateLastPosition();
         var exec = CheckLogicControl.executor(u);
         exec.thisv = CheckLogicControl.obj(Vars.world.build(2,2));
-        for(step = 0; step < 128; step++){
+        int steps = mode == 10 ? 608 : mode >= 6 ? 32 : 128;
+        for(step = 0; step < steps; step++){
             where = kind + " mode=" + mode + " step=" + step;
             Time.delta = in.readFloat();
+            if(mode >= 6) arc.math.Mathf.rand.setSeed(721L + step);
+            if(step == 16 && mode >= 6){
+                if(mode == 6 || mode == 7) ((LogicAI)u.controller()).controlTimer = mode == 6 ? 0f : .125f;
+                if(mode == 8 || mode == 9){
+                    var old = host.build;
+                    host.setAir();
+                    if(mode == 9){
+                        host.setBlock(mindustry.content.Blocks.microProcessor, Team.sharded, 0);
+                        exec.thisv = CheckLogicControl.obj(host.build);
+                    }
+                    if(old.isValid()) throw new AssertionError("old processor remains valid");
+                }
+            }
             for(int n = in.readUnsignedByte(); n > 0; n--)
                 CheckLogicOrders.issue(exec, in.readUTF());
             Time.update();
             Vars.state.teams.updateTeamStats();
             Groups.unit.updatePhysics();
             u.update();
-            if(!(u.controller() instanceof LogicAI))
+            if(mode >= 6){
+                boolean logic = in.readBoolean();
+                check("controller", logic ? 1f : 0f, u.controller() instanceof LogicAI ? 1f : 0f);
+                if(logic) check("timer", in.readFloat(), u.controller() instanceof LogicAI l ? l.controlTimer : -1f);
+            }else if(!(u.controller() instanceof LogicAI))
                 throw new AssertionError(where + " controller=" + u.controller());
             check("x", in.readFloat(), u.x);
             check("y", in.readFloat(), u.y);
@@ -81,7 +101,7 @@ public final class CheckControllerTurns {
                 check(name + "warmup", in.readFloat(), m.warmup);
                 check(name + "reload", in.readFloat(), m.reload);
                 check(name + "shots", in.readInt(), m.totalShots);
-                if(step == 127) shots += m.totalShots;
+                if(step + 1 == steps) shots += m.totalShots;
             }
             turns++;
         }
@@ -99,13 +119,21 @@ public final class CheckControllerTurns {
         var input = dir.resolve("logic-pilots-" + Version.buildString() + ".bin");
         try(var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(input)))){
             var t = new CheckControllerTurns(in);
-            while(in.available() > 0) t.sample();
+            for(int i = 0; i < 64; i++) t.sample();
             String counts = " turns=" + t.turns + " shooting=" + t.shooting +
                 " airborne=" + t.airborne + " shots=" + t.shots;
             if(t.turns != 8192 || t.shooting != 3633 || t.airborne != 1206 ||
                 t.shots != 129 || !t.diff.isEmpty())
                 throw new AssertionError("controller" + counts + " differences=" + t.diff);
             System.out.println("OK controller" + counts);
+            t = new CheckControllerTurns(in);
+            while(in.available() > 0) t.sample();
+            counts = " turns=" + t.turns + " shooting=" + t.shooting +
+                " airborne=" + t.airborne + " shots=" + t.shots;
+            if(t.turns != 6144 || t.shooting != 2305 || t.airborne != 2972 ||
+                t.shots != 97 || !t.diff.isEmpty())
+                throw new AssertionError("expiry" + counts + " differences=" + t.diff);
+            System.out.println("OK expiry" + counts);
         }
     }
 

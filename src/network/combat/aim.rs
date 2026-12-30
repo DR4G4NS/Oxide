@@ -253,7 +253,7 @@ fn predict_step(
 pub(crate) struct Orders {
     pub target: Option<Target>,
     /// LogicAI can aim at a point or at a specific body regardless of the weapon's mask.
-    pub logic: bool,
+    pub logic: Option<crate::network::units::LogicTurn>,
     /// A boosting LogicAI still looks at its target with the trigger held.
     pub boost: bool,
     pub shoot: bool,
@@ -283,7 +283,10 @@ impl Orders {
             return None;
         }
         let collision = bullet_collision(w.bullet);
-        if !self.logic && !stats.single_target && !target.matches(collision.air, collision.ground) {
+        if self.logic.is_none()
+            && !stats.single_target
+            && !target.matches(collision.air, collision.ground)
+        {
             return None;
         }
         let at = mounts::axis(unit, w);
@@ -325,7 +328,7 @@ pub(crate) fn drive(
         return Result::default();
     };
     if order.target.is_none()
-        && !order.logic
+        && order.logic.is_none()
         && !world.game_state.extras.weapons.contains_key(&unit.id)
     {
         return Result::default();
@@ -333,7 +336,7 @@ pub(crate) fn drive(
     let mut shooter = unit.clone();
     // A push can move the muzzle in a different direction from the
     // velocity inherited by a launched bullet. Keep the latter untouched.
-    let step = if order.logic && delta > 0. {
+    let step = if order.logic.is_some() && delta > 0. {
         (
             crate::network::units::collision::last_step(world, unit.id)
                 .unwrap_or((unit.velocity_x, unit.velocity_y)),
@@ -343,7 +346,11 @@ pub(crate) fn drive(
         ((unit.velocity_x, unit.velocity_y), 1.)
     };
     let request = order.command(world, unit, first, step).map(|c| c.aim);
-    let look = if order.logic {
+    let look = if order.logic == Some(crate::network::units::LogicTurn::LastAim) {
+        // The mount has a final aim, but LogicAI returned before looking
+        // toward that point in updateMovement.
+        None
+    } else if order.logic.is_some() {
         // targetp may clear the target while still asking the chassis to
         // turn toward the first mount. Its aim survives the target change.
         (order.shoot && stats.omni_movement && !first.ignore_rotation).then(|| {
@@ -393,6 +400,13 @@ pub(crate) fn drive(
         delta,
         mounts::Shooter::Local,
         |w, m| {
+            if w.ai_controllable && !w.no_attack {
+                m.lock = None;
+                m.logic_point = order
+                    .target
+                    .filter(|t| order.logic.is_some() && !stats.single_target && t.radius == 0.)
+                    .map(|t| t.point);
+            }
             if let Some(mut cmd) = order.command(world, unit, w, step) {
                 if stats.auto_drop_bombs
                     && !cmd.rotate

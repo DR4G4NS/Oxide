@@ -100,24 +100,35 @@ pub fn simulate_allied_units(
     let mut changed = false;
     let mut landings = terrain::LandingPass::default();
     let landed = crate::network::combat::update_unit_group(world, out, delta_ticks, |allied_id| {
-        let piloted = unit_is_player_controlled(world, allied_id);
-        changed |= allied_turn(world, out, delta_ticks, allied_id, piloted, &mut landings);
+        if let Some(snapshot) = world.enemies.get(&allied_id).map(|u| u.clone()) {
+            let slot = if unit_is_player_controlled(world, allied_id) {
+                Slot::Pilot
+            } else {
+                Slot::Isolated
+            };
+            changed |= allied_turn(world, out, delta_ticks, snapshot, slot, &mut landings);
+        }
     });
     changed || landed
+}
+
+#[derive(PartialEq, Eq)]
+pub(super) enum Slot {
+    Pilot,
+    Isolated,
+    Live,
 }
 
 pub(super) fn allied_turn(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
     delta_ticks: f32,
-    allied_id: i32,
-    piloted: bool,
+    mut snapshot: EnemyUnit,
+    slot: Slot,
     landings: &mut terrain::LandingPass,
 ) -> bool {
     let mut changed = false;
-    let Some(mut snapshot) = world.enemies.get(&allied_id).map(|unit| unit.clone()) else {
-        return changed;
-    };
+    let allied_id = snapshot.id;
     if snapshot.health > 0.
         && !snapshot.payloads.is_empty()
         && crate::network::economy::payload::flight::apply(world, out, &snapshot, delta_ticks)
@@ -128,7 +139,7 @@ pub(super) fn allied_turn(
         };
         snapshot.payloads.clone_from(&body.payloads);
     }
-    if snapshot.entity_class == 39 || snapshot.health <= 0. || piloted {
+    if snapshot.entity_class == 39 || snapshot.health <= 0. || slot == Slot::Pilot {
         return changed;
     }
     let logic = unit_bound_to_logic(world, allied_id);
@@ -138,17 +149,16 @@ pub(super) fn allied_turn(
     if logic {
         let ramming = unit_has_stance(world, allied_id, 4);
         let now = *world.game_state.simulation_time.read();
-        if crate::network::units::update_logic_controller(
+        let turn = crate::network::units::logic_turn(
             world,
             out,
             &snapshot,
             delta_ticks,
             Some(now),
             landings,
-        ) && !ramming
-        {
-            changed = true;
-        }
+            slot == Slot::Live,
+        );
+        changed |= turn != LogicTurn::Skipped && !ramming;
         if let Some(moved) = world.enemies.get(&allied_id) {
             snapshot = moved.clone();
         }
@@ -166,8 +176,12 @@ pub(super) fn allied_turn(
             changed = true;
         }
         // Even an idle trigger must cool down and release the previous order.
-        simulate_logic_fire(world, out, &snapshot, delta_ticks);
+        super::logic::finish_aim(world, out, &snapshot, delta_ticks, turn);
         changed |= unit_logic_firing(world, allied_id);
+        if turn == LogicTurn::LastAim {
+            release_logic_control(world, allied_id);
+            changed = true;
+        }
         return changed;
     }
     use crate::network::units::unit_orders;
@@ -228,7 +242,7 @@ pub(super) fn allied_turn(
         target,
         shoot: !boosting,
         hold: hold_fire,
-        logic: false,
+        logic: None,
         boost: false,
     };
     changed |= aim::drive(world, out, &snapshot, orders, delta_ticks).changed;

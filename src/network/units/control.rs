@@ -342,6 +342,14 @@ pub(crate) fn update_flight_wobble(unit: &mut EnemyUnit, time: f32, delta: f32) 
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LogicTurn {
+    Skipped,
+    Updated,
+    LastAim,
+}
+
+#[cfg(test)]
 pub(crate) fn update_logic_controller(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
@@ -350,8 +358,20 @@ pub(crate) fn update_logic_controller(
     time: Option<f32>,
     landings: &mut terrain::LandingPass,
 ) -> bool {
+    logic_turn(world, out, snapshot, delta_ticks, time, landings, false) == LogicTurn::Updated
+}
+
+pub(crate) fn logic_turn(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    snapshot: &EnemyUnit,
+    delta_ticks: f32,
+    time: Option<f32>,
+    landings: &mut terrain::LandingPass,
+    advance_lease: bool,
+) -> LogicTurn {
     if !unit_bound_to_logic(world, snapshot.id) {
-        return false;
+        return LogicTurn::Skipped;
     }
     let order = world
         .unit_orders
@@ -385,25 +405,35 @@ pub(crate) fn update_logic_controller(
         update_flight_wobble(&mut unit, now, delta_ticks);
         builder::preferred(&mut unit, unlimited, mining, delta_ticks);
     }
-    steer_logic(
-        world,
-        &mut unit,
-        &order,
-        delta_ticks,
-        unlimited,
-        mining,
-        shoot,
-    );
-    if matches!(unit.authority, UnitAuthority::Logic { .. }) {
-        unit.elevation = landings.next_elevation(world, &unit, boost, delta_ticks);
+    let expired = advance_lease
+        && crate::network::simulation::logic::lease_expired(
+            world,
+            unit.id,
+            &mut unit.authority,
+            delta_ticks,
+        );
+    if !expired {
+        steer_logic(
+            world,
+            &mut unit,
+            &order,
+            delta_ticks,
+            unlimited,
+            mining,
+            shoot,
+        );
+        if matches!(unit.authority, UnitAuthority::Logic { .. }) {
+            unit.elevation = landings.next_elevation(world, &unit, boost, delta_ticks);
+        }
     }
     let Some(mut live) = world
         .enemies
         .get_mut(&unit.id)
         .filter(|u| u.x == snapshot.x && u.y == snapshot.y && u.authority == snapshot.authority)
     else {
-        return false;
+        return LogicTurn::Skipped;
     };
+    live.authority = unit.authority;
     (live.x, live.y) = (unit.x, unit.y);
     (live.velocity_x, live.velocity_y) = (unit.velocity_x, unit.velocity_y);
     live.rotation = unit.rotation;
@@ -411,13 +441,16 @@ pub(crate) fn update_logic_controller(
     if live.build_plans == snapshot.build_plans {
         live.build_plans = unit.build_plans;
     }
-    true
+    if expired {
+        LogicTurn::LastAim
+    } else {
+        LogicTurn::Updated
+    }
 }
 
 /// A native load can restore a LogicAI, or a processor can take over a
 /// valid descending aircraft. Position, drag and builder work have
-/// already run in its group slot. Advance this controller's clock here
-/// because the normal lease pass visits only the live unit map.
+/// already run in its group slot. Descending bodies own a separate clock.
 pub(crate) fn descending_logic(world: &DynamicWorld, unit: &mut EnemyUnit, dt: f32) {
     let UnitAuthority::Logic {
         processor_pos,

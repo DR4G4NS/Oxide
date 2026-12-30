@@ -67,6 +67,7 @@ fn point((x, y): (f32, f32)) -> bool {
 
 fn valid_mount(m: &Mount) -> bool {
     m.lock.as_ref().is_none_or(durable)
+        && m.logic_point.is_none_or(|p| point(p) && m.lock.is_none())
         && point(m.command.aim)
         && point(m.repair_end)
         && m.reload >= 0.
@@ -333,6 +334,24 @@ impl Saved {
 mod tests {
     use super::*;
     use crate::state::weapons::ScheduledRound;
+
+    #[test]
+    fn logic_mount_target_is_optional_finite_and_exclusive() {
+        let mut a = Armament::new(17);
+        let cold = serde_json::to_value(&a).unwrap();
+        assert!(cold["mounts"][0].get("logic_point").is_none());
+        a = serde_json::from_value(cold).unwrap();
+        assert!(a.mounts[0].logic_point.is_none());
+        a.mounts[0].logic_point = Some((f32::INFINITY, 1.));
+        assert!(!valid_armament(&a));
+        a.mounts[0].logic_point = Some((96., 88.));
+        assert!(valid_armament(&a));
+        a.mounts[0].lock = Some(Lock {
+            hit: ProjectileHit::Unit(2),
+            generation: 0,
+        });
+        assert!(!valid_armament(&a));
+    }
 
     #[test]
     fn command_search_geometry_is_optional_validated_and_detached_from_players() {

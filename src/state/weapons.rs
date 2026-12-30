@@ -54,6 +54,9 @@ pub(crate) struct Command {
 pub(crate) struct Mount {
     pub command: Command,
     pub lock: Option<Lock>,
+    /// A logic coordinate is a mount target until the next automatic scan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logic_point: Option<(f32, f32)>,
     pub rotation: f32,
     pub target_rotation: f32,
     pub reload: f32,

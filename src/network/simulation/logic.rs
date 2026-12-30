@@ -22,86 +22,56 @@ use tracing::{debug, error, info, warn};
 
 use super::*;
 
-/// P0-03: the authoritative LogicAI lease clock — the Rust counterpart of
-/// `LogicAI.updateMovement`'s timeout block (desktop 158.1 LogicAI.java:
-/// 59-64):
-///
-/// ```java
-/// if(controlTimer > 0 && controller != null && controller.isValid()){
-///     controlTimer -= Time.delta;
-/// }else{
-///     unit.resetController();
-///     return;
-/// }
-/// ```
-///
-/// Every unit under [`UnitAuthority::Logic`] decrements
-/// `remaining_ticks` by the authoritative world delta (Arc's `Time.delta`
-/// is 1.0 per tick at 60 TPS on the official server, ServerControl.java:197,
-/// so a refreshed lease of 600 expires after 600 ticks). Expiry
-/// (`remaining <= 0` on the pre-decrement check, exactly Java's
-/// `controlTimer > 0`) or an invalid processor instance (tile gone,
-/// replaced by a non-processor, or a new processor on the same tile —
-/// Java's `controller.isValid()` is `tile.build == this && !dead`)
-/// releases the unit back to its default controller and drops the
-/// transient logic order state (kinds 6-9).
-///
-/// This runs in the world tick — NOT inside `simulate_logic` — because the
-/// official unit controller updates once per game tick regardless of any
-/// processor's instructions-per-tick budget. Units update before buildings
-/// in Java's entity-group order, so the pass runs before `simulate_logic`
-/// within a tick: a lease that reached zero is released before that tick's
-/// processor step could refresh it (a later `ucontrol` then re-acquires
-/// with the first-takeover cleanup, exactly like Java).
+/// Advance the timer once per unit update, independent of the processor's
+/// instruction budget. The current turn may cross zero. A controller that
+/// starts at zero, or has lost its building, finishes aiming but cannot steer.
+pub(crate) fn lease_expired(
+    world: &DynamicWorld,
+    id: i32,
+    authority: &mut UnitAuthority,
+    dt: f32,
+) -> bool {
+    let UnitAuthority::Logic {
+        processor_pos,
+        remaining_ticks,
+        processor_generation,
+    } = authority
+    else {
+        return false;
+    };
+    if *remaining_ticks <= 0.
+        || !crate::network::units::processor_lease_valid(
+            world,
+            *processor_pos,
+            *processor_generation,
+        )
+    {
+        return true;
+    }
+    if let Some(mut control) = world.game_state.extras.logic_controls.get_mut(&id) {
+        control.tick(dt);
+    }
+    *remaining_ticks -= dt;
+    false
+}
+
+/// Isolated lease pass for callers that step the simulator by component.
+/// The live scheduler checks each processor in its unit's group slot.
 pub fn simulate_logic_control_leases(world: &DynamicWorld, delta_ticks: f32) -> bool {
-    let logic_units: Vec<i32> = world
+    let bindings: Vec<_> = world
         .enemies
         .iter()
-        .filter(|unit| matches!(unit.authority, UnitAuthority::Logic { .. }))
-        .map(|unit| unit.id)
+        .filter(|u| matches!(u.authority, UnitAuthority::Logic { .. }))
+        .map(|u| (u.id, u.authority))
         .collect();
     let mut changed = false;
-    for unit_id in logic_units {
-        let lease = world
-            .enemies
-            .get(&unit_id)
-            .and_then(|unit| match unit.authority {
-                UnitAuthority::Logic {
-                    processor_pos,
-                    remaining_ticks,
-                    processor_generation,
-                } => Some((processor_pos, remaining_ticks, processor_generation)),
-                _ => None,
-            });
-        let Some((processor_pos, remaining_ticks, processor_generation)) = lease else {
-            continue;
-        };
-        let processor_valid = crate::network::units::processor_lease_valid(
-            world,
-            processor_pos,
-            processor_generation,
-        );
-        if processor_valid && remaining_ticks > 0.0 {
-            if let Some(mut control) = world.game_state.extras.logic_controls.get_mut(&unit_id) {
-                control.tick(delta_ticks);
-            }
-            if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
-                if let UnitAuthority::Logic {
-                    processor_pos,
-                    processor_generation,
-                    ..
-                } = unit.authority
-                {
-                    unit.authority = UnitAuthority::Logic {
-                        processor_pos,
-                        remaining_ticks: remaining_ticks - delta_ticks,
-                        processor_generation,
-                    };
-                }
-            }
-        } else {
-            crate::network::units::release_logic_control(world, unit_id);
+    for (id, prior) in bindings {
+        let mut next = prior;
+        if lease_expired(world, id, &mut next, delta_ticks) {
+            crate::network::units::release_logic_control(world, id);
             changed = true;
+        } else if let Some(mut unit) = world.enemies.get_mut(&id).filter(|u| u.authority == prior) {
+            unit.authority = next;
         }
     }
     changed
@@ -162,6 +132,16 @@ pub fn simulate_logic_fire(
     snapshot: &EnemyUnit,
     delta_ticks: f32,
 ) {
+    finish_aim(world, out, snapshot, delta_ticks, LogicTurn::Updated);
+}
+
+pub(super) fn finish_aim(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    snapshot: &EnemyUnit,
+    delta_ticks: f32,
+    turn: LogicTurn,
+) {
     use crate::state::game_state::LogicAim;
     let controls = &world.game_state.extras.logic_controls;
     let (aim, boost) = controls
@@ -211,7 +191,7 @@ pub fn simulate_logic_fire(
     };
     let order = Orders {
         target,
-        logic: true,
+        logic: Some(turn),
         boost,
         shoot: aim.shoot,
         hold: false,
