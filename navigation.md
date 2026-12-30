@@ -180,9 +180,18 @@ writes the live MSAV, restarts through JSON and sends the recovered
 MSAV and network world to the JAR. The JAR also decodes the block
 snapshot batches from the active world. Maps without synchronized
 buildings must send none. Require a separate `OK active catalog`
-count per JAR. These checks exercise readback of Rust state after
-simulation. Comparing an independently advanced Java world requires
-the per-mechanic probes.
+count per JAR.
+
+[CheckCatalogTurns](tools/inspect/CheckCatalogTurns.java) then loads the
+original map into a fresh JVM and advances the official logic and physics.
+Every step compares the round tick, interval time, wave number, countdown,
+game-over flag and ordered deployment types from the Rust spawn packets
+against the JAR's events. It compares the team and type of every core ship
+at step 420. Require a separate `OK catalog turns` count for both readers.
+The fixture seeds deployment and collision jitter independently in Rust.
+The deployment check runs before combat outcomes can obscure a missing
+spawn. Survivor counts and exact trajectories still require targeted
+comparisons.
 
 [CheckChains](tools/inspect/CheckChains.java) and
 [CheckSleeping](tools/inspect/CheckSleeping.java) compare 311,040 and

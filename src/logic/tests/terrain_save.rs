@@ -268,14 +268,26 @@ fn save_running_map(
 ) {
     use crate::network::{
         buildings::construction::project_world,
+        codec::Writes,
         combat::limits,
-        economy::compute_power_efficiency,
+        economy::{compute_power_efficiency, is_core_ship_type},
+        outbound::capture::CapturedPackets,
+        protocol::SPAWN_EFFECT_PACKET_ID,
         simulation::frame,
         wire::{encode::encode_block_snapshots, persistence::tile_tests::restarted},
     };
     let write = |suffix: &str, bytes: Vec<u8>| {
         std::fs::write(root.join(format!("{index}.{suffix}")), bytes).unwrap();
     };
+    // Native maps carry no seeds for deployment spread or overlapping
+    // bodies. Use independent, reproducible streams for each map and
+    // collision layer in this fixture only, shared by the two profiles.
+    let seed = (index as i64 + 1) * 5;
+    let state = &world.game_state.extras;
+    state.destruction.lock().rand = crate::engine::arc_rand::ArcRand::new(seed);
+    for (layer, bodies) in state.physics.lock().layers.iter_mut().enumerate() {
+        bodies.rng = crate::engine::arc_rand::ArcRand::new(seed + 1 + layer as i64);
+    }
     // The standalone SaveIO reader does not start hosting. Enable the
     // same gate the live unit and wave pass checks on every update.
     world
@@ -296,6 +308,8 @@ fn save_running_map(
         avatars.len()
     );
     let mut power = None;
+    let mut turns = Vec::new();
+    let outgoing = CapturedPackets::default();
     for step in 0..420 {
         limits::drain_cap_deaths(world, &NOOP);
         assert!(
@@ -303,7 +317,26 @@ fn save_running_map(
             "inactive host on {name} step {step}"
         );
         let dt = world.game_state.simulation_time.advance(1.);
-        power = frame::update(world, &NOOP, dt).power;
+        power = frame::update(world, &outgoing, dt).power;
+        // Count actual network deployments before combat removes any
+        // units. A survivor count cannot distinguish a death from a
+        // missing spawn, and depends on the physics random stream.
+        let state = &world.game_state;
+        let order = std::sync::atomic::Ordering::Relaxed;
+        turns.write_d(state.simulation_time.tick()).unwrap();
+        turns.write_f(*state.simulation_time.read()).unwrap();
+        turns.write_i(state.wave.load(order) as i32).unwrap();
+        turns.write_f(*state.wave_time.read()).unwrap();
+        turns.write_bool(state.game_over.load(order)).unwrap();
+        let mut packets = outgoing.0.lock();
+        packets.retain(|p| p[0] == SPAWN_EFFECT_PACKET_ID);
+        turns
+            .write_i(i32::try_from(packets.len()).unwrap())
+            .unwrap();
+        for p in packets.drain(..) {
+            assert_eq!(p.len(), 15);
+            turns.extend_from_slice(&p[13..]);
+        }
         if step == 0 {
             for &id in &avatars {
                 assert!(
@@ -313,6 +346,19 @@ fn save_running_map(
             }
         }
     }
+    let mut ships: Vec<_> = world
+        .enemies
+        .iter()
+        .filter(|u| is_core_ship_type(u.unit_type))
+        .map(|u| (u.team, u.unit_type))
+        .collect();
+    ships.sort_unstable();
+    turns.write_i(i32::try_from(ships.len()).unwrap()).unwrap();
+    for (team, kind) in ships {
+        turns.write_b(team).unwrap();
+        turns.write_s(kind).unwrap();
+    }
+    write("turns", turns);
     crate::network::combat::assert_registered(world);
     let supply = power.unwrap_or_else(|| compute_power_efficiency(world));
     let frames =

@@ -1104,15 +1104,19 @@ def test_active_catalog() -> None:
         check("other cases keep the normal test profile",
               "--config" not in probes.fixture_command("another_test"))
         build = current_build()
-        for mode, reported, accepted in (("all", 114, True), ("all", 1, False),
-                                          ("maps/default/canyon.msav", 1, True),
-                                          ("maps/default/canyon.msav", 114, False)):
+        for mode, reported, turns, accepted in (
+                ("all", 114, 114, True), ("all", 1, 114, False), ("all", 114, 1, False),
+                ("maps/default/canyon.msav", 1, 1, True),
+                ("maps/default/canyon.msav", 114, 1, False),
+                ("maps/default/canyon.msav", 1, 114, False)):
             os.environ["OXIDE_ACTIVE_CHECKPOINTS"] = mode
             expected = 114 if mode == "all" else 1
             output = [subprocess.CompletedProcess([], 0, "1 passed; 0 failed", "")]
-            for count in (expected, reported):
+            for count, simulated in ((expected, expected), (reported, turns)):
                 message = f"OK active catalog build={build} maps={count} tiles=1\nchecked"
                 output.append(subprocess.CompletedProcess([], 0, message, ""))
+                clocks = f"OK catalog turns build={build} maps={simulated} ticks={simulated * 420} deployments=0"
+                output.append(subprocess.CompletedProcess([], 0, clocks, ""))
             passed = True
             with patch.object(subprocess, "run", side_effect=output), contextlib.redirect_stdout(io.StringIO()), \
                     contextlib.redirect_stderr(io.StringIO()):
@@ -1121,7 +1125,7 @@ def test_active_catalog() -> None:
                                          "CheckCatalog", "checked", server=Path("server"), build=build)
                 except SystemExit:
                     passed = False
-            check(f"active catalog {mode} validates server count {reported}", passed == accepted)
+            check(f"active catalog {mode} validates server saves {reported} and turns {turns}", passed == accepted)
 
 
 def test_jar_shards() -> None:
