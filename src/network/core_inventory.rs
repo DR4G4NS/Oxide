@@ -102,28 +102,19 @@ fn core_merge_storage_capacity(block: i16) -> i32 {
     }
 }
 
-fn footprint(position: i32, block: i16) -> Vec<(i32, i32)> {
-    let size = i32::from(crate::game::content::block_size(block)).max(1);
-    let origin_x = (position >> 16) as i16 as i32;
-    let origin_y = position as i16 as i32;
-    let offset = -(size - 1) / 2;
-    let mut result = Vec::with_capacity((size * size) as usize);
-    for dy in 0..size {
-        for dx in 0..size {
-            result.push((origin_x + offset + dx, origin_y + offset + dy));
-        }
-    }
-    result
-}
-
+/// Check for a cardinal neighbour in the core square without materializing
+/// every cell. An overlapping cell also has a neighbour in any square wider
+/// than one tile. Old maps can still have that overlap during replacement.
 pub(crate) fn touches_core(occupied: &[i32], core: &TeamCore) -> bool {
-    let core_tiles = footprint(core.position, core.block);
-    occupied.iter().any(|position| {
-        let x = (position >> 16) as i16 as i32;
-        let y = *position as i16 as i32;
-        core_tiles
-            .iter()
-            .any(|(core_x, core_y)| (x - core_x).abs() + (y - core_y).abs() == 1)
+    let span = (i32::from(crate::game::content::block_size(core.block)) - 1).max(0);
+    let left = (core.position >> 16) - span / 2;
+    let bottom = i32::from(core.position as i16) - span / 2;
+    occupied.iter().any(|&position| {
+        let x = position >> 16;
+        let y = i32::from(position as i16);
+        let distance =
+            (x - x.clamp(left, left + span)).abs() + (y - y.clamp(bottom, bottom + span)).abs();
+        distance == 1 || distance == 0 && span > 0
     })
 }
 
@@ -131,11 +122,11 @@ pub(crate) fn touches_core(occupied: &[i32], core: &TeamCore) -> bool {
 /// During a team transfer the owning team can already have changed while
 /// the building is still indexed in its old layer. Select by position and
 /// check actual ownership after releasing the tree.
-fn adjacent_storage(world: &DynamicWorld, cores: &[TeamCore]) -> Option<Vec<i32>> {
+fn adjacent_storage(world: &DynamicWorld, cores: &[TeamCore]) -> Option<Vec<(i32, usize)>> {
     let registry = world.strategy.target_sites.read();
     let sites = registry.as_ref()?;
     let mut positions = Vec::new();
-    for core in cores {
+    for (index, core) in cores.iter().enumerate() {
         let (x, y) = crate::network::buildings::construction::building_world_center(
             core.position,
             core.block,
@@ -149,7 +140,7 @@ fn adjacent_storage(world: &DynamicWorld, cores: &[TeamCore]) -> Option<Vec<i32>
                     .block(pos)
                     .is_some_and(|block| core_merge_storage_capacity(block) > 0)
                 {
-                    positions.push(pos);
+                    positions.push((pos, index));
                 }
             },
         );
@@ -214,11 +205,16 @@ pub(crate) fn capacity_for_owner(world: &DynamicWorld, team: u8) -> i32 {
     // contribute. The same container may border two cores and appear in
     // both registries. Match the live tile before the base copy.
     if let Some(positions) = adjacent_storage(world, &cores) {
-        for pos in positions {
+        // Keep each candidate paired with the nearby cores. Distant cores
+        // cannot contribute, and a store touching two still counts once.
+        for group in positions.chunk_by(|a, b| a.0 == b.0) {
+            let pos = group[0].0;
             let extra = |owner: u8, block: i16, cells: &[i32]| {
                 let space = core_merge_storage_capacity(block);
-                (space > 0 && owner == team && cores.iter().any(|c| touches_core(cells, c)))
-                    .then_some(space)
+                (space > 0
+                    && owner == team
+                    && group.iter().any(|&(_, i)| touches_core(cells, &cores[i])))
+                .then_some(space)
             };
             let live = world
                 .tiles
@@ -319,6 +315,53 @@ mod tests {
         assert_eq!(core_block_capacity(343), 3_000);
         assert_eq!(core_block_capacity(344), 4_000);
         assert_eq!(core_block_capacity(345), 0);
+    }
+
+    fn footprint(position: i32, block: i16) -> Vec<(i32, i32)> {
+        let size = i32::from(crate::game::content::block_size(block)).max(1);
+        let origin_x = (position >> 16) as i16 as i32;
+        let origin_y = position as i16 as i32;
+        let offset = -(size - 1) / 2;
+        let mut result = Vec::with_capacity((size * size) as usize);
+        for dy in 0..size {
+            for dx in 0..size {
+                result.push((origin_x + offset + dx, origin_y + offset + dy));
+            }
+        }
+        result
+    }
+
+    #[test]
+    fn core_contacts_match_cell_pairs_including_replacement_and_map_edges() {
+        for block in [0, 339, 340, 341, 342, 343, 344] {
+            for (cx, cy) in [(0i32, 0i32), (32767, 32767), (-32768, -32768), (-21, 39)] {
+                let position = (cx << 16) | (cy & 65535);
+                let core = TeamCore {
+                    position,
+                    block,
+                    health: 1.,
+                    max_health: 1.,
+                };
+                let cells = footprint(position, block);
+                assert!(!touches_core(&[], &core));
+                for dx in -7..=7 {
+                    for dy in -7..=7 {
+                        let x = i32::from((cx + dx) as i16);
+                        let y = i32::from((cy + dy) as i16);
+                        let test = (x << 16) | (y & 65535);
+                        let expected = cells
+                            .iter()
+                            .any(|&(a, b)| (x - a).abs() + (y - b).abs() == 1);
+                        assert_eq!(
+                            touches_core(&[test], &core),
+                            expected,
+                            "{block} {cx} {cy} {x} {y}"
+                        );
+                        assert_eq!(touches_core(&[123456, test], &core), expected);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
