@@ -76,10 +76,13 @@ public final class CheckUnitLimits {
     }
 
     static void environment(DataInputStream in) throws Exception {
+        // BlockIndexer registers persistent tile listeners. The arenas
+        // contain only empty ground or water, so keep one empty index
+        // across cases. Each case still recreates every tile and body.
+        Vars.indexer = new BlockIndexer();
         while (in.available() > 0) {
             Groups.clear();
             Vars.state = new GameState();
-            Vars.indexer = new BlockIndexer();
             start();
             int kind = in.readShort();
             boolean pilot = in.readBoolean(), moving = in.readBoolean();
