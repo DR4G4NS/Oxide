@@ -608,6 +608,36 @@ pub fn inspect_team_count(compressed: &[u8]) -> std::io::Result<u32> {
     u32::try_from(teams).map_err(|_| Error::new(ErrorKind::InvalidData, "negative team count"))
 }
 
+/// Sections inherited by a native save. Drop the inflated map before
+/// encoding live buildings, units and their inventories.
+pub(super) struct NativeTail {
+    pub markers: Vec<u8>,
+    pub custom: Vec<u8>,
+}
+
+impl NativeTail {
+    fn from_world(world: &[u8]) -> std::io::Result<Self> {
+        let (_, map_end) = locate_network_map_range(world)?;
+        let tail = locate_trailing_sections(world, map_end)?;
+        Ok(Self {
+            markers: world[tail.markers_start..tail.custom_start].to_vec(),
+            custom: world[tail.custom_start..].to_vec(),
+        })
+    }
+
+    pub(super) fn read(compressed: &[u8]) -> std::io::Result<Self> {
+        Self::from_world(&decompress_limited(compressed, "world stream")?)
+    }
+}
+
+pub(super) fn save_source(compressed: &[u8]) -> std::io::Result<(NetworkMetadata, NativeTail)> {
+    let world = decompress_limited(compressed, "world stream")?;
+    Ok((
+        read_network_metadata(&world)?,
+        NativeTail::from_world(&world)?,
+    ))
+}
+
 /// The raw UBJSON markers section carried by a network world stream.
 pub fn inspect_markers(compressed: &[u8]) -> std::io::Result<Vec<u8>> {
     let world = decompress_limited(compressed, "world stream")?;
@@ -2750,6 +2780,19 @@ mod tests {
 
         assert_eq!(inspect_markers(&converted).unwrap(), markers);
         assert_eq!(inspect_custom_chunks(&converted).unwrap(), custom);
+        let (metadata, tail) = save_source(&converted).unwrap();
+        assert_eq!(metadata, inspect_metadata(&converted).unwrap());
+        for actual in [tail, NativeTail::read(&converted).unwrap()] {
+            assert_eq!(actual.markers, markers);
+            assert_eq!(actual.custom, custom);
+        }
+        let mut incomplete = decompress(&converted);
+        incomplete.pop();
+        let mut compressed = ZlibEncoder::new(Vec::new(), Compression::fast());
+        compressed.write_all(&incomplete).unwrap();
+        let truncated = compressed.finish().unwrap();
+        assert!(save_source(&truncated).is_err());
+        assert!(NativeTail::read(&truncated).is_err());
         let team_count = inspect_team_count(&converted).unwrap();
         assert_eq!(team_count, 1);
         let round = inspect_round(&converted, |_| {}).unwrap();

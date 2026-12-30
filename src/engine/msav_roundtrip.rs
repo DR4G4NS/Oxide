@@ -10,7 +10,7 @@ pub(crate) mod resume;
 
 use super::world_stream::entity_content::EntityContent;
 use crate::compat_target::SimulationVersion;
-use crate::engine::save_io::{read_saved_unit, write_msav_complete, MsavWorld};
+use crate::engine::save_io::{read_saved_unit, write_msav_with_tail, MsavWorld};
 use crate::engine::world_stream;
 use crate::network::simulation::{simulate_logic, simulate_logic_control_leases};
 use crate::network::units::controller::{
@@ -131,13 +131,17 @@ fn encode_world(
             "158".into()
         },
     );
-    meta.insert("rules".into(), rules_json_from_world(world));
-    if !world.network_template.is_empty() {
-        meta.insert(
-            "locales".into(),
-            world_stream::inspect_metadata(&world.network_template)?.locales,
-        );
-    }
+    let (map_rules, tail) = if world.network_template.is_empty() {
+        (String::new(), None)
+    } else {
+        let (source, tail) = world_stream::save_source(&world.network_template)?;
+        meta.insert("locales".into(), source.locales);
+        (source.rules, Some(tail))
+    };
+    meta.insert(
+        "rules".into(),
+        crate::network::units::serialize_live_rules_json(&map_rules, &world.wave_rules.read()),
+    );
     let enemy_units = crate::network::wire::visibility::snapshot_units(world, None);
     let mut puddles: Vec<_> = world
         .puddles
@@ -153,7 +157,7 @@ fn encode_world(
         })
         .collect();
     puddles.sort_unstable_by_key(|p| p.3);
-    write_msav_complete(
+    write_msav_with_tail(
         &meta,
         version,
         &MsavWorld {
@@ -168,6 +172,7 @@ fn encode_world(
             puddles: &puddles,
             runtime: Some(world),
         },
+        tail,
     )
 }
 

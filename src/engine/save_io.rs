@@ -1293,6 +1293,20 @@ pub fn write_msav_complete(
     version: i32,
     world: &MsavWorld<'_>,
 ) -> std::io::Result<Vec<u8>> {
+    let tail = world
+        .runtime
+        .filter(|w| !w.network_template.is_empty())
+        .map(|w| super::world_stream::NativeTail::read(&w.network_template))
+        .transpose()?;
+    write_msav_with_tail(meta, version, world, tail)
+}
+
+pub(super) fn write_msav_with_tail(
+    meta: &HashMap<String, String>,
+    version: i32,
+    world: &MsavWorld<'_>,
+    tail: Option<super::world_stream::NativeTail>,
+) -> std::io::Result<Vec<u8>> {
     let mut plain = Vec::new();
     plain.extend_from_slice(SAVE_HEADER);
     plain.extend_from_slice(&version.to_be_bytes());
@@ -1307,26 +1321,18 @@ pub fn write_msav_complete(
         world.puddles,
         world.runtime,
     )?;
-    let markers_region = match world.runtime {
-        Some(w) => match w.strategy.markers.read().as_ref() {
-            Some(map) => map.encode(),
-            None if !w.network_template.is_empty() => {
-                crate::engine::world_stream::inspect_markers(&w.network_template)?
-            }
-            None => write_msav_markers_region()?,
-        },
-        None => write_msav_markers_region()?,
+    let (mut markers_region, original) = match tail {
+        Some(tail) => (tail.markers, tail.custom),
+        None => (write_msav_markers_region()?, write_msav_custom_region()?),
     };
     let custom_region = if let Some(runtime) = world.runtime {
+        if let Some(map) = runtime.strategy.markers.read().as_ref() {
+            markers_region = map.encode();
+        }
         let current = crate::network::fog::capture(runtime, &runtime.wave_rules.read())?;
-        let original = if runtime.network_template.is_empty() {
-            write_msav_custom_region()?
-        } else {
-            crate::engine::world_stream::inspect_custom_chunks(&runtime.network_template)?
-        };
-        crate::engine::world_stream::exploration::replace(&original, current.as_deref())?
+        super::world_stream::exploration::replace(&original, current.as_deref())?
     } else {
-        write_msav_custom_region()?
+        original
     };
     // Official region order per version (SaveVersion.read + versions/Save*.java,
     // mirrored by world_stream::extract_msav_regions):
