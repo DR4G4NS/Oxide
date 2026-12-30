@@ -155,8 +155,9 @@ carries its actual elevation, including fractional altitudes on a live
 aircraft. Releasing control starts new search intervals. A reference to
 a killed aircraft can still release its old controller without enabling
 new orders. Its weapons keep the previous trigger, rotation request and
-burst timers until impact. A dead core ship releases its pilot but
-retains its aim and weapon commands. Manual repair beams keep tracing
+burst timers until impact. A dead aircraft releases its pilot
+but retains its aim and weapon commands. Both core ships and piloted
+units on the map keep their own aim during projectile cleanup. Manual repair beams keep tracing
 the last aim even if the pilot disconnects or receives a new ship.
 Impact retires the mounts and cancels any
 remaining callbacks for that hull. Work instructions need an editable body.

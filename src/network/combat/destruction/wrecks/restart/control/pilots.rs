@@ -1,4 +1,4 @@
-//! A dead core ship and its disconnected pilot have distinct lifetimes.
+//! A dead aircraft and its disconnected pilot have distinct lifetimes.
 use super::*;
 use crate::{
     network::{
@@ -24,21 +24,29 @@ fn flight(kind: i16, mode: u8, restart: bool) -> (Vec<u8>, [usize; 4]) {
     let native = save_msav_world(&w).unwrap();
     let w = load_msav_world(&native, "detached pilot").unwrap();
     let mut player = test_session(71);
-    let id = player.unit_id;
+    let owner = player.unit_id;
+    let core = mode < 5;
+    let id = if core {
+        w.register_unit_group(owner);
+        owner
+    } else {
+        let id = spawn_unit_world(&w, kind, 1, 120., 160., 90.).unwrap();
+        crate::network::units::switch_player_unit(&w, &mut player, Some(id));
+        id
+    };
     player.last_snapshot = 1;
-    player.shooting = mode != 0;
+    player.shooting = !matches!(mode, 0 | 5);
     (player.x, player.y) = (120., 160.);
     player.rotation = 90.;
     (player.mouse_x, player.mouse_y) = (120., 264.);
     player.weapon_aim = Some((120., 264.));
-    let mut state = respawn::fresh_profile(&w, 1, player.id, id, player.uuid.clone());
+    let mut state = respawn::fresh_profile(&w, 1, player.id, owner, player.uuid.clone());
     (state.x, state.y) = (player.x, player.y);
-    state.core_kind = Some(kind);
+    state.core_kind = Some(if core { kind } else { 35 });
     state.health = 100.;
     state.dead = false;
-    w.player_sessions.insert(id, player.clone());
-    w.players.insert(id, state);
-    w.register_unit_group(id);
+    w.player_sessions.insert(owner, player.clone());
+    w.players.insert(owner, state);
     mounts::accept_input(&w, id, kind, (120., 264.), player.shooting);
     w.game_state
         .extras
@@ -49,9 +57,15 @@ fn flight(kind: i16, mode: u8, restart: bool) -> (Vec<u8>, [usize; 4]) {
     if mode == 3 {
         avatar::update(&w, &NOOP, &player, 1.);
     }
-    assert!(damage_player(&w, &NOOP, id, 100., -1, 0.));
-    assert!(w.players.get(&id).unwrap().dead);
-    assert!(avatar::body(&w, id).is_none());
+    if core {
+        assert!(damage_player(&w, &NOOP, id, 100., -1, 0.));
+    } else {
+        w.enemies.get_mut(&id).unwrap().health = 0.;
+        kill_enemy(&w, &NOOP, id);
+        assert!(!w.enemies.contains_key(&id));
+    }
+    assert!(w.players.get(&owner).unwrap().dead);
+    assert!(avatar::body(&w, owner).is_none());
     let mut world = w;
     world
         .game_state
@@ -65,8 +79,14 @@ fn flight(kind: i16, mode: u8, restart: bool) -> (Vec<u8>, [usize; 4]) {
     out.write_s(kind).unwrap();
     out.write_b(mode).unwrap();
     out.write_i(id).unwrap();
+    out.write_i(
+        world
+            .next_enemy_id
+            .load(std::sync::atomic::Ordering::Relaxed),
+    )
+    .unwrap();
     for tick in 0..72 {
-        if (mode == 2 && tick == 8) || (mode == 4 && tick == 0) {
+        if (matches!(mode, 2 | 7) && tick == 8) || (mode == 4 && tick == 0) {
             crate::network::session::release_player(
                 &world,
                 &NOOP,
@@ -75,9 +95,9 @@ fn flight(kind: i16, mode: u8, restart: bool) -> (Vec<u8>, [usize; 4]) {
                     std::process::id()
                 ))),
                 player.id,
-                id,
+                owner,
             );
-            assert!(!world.players.contains_key(&id));
+            assert!(!world.players.contains_key(&owner));
         }
         if restart && matches!(tick, 11 | 22 | 47) {
             world = std::sync::Arc::new(restarted(&world, "detached pilot", &native));
@@ -87,19 +107,25 @@ fn flight(kind: i16, mode: u8, restart: bool) -> (Vec<u8>, [usize; 4]) {
             mounts::advance_scheduled(&world, &NOOP, 1.);
             advance_destruction(&world, &NOOP, 1.);
         }
+        // Run the normal projectile cleanup before any launch. Leave
+        // rounds at the muzzle once the first projectile is created.
+        if tick == 0 && world.projectiles.is_empty() {
+            crate::network::combat::simulate_projectiles(&world, &NOOP, 1.);
+        }
         let units = world.synced_units();
-        assert!(units.len() <= 1);
-        out.write_bool(!units.is_empty()).unwrap();
-        if units.is_empty() {
+        let body = units.iter().find(|u| u.id == id);
+        out.write_i(units.len() as i32).unwrap();
+        out.write_bool(body.is_some()).unwrap();
+        let Some(u) = body else {
             assert!(!world.game_state.extras.weapons.contains_key(&id));
             assert!(!world.weapon_aims.contains_key(&(false, id)));
             assert_eq!(world.projectiles.len(), counts[3]);
             out.write_i(counts[3] as i32).unwrap();
             return (out, counts);
-        }
-        let u = &units[0];
+        };
         assert_eq!((u.id, u.unit_type), (id, kind));
-        assert!(u.spawned_by_core);
+        assert_eq!(u.spawned_by_core, core);
+        assert!(!matches!(u.authority, UnitAuthority::Player { .. }));
         out.write_bool(matches!(u.authority, UnitAuthority::Player { .. }))
             .unwrap();
         let firing = aim::firing(&world, u, None);
@@ -137,15 +163,22 @@ fn flight(kind: i16, mode: u8, restart: bool) -> (Vec<u8>, [usize; 4]) {
         out.write_f(world.tiles.get(&WALL).unwrap().health).unwrap();
         sync(&world, &mut out);
     }
-    panic!("core ship did not land")
+    panic!("ship did not land")
 }
 
 #[test]
 fn pilot_guns_during_descent() {
     let mut out = Vec::new();
     let mut totals = [0; 4];
-    for kind in [35, 36, 37, 58, 59, 60] {
-        for mode in 0..5 {
+    for kind in targets::TYPES {
+        // The player can possess any of the 20 types (5..8).
+        // Only the six core avatars have a separate body path (0..5).
+        let modes = if matches!(kind, 35..=37 | 58..=60) {
+            0..8
+        } else {
+            5..8
+        };
+        for mode in modes {
             let (data, counts) = flight(kind, mode, false);
             let (restored, _) = flight(kind, mode, true);
             assert_eq!(data.len(), restored.len(), "type={kind} mode={mode}");
@@ -161,7 +194,7 @@ fn pilot_guns_during_descent() {
             out.extend(data);
         }
     }
-    assert_eq!(totals, [1680, 1344, 3360, 72]);
+    assert_eq!(totals, [5040, 3584, 10416, 194]);
     if let Some(dir) = std::env::var_os("OXIDE_FALL_EFFECTS") {
         fs::write(PathBuf::from(dir).join("pilot-guns.bin"), out).unwrap();
     }

@@ -144,14 +144,7 @@ impl Round {
 /// A disconnect or a new core spawn can retire the session before
 /// its previous aircraft reaches the ground.
 pub(crate) fn release_pilot(world: &DynamicWorld, id: i32) {
-    let falling = world
-        .game_state
-        .extras
-        .destruction
-        .lock()
-        .visible_falls()
-        .any(|w| w.unit.id == id);
-    if !falling {
+    if !world.has_falling_unit(id) {
         remove(world, id);
         world.weapon_aims.remove(&(false, id));
     }

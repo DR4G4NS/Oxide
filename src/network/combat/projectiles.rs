@@ -1256,7 +1256,7 @@ fn prune_weapon_aims(world: &DynamicWorld) {
                     .get(&owner.1)
                     .is_some_and(|b| b.health > 0.0)
         } else {
-            world.enemies.contains_key(&owner.1)
+            world.enemies.contains_key(&owner.1) || world.has_falling_unit(owner.1)
         };
         if !alive {
             world.weapon_aims.remove(&owner);

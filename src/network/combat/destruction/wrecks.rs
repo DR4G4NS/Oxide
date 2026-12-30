@@ -19,6 +19,15 @@ impl Wreck {
 }
 
 impl DynamicWorld {
+    pub(in crate::network::combat) fn has_falling_unit(&self, id: i32) -> bool {
+        self.game_state
+            .extras
+            .destruction
+            .lock()
+            .visible_falls()
+            .any(|w| w.unit.id == id)
+    }
+
     /// Privileged writes use the same detached turn as the controller.
     /// Keep the last published frame visible while resolving a status or
     /// a campaign unlock. A property edit must not reorder other impacts.

@@ -304,6 +304,15 @@ pub(super) enum CoreHit {
     LethalStatus,
 }
 
+/// The unit-level trigger and aim survive a controller change, even
+/// on unarmed craft. A pilot can send a final input between unit turns.
+fn keep_pilot_input(world: &DynamicWorld, body: &mut EnemyUnit, session: &SessionPlayer) {
+    let aim = super::aim::focus(world, body.id, Some(session));
+    let shooting = super::aim::firing(world, body, Some(session));
+    body.restored_activity = crate::network::units::activity::Activity::cold(shooting, None);
+    world.weapon_aims.insert((false, body.id), aim);
+}
+
 pub(super) fn apply_core_hit(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
@@ -380,11 +389,7 @@ pub(super) fn apply_core_hit(
         if let Some(session) = final_session.filter(|s| s.controlled_unit == ControlledUnit::Core) {
             if let Some(mut body) = super::avatar::body_for(world, &session, profile.clone()) {
                 body.health = body_health;
-                let aim = super::aim::focus(world, unit_id, Some(&session));
-                let shooting = super::aim::firing(world, &body, Some(&session));
-                body.restored_activity =
-                    crate::network::units::activity::Activity::cold(shooting, None);
-                world.weapon_aims.insert((false, unit_id), aim);
+                keep_pilot_input(world, &mut body, &session);
                 super::destruction::avatar_death(world, out, &body);
             }
         }
@@ -1898,7 +1903,14 @@ pub(super) fn safe_death(
 }
 
 pub(super) fn remove_body(world: &DynamicWorld, target_id: i32) -> Option<EnemyUnit> {
-    let (_, removed) = world.enemies.remove(&target_id)?;
+    let (_, mut removed) = world.enemies.remove(&target_id)?;
+    if matches!(removed.authority, UnitAuthority::Player { .. }) {
+        if let Some(pilot) =
+            crate::network::units::controller::controlling_session_for_unit(world, target_id)
+        {
+            keep_pilot_input(world, &mut removed, &pilot);
+        }
+    }
     world.game_state.extras.destruction.lock().final_positions[0]
         .insert(target_id, (removed.x, removed.y));
     super::guidance::removed(world, &removed);

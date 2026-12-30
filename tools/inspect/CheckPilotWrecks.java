@@ -6,10 +6,10 @@ import mindustry.core.Version;
 import mindustry.game.Team;
 import mindustry.gen.*;
 
-/** Observe the former core body after Player.clearUnit, through impact. */
+/** Observe the former aircraft after Player.clearUnit, through impact. */
 final class CheckPilotWrecks {
     final CheckFallingEffects trace = new CheckFallingEffects();
-    int cases, samples, firing, mounts, rounds, healed;
+    int cases, samples, firing, mounts, rounds, healed, other;
 
     void scenario(DataInputStream in) throws Exception {
         CheckFieldTurns.ocean();
@@ -27,7 +27,7 @@ final class CheckPilotWrecks {
         int kind = in.readShort(), mode = in.readUnsignedByte(), id = in.readInt();
         Unit u = Vars.content.unit(kind).create(Team.sharded);
         u.id = id;
-        u.spawnedByCore = true;
+        u.spawnedByCore = mode < 5;
         u.set(120, 160);
         u.rotation = 90;
         u.health = 100;
@@ -42,18 +42,23 @@ final class CheckPilotWrecks {
         u.snapSync();
         u.updateLastPosition();
         u.aim(120,264);
-        u.controlWeapons(mode != 0, mode != 0);
+        boolean held = mode != 0 && mode != 5;
+        u.controlWeapons(held, held);
         arc.math.Mathf.rand.setSeed(8761 + kind);
         if(mode == 3) for(var m : u.mounts) m.weapon.update(u, m);
         trace.net.uid = id;
         trace.net.sequence = 0;
-        u.damagePierce(100f);
+        if(mode < 5) u.damagePierce(100f);
+        else u.kill();
         if(!u.dead || !p.dead() || !u.isAdded()) throw new AssertionError("death " + kind);
         p.update();
         arc.math.Mathf.rand.setSeed(7812 + kind);
+        var ids = mindustry.entities.EntityGroup.class.getDeclaredField("lastId");
+        ids.setAccessible(true);
+        ids.setInt(null, in.readInt());
         for(int t=0; t<72; t++){
             trace.where = kind + "/" + mode + " tick=" + t;
-            if(mode == 2 && t == 8 || mode == 4 && t == 0) p.remove();
+            if((mode == 2 || mode == 7) && t == 8 || mode == 4 && t == 0) p.remove();
             if(t > 0){
                 Vars.state.updateId++;
                 Vars.state.teams.updateTeamStats();
@@ -62,11 +67,14 @@ final class CheckPilotWrecks {
                 u.update();
                 if(p.isAdded()) p.update();
             }
+            int total = in.readInt();
+            trace.check("lifecycle", u.isAdded() ? 1 : 12, trace.net.sequence);
             boolean present = in.readBoolean();
-            if(u.isAdded() != present || Groups.unit.size() != (present ? 1 : 0))
-                throw new AssertionError(trace.where + " roster");
+            if(u.isAdded() != present || Groups.unit.size() != total)
+                throw new AssertionError(trace.where + " roster expected " + total + " actual " + Groups.unit.size());
             if(!present){
                 trace.check("impact", in.readInt(), Groups.bullet.size());
+                other += total;
                 rounds += Groups.bullet.size();
                 if(wall.health > 40f) healed++;
                 cases++;
@@ -97,7 +105,9 @@ final class CheckPilotWrecks {
             CheckFallingSave.context = trace.where;
             var random = arc.math.Mathf.rand;
             long a = random.seed0, b = random.seed1;
-            CheckFallingSave.sync(in, true);
+            int cursor = ids.getInt(null);
+            CheckFallingSave.sync(in, true, true);
+            ids.setInt(null, cursor);
             random.setState(a,b);
             samples++;
             if(u.isShooting) firing++;
@@ -114,9 +124,9 @@ final class CheckPilotWrecks {
             Vars.net = net;
         }
         String label = "pilot wrecks cases=" + cases + " samples=" + samples +
-            " firing=" + firing + " mounts=" + mounts + " rounds=" + rounds + " healed=" + healed;
-        if(cases != 30 || samples != 1680 || firing != 1344 || mounts != 3360 ||
-            rounds != 72 || healed != 12 || CheckFallingSave.replicated != samples ||
+            " firing=" + firing + " mounts=" + mounts + " rounds=" + rounds + " healed=" + healed + " other=" + other + " syncs=" + CheckFallingSave.replicated;
+        if(cases != 90 || samples != 5040 || firing != 3584 || mounts != 10416 ||
+            rounds != 194 || healed != 18 || other != 6 || CheckFallingSave.replicated != 5172 ||
             CheckFallingSave.mounts != mounts || !trace.errors.isEmpty())
             throw new AssertionError(label + " " + trace.errors);
         System.out.println("OK " + label);
