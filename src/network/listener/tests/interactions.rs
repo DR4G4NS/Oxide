@@ -38,6 +38,7 @@ fn configure_and_rotate_calls_check_ownership_before_filters_and_undo_private_pr
         (430, Some(message)),
         (229, Some(vec![10, 1])),
         (377, Some(vec![5, 6, 0, 10])),
+        (377, Some(vec![5, 6, 0, 0])),
         (262, Some(vec![1, 0, 22, 0, 18])),
         (420, Some(vec![1, 4, 9, 8, 3])),
         (319, Some(vec![1, 0, 32, 0, 18])),
@@ -110,6 +111,22 @@ fn configure_and_rotate_calls_check_ownership_before_filters_and_undo_private_pr
             replacement::set_block(&w, AT, block, team, 0).unwrap();
             if command {
                 w.tiles.get_mut(&AT).unwrap().factory_command = Some(7);
+            }
+            // A wrong UnitType and an out-of-range Integer can both
+            // deselect the plan, with different effects on the order.
+            let plan = block == 377 && matches!(config.as_deref(), Some([1, ..] | [5, 6, ..]));
+            if plan {
+                let mut factory = w.tiles.get_mut(&AT).unwrap();
+                if matches!(config.as_deref(), Some([1, ..])) {
+                    factory.config = crate::network::wire::tile_config::factory_plan_config(-1);
+                }
+                if config.as_deref() == Some(&[5, 6, 0, 0][..]) {
+                    // Reselect using the same UnitType. A successful call
+                    // still reaches other players even with no mutation.
+                    factory.config = vec![5, 6, 0, 0];
+                }
+                factory.factory_command = Some(0);
+                factory.production_progress = 12.5;
             }
             if config.as_deref() == Some(&[12, 255, 255, 255, 255][..]) {
                 w.tiles.get_mut(&AT).unwrap().config = vec![5, 0, 0, 1];
@@ -195,12 +212,16 @@ fn configure_and_rotate_calls_check_ownership_before_filters_and_undo_private_pr
                 assert_eq!(tile.factory_command, Some(if permit { id } else { 7 }));
                 data.write_b(tile.factory_command.unwrap()).unwrap();
             }
+            if plan {
+                data.write_b(tile.factory_command.unwrap_or(255)).unwrap();
+                data.write_f(tile.production_progress).unwrap();
+            }
             fixtures += 1;
         }
     }
     assert_eq!(
         (fixtures, filter_calls, rejected, forwarded),
-        (1297, 1065, 712, 545)
+        (1329, 1089, 732, 557)
     );
     if let Some(dir) = std::env::var_os("OXIDE_RPC_FIXTURES") {
         std::fs::write(

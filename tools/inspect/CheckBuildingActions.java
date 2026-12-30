@@ -98,6 +98,14 @@ public final class CheckBuildingActions {
         byte[] obj = blob(in);
         boolean command = obj[0]==23 || obj[0]==5 && obj[1]==16;
         if (command) build.configured(null,Vars.content.unitCommand(7));
+        boolean plan = block == 377 && (obj[0] == 1 || (obj[0] == 5 && obj[1] == 6));
+        if (plan) {
+            var factory = (mindustry.world.blocks.units.UnitFactory.UnitFactoryBuild)build;
+            if (obj[0] == 1) factory.configured(null, -1);
+            if (Arrays.equals(obj, new byte[]{5, 6, 0, 0})) factory.configured(null, UnitTypes.dagger);
+            factory.configured(null, Vars.content.unitCommand(0));
+            factory.progress = 12.5f;
+        }
         if (Arrays.equals(obj, new byte[]{12, -1, -1, -1, -1})) build.configured(null, Items.lead);
         out.write(obj);
         Packet p = Net.newPacket((byte)id);
@@ -120,6 +128,15 @@ public final class CheckBuildingActions {
         var buffer = new ByteArrayOutputStream();
         TypeIO.writeObject(new Writes(new DataOutputStream(buffer)), build.config());
         compare("current config", blob(in), buffer.toByteArray(), 0);
+        if (plan) {
+            var factory = (mindustry.world.blocks.units.UnitFactory.UnitFactoryBuild)build;
+            int expectedId = in.readUnsignedByte();
+            float progress = in.readFloat();
+            int actual = factory.command == null ? 255 : factory.command.id;
+            if (expectedId != actual || progress != factory.progress)
+                throw mismatch("factory order/progress Rust=" + expectedId + "/" + progress
+                    + " JAR=" + actual + "/" + factory.progress);
+        }
         if (command) {
             var actual = build instanceof mindustry.world.blocks.units.UnitFactory.UnitFactoryBuild f ?
                 f.command : ((mindustry.world.blocks.units.Reconstructor.ReconstructorBuild)build).command;

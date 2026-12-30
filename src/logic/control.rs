@@ -8,8 +8,8 @@ use crate::{
         buildings::{config, payload_conveyor},
         economy::{assembler_plan, assembler_tier, reconstructor_upgrade},
         wire::tile_config::{
-            apply_authorized_config, control_door, factory_plan_config, resolved_unit_factory_plan,
-            unit_factory_plan,
+            apply_authorized_config, apply_live_config, control_door, interaction,
+            resolved_unit_factory_plan,
         },
         world::{CarriedPayload, DynamicTile},
     },
@@ -146,25 +146,18 @@ impl WorldView<'_> {
         }
     }
 
-    fn copied_config(&self, source: i32, target: &DynamicTile) -> Option<Vec<u8>> {
-        let source = self.world.tiles.get(&source)?.clone();
-        // UnitFactory.config() returns an Integer plan, while its @config
-        // sensor returns the corresponding UnitType. Copy the original type.
-        if matches!(source.block,377..=379|386..=388) && matches!(target.block, 377..=379) {
-            let plan = resolved_unit_factory_plan(source.block, &source.config)
-                .map_or(-1, |(plan, _)| plan);
-            let bytes = factory_plan_config(plan);
-            return Some(if unit_factory_plan(target.block, &bytes).is_some() {
-                bytes
-            } else {
-                factory_plan_config(-1)
-            });
-        }
-        let obj = content_config(&source);
-        if obj == LObject::Null {
+    fn copied_config(&self, source: i32) -> Option<Vec<u8>> {
+        let source = self.world.tiles.get(&source)?;
+        // config() can have a different type than the @config sensor.
+        // Include non-content sources for factory commands, integer plans
+        // and the dummy's settings. Never fetch code from a processor.
+        if block_stats(source.block).logic_config == 0
+            && !matches!(source.block,380..=383|389..=392|419|420)
+        {
             return None;
         }
-        selection(block_stats(target.block).logic_config, &obj)
+        let value = interaction::value(&source).ok()?;
+        (value != [0]).then_some(value)
     }
 
     pub(super) fn control_config(&self, target: &LVar, value: &LVar, privileged: bool) {
@@ -186,22 +179,16 @@ impl WorldView<'_> {
             return;
         }
         let mask = block_stats(tile.block).logic_config;
-        if mask == 0 {
+        if mask == 0 && tile.block != crate::network::buildings::dummy::BLOCK {
             return;
         }
-        let Some(mut data) = (match value.objval {
-            LObject::Building(pos) => self.copied_config(pos, &tile),
+        let Some(data) = (match value.objval {
+            LObject::Building(pos) => self.copied_config(pos),
             _ => selection(mask, &value.objval),
         }) else {
             return;
         };
-        if matches!(tile.block, 377..=379)
-            && matches!(data.as_slice(), [5, 6, _, _])
-            && unit_factory_plan(tile.block, &data).is_none()
-        {
-            data = factory_plan_config(-1);
-        }
-        if apply_authorized_config(self.world, &tile, &data) {
+        if apply_live_config(self.world, &tile, &data) {
             self.changed()
         }
     }

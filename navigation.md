@@ -764,9 +764,9 @@ reclaiming a derelict belt. 160.9 reduces it modulo four. Run
 `cargo test --locked --lib build_plan_directions -- --test-threads=1`.
 
 [CheckBuildingActions](tools/inspect/CheckBuildingActions.java) invokes
-the generated rotate and configure handlers 1,297 times. It checks the
-ownership gate before the rate limit, the 1,065 calls to the action filter,
-712 private corrections, 545 forwarded requests, and the current
+the generated rotate and configure handlers 1,329 times. It checks the
+ownership gate before the rate limit, the 1,089 calls to the action filter,
+732 private corrections, 557 forwarded requests, and the current
 configuration for 57 block types. Cases include linked tiles, references
 to buildings, dead players, editor mode, repeated actions and a shared
 40-request window. For 14 unit blocks, the fixture sends all ten commands
@@ -774,7 +774,18 @@ through the current content type and the legacy UnitCommand tag. The
 mixed survival clients predict changes to two switches, a factory and
 an enemy reconstructor. They check which player receives each correction
 and forward, then verify the resulting configurations and a periodic
-storage snapshot more than 360 ticks later.
+storage snapshot more than 360 ticks later. An air factory sees two
+selections of Mono followed by a request for Mega. The observer receives
+all three. Both clients must see no recipe and the mine command.
+
+[CheckSettings](tools/inspect/CheckSettings.java) compares the native
+building records after 12,688 `control config` instructions, including
+3,448 copies from other buildings. A processor can copy a plan index
+from another factory, a command from a reconstructor, the integer from
+an illuminator or the five settings of a target dummy. A unit that the
+factory cannot build can still accept its current order. Run
+`cargo test --locked --lib logic_control_settings factory_choices -- --test-threads=1`
+for the [fixture](src/logic/tests/control/copies.rs) and the save checks.
 
 [CheckItemActions](tools/inspect/CheckItemActions.java) submits 10,560
 pickup and deposit requests through the generated handlers. It covers

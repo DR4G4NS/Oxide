@@ -1146,7 +1146,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckPayloadSources", f"OK sandbox payloads build={target.build} ticks=7050 bodies=13530 options=12408")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "logic_control_settings_are_typed_and_readable_after_execution",
-        ], "CheckSettings", f"OK Logic control build={target.build} changes=34713 rotations=56 colors=1248 enabled=2400 commands=154")
+        ], "CheckSettings", f"OK Logic control build={target.build} changes=34713 rotations=56 colors=1248 enabled=2400 commands=154 controls=12688 copies=3448")
         fixture_probe(jar_path, tmp_path, "OXIDE_TURRET_FIXTURES", [
             "turret_stacks_preserve_order_across_sync_reload_and_repeated_deliveries",
         ], "CheckTurretStacks", f"OK turret stacks build={target.build} blocks=26 ticks=8160 frames=69")
@@ -1592,7 +1592,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckPlanPreviews", f"OK plan previews build={target.build} requests=17 polls=14 frames=162 empty=54 plans=7102")
         fixture_probe(jar_path, tmp_path, "OXIDE_RPC_FIXTURES", [
             "configure_and_rotate_calls_check_ownership_before_filters_and_undo_private_predictions",
-        ], "CheckBuildingActions", f"OK building actions build={target.build} cases=1297 filters=1065 undos=712 forwarded=545")
+        ], "CheckBuildingActions", f"OK building actions build={target.build} cases=1329 filters=1089 undos=732 forwarded=557")
         fixture_probe(jar_path, tmp_path, "OXIDE_TRANSFER_FIXTURES", [
             "player_inventory_calls_preserve_request_filter_and_campaign_quantities",
             "deposit_cooldowns_share_one_window_across_live_rule_edits",

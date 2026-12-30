@@ -645,7 +645,7 @@ end"""
                 role = "undo" if build == current_build else "forward"
                 if args.mode == "survival" and f"SMOKE_OK switches client={build} received={role} " not in text:
                     raise RuntimeError(f"missing switch prediction trace for {build}")
-                if args.mode == "survival" and f"SMOKE_OK commands client={build} received={role} orders=4/7 " not in text:
+                if args.mode == "survival" and f"SMOKE_OK commands client={build} received={role} orders=4/7 plans=3 selected=-1 " not in text:
                     raise RuntimeError(f"missing factory and reconstructor orders for {build}")
                 if args.mode == "survival" and f"SMOKE_OK source client={build} " not in text:
                     raise RuntimeError(f"missing live source trace for {build}")

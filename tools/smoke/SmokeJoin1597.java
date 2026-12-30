@@ -1167,7 +1167,7 @@ public final class SmokeJoin1597 {
         int mirrored, energy, temperature, arrivals, landed;
         float charge;
         float filled;
-        int orderReplies;
+        int orderReplies, plans;
         int logicSamples, firstReading = -1, lastReading, copper;
         boolean logicVerified;
 
@@ -1254,10 +1254,24 @@ public final class SmokeJoin1597 {
             }
         }
 
+        void reconciled() {
+            if (corrections == 1 && orderReplies == 1 && plans == 3 && linkedLaser) correctedAt = elapsed;
+        }
+
+        void plan(mindustry.gen.Building building, Object value) {
+            var expected = plans < 2 ? mindustry.content.UnitTypes.mono : mindustry.content.UnitTypes.mega;
+            if (plans >= 3 || value != expected || command(building) != 4
+                    || !Integer.valueOf(plans < 2 ? 1 : -1).equals(building.config()))
+                throw new AssertionError("factory plan " + plans + " value=" + value
+                    + " index=" + building.config() + " command=" + command(building));
+            plans++;
+            reconciled();
+        }
+
         void laserChanged() {
             for (int pos : new int[]{laser, oldEnd, newEnd}) laserState(pos, Vars.world.build(pos), true);
             linkedLaser = true;
-            if (corrections == 1 && orderReplies == 1) correctedAt = elapsed;
+            reconciled();
         }
 
         void predict(arc.net.Connection connection) {
@@ -1294,6 +1308,21 @@ public final class SmokeJoin1597 {
                 connection.sendTCP(packet);
                 building.configured(null, packet.value);
                 if (command(building) != 4) throw new AssertionError("command prediction at " + pos);
+            }
+            if (requester) {
+                // The second Mono is a repeat. Mega cannot be built here
+                // but does accept the existing mine order.
+                var building = Vars.world.build(factory);
+                for (var unit : new mindustry.type.UnitType[]{
+                        mindustry.content.UnitTypes.mono, mindustry.content.UnitTypes.mono,
+                        mindustry.content.UnitTypes.mega}) {
+                    var packet = new mindustry.gen.TileConfigCallPacket();
+                    packet.build = building;
+                    packet.value = unit;
+                    connection.sendTCP(packet);
+                    building.configured(null, unit);
+                    plan(building, unit);
+                }
             }
             for (int pos : new int[]{own, foreign}) {
                 var building = Vars.world.build(pos);
@@ -1343,13 +1372,19 @@ public final class SmokeJoin1597 {
                     return;
                 }
                 if (packet.build != null && (packet.build.pos() == factory || packet.build.pos() == upgrade)) {
+                    if (packet.value instanceof mindustry.type.UnitType && packet.build.pos() == factory) {
+                        if (requester || orderReplies != 1) throw new AssertionError("unexpected plan echo");
+                        packet.handleClient();
+                        plan(packet.build, packet.value);
+                        return;
+                    }
                     if (++orderReplies != 1 || packet.build.pos() != (requester ? upgrade : factory)
                             || packet.value != Vars.content.unitCommand(requester ? 7 : 4))
                         throw new AssertionError("unexpected unit command correction " + packet.value);
                     packet.handleClient();
                     if (command(Vars.world.build(factory)) != 4 || command(Vars.world.build(upgrade)) != 7)
                         throw new AssertionError("unit command predictions did not converge");
-                    if (corrections == 1 && linkedLaser) correctedAt = elapsed;
+                    reconciled();
                     return;
                 }
                 if (packet.build == null || packet.build.pos() != own && packet.build.pos() != foreign) return;
@@ -1359,7 +1394,7 @@ public final class SmokeJoin1597 {
                 packet.handleClient();
                 if (Vars.world.build(own).enabled || !Vars.world.build(foreign).enabled)
                     throw new AssertionError("switch predictions did not converge");
-                if (orderReplies == 1 && linkedLaser) correctedAt = elapsed;
+                reconciled();
             } catch (Throwable error) {
                 failure = error;
                 done.countDown();
@@ -1597,6 +1632,9 @@ public final class SmokeJoin1597 {
                         if (block.id != (pos == factory ? 378 : 380) || command(build) != expected
                                 || command(Vars.world.build(pos)) != expected)
                             throw new AssertionError("unit command reverted at " + pos);
+                        if (pos == factory && (plans != 3 || !Integer.valueOf(-1).equals(build.config())
+                                || !Integer.valueOf(-1).equals(Vars.world.build(factory).config())))
+                            throw new AssertionError("deselected factory plan returned");
                         flow |= pos == factory ? 128 : 256;
                         continue;
                     }
@@ -1727,7 +1765,7 @@ public final class SmokeJoin1597 {
             System.out.println("SMOKE_OK switches client=" + Version.buildString()
                 + " received=" + (requester ? "undo" : "forward") + " ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK commands client=" + Version.buildString()
-                + " received=" + (requester ? "undo" : "forward") + " orders=4/7 ticks=" + (elapsed - correctedAt));
+                + " received=" + (requester ? "undo" : "forward") + " orders=4/7 plans=" + plans + " selected=-1 ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK source client=" + Version.buildString()
                 + " water=5000/10000/0 slag=320 ticks=" + elapsed);
             System.out.println("SMOKE_OK flow client=" + Version.buildString()

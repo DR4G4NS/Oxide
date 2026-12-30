@@ -139,24 +139,14 @@ pub(crate) fn process(
                     sent = config;
                 }
             }
-            let deselect;
-            if matches!(tile.block, 377..=379)
-                && factory_plan_configured(config)
-                && unit_factory_plan(tile.block, config).is_none()
-                && scalar_object(config)
-            {
-                // Factory UI accepts both a unit and an index. An unknown
-                // plan (even a valid unit of another factory) clears it.
-                deselect = factory_plan_config(-1);
-                config = &deselect;
-            }
-            let changed = !empty_source && apply_authorized_config(world, &tile, config);
+            let changed = !empty_source && apply_live_config(world, &tile, config);
             if !changed && !empty_source {
                 // Unhandled scalar types have no effect on the receiving
                 // block. The generated RPC still relays them. Keep validation
                 // for restricted content, compressed programs and arrays.
                 let forward = if valid_tile_config(tile.block, config) {
                     value(&tile)? == config
+                        || matches!(tile.block, 377..=379) && factory_plan_configured(config)
                         || matches!(tile.block,377..=383|386..=392)
                             && decode_unit_command_config(config).is_some()
                 } else {

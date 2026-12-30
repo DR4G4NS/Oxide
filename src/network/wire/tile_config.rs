@@ -242,6 +242,62 @@ pub(crate) fn apply_tile_config(
     apply_authorized_config(world, &tile, config)
 }
 
+/// Network and processor requests can name a valid UnitType that has no
+/// recipe here, or an out-of-range integer. The saved selection is -1 in
+/// both cases. Keep the original request until the order is resolved.
+pub(crate) fn apply_live_config(world: &DynamicWorld, tile: &DynamicTile, input: &[u8]) -> bool {
+    let foreign_plan = matches!(tile.block, 377..=379)
+        && unit_factory_plan(tile.block, input).is_none()
+        && match input {
+            [1, _, _, _, _] => true,
+            [5, 6, hi, lo] => {
+                crate::game::content::valid_content_id(6, i16::from_be_bytes([*hi, *lo]))
+            }
+            _ => false,
+        };
+    if foreign_plan {
+        configure(world, tile, &factory_plan_config(-1), input)
+    } else {
+        apply_authorized_config(world, tile, input)
+    }
+}
+
+fn select_plan(tile: &mut DynamicTile, config: &[u8], input: &[u8]) -> bool {
+    let previous = resolved_unit_factory_plan(tile.block, &tile.config);
+    let next = unit_factory_plan(tile.block, config);
+    let prior = configured_unit_command(tile);
+    let mut changed = tile.config != config;
+    // The integer overload compares the original index. The UnitType
+    // overload checks the resolved index and the requested unit's orders.
+    let reset = match input {
+        [1, a, b, c, d] => {
+            i32::from_be_bytes([*a, *b, *c, *d])
+                != previous.map_or(-1, |(index, _)| i32::from(index))
+        }
+        _ => previous != next,
+    };
+    let command = if reset {
+        let unit = match input {
+            [5, 6, hi, lo] => Some(i16::from_be_bytes([*hi, *lo])),
+            _ => next.map(|(_, kind)| kind),
+        };
+        changed |= tile.production_progress != 0.;
+        tile.production_progress = 0.;
+        prior.filter(|cmd| {
+            unit.and_then(crate::game::unit_types::unit_stats)
+                .is_some_and(|s| *cmd < 32 && s.commands & (1 << *cmd) != 0)
+        })
+    } else {
+        prior
+    };
+    tile.factory_command = command;
+    if changed {
+        tile.config.clear();
+        tile.config.extend_from_slice(config);
+    }
+    changed || command != prior
+}
+
 /// Called after the player interaction gate or a processor link check.
 /// Configuration types and live world restrictions apply to both callers.
 pub(crate) fn apply_authorized_config(
@@ -249,6 +305,10 @@ pub(crate) fn apply_authorized_config(
     tile: &DynamicTile,
     config: &[u8],
 ) -> bool {
+    configure(world, tile, config, config)
+}
+
+fn configure(world: &DynamicWorld, tile: &DynamicTile, config: &[u8], input: &[u8]) -> bool {
     if !valid_tile_config(tile.block, config) {
         return false;
     }
@@ -316,6 +376,9 @@ pub(crate) fn apply_authorized_config(
         drop(live);
         return power_nodes::apply_configuration(world, tile.position, config) || submitted;
     }
+    if matches!(live.block, 377..=379) {
+        return select_plan(&mut live, config, input);
+    }
     if live.config == config {
         return false;
     }
@@ -330,21 +393,6 @@ pub(crate) fn apply_authorized_config(
     }
     if matches!(live.block, 406 | 407) && config != [0] {
         live.production_progress = 0.0;
-    }
-    if matches!(live.block, 377..=379) {
-        let previous = resolved_unit_factory_plan(live.block, &live.config);
-        let next = unit_factory_plan(live.block, config);
-        let mut command = configured_unit_command(&live);
-        if previous != next {
-            live.production_progress = 0.;
-            command = command.filter(|cmd| {
-                next.is_some_and(|(_, kind)| {
-                    crate::game::unit_types::unit_stats(kind)
-                        .is_some_and(|s| *cmd < 32 && s.commands & (1 << *cmd) != 0)
-                })
-            });
-        }
-        live.factory_command = command;
     }
     if matches!(live.block, 431 | 446) {
         match config {

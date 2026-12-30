@@ -1,3 +1,4 @@
+mod copies;
 use super::*;
 use crate::{
     game::content::{block_stats, valid_content_id},
@@ -186,6 +187,7 @@ fn logic_control_settings_are_typed_and_readable_after_execution() {
     colors(&view, &mut data);
     doors(&view, &mut data);
     commands(&view, &mut data);
+    copies::append(&view, &mut data);
     if let Some(dir) = std::env::var_os("OXIDE_BUILDING_FIXTURES") {
         std::fs::write(std::path::Path::new(&dir).join("logic-settings.bin"), data).unwrap();
     }
