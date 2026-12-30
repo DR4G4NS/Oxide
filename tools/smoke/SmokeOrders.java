@@ -18,7 +18,7 @@ import mindustry.gen.*;
 
 /** Observe the same CommandAI on both sides of a PvP match. Neither client
  * simulates the controller. Only movement of the target comes from input. */
-final class SmokeOrders {
+final class SmokeOrders implements SmokeJoin1597.OrderProbe {
     final Path folder;
     private final String core;
     private final boolean cargo;
@@ -50,7 +50,7 @@ final class SmokeOrders {
                 + " ticks=" + elapsed + " blocks=" + blocks, failure);
     }
 
-    synchronized boolean packet(Object packet) {
+    public synchronized boolean packet(Object packet) {
         try {
             if (packet instanceof StateSnapshotCallPacket state) {
                 state.handled();
@@ -92,7 +92,7 @@ final class SmokeOrders {
         return true;
     }
 
-    synchronized void entity(SmokeJoin1597.Entities frame) {
+    public synchronized void entity(SmokeJoin1597.Entities frame) {
         if (failure != null) return;
         try {
             Player me = frame.players.get(Vars.player.id);
@@ -225,7 +225,7 @@ final class SmokeOrders {
         meet("dropped");
     }
 
-    void run(Client client) throws Exception {
+    public void run(Client client) throws Exception {
         until("join", () -> pilot != null);
         meet("ready");
         if (cargo) pickup(client);

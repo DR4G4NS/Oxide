@@ -121,6 +121,12 @@ public final class SmokeJoin1597 {
             throw new AssertionError("client cannot load the complete world", error);
         }
     }
+    interface OrderProbe {
+        void entity(Entities frame);
+        boolean packet(Object packet);
+        void run(Client client) throws Exception;
+    }
+
     /** Read complete Syncc batches, including unrelated players, units,
      * weather and puddles. Every record must consume its own wire layout. */
     static final class Entities {
@@ -259,7 +265,7 @@ public final class SmokeJoin1597 {
         }
     }
 
-    private static int[] coreInventory(StateSnapshotCallPacket packet) {
+    static int[] coreInventory(StateSnapshotCallPacket packet) {
         try {
             var input = new java.io.DataInputStream(new java.io.ByteArrayInputStream(packet.coreData));
             var reads = arc.util.io.Reads.get(input);
@@ -2051,7 +2057,8 @@ public final class SmokeJoin1597 {
         Mixed peers = mixed ? new Mixed(sandbox) : null;
         RouterTrace router = mixed && !sandbox ? new RouterTrace(builder) : null;
         SmokeContest contest = role.startsWith("contest-") ? new SmokeContest(args) : null;
-        SmokeOrders orders = role.startsWith("orders-") ? new SmokeOrders(args) : null;
+        OrderProbe orders = role.startsWith("orders-") ? new SmokeOrders(args)
+            : role.startsWith("assist-") ? new SmokeAssist(args) : null;
         SmokePilot pilot = role.startsWith("pilot-") ? new SmokePilot(args) : null;
         boolean delayed = args.length>1 && args[1].equals("handoff");
         int connectPort = contest != null ? Integer.parseInt(args[4])
