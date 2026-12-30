@@ -178,6 +178,7 @@ fn startup_reseeds_sector_rates_while_named_slots_retain_the_partial_window() {
             pos: 3,
             generation: 5,
             item: 0,
+            retired_priority: None,
         });
         f.timers[0] = 0.625;
         let mut json: serde_json::Value =

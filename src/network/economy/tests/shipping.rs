@@ -1,6 +1,7 @@
 //! Byte-for-byte freight replays. CheckShipping replays the same inputs
 //! using the stock buildings, payloads, sector statistics and universe.
 mod flight;
+mod pending;
 mod rates;
 use super::{ducts::record, erekir_test_world, erekir_tile, sorter_config};
 use crate::{

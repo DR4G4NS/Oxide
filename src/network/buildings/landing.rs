@@ -23,6 +23,7 @@ use crate::{
 };
 mod shipping;
 use serde::{Deserialize, Serialize};
+pub(super) use shipping::retire;
 #[cfg(test)]
 use std::collections::HashMap;
 use std::io::{Cursor, Result};
@@ -376,9 +377,9 @@ impl Turns {
         } else {
             None
         };
-        if owner.is_some() && !self.started {
+        if let Some(owner) = owner.filter(|_| !self.started) {
             self.started = true;
-            self.queue = shipping::Queue::advance(world, out, dt);
+            self.queue = shipping::Queue::advance(world, out, dt, owner);
         }
         let Some(s) = pad(block) else {
             return false;
@@ -445,16 +446,20 @@ impl Turns {
             }
         }
         let mut landed = false;
+        let mut reserve = None;
         if let Some(item) = state.ready(&live) {
             if Some(team) != owner {
                 state.begin_descent(item);
                 landed = true;
-            } else if let Some(queue) = &mut self.queue {
-                queue.request(pos, generation, item);
+            } else if let Some(queue) = &self.queue {
+                reserve = Some((queue, item));
             }
         }
         live.building_data = Some(Box::new(BuildingData::Landing(state)));
         drop(live);
+        if let Some((queue, item)) = reserve {
+            queue.request(world, pos, generation, item);
+        }
         if arrival >= 0 {
             // The headless descent makes a cooling-effect roll on every
             // update including touchdown. It shares the global Arc RNG.
@@ -464,12 +469,6 @@ impl Turns {
             notify(out, pos);
         }
         true
-    }
-
-    pub(crate) fn finish(self, world: &DynamicWorld) {
-        if let Some(queue) = self.queue {
-            queue.finish(world);
-        }
     }
 }
 
@@ -493,6 +492,5 @@ pub(crate) fn advance(
         let energy = power.get(&tile.position).copied().unwrap_or(0.);
         changed |= turns.update(world, out, &tile, dt, energy);
     }
-    turns.finish(world);
     changed
 }

@@ -12,10 +12,30 @@ pub(super) fn unlocked(world: &DynamicWorld, item: i16) -> bool {
 
 pub(super) struct Queue {
     ready: [bool; ITEMS],
-    waiting: Vec<Request>,
+}
+
+/// The queue holds the old building object. A final configuration
+/// change cancels its request, but removal alone keeps its priority.
+pub(in crate::network::buildings) fn retire(world: &DynamicWorld, tile: &super::DynamicTile) {
+    let mut progress = world.game_state.extras.campaign.lock();
+    if let Some(f) = progress.freight() {
+        f.waiting.retain_mut(|r| {
+            if r.pos != tile.position || r.generation != tile.generation {
+                return true;
+            }
+            if config::selected_item(&tile.config).flatten() != Some(r.item) {
+                return false;
+            }
+            r.retired_priority = Some(Landing::of(tile).priority);
+            true
+        });
+    }
 }
 
 fn priority(world: &DynamicWorld, request: Request) -> Option<i32> {
+    if let Some(rank) = request.retired_priority {
+        return Some(rank);
+    }
     let tile = world.tiles.get(&request.pos)?;
     (tile.generation == request.generation
         && tile.block == 428
@@ -23,25 +43,43 @@ fn priority(world: &DynamicWorld, request: Request) -> Option<i32> {
     .then(|| Landing::of(&tile).priority)
 }
 
-fn update(world: &DynamicWorld, request: Request, priority: i32, arrive: bool) -> bool {
-    let Some(mut tile) = world.tiles.get_mut(&request.pos).filter(|t| {
-        t.generation == request.generation
-            && t.block == 428
-            && config::selected_item(&t.config).flatten() == Some(request.item)
-    }) else {
-        return false;
-    };
-    let mut pad = Landing::of(&tile);
-    pad.priority = priority;
-    if arrive {
-        pad.begin_descent(request.item);
+fn rerank(world: &DynamicWorld, request: Request, priority: i32) {
+    if request.retired_priority.is_some() {
+        return;
     }
+    if let Some(mut tile) = world
+        .tiles
+        .get_mut(&request.pos)
+        .filter(|t| t.generation == request.generation && t.block == 428)
+    {
+        let mut pad = Landing::of(&tile);
+        pad.priority = priority;
+        tile.building_data = Some(Box::new(BuildingData::Landing(pad)));
+    }
+}
+
+/// LandingPadLanded names a tile. Its current occupant, if any, reads
+/// its own configuration and resets the timer for the item it accepts.
+fn deliver(world: &DynamicWorld, pos: i32, owner: u8) -> Option<i16> {
+    let key = super::super::construction::project_at(world, pos, super::DynamicTile::identity)?;
+    let mut tile = world
+        .tiles
+        .get_mut(&key.position)
+        .filter(|t| t.block == 428 && t.identity() == key)?;
+    let item = config::selected_item(&tile.config).flatten()?;
+    let mut pad = Landing::of(&tile);
+    pad.begin_descent(item);
     tile.building_data = Some(Box::new(BuildingData::Landing(pad)));
-    true
+    (tile.team == owner).then_some(item)
 }
 
 impl Queue {
-    pub(super) fn advance(w: &DynamicWorld, out: &dyn FrameEmit, dt: f32) -> Option<Self> {
+    pub(super) fn advance(
+        w: &DynamicWorld,
+        out: &dyn FrameEmit,
+        dt: f32,
+        owner: u8,
+    ) -> Option<Self> {
         let mut progress = w.game_state.extras.campaign.lock();
         let legacy = progress.legacy();
         let rates = progress.imports();
@@ -65,43 +103,36 @@ impl Queue {
                 by_item.entry(request.item).or_default().push((p, request));
             }
         }
-        for (item, mut pads) in by_item {
+        for mut pads in by_item.into_values() {
             // The Arc overload sorts float keys, including ties for
             // distinct integer priorities above float's exact range.
             pads.sort_by(|a, b| (a.0 as f32).total_cmp(&(b.0 as f32)));
             let (low, first) = pads[0];
             let (high, last) = pads[pads.len() - 1];
-            if update(w, first, high, true) {
-                if first != last {
-                    update(w, last, low, false);
-                }
+            if let Some(item) = deliver(w, first.pos, owner) {
                 if let Some(freight) = w.game_state.extras.campaign.lock().freight() {
                     freight.timers[item as usize] = 0.;
                 }
                 ready[item as usize] = false;
-                notify(out, first.pos);
+            }
+            notify(out, first.pos);
+            if first != last {
+                rerank(w, first, high);
+                rerank(w, last, low);
             }
         }
-        Some(Self {
-            ready,
-            waiting: Vec::new(),
-        })
+        Some(Self { ready })
     }
 
-    pub(super) fn request(&mut self, pos: i32, generation: u64, item: i16) {
+    pub(super) fn request(&self, world: &DynamicWorld, pos: i32, generation: u64, item: i16) {
         if self.ready.get(item as usize) == Some(&true) {
-            self.waiting.push(Request {
-                pos,
-                generation,
-                item,
-            });
-        }
-    }
-
-    pub(super) fn finish(self, world: &DynamicWorld) {
-        if !self.waiting.is_empty() {
             if let Some(freight) = world.game_state.extras.campaign.lock().freight() {
-                freight.waiting = self.waiting;
+                freight.waiting.push(Request {
+                    pos,
+                    generation,
+                    item,
+                    retired_priority: None,
+                });
             }
         }
     }

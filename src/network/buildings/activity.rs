@@ -380,7 +380,6 @@ pub(crate) fn simulate_active_buildings(
         },
     );
     regen.finish(world);
-    pads.finish(world);
     changed
         | drivers.finish(world, delta)
         | (passengers && super::payload_conveyor::move_passengers(world))

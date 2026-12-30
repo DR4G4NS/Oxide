@@ -393,6 +393,9 @@ fn retire_building(
     if tile.payload.is_some() && !matches!(reason, Removal::Pickup) {
         super::payload_conveyor::removed(world, tile);
     }
+    if tile.block == 428 {
+        super::landing::retire(world, tile);
+    }
     forget_prebuilt(world, origin);
     crate::network::units::respawn::detach(
         world,

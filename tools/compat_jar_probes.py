@@ -1070,6 +1070,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "sector_shipments_redirect_in_flight_and_share_import_timers_between_pads",
         ], "CheckShipping", f"OK freight build={target.build} ticks=27960 bodies=36582 syncs=280 exported=800 arrivals=21 turns=12 visibility=16 campaignTurns=420 invasions=23 live=5 depletion=36 readouts=15822 deliveries=14")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "pending_arrivals_distinguish_a_removed_competitor_from_a_reconfigured_one",
+        ], "CheckLandingQueue", f"OK landing queue build={target.build} cases=80 ticks=32080 calls=90 empty=4 replaced=10 lead=4 bodies=89040 snapshots=666")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "accelerator_builds_a_nucleus_and_preserves_fractional_progress",
         ], "CheckAccelerator", f"OK accelerator build={target.build} cases=16 steps=7680 "
             "active=6029 ready=4708 limits=168960 saves=112 hidden=7656")

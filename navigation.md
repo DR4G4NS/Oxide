@@ -3091,6 +3091,15 @@ including 14 arrivals. Two arrive after switching from legacy to modern
 pads when a previously read table still shows supply. A cold start drops
 the table. The named slot keeps it until the next refresh.
 
+[CheckLandingQueue](tools/inspect/CheckLandingQueue.java) compares a pad
+removed or changed between reservation and landing. Run
+`cargo test --locked --lib pending_arrivals_distinguish -- --test-threads=1`.
+The [replay](src/network/economy/tests/shipping/pending.rs) covers 80
+scenarios of 401 ticks each. Each JAR checks 90 notices, 89,040 sync bodies
+and 666 BlockSnapshot payloads. Four notices go to a site without a pad.
+Ten go to a different pad, including replacements with a different centre.
+The former competitors swap priorities even when one has left the map.
+
 [CheckFreightRestore](tools/inspect/CheckFreightRestore.java) calls
 `Sector.saveInfo` and `Sector.loadInfo` with the stock JSON serializers.
 It compares 108,000 float values across 5,400 ticks, eight sector changes,
