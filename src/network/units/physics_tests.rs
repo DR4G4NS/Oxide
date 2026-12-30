@@ -100,6 +100,9 @@ fn physics_frames_match_sorted_contacts_layer_changes_and_removal() {
                 }
             }
             let moved = simulate_unit_collisions(&world);
+            if matches!(tick, 0 | 17 | 18 | 34 | 56 | 57 | 87) {
+                crate::network::combat::checkpoint::replay::interrupt(&world);
+            }
             if tick == 0 {
                 assert!(!moved);
             }

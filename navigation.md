@@ -338,6 +338,17 @@ For moving clients, [the flight benchmark](benchmark.md#measuring-movement)
 reads the assigned hull ID and checks each pilot against the returned
 positions on an eight-second orbit.
 
+The same probe compares 53,714 body positions over 500 ticks. The
+[Rust trace](src/network/units/physics_tests.rs) restores the contact
+frame from JSON seven times in each of five layouts, including insertions,
+changes of elevation and removals.
+[Startup tests](src/network/combat/checkpoint/replay/contacts.rs) interrupt
+a pair of Quads after one has been killed and stack two Daggers twice.
+They compare the first 20 ticks on both profiles, keep the next random
+draw across an empty interval between waves, check a fresh native frame,
+read JSON without the optional field and reject 14 malformed records.
+Run `cargo test --locked --lib physics_frames_match checkpoint::replay::contacts -- --test-threads=1`.
+
 Run `cargo test --locked --lib interpolation -- --test-threads=1` and
 `OXIDE_SMOKE_SCENARIO=mining bash tools/smoke/smoke_join_1597.sh 6597`.
 The client waits 600 ms before its first input. The server corrects a

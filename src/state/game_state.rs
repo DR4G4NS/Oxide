@@ -87,9 +87,10 @@ pub(crate) struct PathRequest {
     pub waypoint: Option<usize>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct MotionSample {
     /// Set only during the current sample pass, cleared while retiring stale IDs.
+    #[serde(skip)]
     pub sampled: bool,
     pub position: (f32, f32),
     pub delta: (f32, f32),

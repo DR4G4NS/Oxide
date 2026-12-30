@@ -49,6 +49,8 @@ pub(crate) fn interrupt(w: &DynamicWorld) {
     extras.projectile_order.lock().clear();
     extras.rounds.lock().clear();
     extras.weapons.clear();
+    *extras.physics.lock() = Default::default();
+    extras.unit_motion.lock().clear();
     extras.builders.clear();
     extras.logic_controls.clear();
     extras.logic_transfer_times.clear();
@@ -550,4 +552,5 @@ fn restart_during_a_logic_lease_restores_orders_until_the_same_expiry_tick() {
     }
 }
 
+mod contacts;
 mod transport;

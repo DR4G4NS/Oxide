@@ -86,7 +86,12 @@ with the active group before native serialization and entity sync.
 place in the layer through death. A pending displacement from its last
 live frame applies to the falling body before the next sample. New bodies
 enter in group order even when the two kills arrive in reverse order.
-A native load reconstructs drag and clears the transient death flag.
+[JSON checkpoints](src/network/units/physics/checkpoint.rs) keep the
+pending displacements, per-layer order, random streams and motion samples
+of saved bodies. Capture retires stale IDs on a copy. Load checks that
+every participating body occurs once in the correct layer.
+A native load starts a new contact frame, reconstructs drag and clears
+the transient death flag.
 During the remaining descent, enemy searches can select the aircraft
 and command orders can follow it until the next kill or impact.
 [Processor radar](src/logic/radar.rs) uses the team lists in group

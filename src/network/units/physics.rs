@@ -1,6 +1,8 @@
 //! Layered circle contacts. Keep the result separate from authoritative
 //! positions until the following frame. That also preserves movement done
 //! by a controller after physics sampled the previous position.
+pub(crate) mod checkpoint;
+
 use super::{
     collision::Hitbox,
     nearby::{Entry, Index},
@@ -118,20 +120,27 @@ fn synchronize(world: &DynamicWorld, frame: &mut Physics, live: &HashMap<i32, Bo
         let order = world.unit_group_order.lock();
         arrivals.sort_unstable_by_key(|&id| (order.slot(id).unwrap_or(usize::MAX), id));
     }
+    reconcile(frame, arrivals, |id| {
+        live.get(&id).map(|body| body.value.layer)
+    });
+}
+
+// A checkpoint drops disconnected pilots and removed units using the same
+// swaps as the next contact pass. New bodies join before the removals.
+fn reconcile(frame: &mut Physics, arrivals: Vec<i32>, layer_of: impl Fn(i32) -> Option<usize>) {
     for id in arrivals {
-        let layer = live[&id].value.layer;
+        let layer = layer_of(id).expect("arrival has a contact layer");
         frame.layers[layer].ids.push(id);
         frame.members.push((id, layer));
     }
     let mut i = 0;
     while i < frame.members.len() {
         let (id, old) = frame.members[i];
-        let Some(body) = live.get(&id) else {
+        let Some(layer) = layer_of(id) else {
             frame.members.swap_remove(i);
             remove(&mut frame.layers[old].ids, id);
             continue;
         };
-        let layer = body.value.layer;
         if layer != old {
             remove(&mut frame.layers[old].ids, id);
             frame.layers[layer].ids.push(id);

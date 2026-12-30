@@ -5,6 +5,7 @@ use crate::{
     game::mounts::weapon_mounts,
     network::{
         combat::bolts,
+        units::physics::checkpoint::Contacts,
         world::{DynamicTile, DynamicWorld, EnemyUnit, UnitOrder},
     },
     state::{
@@ -28,6 +29,8 @@ mod transport;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Saved {
     random: (u64, u64),
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    contacts: Option<Contacts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     flights: Option<flights::Flights>,
     #[serde(default, skip_serializing_if = "effects::Effects::empty")]
@@ -144,6 +147,7 @@ impl Saved {
         let random = state.extras.destruction.lock().rand.state();
         Self {
             random,
+            contacts: Some(Contacts::capture(state, bodies)),
             flights: None,
             transport: Vec::new(),
             mining: mining::Mining::default(),
@@ -227,6 +231,12 @@ impl Saved {
     }
 
     pub(crate) fn validate(&self, bodies: &[EnemyUnit]) -> io::Result<()> {
+        if self.contacts.as_ref().is_some_and(|c| !c.valid(bodies)) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid contact checkpoint",
+            ));
+        }
         let mut available: HashMap<_, _> = bodies.iter().map(|u| (u.id, u.unit_type)).collect();
         let mut armed = HashMap::new();
         if self.random == (0, 0)
@@ -245,6 +255,9 @@ impl Saved {
     }
 
     pub(crate) fn restore(self, state: &GameState) {
+        if let Some(contacts) = self.contacts {
+            contacts.install(state);
+        }
         let extras = &state.extras;
         extras.destruction.lock().rand = ArcRand::from_state(self.random.0, self.random.1);
         for (id, armament) in self.units {

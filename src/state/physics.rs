@@ -2,9 +2,9 @@ use crate::engine::arc_rand::ArcRand;
 mod unit_group;
 pub(crate) use unit_group::UnitGroup;
 
-/// The physics frame and its random streams are transient. Keep one
-/// independent draw sequence in each layer for perfectly stacked bodies.
-#[derive(Debug)]
+/// Stacked bodies draw from an independent stream per layer. A native
+/// save starts new streams, while a JSON checkpoint continues each one.
+#[derive(Clone, Debug)]
 pub(crate) struct Layer {
     pub ids: Vec<i32>,
     pub rng: ArcRand,
@@ -19,7 +19,7 @@ impl Default for Layer {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Physics {
     pub layers: [Layer; 4],
     pub members: Vec<(i32, usize)>,
