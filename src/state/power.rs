@@ -13,8 +13,28 @@ pub(crate) struct Reading {
 
 type Instance = (i32, u64);
 
+/// Ordered geometry used to find power components. Charge, demand and
+/// generator state are sampled from the live members at each use.
+#[derive(Debug)]
+pub(crate) struct Site {
+    pub position: i32,
+    pub generation: u64,
+    pub block: i16,
+    pub team: u8,
+    pub range: f32,
+    pub occupied: Vec<i32>,
+    pub links: Vec<i32>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Topology {
+    pub sites: Vec<Site>,
+    pub components: Vec<Vec<usize>>,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Meter {
+    pub topology: Option<std::sync::Arc<Topology>>,
     pub values: HashMap<Instance, Reading>,
     /// Signed charge moved by diodes, counted in the following graph update.
     pub transfers: HashMap<Instance, f32>,
