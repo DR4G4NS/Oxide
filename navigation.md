@@ -493,7 +493,14 @@ The [backreference table](src/state/administration/names/comparison/references.r
 checks another 48 expressions against 330 names, including 379 positive
 results in 15,840 checks. It covers numbered and named groups, case changes
 at the reference, optional and empty captures, repeated references and
-independent lookarounds. Run
+independent lookarounds. Another 80 expressions combine assertions
+and references on the same 330 names. They check alternative order,
+the nearest successful lookbehind, captures across nested conditions
+and reuse after an unsuccessful branch. Java 17 returns 26,346 decisions,
+including 2,544 matches. The [probe](tools/inspect/CheckNameBans.java)
+counts the 54 [JDK overreads](gaps.md#console-name-filters) separately
+and checks their Rust results against a case-sensitive comparison
+of the same names (11 matches). Run
 `cargo test --locked --lib repeated_names_reload -- --test-threads=1`
 to check the search limit, its effect on another login at the same address
 and the cooldown for an actual match.
@@ -505,7 +512,8 @@ Run `cargo test --locked --lib administration::names:: -- --test-threads=1`.
 The operator test in `tools/smoke/smoke_rules.py` first admits both
 versions under a negative assertion and then checks a quoted ban with a
 positive assertion on reconnect. Both clients send a mixed-case repetition
-under a named backreference before testing the subnet ban.
+under a named capture in a lookahead and two references to it before
+testing the subnet ban.
 
 Run `python3 tools/smoke/smoke_votes.py 6615 --official` to exercise
 each desktop client against Oxide and its dedicated JAR. Three players

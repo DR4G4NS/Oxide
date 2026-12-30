@@ -641,8 +641,8 @@ fn assertion_plans_bound_memory_and_reject_unsupported_syntax() {
         r"(?=a",
         r"(?<!)(",
         r"(?=a{5000000})",
-        r"(?=(a))\1",
-        r"(a)(?=\1)",
+        r"(?<=(a)\1)b",
+        r"(a)(?<=\1)",
         r"(?<name>x)\k<other>",
         r"(a)(b)(c)(d)(e)\1\2\3\4\5",
     ] {
@@ -692,4 +692,48 @@ fn captures_are_recalled_with_the_flags_at_each_reference() {
             pattern.text
         );
     }
+}
+
+#[test]
+fn captures_enter_and_leave_atomic_lookarounds_in_pattern_order() {
+    for (p, yes, no) in [
+        (r"(?=(a))\1", "a", "b"),
+        // A completed assertion can affect a later alternative or start.
+        (r"^(?:(?=(a))b|\1)$", "a", "b"),
+        (r"^(?:(?!(a))b|\1)$", "A", "ab"),
+        (r"^(?:(?=(?=(a)))b|\1)$", "a", "b"),
+        (r"(?<!([ab]))\1", "a-a", "aa"),
+        // CIBackRef reads past the span on Java 17. At end of input
+        // the Rust comparison stops at the last available character.
+        (r"(?=(.))\1(?=\1)", "𐐀𐐀𐐀", "𐐀𐐀x"),
+        (r"^(?=(.))\1\1$", "😸😸", "😸🍏"),
+        (r"(a)(?=\1)", "aa", "ab"),
+        (r"^(?=(a|aa))\1b$", "ab", "aab"),
+        (r"^(?=(aa|a))\1b$", "aab", "aaab"),
+        (r"^(?=(a+))\1b$", "aab", "aaba"),
+        (r"^(?=(a+?))\1b$", "ab", "aab"),
+        (r"^([a-z])(?=\1([a-z]))\1\2$", "aaB", "aBb"),
+        (r"^(?=(?<x>[abc]+)-)\k<x>-\k<x>$", "abc-abc", "a-aB"),
+        (r"(?<=([a-z]{1,3}))\1", "abba", "abab"),
+        (r"(?<=(a)(?=\1))a", "aa", "ab"),
+        (r"(?<=(?=(a))a)\1", "aa", "ba"),
+        (r"^(?!([ab])\1)[ab]+$", "ab", "aab"),
+        (r"^(?=(?=(a)))\1$", "a", "b"),
+        (r"^(?=(?:[ab]+)(?<=([ab])))ab-\1$", "ab-b", "ab-a"),
+    ] {
+        let matcher = compile(p).unwrap_or_else(|e| panic!("{p} {e}"));
+        assert!(matcher.is_match(yes), "{p} did not accept {yes}");
+        assert!(!matcher.is_match(no), "{p} accepted {no}");
+    }
+}
+
+#[test]
+fn nested_capture_conditions_share_the_search_budget_and_do_not_recurse() {
+    let deep = format!("{}(a){}\\1", "(?=".repeat(128), ")".repeat(128));
+    let matcher = compile(&deep).unwrap();
+    assert!(matcher.is_match("a"));
+    assert!(!matcher.is_match("b"));
+    let filter = compile(r"(?=(a+))\1z").unwrap();
+    assert!(filter.evaluate(&"a".repeat(65535)).is_err());
+    assert!(filter.is_match("aaz"));
 }

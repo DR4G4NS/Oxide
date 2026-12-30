@@ -1,4 +1,4 @@
-//! Java name bans only ask whether a match exists. Evaluate each assertion
+//! Java name bans only ask whether a match exists. Evaluate independent assertions
 //! once for every character boundary, from the innermost groups out. A
 //! forward pass finds all valid ends for a lookbehind. The reverse pass
 //! finds all valid starts for a lookahead, including overlapping matches.
@@ -36,10 +36,17 @@ struct Pass {
     reverse: bool,
     conditions: Vec<Condition>,
     has_registers: bool,
+    // The referenced groups owned by this pass and by nested assertions.
+    stores: u8,
+    descendants: u8,
+    behind: Option<usize>,
 }
 
 enum Condition {
     At { pass: usize, positive: bool },
+    // An assertion that reads or writes referenced captures must
+    // execute with the registers of the current search path.
+    Probe { pass: usize, positive: bool },
     Start,
     End(bool),
     Store(usize),
@@ -89,14 +96,75 @@ struct Plan {
 }
 
 impl Plan {
+    fn assertion(
+        &mut self,
+        expr: Hir,
+        dir: Direction,
+        positive: bool,
+    ) -> Result<Condition, String> {
+        let row = self.compile(expr, dir, false)?;
+        let index = row - usize::from(self.words);
+        Ok(if self.passes[index].has_registers {
+            Condition::Probe {
+                pass: index,
+                positive,
+            }
+        } else {
+            Condition::At {
+                pass: row,
+                positive,
+            }
+        })
+    }
+
+    fn depends(&self, expr: &Hir) -> bool {
+        if let HirKind::Capture(cap) = expr.kind() {
+            match self.slots[cap.index as usize] {
+                Slot::Reference(..) => return true,
+                Slot::Capture(n) if self.registers.contains(&n) => return true,
+                _ => {}
+            }
+        }
+        expr.kind().subs().iter().any(|child| self.depends(child))
+    }
+
     fn compile(&mut self, expr: Hir, dir: Direction, outer: bool) -> Result<usize, String> {
         let mut conditions = vec![];
-        let expr = self.prepare(expr, dir, &mut conditions)?;
-        let has_registers = conditions
-            .iter()
-            .any(|test| matches!(test, Condition::Store(_) | Condition::Recall(..)));
-        if !outer && has_registers {
-            return Err("name backreferences cannot depend on a lookaround".into());
+        // An assertion that shares a capture with another pass has to
+        // run in pattern order. Independent lookaheads still use the
+        // single reverse scan for every input position.
+        let dynamic = !self.registers.is_empty() && self.depends(&expr);
+        let scan = if dynamic && dir == Direction::Reverse {
+            Direction::Forward
+        } else {
+            dir
+        };
+        let expr = self.prepare(expr, scan, &mut conditions)?;
+        let has_registers = conditions.iter().any(|test| {
+            matches!(
+                test,
+                Condition::Store(_) | Condition::Recall(..) | Condition::Probe { .. }
+            )
+        });
+        let mut stores = 0;
+        let mut descendants = 0;
+        for condition in &conditions {
+            match *condition {
+                Condition::Store(reg) => stores |= 1 << reg,
+                Condition::Probe { pass, .. } => {
+                    let child = &self.passes[pass];
+                    descendants |= child.stores | child.descendants;
+                }
+                _ => (),
+            }
+        }
+        let behind = (!outer && has_registers && dir != Direction::Reverse).then(|| width(&expr));
+        if behind.is_some()
+            && conditions
+                .iter()
+                .any(|c| matches!(c, Condition::Recall(..)))
+        {
+            return Err("backreference has no maximum length in lookbehind".into());
         }
         let window = (dir == Direction::Utf16).then(|| width(&expr));
         let nfa = NFA::compiler()
@@ -116,7 +184,10 @@ impl Plan {
         self.passes.push(Pass {
             nfa,
             has_registers,
-            reverse: dir == Direction::Reverse,
+            stores,
+            descendants,
+            behind,
+            reverse: scan == Direction::Reverse,
             window,
             conditions,
         });
@@ -158,22 +229,18 @@ impl Plan {
                         let reg = self.registers.iter().position(|&key| key == group).unwrap();
                         Condition::Recall(reg, cmp)
                     }
-                    Slot::Ahead(positive) => Condition::At {
-                        pass: self.compile(*cap.sub, Direction::Reverse, false)?,
+                    Slot::Ahead(positive) => {
+                        self.assertion(*cap.sub, Direction::Reverse, positive)?
+                    }
+                    Slot::Behind { positive, utf16 } => self.assertion(
+                        *cap.sub,
+                        if utf16 {
+                            Direction::Utf16
+                        } else {
+                            Direction::Forward
+                        },
                         positive,
-                    },
-                    Slot::Behind { positive, utf16 } => Condition::At {
-                        pass: self.compile(
-                            *cap.sub,
-                            if utf16 {
-                                Direction::Utf16
-                            } else {
-                                Direction::Forward
-                            },
-                            false,
-                        )?,
-                        positive,
-                    },
+                    )?,
                     Slot::Boundary(positive) => Condition::At { pass: 0, positive },
                     Slot::LineStart => Condition::Start,
                     Slot::LineEnd(multi) => Condition::End(multi),
@@ -238,7 +305,8 @@ fn surrogate_class(class: regex_syntax::hir::Class) -> Hir {
 
 fn width(expr: &Hir) -> usize {
     match expr.kind() {
-        HirKind::Look(_) | HirKind::Empty | HirKind::Capture(_) => 0,
+        HirKind::Look(_) | HirKind::Empty => 0,
+        HirKind::Capture(c) => width(&c.sub),
         HirKind::Literal(s) => std::str::from_utf8(&s.0).map_or(1, |s| s.chars().count()),
         HirKind::Class(_) => 1,
         HirKind::Repetition(r) => width(&r.sub).saturating_mul(r.max.unwrap_or(u32::MAX) as usize),
@@ -257,7 +325,9 @@ impl Positions {
 impl Condition {
     fn holds(&self, text: &str, at: usize, rows: &[Positions]) -> bool {
         match *self {
-            Self::Store(_) | Self::Recall(..) => unreachable!("capture pass required"),
+            Self::Store(_) | Self::Recall(..) | Self::Probe { .. } => {
+                unreachable!("capture pass required")
+            }
             Self::At { pass, positive } => {
                 let found = rows[pass].0[at / 64] & (1 << (at % 64)) != 0;
                 found == positive
@@ -300,7 +370,12 @@ impl Filter {
         }
         for (index, pass) in self.passes.iter().enumerate() {
             if pass.has_registers {
-                return captures::search(pass, text, &rows);
+                if index + 1 == self.passes.len() {
+                    return captures::search(&self.passes, text, &rows);
+                }
+                // Preserve row indices of independent nested assertions.
+                rows.push(Positions(Vec::new()));
+                continue;
             }
             let mut marks = Positions(vec![0; 1 + text.len() / 64]);
             let scan = if pass.reverse { &reversed } else { text };

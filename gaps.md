@@ -30,14 +30,17 @@ positive and negative lookaround at shared positions, including nested
 conditions and repeated groups. The [JAR comparison](tools/inspect/CheckNameBans.java)
 uses Java 17. Each filter allows 2 MiB of compiled code and 128 assertion
 tables. [Backreferences](src/state/administration/names/look/captures.rs)
-can read up to four distinct groups outside lookarounds. The matcher
-rejects expressions that read or write those registers inside a lookaround.
+can read up to four distinct groups, including captures in assertions.
 Searches with backreferences allow 16,384 pending paths, 16,384 states
-with distinct capture histories per offset, 1,048,576 transitions and
-8 MiB of captured text comparisons. Exceeding a search budget rejects
+with distinct capture histories per offset or across active ordered
+searches, 1,048,576 transitions and 8 MiB of captured text comparisons. Exceeding a search budget rejects
 only that login. The JAR has no equivalent work limit. Java regex syntax,
 Unicode properties, case mappings and matches within surrogate pairs can
-still differ.
+still differ. In 54 of the 26,400 assertion cases, Java 17 throws
+`StringIndexOutOfBoundsException` when a case-insensitive reference
+reads beyond a supplementary character. Oxide compares the available
+characters and returns a decision. Java 21 also avoids the exception
+and differs from Java 17 on two additional comparisons in this table.
 
 ### Discovery requests on 160.5
 

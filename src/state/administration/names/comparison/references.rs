@@ -123,16 +123,28 @@ fn name_backreferences_replay_numeric_named_and_repeated_groups_after_restart() 
         "1111",
         "123123",
     ]);
+    let hits = compare(&names, EXPRESSIONS, "references.bin");
+    assert_eq!((EXPRESSIONS.len(), names.len(), hits), (48, 330, 379));
+    let hits = compare(&names, ASSERTIONS, "assertions.bin");
+    assert_eq!((ASSERTIONS.len(), names.len(), hits), (80, 330, 2555));
+}
+
+fn compare(names: &[&str], patterns: &[&str], file: &str) -> usize {
     let mut output = Vec::new();
     output.extend((names.len() as u32).to_be_bytes());
-    for name in &names {
+    for name in names {
         write_text(&mut output, name);
     }
     let path = super::super::super::tests::temp_file("name-recall");
     let admin = Administration::with_file(path.clone());
     let mut hits = 0;
-    for &pattern in EXPRESSIONS {
-        assert!(admin.add_name_pattern(pattern).unwrap(), "{pattern}");
+    for &pattern in patterns {
+        assert!(
+            admin
+                .add_name_pattern(pattern)
+                .unwrap_or_else(|err| panic!("{pattern}: {err:?}")),
+            "{pattern}"
+        );
         write_text(&mut output, pattern);
         let answers = || {
             names
@@ -150,7 +162,90 @@ fn name_backreferences_replay_numeric_named_and_repeated_groups_after_restart() 
     }
     std::fs::remove_file(path).unwrap();
     if let Some(dir) = std::env::var_os("OXIDE_ADMIN_FIXTURES") {
-        std::fs::write(std::path::Path::new(&dir).join("references.bin"), output).unwrap();
+        std::fs::write(std::path::Path::new(&dir).join(file), output).unwrap();
     }
-    assert_eq!((EXPRESSIONS.len(), names.len(), hits), (48, 330, 379));
+    hits
 }
+
+const ASSERTIONS: &[&str] = &[
+    r"(?=(a))\1",
+    r"(a)(?=\1)",
+    r"^(?=(a|aa))\1b$",
+    r"^(?=(aa|a))\1b$",
+    r"^(?=(a+))\1b$",
+    r"^(?=(a+?))\1b$",
+    r"^(?=(a{1,3}))\1b$",
+    r"^(?=(a{1,3}?))\1b$",
+    r"^(?=(a+)a)\1$",
+    r"^(?=((?:ab|a)+))\1$",
+    r"^(?=(\w+)-)\1-\1$",
+    r"^(?=(?<x>[a-z]+)-)\k<x>-\k<x>$",
+    r"^(?=(\w)(\w))\2\1",
+    r"^(?=(.))\1",
+    r"^(?=(.))\1\1$",
+    r"^(?=(..))\1\1$",
+    r"^(?=(\d+))\1-\1$",
+    r"^(?=(\d+?))\1\1$",
+    r"(?<=(a))\1",
+    r"(?<=(a|aa))b\1",
+    r"(?<=([a-z]{1,3}))\1",
+    r"(?<=([a-z]+))\1",
+    r"(?<=([a-z]*))\1",
+    r"(?<=([a-z]))(?=\1)\1",
+    r"(?<=(?<first>[akb]))\k<first>$",
+    r"(?<=(?<tag>[a-z]{1,5})-)\k<tag>$",
+    r"(?<=(a)(?=\1))a",
+    r"(?<=(?=(a))a)\1",
+    r"^(?=(?=(a)))\1$",
+    r"^(?=(?:(a)|(b)))\1?\2?$",
+    r"^(?!([ab])\1)[ab]+$",
+    r"^(?!([a-z]+)-\1$).+$",
+    r"^([a-z])(?!\1)$",
+    r"^(\w)(?!\1)\w$",
+    r"^([a-z])(?=\1([a-z]))\1\2$",
+    r"^([a-z])(?=(\1+))\2$",
+    r"^([ab])(?=([ab]+)\1$)\2\1$",
+    r"^([ab])(?=\1$)\1",
+    r"^(\w)(?=(?:\1)+$)\1+$",
+    r"^(?<left>\w+)(?=-\k<left>$).+",
+    r"(?-i)^(?=([ab]+)-)\1-(?i:\1)$",
+    r"(?i)^(?=(?<x>[a-z])(?-i:\k<x>))..",
+    r"(?-i)^(?=(.))\1\1$",
+    r"(?U)^(?=(\w))\1\1$",
+    r"(?u)^(?=([iIkſıİ]))\1\1$",
+    r"(?=(😸))\1",
+    r"(?<=(😸))\1",
+    r"(?<=(.))\1",
+    r"(?=(.))\1(?=\1)",
+    r"(?=(.))\1(?<=([ab]))\2",
+    r"(?m)^(?=(\w+)$)\1$",
+    r"(?s)^(?=(.+?)\1$).+",
+    r"(?=(?<word>\w+)\s+\k<word>)\k<word>",
+    r"(?=\[([a-z]+)])\[\1]\1",
+    r"^(?=(?:[ab]+)(?<=([ab])))ab-\1$",
+    r"^\b(?=(\w{1,3}))\1\b$",
+    r"(?<=\[([a-z]{1,4})])\1",
+    r"(?=(?:(\w)\1)+)\1",
+    r"(?=(a?))\1b",
+    r"(?=(a?))\1",
+    r"^(?=()\1)\1$",
+    r"^(?=(?:a*(b)?))a*\1$",
+    r"^(?!(a))\1$",
+    r"^((?=(a))\2)+\1$",
+    r"^(?=(a))(?=(\1))\2$",
+    r"^(?=(\w))(?!(?:\1){3})\1\1$",
+    r"^(?=(\w)(\w))(?=\1\2\2\1)\1\2\2\1$",
+    r"^(?=(\w)(\w)(\w)(\w))\1\2\3\4$",
+    r"(?<!(a))a",
+    r"(?<!([ab]))\1",
+    r"^(\w)(?!(\1))\w$",
+    r"^(?=(?:a|(ab)))\1$",
+    r"^(?=((?:a|ab)+))\1b$",
+    r"^[a-z]+(?<=([a-z]))-\1$",
+    r"(?<=([a-z]{1,2})(?=\1))\1",
+    r"^(?=(a)(?!b))\1$",
+    r"^(?=(?!(b))(a))\2$",
+    r"^(?=(?<first>[^.]+)\.)\k<first>\.\k<first>$",
+    r"^(?=([ab]*?)(?:b|a))\1[ab]$",
+    r"^(?=([a-z]{1,4}))(?:\1|x)+$",
+];

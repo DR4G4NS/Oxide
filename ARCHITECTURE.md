@@ -659,14 +659,16 @@ explicit pause survives a hot switch. A paused host still owns its sockets.
    receives its kick before a UUID is required.
    [Name filters](src/state/administration/names.rs) compile on installation
    or reload and search the raw name. Nested lookarounds share a 2 MiB
-   compilation budget. Each assertion records one bit per byte position
-   over the full input, up to 128 tables including default word boundaries.
-   The outer expression consults those bits as it advances. No connection
-   compiles a pattern or starts a separate search at each possible offset.
-   [Backreferences](src/state/administration/names/look/captures.rs) track
-   the last complete span of each referenced group. At each input offset,
-   paths at the same state with identical registers merge. Exceeding a
-   search budget rejects this attempt without a ban or an IP cooldown.
+   compilation budget and up to 128 assertions including word boundaries.
+   Conditions independent of captures record one bit per byte position
+   over the full input. [Backreferences](src/state/administration/names/look/captures.rs)
+   track the last complete span of each referenced group. Paths at the
+   same offset and state with identical registers merge. Conditions
+   sharing those registers use a bounded [stack of alternatives](src/state/administration/names/look/captures/queue.rs)
+   in pattern order. A completed condition commits its captures before
+   the caller checks its polarity. Later alternatives and search starts
+   can read them until this name check ends. Exceeding a search budget
+   rejects this attempt without a ban or an IP cooldown.
    [Console lookups](src/state/administration/roster.rs)
    track confirmation and swap removal independently of the sorted
    dashboard. Repeat confirmations keep their slot. A replaced socket

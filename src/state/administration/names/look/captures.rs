@@ -1,8 +1,11 @@
 //! The outer NFA can consume a prior capture. Merge equal paths at
 //! each byte position, including the last complete match of each group.
 //! A reference jumps directly to a later input boundary. No path recurses.
+mod queue;
+
 use super::{pattern::Comparison, Condition, Pass, Positions};
 use crate::state::administration::names::case;
+use queue::Queue;
 use regex_automata::{nfa::thompson::State, util::primitives::StateID};
 use std::collections::HashSet;
 
@@ -24,6 +27,36 @@ impl Register {
         start: 1,
         end: 0,
     };
+
+    // Java 17 reads one code point per UTF-16 unit for a folded
+    // reference, yet advances only by the captured width. Check any
+    // additional characters it can inspect without reading past EOF.
+    fn extra_matches(
+        self,
+        text: &str,
+        end: usize,
+        cmp: Comparison,
+        budget: &mut usize,
+    ) -> Result<bool, &'static str> {
+        if matches!(cmp, Comparison::Exact) {
+            return Ok(true);
+        }
+        let span = &text[self.start as usize..self.end as usize];
+        let extra = span.bytes().filter(|&b| b >= 0xf0).count();
+        let after = text[self.end as usize..].chars();
+        for (a, b) in after.zip(text[end..].chars()).take(extra) {
+            *budget = budget.checked_sub(a.len_utf8()).ok_or(LIMIT)?;
+            let same = match cmp {
+                Comparison::Unicode => case::equal(a, b),
+                Comparison::Ascii => a.eq_ignore_ascii_case(&b),
+                Comparison::Exact => unreachable!(),
+            };
+            if !same {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
 
     fn compare(self, text: &str, at: usize, cmp: Comparison) -> Option<usize> {
         let expected = text.get(self.start as usize..self.end as usize)?;
@@ -50,56 +83,48 @@ impl Register {
 type Registers = [Register; GROUPS];
 type Thread = (StateID, Registers);
 
-struct Queue {
-    pending: Vec<Vec<Thread>>,
-    count: usize,
-    steps: usize,
-    bytes: usize,
-}
-
-impl Queue {
-    fn add(&mut self, at: usize, next: StateID, saved: Registers) -> Result<(), &'static str> {
-        if self.count == FRONTIER || self.steps == 0 {
-            return Err(LIMIT);
-        }
-        self.steps -= 1;
-        self.count += 1;
-        self.pending[at].push((next, saved));
-        Ok(())
-    }
-}
-
-pub(super) fn search(pass: &Pass, text: &str, rows: &[Positions]) -> Result<bool, &'static str> {
+pub(super) fn search(
+    passes: &[Pass],
+    text: &str,
+    rows: &[Positions],
+) -> Result<bool, &'static str> {
     // Modified UTF-8 on the wire has an unsigned 16-bit length. The
     // current profile also trims raw names to 256 UTF-16 units.
     if text.len() > u16::MAX as usize {
         return Err(LIMIT);
     }
-    let nfa = &pass.nfa;
-    let mut queue = Queue {
-        pending: vec![Vec::new(); text.len() + 1],
-        count: 0,
-        steps: 1 << 20,
-        bytes: 8 << 20,
-    };
+    let mut queue = Queue::new(text.len(), passes.last().unwrap().descendants != 0);
     let mut seen = HashSet::new();
-    for at in 0..=text.len() {
+    for outer in 0..=text.len() {
         seen.clear();
-        let boundary = text.is_char_boundary(at);
-        if boundary {
-            queue.add(at, nfa.start_anchored(), [Register::UNSET; GROUPS])?;
+        if text.is_char_boundary(outer) {
+            queue.start(outer, passes)?;
         }
-        let byte = text.as_bytes().get(at).copied();
-        while let Some((id, mut saved)) = queue.pending[at].pop() {
-            queue.count -= 1;
-            if !seen.insert((id, saved)) {
-                continue;
+        while let Some((at, id, mut saved)) = queue.next(outer, passes, text)? {
+            if !queue.ordered() {
+                if !seen.insert((id, saved)) {
+                    continue;
+                }
+                if seen.len() > FRONTIER {
+                    return Err(LIMIT);
+                }
             }
-            if seen.len() > FRONTIER {
-                return Err(LIMIT);
-            }
+            let pass = queue.current(passes);
+            let nfa = &pass.nfa;
+            let boundary = text.is_char_boundary(at);
+            let low = !boundary && queue.virtual_start(at);
+            let byte = if low {
+                Some(super::LOW)
+            } else {
+                text.as_bytes().get(at).copied()
+            };
             match nfa.state(id) {
-                State::Match { .. } if boundary => return Ok(true),
+                State::Match { .. } if boundary && queue.accepting(at, pass) => {
+                    if queue.outer(passes) {
+                        return Ok(true);
+                    }
+                    queue.finish(Some(saved), pass)?;
+                }
                 State::Match { .. } | State::Fail => (),
                 State::ByteRange { trans } => {
                     if byte.is_some_and(|b| trans.matches_byte(b)) {
@@ -117,11 +142,12 @@ pub(super) fn search(pass: &Pass, text: &str, rows: &[Positions]) -> Result<bool
                     }
                 }
                 State::BinaryUnion { alt1, alt2 } => {
-                    queue.add(at, *alt1, saved)?;
+                    // The assertion stack must pop the first alternative first.
                     queue.add(at, *alt2, saved)?;
+                    queue.add(at, *alt1, saved)?;
                 }
                 State::Union { alternates } => {
-                    for &next in alternates.iter() {
+                    for &next in alternates.iter().rev() {
                         queue.add(at, next, saved)?;
                     }
                 }
@@ -137,7 +163,7 @@ pub(super) fn search(pass: &Pass, text: &str, rows: &[Positions]) -> Result<bool
                     ..
                 } => {
                     let group = group_index.as_usize();
-                    if !boundary {
+                    if !boundary && !low {
                         continue;
                     }
                     if group == 0 {
@@ -164,6 +190,9 @@ pub(super) fn search(pass: &Pass, text: &str, rows: &[Positions]) -> Result<bool
                             let Some(end) = value.compare(text, at, cmp) else {
                                 continue;
                             };
+                            if !value.extra_matches(text, end, cmp, &mut queue.bytes)? {
+                                continue;
+                            }
                             // Consume the saved text in place of the
                             // marker byte retained through HIR expansion.
                             let State::ByteRange { trans } = nfa.state(next) else {
@@ -173,8 +202,13 @@ pub(super) fn search(pass: &Pass, text: &str, rows: &[Positions]) -> Result<bool
                             dest = end;
                         }
                         Condition::Recall(..) => (),
+                        Condition::Probe { pass, positive } if opening => {
+                            queue.begin(pass, &passes[pass], positive, (at, next, saved))?;
+                            continue;
+                        }
+                        Condition::Probe { .. } => (),
                         ref assertion => {
-                            if opening && !assertion.holds(text, at, rows) {
+                            if opening && (low || !assertion.holds(text, at, rows)) {
                                 continue;
                             }
                         }
@@ -183,8 +217,6 @@ pub(super) fn search(pass: &Pass, text: &str, rows: &[Positions]) -> Result<bool
                 }
             }
         }
-        // Expired frontiers must not retain capacity across the input.
-        queue.pending[at] = Vec::new();
     }
     Ok(false)
 }
