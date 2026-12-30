@@ -11,7 +11,7 @@ use crate::{
         economy::{items_for_team, items_for_team_mut},
         outbound::FrameEmit,
         protocol::*,
-        simulation::{simulate_allied_units, simulate_unit_elevation},
+        simulation::{simulate_allied_units, units::finish_elevation},
     },
 };
 
@@ -168,7 +168,7 @@ fn logic_builders_keep_movement_typed_configs_team_payments_and_break_refunds() 
                 *world.game_state.simulation_time.write() = t as f32;
                 collision::sample_motion(&world, 1.);
                 simulate_allied_units(&world, &out, 1.);
-                simulate_unit_elevation(&world, 1.);
+                finish_elevation(&world, 1.);
                 last = sample(&world, id, team, at, &mut data);
             }
             if last == block {

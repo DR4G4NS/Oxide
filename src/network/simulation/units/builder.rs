@@ -434,7 +434,7 @@ fn step(
     }
     let hold = !core && unit_has_stance(world, u.id, 6);
     let unlimited = work::unrestricted(world);
-    let before = (u.x, u.y, u.rotation);
+    let before = (u.x, u.y, u.rotation, u.elevation);
     let had_plans = !u.build_plans.is_empty();
     if !descending {
         let drag = terrain_drag(world, u);
@@ -470,6 +470,11 @@ fn step(
     // Losing the builder we were assisting ends movement for this frame.
     state.boosting = (!lost).then_some(ground && (stats.boost_when_building || moving));
     if !descending {
+        if let Some(boost) = state.boosting.filter(|_| stats.can_boost) {
+            // Every vanilla ground builder requests lift while building.
+            // The landing index stays lazy unless a descent is requested.
+            u.elevation = terrain::LandingPass::default().next_elevation(world, u, boost, dt);
+        }
         waypoint::commit(world, u);
         if let Some(mut live) = world.enemies.get_mut(&u.id) {
             live.build_plans.clone_from(&u.build_plans);
@@ -483,7 +488,7 @@ fn step(
         || moving
         || !u.build_plans.is_empty()
         || had_plans
-        || (u.x, u.y, u.rotation) != before
+        || (u.x, u.y, u.rotation, u.elevation) != before
 }
 
 fn work_order(

@@ -81,7 +81,7 @@ public final class CheckMinerFlight {
         }
         CheckArmedMiners.run(args[0]);
         CheckMinerSchedule.run(args[0]);
-        CheckMinerLift.compare(Path.of(args[0]));
+        CheckWorkerLift.compare(Path.of(args[0]), "miner");
         System.out.println("OK miner flight build="+Version.buildString()+" ticks=46080 delivered="+deliveries
             +" counters="+counters+" extracted="+produced+" deposited="+deposits);
     }

@@ -6,7 +6,7 @@ use crate::{
         buildings::construction::{add_team_plan, is_construct_block},
         codec::Writes,
         outbound::NOOP,
-        simulation::{simulate_allied_units, simulate_unit_elevation},
+        simulation::{simulate_allied_units, units::finish_elevation},
         world::DynamicTile,
     },
 };
@@ -63,7 +63,7 @@ fn tick(world: &DynamicWorld, t: i32) {
     *world.game_state.simulation_time.write() = 1000. + t as f32;
     collision::sample_motion(world, 1.);
     simulate_allied_units(world, &NOOP, 1.);
-    simulate_unit_elevation(world, 1.);
+    finish_elevation(world, 1.);
 }
 
 #[test]

@@ -1464,6 +1464,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckRepairOrders", f"OK repairs build={target.build} ticks=9000 triggers=3024 launches=177")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDER_FIXTURES", [
             "builder_orders_match_credit_flight_resource_stalls_and_completion",
+            "airborne_builders_check_their_weapons_after_lifting_from_a_plan",
         ], "CheckBuilderOrders", f"OK builder orders build={target.build} ticks=47520 finishes=55 copper=1119")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDER_FIXTURES", [
             "core_builder_retreat_queue_delivery_and_payments",

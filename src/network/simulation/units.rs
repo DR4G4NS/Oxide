@@ -311,22 +311,32 @@ pub fn simulate_unit_elevation(world: &DynamicWorld, delta_ticks: f32) -> bool {
     elevations(world, delta_ticks, true)
 }
 
-/// Player input and work controllers are handled separately. CommandAI
-/// has already applied the boost for its turn, before its mounts fired.
+/// Only player input is pending. CommandAI, its work controllers and
+/// LogicAI already changed height before firing on their own turns.
 pub(crate) fn finish_elevation(world: &DynamicWorld, delta_ticks: f32) -> bool {
     elevations(world, delta_ticks, false)
 }
 
 fn elevations(world: &DynamicWorld, delta_ticks: f32, include_commands: bool) -> bool {
-    let ids = world.updating_unit_ids();
+    let mut pilots = HashMap::new();
+    for player in world.player_sessions.iter() {
+        if let Some(id) = player.controlled_unit.standard_id() {
+            pilots.entry(id).or_insert(player.boosting);
+        }
+    }
+    if !include_commands && pilots.is_empty() {
+        return false;
+    }
     let mut landings = terrain::LandingPass::default();
     let mut changed = false;
-    for id in ids {
+    for id in world.updating_unit_ids() {
+        let controlled_boosting = pilots.get(&id).copied();
+        if !include_commands && controlled_boosting.is_none() {
+            continue;
+        }
         let Some(snapshot) = world
             .enemies
             .get(&id)
-            // A processor updates elevation during its own controller
-            // turn. It can give new instructions later in this same frame.
             .filter(|u| {
                 !matches!(u.authority, UnitAuthority::Logic { .. })
                     && boost_properties(u.unit_type).is_some()
@@ -335,13 +345,6 @@ fn elevations(world: &DynamicWorld, delta_ticks: f32, include_commands: bool) ->
         else {
             continue;
         };
-        let controlled_boosting = controlling_player_for_unit(world, id).and_then(|player_id| {
-            world
-                .player_sessions
-                .iter()
-                .find(|session| session.id == player_id)
-                .map(|session| session.boosting)
-        });
         // GroundAI controls descent itself. Its current elevation is held
         // over a solid tile and it does not request a new boost there.
         if controlled_boosting.is_none()
@@ -349,18 +352,6 @@ fn elevations(world: &DynamicWorld, delta_ticks: f32, include_commands: bool) ->
             && !unit_uses_command_ai(Some(world), &snapshot)
         {
             continue;
-        }
-        if !include_commands && controlled_boosting.is_none() {
-            let driven = world.unit_orders.get(&id).map_or_else(
-                || matches!(default_unit_command(snapshot.unit_type), 0 | 4..=9),
-                |order| {
-                    order.command == 4
-                        || (order.command != 1 && unit_orders::drives_chassis(order.value()))
-                },
-            );
-            if driven {
-                continue;
-            }
         }
         let builder_boost = world
             .game_state

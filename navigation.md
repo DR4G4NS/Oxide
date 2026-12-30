@@ -1363,7 +1363,7 @@ when it inherits that bit. The normal stance menu only offers mining choices.
 [CheckMinerSchedule](tools/inspect/CheckMinerSchedule.java) follows Quasar
 through eight starts and 3,848 item selections. The first switch from copper
 to titanium varies from 191 to 237 ticks. The next follows 240 ticks later.
-[CheckMinerLift](tools/inspect/CheckMinerLift.java) compares motion, cargo,
+[CheckWorkerLift](tools/inspect/CheckWorkerLift.java) compares motion, cargo,
 ore selection, core stocks and weapons over 10,368 turns per JAR. A miner
 without a core, without mining speed or with a full core can stop before
 changing altitude. An ordinary search without ore still updates altitude.
@@ -1545,6 +1545,14 @@ more than the remaining bill. The compared wall leaves 88 metaglass and
 world processors before and after the site. Both read its planned block
 and progress. Only the earlier processor sees the active demolition in
 48 of 96 updates.
+
+[CheckBuilderOrders](tools/inspect/CheckBuilderOrders.java) runs the
+builder half of [CheckWorkerLift](tools/inspect/CheckWorkerLift.java).
+Nova, Pulsar, Quasar and Vela use assist and rebuild orders while a
+Dagger is in range. Across 144 starts they hold fire, hold position,
+build a wall or cancel the job during takeoff. The 13,824 turns cover
+1,296 turns with active plans and 44 shots. The weapon uses the height after lift.
+Run `cargo test --locked --lib airborne_builders -- --test-threads=1`.
 
 [CheckAssistOrders](tools/inspect/CheckAssistOrders.java) compares
 15,840 updates of the autonomous assistants. Its

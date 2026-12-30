@@ -1,6 +1,5 @@
 //! Select targets during a mining and delivery cycle. The enemy never
 //! fires back, so a shot cannot shorten the comparison.
-mod lift;
 use super::*;
 use crate::network::{
     combat::aim,
