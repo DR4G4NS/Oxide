@@ -7,6 +7,8 @@ use crate::network::{
 };
 
 mod bridges;
+mod mines;
+mod outlets;
 mod outputs;
 mod pumps;
 

@@ -1033,11 +1033,16 @@ turn to isolate transfers from production. Each reader checks 24 orders,
 11,520 turns with varying outlet pressure, including full closures, and
 96 sync bodies. The Rust test also checks the total volume every turn.
 
+[TraceMinePorts](tools/inspect/TraceMinePorts.java) fills ten mining
+blocks and two separators before each turn. Each reader observes 3,744
+deliveries over 23,040 turns with rotating closures. The test checks
+the receiving router separately from the 192 source sync bodies.
+
 [CheckDrills](tools/inspect/CheckDrills.java) includes twelve rebuilt ore
 layouts among its 80 cases. Run the corresponding Rust checks together.
 
 ```bash
-cargo test --locked --lib -- --test-threads=1 rebuilt_map_drills per_item_router_cycles router_placement_native smelter_output bridge_outputs_follow pump_output_pressure drill_trace_checks_mixed
+cargo test --locked --lib -- --test-threads=1 rebuilt_map_drills per_item_router_cycles router_placement_native smelter_output bridge_outputs_follow pump_output_pressure mine_and_separator_outputs drill_trace_checks_mixed
 ```
 
 ### Logic source and execution

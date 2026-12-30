@@ -1,6 +1,9 @@
 //! Full pumps have zero production on the test step. A different outlet
 //! order still changes the pressure seen by the next neighbour.
-use super::{outputs::place, *};
+use super::{
+    outlets::{arrange, sync_differs},
+    *,
+};
 use crate::{
     game::content::block_stats,
     network::{
@@ -11,19 +14,7 @@ use crate::{
         world::DynamicWorld,
     },
 };
-use std::{collections::HashMap, io::Read, path::PathBuf};
-
-fn outputs(id: i16) -> [i32; 4] {
-    let size = i32::from(block_stats(id).size);
-    let low = (size - 1) / 2 + 1;
-    let high = size / 2 + 1;
-    [
-        CENTER + (high << 16),
-        CENTER + high,
-        CENTER - (low << 16),
-        CENTER - low,
-    ]
-}
+use std::path::PathBuf;
 
 fn step(world: &DynamicWorld, ports: [i32; 4], fluid: i16, tick: i32) -> [f32; 5] {
     *world.game_state.simulation_time.write() = tick as f32;
@@ -61,43 +52,12 @@ fn pump_output_pressure_tracks_the_filling_order_and_reopening_of_all_four_ports
     let mut snapshots = 0;
     let mut wrong = [[0usize; 6]; 3];
     for (kind, block) in [283, 284, 285, 295, 329, 331].into_iter().enumerate() {
-        let ports = outputs(block);
         let fluid = block_stats(block).pump_liquid.max(0);
-        for (variant, layout) in PORT_LAYOUTS.iter().enumerate() {
-            let ids = oracle.as_mut().map(|r| {
-                assert_eq!(r.read_s().unwrap(), fluid);
-                std::array::from_fn::<_, 4, _>(|_| r.read_i().unwrap() as u32 as u64)
-            });
+        for variant in 0..PORT_LAYOUTS.len() {
             let mut world = erekir_test_world();
             world.floors.fill(if block >= 329 { 33 } else { 21 });
-            let before = (variant * 2).min(4);
-            for i in 0..=4 {
-                if i == before {
-                    place(&world, CENTER, block, None);
-                }
-                if let Some(&j) = layout.get(i) {
-                    place(&world, ports[j], 289, ids.map(|h| h[j]));
-                }
-            }
-            let center = world.tiles.get(&CENTER).unwrap().clone();
-            let order = router::neighbors(&world, &center)
-                .into_iter()
-                .map(|(p, _)| ports.iter().position(|&q| p == q).unwrap() as u8)
-                .collect::<Vec<_>>();
-            assert_eq!(order.len(), 4);
-            if let Some(r) = oracle.as_mut() {
-                let mut expected = [0u8; 4];
-                r.read_exact(&mut expected).unwrap();
-                wrong[0][kind] += usize::from(order != expected);
-            } else {
-                assert_eq!(
-                    &order[before..],
-                    &layout[before..]
-                        .iter()
-                        .map(|&p| p as u8)
-                        .collect::<Vec<_>>()
-                );
-            }
+            let (ports, different) = arrange(&world, block, 289, fluid, variant, &mut oracle);
+            wrong[0][kind] += usize::from(different);
             for tick in 1..=480 {
                 let stock = step(&world, ports, fluid, tick);
                 if let Some(r) = oracle.as_mut() {
@@ -105,16 +65,7 @@ fn pump_output_pressure_tracks_the_filling_order_and_reopening_of_all_four_ports
                     wrong[1][kind] += usize::from(stock != expected);
                 }
                 if tick % 120 == 0 {
-                    let t = world.tiles.get(&CENTER).unwrap().clone();
-                    let packet = encode_block_snapshot(&world, &t, &HashMap::from([(CENTER, 1.)]))
-                        .unwrap()
-                        .unwrap();
-                    let decoded = read_tcp_packet(packet.as_slice()).unwrap();
-                    if let Some(r) = oracle.as_mut() {
-                        let mut body = vec![0; r.read_i().unwrap() as usize];
-                        r.read_exact(&mut body).unwrap();
-                        wrong[2][kind] += usize::from(decoded[11..] != body);
-                    }
+                    wrong[2][kind] += usize::from(sync_differs(&world, &mut oracle));
                     snapshots += 1;
                 }
             }

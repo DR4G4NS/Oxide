@@ -1067,10 +1067,11 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "smelter_output_order_survives_native_and_json_restarts_and_port_replacement",
             "bridge_outputs_follow_proximity_and_skip_the_incoming_face_of_large_buildings",
             "pump_output_pressure_tracks_the_filling_order_and_reopening_of_all_four_ports",
+            "mine_and_separator_outputs_reopen_each_port_without_resetting_the_cursor",
         ], "CheckProximity", f"OK proximity build={target.build} placements=12 reloads=12 "
             "replacements=24 rotations=48 ticks=11520 snapshots=96 blocks=447 edges=3752 "
             "smelterTicks=5760 smelterSyncs=48 delivered=798 bridgeSteps=7680 bridgeSyncs=64 incoming=5440 "
-            "pumpSteps=11520 pumpSyncs=96",
+            "pumpSteps=11520 pumpSyncs=96 mineSteps=23040 mineSyncs=192 mineSent=3744",
             readback_key="OXIDE_PORT_READBACK")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "all_duct_directions_track_filtered_blocked_and_powered_transfers_over_960_ticks",

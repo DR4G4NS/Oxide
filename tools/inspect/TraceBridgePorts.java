@@ -12,8 +12,6 @@ import mindustry.world.blocks.distribution.ItemBridge.ItemBridgeBuild;
 /** A remote bridge approaches from the north. The adjacent northern
  * outlet touches the receiver with a corner of its two-tile footprint. */
 final class TraceBridgePorts {
-    static final int[][] layouts = {{1,0,2,3}, {2,3,1,0}, {0,3,1,2}, {3,2,1,0}};
-
     static Building port(int i, boolean liquid) {
         int[] delta = CheckRouting.small[i];
         var tile = Vars.world.tile(16 + delta[0] - (i == 1 ? 1 : 0), 16 + delta[1]);
@@ -29,13 +27,13 @@ final class TraceBridgePorts {
                 Files.newOutputStream(root.resolve("bridge-ports.bin"))))) {
             for (int id : new int[]{262,263,293,294}) {
                 boolean liquid = id >= 293;
-                for (int variant = 0; variant < layouts.length; variant++) {
+                for (int variant = 0; variant < CheckProximity.layouts.length; variant++) {
                     Vars.world.resize(32, 32).fill();
                     Time.delta = 1f;
                     Time.time = 0f;
                     Time.setInternalTime(0f);
                     var ports = new Building[4];
-                    var order = layouts[variant];
+                    var order = CheckProximity.layouts[variant];
                     ItemBridgeBuild receiver = null;
                     for (int i = 0; i <= 4; i++) {
                         if (i == Math.min(4, 2 * variant)) receiver = CheckBridges.place(id, 16, 16);

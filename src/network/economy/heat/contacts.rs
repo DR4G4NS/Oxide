@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 pub(crate) fn orders_outputs(block: i16) -> bool {
-    matches!(block, 262 | 263 | 293 | 294)
+    matches!(block, 193 | 194 | 262 | 263 | 293 | 294)
+        || crate::network::economy::drilling::handles(block)
         || crate::network::economy::crafting::handles(block)
         || crate::network::economy::is_pump(block)
 }

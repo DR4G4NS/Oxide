@@ -7,6 +7,9 @@ import java.util.*;
 import mindustry.Vars;
 import mindustry.core.Version;
 import mindustry.game.Team;
+import mindustry.gen.Building;
+import mindustry.world.Block;
+import mindustry.world.Tile;
 import mindustry.world.blocks.distribution.Router.RouterBuild;
 
 /** Observe actual JVM object hashes independently of the resulting order.
@@ -16,6 +19,43 @@ public final class CheckProximity {
         var tile = Vars.world.tile(16 + dx, 16 + dy);
         tile.setBlock(Vars.content.block(id), Team.sharded);
         return (RouterBuild)tile.build;
+    }
+
+    static final int[][] layouts = {{1,0,2,3}, {2,3,1,0}, {0,3,1,2}, {3,2,1,0}};
+
+    /** Build the source before, between or after the two pairs of neighbours. */
+    record Outlets(Building source, Building[] ports) {
+        void write(DataOutputStream out, int resource) throws IOException {
+            out.writeShort(resource);
+            for (var p : ports) out.writeInt(System.identityHashCode(p));
+            order(out, source, ports);
+        }
+    }
+
+    static Outlets arrange(Block block, Block receiver, int variant, int floor, int overlay) {
+        Vars.world.resize(32, 32).fill();
+        int low = 16 - (block.size - 1) / 2, high = 16 + block.size / 2;
+        for (int x = low; x <= high; x++) {
+            for (int y = low; y <= high; y++) {
+                Vars.world.tiles.set(x, y, new Tile(x, y, floor, overlay, 0));
+            }
+        }
+        Time.delta = 1f;
+        Time.time = 0f;
+        Time.setInternalTime(0f);
+        int[][] coords = {{high+1,16}, {16,high+1}, {low-1,16}, {16,low-1}};
+        var ports = new Building[4];
+        var tile = Vars.world.tile(16,16);
+        for (int i = 0; i <= 4; i++) {
+            if (i == Math.min(4, 2 * variant)) tile.setBlock(block, Team.sharded, 0);
+            if (i < 4) {
+                int j = layouts[variant][i];
+                var p = Vars.world.tile(coords[j][0], coords[j][1]);
+                p.setBlock(receiver, Team.sharded, 0);
+                ports[j] = p.build;
+            }
+        }
+        return new Outlets(tile.build, ports);
     }
 
     static byte[] body(mindustry.gen.Building router, boolean save) {
@@ -107,6 +147,7 @@ public final class CheckProximity {
 
     public static void main(String[] args) throws Exception {
         Version.init();
+        mindustry.graphics.CacheLayer.init();
         CheckTerrain.init();
         Vars.world.setGenerating(false);
         int edges = 0;
@@ -129,6 +170,7 @@ public final class CheckProximity {
             + " placements=12 reloads=12 replacements=24 rotations=48 ticks=11520 snapshots=96"
             + " blocks=" + Vars.content.blocks().size + " edges=" + edges + TraceCraftPorts.record(Path.of(args[0]))
             + TraceBridgePorts.record(Path.of(args[0]))
-            + TracePumpPorts.record(Path.of(args[0])));
+            + TracePumpPorts.record(Path.of(args[0]))
+            + TraceMinePorts.record(Path.of(args[0])));
     }
 }
