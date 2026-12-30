@@ -1393,7 +1393,13 @@ removes overlapping reconstruction plans.
 Of 72 simultaneous building choices, 61 follow a unit other than the
 nearest. A tower in these same layouts copies a plan in 61 cases. Its
 shorter reach applies to both the other builder and the work site.
-Compare the team tree and the player group separately. Another
+Compare the team tree and the player group separately.
+
+In 224 further choices, the oracle checks the unit's exact position
+and the decision to join a project. It accepts 107. Immobile units and
+sites with zero work time require the assistant to be strictly inside
+its own build range. All ten phases of the flight wobble are sampled
+at the boundary. Another
 3,840 samples check the first work scan of the six core ships at two
 different world times. Run
 `cargo test --locked --lib commanded_assist_follows -- --test-threads=1`.

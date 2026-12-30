@@ -306,11 +306,67 @@ final class CheckBuildLeaders {
         if(tile.build!=null)tile.build.remove();
     }
 
+    static void reach(Path folder)throws Exception{
+        int trials=0, accepted=0;
+        var team=Team.sharded;
+        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(folder.resolve("assist-range.bin"))))){
+            while(in.available()>0){
+                var type=Vars.content.unit(in.readShort());
+                boolean stopped=in.readBoolean(),free=in.readBoolean();
+                float extra=in.readFloat();
+                Time.clear();
+                var core=arena(team);
+                var worker=UnitTypes.poly.create(team);
+                worker.id=in.readInt();
+                worker.set(580f,510f);
+                worker.add();
+                worker.addBuild(new BuildPlan(84,59,0,Blocks.copperWallLarge));
+                Vars.state.rules.buildCostMultiplier=free?0f:1f;
+                Build.beginPlace(worker,Blocks.copperWallLarge,team,84,59,0,null);
+                var site=(ConstructBuild)Vars.world.build(84,59);
+                Vars.state.rules.buildCostMultiplier=1f;
+                var u=type.create(team);
+                u.id=in.readInt();
+                u.set(site.x-(type.buildRange+extra),site.y);
+                u.add();
+                u.updateLastPosition();
+                u.command().command(UnitCommand.assistCommand);
+                if(stopped)u.apply(StatusEffects.unmoving,60f);
+                Time.delta=1f;
+                Time.update();
+                Time.time=1001f;
+                Groups.unit.updatePhysics();
+                Vars.state.teams.updateTeamStats();
+                // Use the same due scan as the contests. Other initial
+                // phases defer the scan and do not test the range rule.
+                arc.math.Mathf.rand.setSeed(1111);
+                u.update();
+                if((u.speed()==0)!=stopped || (site.buildCost==0)!=free)throw new AssertionError("mobility setup");
+                var ai=(BuilderAI)delegate.get(u.command());
+                float x=in.readFloat(),y=in.readFloat();
+                if(x!=u.x||y!=u.y)throw new AssertionError(type+" id="+u.id+" Rust "+x+","+y+" Java "+u.x+","+u.y);
+                if(ai.following==worker)accepted++;
+                if(in.readBoolean()!=(ai.following==worker)){
+                    CheckAssistOrders.errors++;
+                    System.err.println("reach "+type+" stopped="+stopped+" free="+free+" extra="+extra+" JAR="+(ai.following==worker));
+                }
+                trials++;
+                u.remove();
+                worker.remove();
+                site.remove();
+                core.remove();
+            }
+        }
+        System.out.println("Assistance reach cases="+trials+" accepted="+accepted);
+        if(trials!=224||accepted!=107)throw new AssertionError("unexpected reach decisions");
+    }
+
     static void checkAll(Path folder)throws Exception{
         // The server's completion listener removes overlapping team plans.
         Vars.logic=new mindustry.core.Logic();
         delegate=CommandAI.class.getDeclaredField("commandController");
         delegate.setAccessible(true);
+        reach(folder);
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(folder.resolve("lead-orders.bin"))))){
             for(int kind:new int[]{5,21,22,24,36})
                 for(int mode=0;mode<14;mode++)run(in,kind,mode);

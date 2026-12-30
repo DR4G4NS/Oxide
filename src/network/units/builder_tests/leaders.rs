@@ -392,3 +392,96 @@ fn commanded_assist_follows_player_queues_and_honours_dismantling() {
         std::fs::write(format!("{dir}/lead-orders.bin"), data).unwrap();
     }
 }
+
+#[test]
+fn immobile_assistants_compare_site_distance_with_their_own_work_range() {
+    use crate::network::{
+        buildings::construction::{building_world_center, construct_block_id},
+        simulation::units::builder,
+    };
+    use crate::state::game_state::BuilderLead;
+    let mut data = vec![];
+    let mut accepted = 0;
+    for kind in [5, 21, 22, 24] {
+        for stopped in [false, true] {
+            for free in [false, true] {
+                // Flight wobble depends on ID modulo ten. Exercise every
+                // phase at the rim and both sides of it without rounding.
+                for (phase, extra) in [-80., -0.125, 0.125, 96.]
+                    .into_iter()
+                    .map(|d| (0, d))
+                    .chain((0..10).map(|phase| (phase, 0.)))
+                {
+                    let w = builder_world();
+                    place(&w, (20 << 16) | 20, 339, 1);
+                    *w.game_state.core_items.write() = vec![500; 22];
+                    w.wave_rules.write().waves_enabled = false;
+                    let worker = spawn_unit_world(&w, 21, 1, 580., 510., 50.).unwrap();
+                    {
+                        let mut lead = w.enemies.get_mut(&worker).unwrap();
+                        lead.update_building = true;
+                        lead.build_plans.push(UnitBuildPlan {
+                            position: SITE,
+                            block: WALL,
+                            config: vec![0],
+                            ..Default::default()
+                        });
+                    }
+                    let mut site = DynamicTile {
+                        position: SITE,
+                        team: 1,
+                        block: construct_block_id(WALL),
+                        stored_amount: i32::from(WALL),
+                        health: 100.,
+                        ..Default::default()
+                    };
+                    site.modifiers.site_cost_multiplier = Some(if free { 0. } else { 1. });
+                    w.tiles.insert(SITE, site);
+                    let (x, y) = building_world_center(SITE, WALL);
+                    let x = x
+                        - (crate::game::unit_types::unit_stats(kind)
+                            .unwrap()
+                            .build_range
+                            + extra);
+                    for _ in 0..phase {
+                        w.next_entity_id();
+                    }
+                    let id = spawn_unit_world(&w, kind, 1, x, y, 0.).unwrap();
+                    if stopped {
+                        w.enemies
+                            .get_mut(&id)
+                            .unwrap()
+                            .statuses
+                            .push(crate::game::status::ActiveStatus::simple(3, 60.));
+                    }
+                    w.unit_orders.insert(id, fresh_command_order(id, 3));
+                    *w.game_state.simulation_time.write() = 1001.;
+                    collision::sample_motion(&w, 1.);
+                    let u = w.enemies.get(&id).unwrap().clone();
+                    builder::update(&w, &NOOP, &u, 3, 1.);
+                    let yes = w.game_state.extras.builders.get(&id).unwrap().primary
+                        == Some(BuilderLead::Unit(worker));
+                    data.write_s(kind).unwrap();
+                    data.write_bool(stopped).unwrap();
+                    data.write_bool(free).unwrap();
+                    data.write_f(extra).unwrap();
+                    data.write_i(worker).unwrap();
+                    data.write_i(id).unwrap();
+                    let after = w.enemies.get(&id).unwrap();
+                    data.write_f(after.x).unwrap();
+                    data.write_f(after.y).unwrap();
+                    data.write_bool(yes).unwrap();
+                    accepted += usize::from(yes);
+                }
+            }
+        }
+    }
+    assert_eq!(accepted, 107);
+    if let Some(path) = std::env::var_os("OXIDE_BUILDER_FIXTURES") {
+        std::fs::write(
+            std::path::PathBuf::from(path).join("assist-range.bin"),
+            data,
+        )
+        .unwrap();
+    }
+}

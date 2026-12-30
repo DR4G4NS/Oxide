@@ -154,7 +154,23 @@ pub(super) fn nearest_player(world: &DynamicWorld, u: &EnemyUnit) -> Option<Buil
 /// Acquire a leader at a real construction site. The first eligible
 /// builder in the team tree wins, independently of the site's distance.
 pub(super) fn acquire(world: &DynamicWorld, u: &EnemyUnit) -> Option<BuilderLead> {
-    at_site(world, u.team, (u.x, u.y), 1500., Some(u.id), |_| true)
+    at_site(world, u.team, (u.x, u.y), 1500., Some(u.id), |site| {
+        // Inside the work radius, the approach time is negative, even
+        // for a parked unit. At the rim or beyond it, a stationary unit
+        // has no usable speed and a zero-time project cannot be joined.
+        let (x, y) = building_world_center(site.position, site.block);
+        if within(u.x, u.y, x, y, unit_build_range(u.unit_type)) {
+            return true;
+        }
+        let multiplier = site
+            .modifiers
+            .site_cost_multiplier
+            .unwrap_or_else(|| world.wave_rules.read().build_cost_multiplier);
+        crate::network::combat::terrain_speed(world, u) > 0.
+            && multiplier > 0.
+            && i16::try_from(site.stored_amount)
+                .is_ok_and(|b| crate::game::content::block_build_time(b) > 0.)
+    })
 }
 
 /// A stationary builder also checks that the site itself is in reach.
