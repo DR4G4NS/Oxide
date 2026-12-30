@@ -85,6 +85,7 @@ SAVE_EXPORTS = {
         "logic-actions.bin": 1, "logic-flight.bin": 1, "logic-reuse.bin": 1,
         "logic-targets-{build}.bin": 1, "logic-motion-{build}.bin": 1,
         "logic-vela-{build}.bin": 1, "logic-bombers-{build}.bin": 1, "logic-pilots-{build}.bin": 1,
+        "logic-harvest-{build}.bin": 1,
     },
     "CheckMinerFlight": {
         "miner-flight.bin": 1, "miner-scans.bin": 1, "armed-miners-{build}.bin": 1,

@@ -711,6 +711,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "targetp_follows_projectile_objects_through_expiry_pooling_and_reuse",
             "logic_bombers_also_check_the_enemy_underneath_the_aircraft",
             "logic_controller_turns_combine_movement_boost_aim_and_launches",
+            "mining_beams_and_clocks_at_controller_handoff",
         ], "CheckLogicOrders", "OK LogicAI flight+mining ticks=480")
         fixture_probe(jar_path, tmp_path, "OXIDE_TERRAIN_FIXTURES", [
             "terrain_movement_matches_all_entities_and_elevation_thresholds",

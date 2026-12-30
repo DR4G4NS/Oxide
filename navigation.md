@@ -1042,6 +1042,17 @@ report 2,305 shooting turns, 2,972 boosted turns in flight and 97 shots.
 Run `cargo test --locked --lib logic_controller_turns -- --test-threads=1`
 and the `CheckLogicOrders` JAR comparison.
 
+[CheckLogicHarvest](tools/inspect/CheckLogicHarvest.java) compares mine tile,
+elapsed work, inventory, position, velocity and facing over 8,800 turns
+of 11 unit types. The 110 routes include copper floors and beryllium walls,
+a stationary or moving miner, an expired lease, unbinding, removal,
+replacement and an explicit stop. Across 5,770 turns with a selected tile,
+2,942 continue after LogicAI releases control. The next takeover can clear
+the beam without discarding elapsed work. Each route reloads the body and
+combat state twice through JSON. Run
+`cargo test --locked --lib mining_beams_and_clocks -- --test-threads=1`
+and the `CheckLogicOrders` JAR comparison.
+
 [CheckBombDrops](tools/inspect/CheckBombDrops.java) puts live units
 and buildings under Horizon and Quad. A second target can trigger the
 weapons while the pilot keeps aiming at a distant point. The comparison

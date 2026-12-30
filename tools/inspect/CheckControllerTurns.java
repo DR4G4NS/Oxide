@@ -107,7 +107,7 @@ public final class CheckControllerTurns {
         }
     }
 
-    static void compare(Path dir) throws Exception {
+    static void setup(){
         Vars.collisions = new mindustry.entities.EntityCollisions();
         Vars.unitPhysics = new mindustry.async.PhysicsProcess();
         Vars.spawner = new mindustry.ai.WaveSpawner();
@@ -116,6 +116,10 @@ public final class CheckControllerTurns {
         arc.Core.camera = new arc.graphics.Camera();
         arc.Core.graphics = new arc.mock.MockGraphics();
         Groups.resize(-250,-250,800,800);
+    }
+
+    static void compare(Path dir) throws Exception {
+        setup();
         var input = dir.resolve("logic-pilots-" + Version.buildString() + ".bin");
         try(var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(input)))){
             var t = new CheckControllerTurns(in);

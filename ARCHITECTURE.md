@@ -251,7 +251,10 @@ mine tile, boost, firing target, last build plan and fractional progress for
 the remainder of the saved lease. Each active body checks its lease in its
 unit group slot. At expiry the old controller can still set mount commands
 before yielding movement. The replacement takes its first turn on the next
-tick. An independent mount's optional `logic_point` survives in JSON until
+tick. An unbound miner keeps its current tile on the body. It advances the
+beam at the position reached by velocity, before steering or flight wobble.
+A stop or first takeover clears that selection without resetting the clock.
+An independent mount's optional `logic_point` survives in JSON until
 a new scan or loss of range. `ucontrol targetp` distinguishes projectile
 IDs from unit IDs. It samples the motion of the shooter and target each
 turn, dividing their relative displacement by the current tick length for

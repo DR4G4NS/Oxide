@@ -42,6 +42,7 @@ pub(crate) fn preferred(u: &mut EnemyUnit, unlimited: bool, beam: Option<i32>, d
     let active = u.build_plans.first().filter(|p| {
         s.rotate_to_building && u.update_building && (unlimited || at_goal(u, p, s.build_range))
     });
+    let beam = beam.or_else(|| u.restored_activity.as_ref().and_then(|a| a.mine));
     let angle = if let Some(plan) = active {
         let (x, y) = building_world_center(plan.position, plan.block);
         arc_angle(x - u.x, y - u.y)

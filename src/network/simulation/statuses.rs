@@ -125,7 +125,8 @@ impl<'a> StatusTicks<'a> {
         let kind = unit.unit_type;
         let resumed = unit.restored_activity.as_ref().map(|_| unit.clone());
         drop(unit);
-        if let Some(snapshot) = resumed {
+        if let Some(mut snapshot) = resumed {
+            (snapshot.x, snapshot.y) = at;
             self.changed |= activity::advance(world, &snapshot, dt);
         }
         if !live {

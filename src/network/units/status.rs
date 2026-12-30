@@ -398,8 +398,15 @@ pub(crate) fn tick_after_motion(
 ) -> (StatusUpdate, (f32, f32)) {
     use crate::network::combat::world_to_tile;
     let chassis = unit_stats(unit.unit_type).is_some_and(|s| s.tank || s.crawl || s.leg_count > 0);
+    // A released or reloaded mining beam checks its radius against the
+    // exact position reached by velocity, even on the same floor tile.
+    let precise = chassis
+        || unit
+            .restored_activity
+            .as_ref()
+            .is_some_and(|a| a.mine.is_some());
     if !live
-        || (!chassis && !unit_receives_floor_status(unit.unit_type, unit.elevation))
+        || (!precise && !unit_receives_floor_status(unit.unit_type, unit.elevation))
         || matches!(unit.authority, UnitAuthority::Player { .. })
     {
         return (tick_at(unit, world, dt, (unit.x, unit.y)), (unit.x, unit.y));
@@ -408,7 +415,7 @@ pub(crate) fn tick_after_motion(
     let limited = world.wave_rules.read().limit_map_area;
     let mut at = (unit.x, unit.y);
     if limited
-        || (chassis && (dx != 0. || dy != 0.))
+        || (precise && (dx != 0. || dy != 0.))
         || world_to_tile(unit.x) != world_to_tile(unit.x + dx)
         || world_to_tile(unit.y) != world_to_tile(unit.y + dy)
     {

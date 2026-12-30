@@ -466,6 +466,9 @@ pub(crate) fn check_logic_control(
 /// would make the freshly defaulted controller report `hasCommand()` and
 /// permanently lock the unit out of `isLogicControllable()`.
 pub(crate) fn release_logic_control(world: &DynamicWorld, unit_id: i32) {
+    // The active drill belongs to MinerComp. A controller reset leaves
+    // the tile and clock intact until another order supersedes them.
+    let mine = super::mining::logic_mine_tile(world, unit_id);
     clear_replaced_controller(world, unit_id);
     let Some(snapshot) = world
         .enemies
@@ -480,6 +483,9 @@ pub(crate) fn release_logic_control(world: &DynamicWorld, unit_id: i32) {
     world.edit_active_body(unit_id, |live| {
         if !matches!(live.authority, UnitAuthority::Player { .. }) {
             live.authority = default;
+            if mine.is_some() {
+                live.restored_activity.get_or_insert_default().mine = mine;
+            }
         }
     });
 }
