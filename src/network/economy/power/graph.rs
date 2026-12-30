@@ -12,15 +12,21 @@ fn matches(previous: &crate::state::power::Topology, vertices: &[Vertex]) -> boo
             .sites
             .iter()
             .zip(vertices)
-            .all(|(site, (tile, role))| {
-                site.position == tile.position
-                    && site.generation == tile.generation
-                    && site.block == tile.block
-                    && site.team == tile.team
-                    && site.range == role.node_range
-                    && site.occupied == tile.occupied
-                    && site.links == tile.power_links
-            })
+            .all(|(site, (tile, role))| same_site(site, tile, role))
+}
+
+pub(super) fn same_site(
+    site: &crate::state::power::Site,
+    tile: &DynamicTile,
+    role: &PowerRole,
+) -> bool {
+    site.position == tile.position
+        && site.generation == tile.generation
+        && site.block == tile.block
+        && site.team == tile.team
+        && site.range == role.node_range
+        && site.occupied == tile.occupied
+        && site.links == tile.power_links
 }
 
 /// Both the grid pass and diodes need the component membership. A beam
