@@ -1690,6 +1690,18 @@ through [CheckWaveSquad](tools/inspect/CheckWaveSquad.java) and
 `CheckWaveAI`. Run
 `cargo test --locked --lib units::wave_tests units::attack_tests -- --test-threads=1`.
 
+[CheckReacquire](tools/inspect/CheckReacquire.java) follows the same
+pursuit probe. Eight attackers face Evoke, Incite and Emanate over 768
+scenes. A carrier can unload, rejoin the enemy team or be replaced, with
+another fighter entering range on the exact search turn. The probe checks
+the command, timer, main target and each controlled mount every turn.
+Across 62,592 turns per JAR there are 26,970 turns with a main target,
+2,928 search timestamps equal to the current clock, 48,600 occupied mount
+targets, 47,158 requests to rotate and 19,089 trigger requests. Wave
+weapons stay on reload during this test. Rust interrupts combat with a
+JSON round trip at three points per scene, including the search boundary.
+Run `cargo test --locked --lib command_search -- --test-threads=1`.
+
 [CheckFogWire](tools/inspect/CheckFogWire.java) sends the generated packets
 to the client over 180 steps and checks 246 hidden actors and 12 returns.
 The same probe reads 180 initial world streams and compares all 446 unit

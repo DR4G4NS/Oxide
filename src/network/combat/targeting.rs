@@ -128,7 +128,11 @@ pub(super) fn resolve_lock(world: &DynamicWorld, team: u8, lock: Lock) -> Option
 /// occupies the same cell.
 pub(super) fn lock_present(world: &DynamicWorld, lock: Lock) -> bool {
     lock_on(world, lock.hit).generation == lock.generation
-        && locked_if(world, None, lock.hit, |_| true).is_some()
+        && registered_target(world, lock.hit).is_some()
+}
+
+pub(super) fn registered_target(world: &DynamicWorld, hit: ProjectileHit) -> Option<Target> {
+    locked_if(world, None, hit, |_| true)
 }
 
 /// The attacker's air/ground mask is checked when accepting the command.

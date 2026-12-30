@@ -13,7 +13,7 @@ from .release_jar import target_from_file
 DUAL_EXPORTS = {
     "CheckAim": ("bullet-controller-aim",),
     "CheckAirTurrets": ("turret-flight",),
-    "CheckAttackOrders": ("pursuit", "watch"),
+    "CheckAttackOrders": ("pursuit", "watch", "reacquire"),
     "CheckBarriers": ("barriers",),
     "CheckBattery": ("battery",),
     "CheckBeams": ("bullet-beams",),

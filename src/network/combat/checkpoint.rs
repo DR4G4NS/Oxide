@@ -91,6 +91,14 @@ pub(crate) fn valid_armament(a: &Armament) -> bool {
         && a.work_command.is_none_or(|c| (1..=3).contains(&c))
         && a.mounts.iter().all(valid_mount)
         && a.tracking.main.as_ref().is_none_or(durable)
+        && a.tracking.ordered.as_ref().is_none_or(|(lock, t)| {
+            durable(lock)
+                && point(t.point)
+                && point(t.velocity)
+                && t.radius.is_finite()
+                && t.radius >= 0.
+                && t.elevation.is_finite()
+        })
         && s.goal.is_none_or(point)
         && g.anchor.is_none_or(point)
         && g.last_ally.is_none_or(|(_, position, radius)| {
@@ -113,6 +121,7 @@ pub(crate) fn valid_armament(a: &Armament) -> bool {
 /// A session ID can be reused by a different player after restart.
 pub(crate) fn detach_session_targets(a: &mut Armament) {
     a.tracking.main = a.tracking.main.filter(durable);
+    a.tracking.ordered = a.tracking.ordered.filter(|(lock, _)| durable(lock));
     for m in &mut a.mounts {
         m.lock = m.lock.filter(durable);
     }
@@ -317,6 +326,58 @@ impl Saved {
 mod tests {
     use super::*;
     use crate::state::weapons::ScheduledRound;
+
+    #[test]
+    fn command_search_geometry_is_optional_validated_and_detached_from_players() {
+        use crate::state::weapons::{Target, Tracking};
+        let mut a = Armament::new(15);
+        let legacy = serde_json::to_value(a.tracking).unwrap();
+        assert!(legacy.get("ordered").is_none());
+        assert!(serde_json::from_value::<Tracking>(legacy)
+            .unwrap()
+            .ordered
+            .is_none());
+        let mut lock = Lock {
+            hit: ProjectileHit::Unit(3),
+            generation: 0,
+        };
+        let body = Target::position(162., 76.);
+        a.tracking.ordered = Some((lock, body));
+        detach_session_targets(&mut a);
+        assert!(valid_armament(&a));
+        assert_eq!(a.tracking.ordered.unwrap().1.point, body.point);
+        for invalid in [
+            Target {
+                radius: -1.,
+                ..body
+            },
+            Target {
+                radius: f32::INFINITY,
+                ..body
+            },
+            Target {
+                elevation: f32::NAN,
+                ..body
+            },
+            Target {
+                point: (0., f32::NAN),
+                ..body
+            },
+            Target {
+                velocity: (f32::INFINITY, 0.),
+                ..body
+            },
+        ] {
+            a.tracking.ordered = Some((lock, invalid));
+            assert!(!valid_armament(&a));
+        }
+        lock.hit = ProjectileHit::Player(3);
+        a.tracking.ordered = Some((lock, body));
+        assert!(!valid_armament(&a));
+        detach_session_targets(&mut a);
+        assert!(a.tracking.ordered.is_none());
+        assert!(valid_armament(&a));
+    }
 
     #[test]
     fn checkpoint_binds_delayed_bursts_to_the_original_aircraft_and_weapon() {

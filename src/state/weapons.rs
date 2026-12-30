@@ -32,6 +32,10 @@ pub(crate) struct Lock {
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default)]
 pub(crate) struct Tracking {
     pub main: Option<Lock>,
+    /// Last shape of the commanded body, even for weapons tracking other
+    /// targets. Only used for the search immediately following its loss.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ordered: Option<(Lock, Target)>,
     pub scan_time: f32,
     pub idle: f32,
 }

@@ -1,3 +1,4 @@
+mod reacquire;
 mod targets;
 use super::{authority_tests::authority_world, *};
 use crate::{

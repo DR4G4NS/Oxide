@@ -143,5 +143,6 @@ public final class CheckAttackOrders {
             if(errors>0)throw new AssertionError(errors+" routes differ out of "+routes);
             System.out.println("OK "+name+" build="+Version.buildString()+" routes="+routes+" ticks="+ticks+" rotations="+rotations+" sync="+CheckUnitFocus.samples);
         }
+        if (args.length == 1) CheckReacquire.run(args[0]);
     }
 }

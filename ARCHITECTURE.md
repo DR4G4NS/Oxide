@@ -173,6 +173,16 @@ under the passenger ID. JSON preserves its drag, and an MSAV read restores
 the unit type's initial drag. The exception for negative passenger health
 requires a saved descent, a compatible aircraft and a processor controller.
 
+[Command targeting](src/network/combat/aim/command/preference.rs)
+uses the order present at the start of the weapon update. The next scan
+is due after ten ticks with an explicit attack and twenty otherwise.
+An unloaded carrier or a new ally can block a fallback search during
+that update. Only losing the body itself resets the timer. An optional
+`ordered` entry in the JSON tracking state preserves the previous target's
+identity, position, radius and elevation for this decision after removal.
+The movement pass can then clear the order and advance the queue.
+Session targets are detached before saving.
+
 The optional `work_command` field on
 the weapon state identifies an active repair, rebuild or assist controller
 so JSON can resume its clock. Changing commands clears the active plan.

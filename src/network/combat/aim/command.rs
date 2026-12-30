@@ -1,6 +1,8 @@
 //! A command can pursue one body while the individual weapons are
 //! tracking different targets. The last completed displacement drives
 //! lead calculations. Chassis movement only changes the following step.
+mod preference;
+use preference::Preference;
 pub(crate) mod support;
 pub(crate) mod wave;
 use super::{mounts, predict, Point, Target};
@@ -49,16 +51,19 @@ impl Sight {
     }
 
     fn ordered(world: &DynamicWorld, u: &EnemyUnit, order: &UnitOrder, dt: f32) -> Option<Self> {
+        Self::new(world, u.team, Self::ordered_hit(world, order)?, dt)
+    }
+
+    fn ordered_hit(world: &DynamicWorld, order: &UnitOrder) -> Option<ProjectileHit> {
         let id = order.target_id;
-        let hit = match order.target_kind {
+        Some(match order.target_kind {
             2 if !world.enemies.contains_key(&id) && world.players.contains_key(&id) => {
                 ProjectileHit::Player(id)
             }
             2 => ProjectileHit::Unit(id),
             1 if id != -1 => ProjectileHit::Building(id),
             _ => return None,
-        };
-        Self::new(world, u.team, hit, dt)
+        })
     }
 
     fn destination(self, world: &DynamicWorld, u: &EnemyUnit, ram: bool) -> Point {
@@ -87,7 +92,7 @@ impl Sight {
 struct Search<'a> {
     world: &'a DynamicWorld,
     unit: &'a EnemyUnit,
-    attack: Option<Sight>,
+    attack: Option<Preference>,
     building: bool,
     flying_ai: bool,
     dt: f32,
@@ -95,8 +100,8 @@ struct Search<'a> {
 
 impl Search<'_> {
     fn choose(&self, at: Point, range: f32, air: bool, ground: bool) -> Option<Sight> {
-        if let Some(t) = self.attack.filter(|t| t.target.within(at, range + 3.)) {
-            return t.target.matches(air, ground).then_some(t);
+        if let Some(preference) = self.attack.filter(|t| t.near(at, range)) {
+            return preference.choose(air, ground);
         }
         let u = self.unit;
         let hit = self.choose_unit(at, range, air, ground);
@@ -120,9 +125,13 @@ impl Search<'_> {
 
     fn recall_main(&self, tracking: &mut Tracking, now: f32) -> Option<Sight> {
         let sight = self.recall(tracking.main);
-        if sight.is_none() && tracking.main.is_some() {
-            // AIController.targetInvalidated calls Interval.reset(-1).
-            // At a one-tick step, the next scan runs one interval later.
+        if sight.is_none()
+            && tracking
+                .main
+                .is_some_and(|lock| !targeting::lock_present(self.world, lock))
+        {
+            // Only an invalid body resets the search interval. A carrier
+            // can unload and regain targetability before the next scan.
             tracking.scan_time = now + 1.;
         }
         sight
@@ -139,12 +148,18 @@ impl Search<'_> {
         let origin = (u.x, u.y);
         let main = if scan {
             tracking.scan_time = now;
+            let nearby = self.attack.filter(|t| t.near(origin, s.max_range));
+            if let Some(Preference::Removed(Some(t))) = nearby {
+                // Only an air/ground match would be selected and then
+                // fail the validity check, forcing a search next turn.
+                if t.matches(s.target_air, s.target_ground) {
+                    tracking.scan_time = now + 1.;
+                }
+            }
             if s.auto_find_target
                 || order.stances & (1 << 3) != 0
                 || order.target_x.is_none()
-                || self
-                    .attack
-                    .is_some_and(|t| t.target.within(origin, s.max_range + 3.))
+                || nearby.is_some()
             {
                 self.choose(origin, s.max_range, s.target_air, s.target_ground)
             } else {
@@ -457,15 +472,6 @@ fn steer(
     let mut view = u.clone();
     (view.velocity_x, view.velocity_y) = velocity(world, u.id, dt);
     let mut attack = Sight::ordered(world, u, &order, dt);
-    let search = Search {
-        world,
-        unit: &view,
-        attack,
-        flying_ai: false,
-        building: false,
-        dt,
-    };
-    let (scan, main) = search.scan(&mut tracking, &order);
     // Older orders can name a friendly payload receiver by building ID.
     // Treat it as a destination, like the snapped position sent by clients.
     let receiver = order.command == 5
@@ -474,6 +480,16 @@ fn steer(
         && order.target_y.is_some()
         && targeting::structure(world, ProjectileHit::Building(order.target_id))
             .is_some_and(|b| b.team == u.team && b.health > 0.);
+    let preference = Preference::at_search(world, &order, attack, &mut tracking);
+    let search = Search {
+        world,
+        unit: &view,
+        attack: preference.filter(|_| !receiver),
+        flying_ai: false,
+        building: false,
+        dt,
+    };
+    let (scan, main) = search.scan(&mut tracking, &order);
     let invalid = order.target_kind != 0 && attack.is_none() && !receiver;
     if invalid
         || (order.target_x.is_none()
