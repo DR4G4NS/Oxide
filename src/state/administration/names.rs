@@ -126,7 +126,7 @@ mod tests {
         std::fs::write(&path, file.to_string()).unwrap();
         let admin = Administration::with_file(path.clone());
         assert!(compile(&text).is_err());
-        assert_eq!(admin.name_patterns(), [text.clone()]);
+        assert_eq!(admin.name_patterns(), std::slice::from_ref(&text));
         assert!(admin.is_name_banned("A"));
         assert!(!admin.is_name_banned("a1"));
         assert!(admin.remove_name_pattern(&text));
