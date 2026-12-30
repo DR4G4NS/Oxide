@@ -1,7 +1,7 @@
 //! Convert the Save1–Save3 map layer to the network layout. IDs stay in
 //! the file's content namespace. A client installs that table before it
 //! reads the map, and inspect_map resolves it when creating a Rust world.
-use super::{advance, entity_content::EntityContent, read_content_names, MAX_WORLD_STREAM_SIZE};
+use super::{advance, entity_content::EntityContent, MAX_WORLD_STREAM_SIZE};
 use crate::game::content::{block_size, block_stats};
 use byteorder::{BigEndian, ReadBytesExt, WriteBytesExt};
 use std::io::{Cursor, Error, ErrorKind, Result};
@@ -12,11 +12,11 @@ fn invalid(detail: &'static str) -> Error {
 
 pub(in crate::engine) fn block_remap(header: &[u8]) -> Result<Vec<i16>> {
     let mut reader = Cursor::new(header);
-    let names = read_content_names(&mut reader)?;
-    if names[1].is_empty() || reader.position() != header.len() as u64 {
+    let ids = EntityContent::read_from(&mut reader)?;
+    if ids.blocks().is_empty() || reader.position() != header.len() as u64 {
         return Err(invalid("invalid legacy block table"));
     }
-    Ok(EntityContent::from_names(&names).blocks().to_vec())
+    Ok(ids.blocks().to_vec())
 }
 
 pub(in crate::engine) fn resolve(ids: &[i16], block: i16) -> Result<i16> {

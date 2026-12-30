@@ -62,15 +62,29 @@ pub(crate) struct EntityContent {
 
 impl EntityContent {
     pub(super) fn read(header: &[u8]) -> Result<Self> {
-        let names = super::read_content_names(&mut Cursor::new(header))?;
-        Ok(Self::from_names(&names))
+        Self::read_from(&mut Cursor::new(header))
     }
 
-    pub(super) fn from_names(names: &[Vec<String>]) -> Self {
+    pub(super) fn read_from(cursor: &mut Cursor<&[u8]>) -> Result<Self> {
+        if super::take_canonical_header(cursor) {
+            // Only registry tables are shared. A world must start with its
+            // own entity references and simulation version.
+            static CANONICAL: LazyLock<EntityContent> =
+                LazyLock::new(|| EntityContent::from_names(&*NAMES));
+            return Ok(Self {
+                tables: CANONICAL.tables.clone(),
+                remapped: CANONICAL.remapped,
+                ..Self::default()
+            });
+        }
+        Ok(Self::from_names(&super::read_content_names(cursor)?))
+    }
+
+    fn from_names(names: &[Vec<&str>]) -> Self {
         let tables: [Vec<i16>; 18] = std::array::from_fn(|kind| {
             names[kind]
                 .iter()
-                .map(|name| {
+                .map(|&name| {
                     let name = if kind == 1 {
                         super::block_name_fallback(name)
                     } else {
@@ -161,5 +175,66 @@ impl EntityContent {
             table.get(id as usize).copied().unwrap_or(-1).max(0)
         };
         crate::game::content::valid_content_id(kind, resolved).then_some(resolved)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_content_ends_at_the_map_and_does_not_share_world_ids() {
+        let header = crate::engine::save_io::write_msav_content_region().unwrap();
+        let mut parsed = Cursor::new(header.as_slice());
+        let names = super::super::read_content_names(&mut parsed).unwrap();
+        let expected = EntityContent::from_names(&names);
+        assert_eq!(parsed.position(), header.len() as u64);
+        assert_eq!(names, NAMES.as_slice());
+        let mut packet = vec![23, 49];
+        packet.extend_from_slice(&header);
+        let end = packet.len() as u64;
+        packet.extend_from_slice(&[0, 40, 0, 40]);
+        let mut cursor = Cursor::new(packet.as_slice());
+        cursor.set_position(2);
+        let mut ids = EntityContent::read_from(&mut cursor).unwrap();
+        assert_eq!(cursor.position(), end);
+        assert_eq!(ids.tables, expected.tables);
+        assert_eq!(ids.remapped(), expected.remapped());
+        ids.actors.insert(1, 90);
+        ids.profile = crate::compat_target::SimulationVersion::Previous;
+        cursor.set_position(2);
+        super::super::skip_content_header(&mut cursor).unwrap();
+        assert_eq!(cursor.position(), end);
+        let independent = EntityContent::read(&header).unwrap();
+        assert_eq!(independent.actor(1), 1);
+        assert_eq!(
+            independent.profile,
+            crate::compat_target::SimulationVersion::default()
+        );
+    }
+
+    #[test]
+    fn a_changed_final_name_still_requires_a_valid_complete_content_header() {
+        let mut header = crate::engine::save_io::write_msav_content_region().unwrap();
+        let last = header.len() - 1;
+        assert_eq!(
+            EntityContent::read(&header[..last]).err().unwrap().kind(),
+            ErrorKind::UnexpectedEof
+        );
+        header[last] = 255;
+        assert_eq!(
+            EntityContent::read(&header).err().unwrap().kind(),
+            ErrorKind::InvalidData
+        );
+        header[last] = b'?';
+        let ids = EntityContent::read(&header).unwrap();
+        assert!(ids.remapped());
+        assert_eq!(
+            ids.tables.iter().rev().find_map(|row| row.last()),
+            Some(&-1)
+        );
+        let mut cursor = Cursor::new(header.as_slice());
+        super::super::skip_content_header(&mut cursor).unwrap();
+        assert_eq!(cursor.position(), header.len() as u64);
     }
 }

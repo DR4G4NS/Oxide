@@ -563,7 +563,7 @@ fn read_mapped_map(
     cursor.set_position(offsets.name_end as u64);
     // selected block, selected rotation, shooting, team, typing, unit ref, x/y
     advance(&mut cursor, 2 + 4 + 1 + 1 + 1 + 5 + 8, world.len())?;
-    let ids = entity_content::EntityContent::from_names(&read_content_names(&mut cursor)?);
+    let ids = entity_content::EntityContent::read_from(&mut cursor)?;
     let mut map = read_network_map_remapped(&mut cursor, Some(ids.blocks()))?;
     for building in &mut map.buildings {
         for (id, _) in &mut building.inventory {
@@ -1074,17 +1074,26 @@ fn locate_network_content_range(world: &[u8]) -> std::io::Result<(usize, usize)>
     Ok((start, cursor.position() as usize))
 }
 
-fn network_content_names(world: &[u8]) -> std::io::Result<Vec<Vec<String>>> {
-    let offsets = locate_player(world)?;
-    let mut cursor = Cursor::new(world);
-    cursor.set_position(offsets.name_end as u64);
-    advance(&mut cursor, 2 + 4 + 1 + 1 + 1 + 5 + 8, world.len())?;
+/// Consume just the content section. The map may immediately follow it.
+fn take_canonical_header(cursor: &mut Cursor<&[u8]>) -> bool {
+    let Ok(header) = super::save_io::canonical_content() else {
+        return false;
+    };
     let start = cursor.position() as usize;
-    let mut content_cursor = Cursor::new(&world[start..]);
-    read_content_names(&mut content_cursor)
+    if cursor
+        .get_ref()
+        .get(start..)
+        .is_some_and(|bytes| bytes.starts_with(header))
+    {
+        cursor.set_position((start + header.len()) as u64);
+        true
+    } else {
+        false
+    }
 }
 
-fn read_content_names(cursor: &mut Cursor<&[u8]>) -> std::io::Result<Vec<Vec<String>>> {
+fn read_content_names<'a>(cursor: &mut Cursor<&'a [u8]>) -> std::io::Result<Vec<Vec<&'a str>>> {
+    let bytes = *cursor.get_ref();
     let mapped = cursor.read_u8()?;
     if mapped > 18 {
         return Err(Error::new(
@@ -1110,7 +1119,7 @@ fn read_content_names(cursor: &mut Cursor<&[u8]>) -> std::io::Result<Vec<Vec<Str
                 .filter(|end| *end <= cursor.get_ref().len())
                 .ok_or_else(|| Error::new(ErrorKind::UnexpectedEof, "truncated content name"))?;
             names[content_type].push(
-                String::from_utf8(cursor.get_ref()[start..end].to_vec())
+                std::str::from_utf8(&bytes[start..end])
                     .map_err(|err| Error::new(ErrorKind::InvalidData, err))?,
             );
             cursor.set_position(end as u64);
@@ -1771,6 +1780,9 @@ fn extract_legacy_entities(entities: &[u8], version: i32) -> std::io::Result<Vec
 }
 
 fn skip_content_header(cursor: &mut Cursor<&[u8]>) -> std::io::Result<()> {
+    if take_canonical_header(cursor) {
+        return Ok(());
+    }
     let mapped = cursor.read_u8()?;
     if mapped > 18 {
         return Err(Error::new(

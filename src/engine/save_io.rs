@@ -783,6 +783,15 @@ pub fn write_msav_meta(map: &HashMap<String, String>, version: i32) -> std::io::
 /// The order matches SaveVersion.writeContentHeader, including command
 /// and stance references inside TypeIO arrays.
 pub fn write_msav_content_region() -> std::io::Result<Vec<u8>> {
+    Ok(canonical_content()?.to_vec())
+}
+
+/// The embedded content tables are immutable and shared by both profiles.
+pub(super) fn canonical_content() -> std::io::Result<&'static [u8]> {
+    static HEADER: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    if let Some(bytes) = HEADER.get() {
+        return Ok(bytes);
+    }
     let names = &*super::world_stream::entity_content::NAMES;
     let mut out = vec![names.iter().filter(|table| !table.is_empty()).count() as u8];
     for (kind, entries) in names
@@ -796,7 +805,7 @@ pub fn write_msav_content_region() -> std::io::Result<Vec<u8>> {
             write_utf8(&mut out, name)?;
         }
     }
-    Ok(out)
+    Ok(HEADER.get_or_init(|| out))
 }
 
 /// Full save skeleton: zlib(header + version + meta region + content region
@@ -819,9 +828,9 @@ pub fn write_msav_skeleton(
         plain.extend_from_slice(&(patches.len() as i32).to_be_bytes());
         plain.extend_from_slice(&patches);
     }
-    let content_region = write_msav_content_region()?;
+    let content_region = canonical_content()?;
     plain.extend_from_slice(&(content_region.len() as i32).to_be_bytes());
-    plain.extend_from_slice(&content_region);
+    plain.extend_from_slice(content_region);
     // In Save11, patches followed content.
     if version == 11 {
         let patches = write_msav_content_patches_region(version)?;
@@ -937,9 +946,9 @@ pub fn write_msav_with_map(
     let meta_region = write_msav_meta_inner(meta, version)?;
     plain.extend_from_slice(&(meta_region.len() as i32).to_be_bytes());
     plain.extend_from_slice(&meta_region);
-    let content_region = write_msav_content_region()?;
+    let content_region = canonical_content()?;
     plain.extend_from_slice(&(content_region.len() as i32).to_be_bytes());
-    plain.extend_from_slice(&content_region);
+    plain.extend_from_slice(content_region);
     let map_region = write_msav_map_region(
         width,
         height,
@@ -2419,7 +2428,7 @@ fn sha256_hex(digest: &[u8; 32]) -> String {
 /// `listener.rs` (via `write_msav_complete`) to fingerprint saved maps.
 pub fn msav_content_hash(world: &MsavWorld<'_>) -> std::io::Result<[u8; 32]> {
     let mut hasher = Sha256::new();
-    hasher.update(&write_msav_content_region()?);
+    hasher.update(canonical_content()?);
     hasher.update(&write_map_for_world(world, 11)?);
     Ok(hasher.finish())
 }
