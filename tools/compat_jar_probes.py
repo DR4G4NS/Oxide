@@ -1433,6 +1433,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_INPUT_FIXTURES", [
             "building_while_firing_respects_trigger_and_plans_when_motion_is_ignored",
             "pilot_lift_precedes_mounts_in_play_and_editor",
+            "pilots_compete_for_a_landing_in_player_order_after_a_departure",
             "p110_send_message2_uses_player_name_not_ip",
         ], "CheckInputs", f"OK inputs build={target.build} cases=30 ticks=14400 accepted=8880 equal=270 ignored=720 shots=550 during=102 quiet=130 finished=30 playerSensors=230400 near=300 headlessPings=30")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [

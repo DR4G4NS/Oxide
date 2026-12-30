@@ -383,6 +383,13 @@ the packet arrives. Warmup, reload and the 137 shots use the height
 after the player update. Run
 `cargo test --locked --lib pilot_lift_precedes -- --test-threads=1`.
 
+[CheckPilotLanding](tools/inspect/CheckPilotLanding.java) isolates the
+player group from asynchronous displacement. Three pilots compete for
+the same landing site in all six join orders. In half the cases, an earlier
+player disconnects, moving the last pilot into that slot. The 288 cases
+compare 41,472 heights. The first unit built lands immediately in 56 cases.
+Run `cargo test --locked --lib pilots_compete_for_a_landing -- --test-threads=1`.
+
 [CheckPhysics](tools/inspect/CheckPhysics.java) starts 2, 8, 32 and 100
 remote ships on the same spot. It compares the positions after the
 asynchronous physics step, player update and unit interpolation. In 54,376

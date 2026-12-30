@@ -212,6 +212,7 @@ public final class CheckInputs {
         }
         if(CheckForce.errors!=0)throw new AssertionError("input mismatches "+CheckForce.errors);
         CheckPilotLift.compare(Path.of(args[0]));
+        CheckPilotLanding.compare(Path.of(args[0]));
         System.out.printf("OK inputs build=%s cases=%d ticks=%d accepted=%d equal=%d ignored=%d shots=%d during=%d quiet=%d finished=%d playerSensors=%d near=%d headlessPings=%d%n",
             Version.buildString(),cases,ticks,accepted,equal,ignored,shots,during,quiet,finished,playerSensors,nearSensors,headlessPings);
     }

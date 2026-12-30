@@ -35,6 +35,16 @@ pub(crate) fn disconnected(world: &DynamicWorld, player: i32) {
 /// the unit ID, whereas the player's slot in the group is unchanged.
 pub(crate) fn ordered_sessions(world: &DynamicWorld) -> Vec<SessionPlayer> {
     let mut sessions: Vec<_> = world.player_sessions.iter().map(|p| p.clone()).collect();
+    sort_players(world, &mut sessions, |p| p.id);
+    sessions
+}
+
+/// A compact per-frame projection can use the same player order as a
+/// reload without cloning every session, input queue and display name.
+pub(crate) fn sort_players<T>(world: &DynamicWorld, players: &mut [T], id: impl Fn(&T) -> i32) {
+    if players.len() < 2 {
+        return;
+    }
     let order: std::collections::HashMap<_, _> = world
         .strategy
         .player_order
@@ -43,8 +53,10 @@ pub(crate) fn ordered_sessions(world: &DynamicWorld) -> Vec<SessionPlayer> {
         .enumerate()
         .map(|(index, &id)| (id, index))
         .collect();
-    sessions.sort_by_key(|p| (order.get(&p.id).copied().unwrap_or(usize::MAX), p.id));
-    sessions
+    players.sort_by_key(|p| {
+        let id = id(p);
+        (order.get(&id).copied().unwrap_or(usize::MAX), id)
+    });
 }
 
 struct Pool {

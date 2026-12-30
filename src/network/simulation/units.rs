@@ -306,49 +306,66 @@ pub(super) fn controlled_turn(
     changed
 }
 
-/// Isolated elevation step for callers that have not driven CommandAI.
-pub fn simulate_unit_elevation(world: &DynamicWorld, delta_ticks: f32) -> bool {
-    elevations(world, delta_ticks, true)
+fn liftable(world: &DynamicWorld, id: i32) -> Option<EnemyUnit> {
+    world
+        .enemies
+        .get(&id)
+        .filter(|u| {
+            !matches!(u.authority, UnitAuthority::Logic { .. })
+                && boost_properties(u.unit_type).is_some()
+        })
+        .map(|unit| unit.clone())
 }
 
-/// Apply remote boost requests before the unit pass. Autonomous controllers
-/// change height later, after steering and before firing on their own turn.
-pub(crate) fn pilot_elevation(world: &DynamicWorld, delta_ticks: f32) -> bool {
-    elevations(world, delta_ticks, false)
-}
-
-fn elevations(world: &DynamicWorld, delta_ticks: f32, include_commands: bool) -> bool {
-    let mut pilots = HashMap::new();
-    for player in world.player_sessions.iter() {
-        if let Some(id) = player.controlled_unit.standard_id() {
-            pilots.entry(id).or_insert(player.boosting);
-        }
-    }
-    if !include_commands && pilots.is_empty() {
+fn apply_elevation(
+    world: &DynamicWorld,
+    snapshot: &EnemyUnit,
+    boost: bool,
+    dt: f32,
+    landings: &mut terrain::LandingPass,
+) -> bool {
+    let elevation = landings.next_elevation(world, snapshot, boost, dt);
+    let Some(mut unit) = world.enemies.get_mut(&snapshot.id) else {
         return false;
-    }
+    };
+    let before = unit.elevation;
+    unit.elevation = elevation;
+    (elevation - before).abs() > f32::EPSILON
+}
+
+/// Player updates precede the unit pass. Each new landing must already
+/// be visible when the next pilot checks whether the ground is clear.
+pub(crate) fn pilot_elevation(world: &DynamicWorld, delta_ticks: f32) -> bool {
+    let mut requests: Vec<_> = world
+        .player_sessions
+        .iter()
+        .filter_map(|p| Some((p.id, p.controlled_unit.standard_id()?, p.boosting)))
+        .collect();
+    super::teams::assignment::sort_players(world, &mut requests, |p| p.0);
     let mut landings = terrain::LandingPass::default();
     let mut changed = false;
-    for id in world.updating_unit_ids() {
-        let controlled_boosting = pilots.get(&id).copied();
-        if !include_commands && controlled_boosting.is_none() {
-            continue;
+    for (_, id, boost) in requests {
+        if let Some(unit) = liftable(world, id) {
+            changed |= apply_elevation(world, &unit, boost, delta_ticks, &mut landings);
         }
-        let Some(snapshot) = world
-            .enemies
-            .get(&id)
-            .filter(|u| {
-                !matches!(u.authority, UnitAuthority::Logic { .. })
-                    && boost_properties(u.unit_type).is_some()
-            })
-            .map(|unit| unit.clone())
-        else {
+    }
+    changed
+}
+
+/// Isolated step for callers that have not driven the unit controllers.
+pub fn simulate_unit_elevation(world: &DynamicWorld, delta_ticks: f32) -> bool {
+    let mut changed = pilot_elevation(world, delta_ticks);
+    let mut landings = terrain::LandingPass::default();
+    for id in world.updating_unit_ids() {
+        let Some(snapshot) = liftable(world, id) else {
             continue;
         };
+        if unit_is_player_controlled(world, id) {
+            continue;
+        }
         // GroundAI controls descent itself. Its current elevation is held
         // over a solid tile and it does not request a new boost there.
-        if controlled_boosting.is_none()
-            && matches!(snapshot.authority, UnitAuthority::DefaultAi)
+        if matches!(snapshot.authority, UnitAuthority::DefaultAi)
             && !unit_uses_command_ai(Some(world), &snapshot)
         {
             continue;
@@ -372,33 +389,25 @@ fn elevations(world: &DynamicWorld, delta_ticks: f32, include_commands: bool) ->
                 )
             })
             .map(|s| s.boosting);
-        if builder_boost == Some(None) && controlled_boosting.is_none() {
+        if builder_boost == Some(None) {
             continue;
         }
-        let wants_boost = controlled_boosting
-            .or(builder_boost.flatten())
-            .unwrap_or_else(|| {
-                let mining = world
-                    .unit_orders
-                    .get(&id)
-                    .is_some_and(|order| order.command == 4)
-                    && crate::game::unit_types::unit_stats(snapshot.unit_type)
-                        .is_some_and(|stats| stats.boost_when_mining);
-                let main = world
-                    .game_state
-                    .extras
-                    .weapons
-                    .get(&id)
-                    .and_then(|w| w.tracking.main);
-                mining || aim::command::wants_boost(world, &snapshot, main)
-            });
-        let elevation = landings.next_elevation(world, &snapshot, wants_boost, delta_ticks);
-        let Some(mut unit) = world.enemies.get_mut(&id) else {
-            continue;
-        };
-        let before = unit.elevation;
-        unit.elevation = elevation;
-        changed |= (unit.elevation - before).abs() > f32::EPSILON;
+        let wants_boost = builder_boost.flatten().unwrap_or_else(|| {
+            let mining = world
+                .unit_orders
+                .get(&id)
+                .is_some_and(|order| order.command == 4)
+                && crate::game::unit_types::unit_stats(snapshot.unit_type)
+                    .is_some_and(|stats| stats.boost_when_mining);
+            let main = world
+                .game_state
+                .extras
+                .weapons
+                .get(&id)
+                .and_then(|w| w.tracking.main);
+            mining || aim::command::wants_boost(world, &snapshot, main)
+        });
+        changed |= apply_elevation(world, &snapshot, wants_boost, delta_ticks, &mut landings);
     }
     changed
 }

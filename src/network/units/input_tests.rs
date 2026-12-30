@@ -1,5 +1,6 @@
 //! Feed the same builder queue and manual trigger through ordinary
 //! authoritative input, construction and weapon paths.
+mod landing;
 mod lift;
 use super::{authority_tests::session, builder_tests::builder_world, wave_tests::place};
 use crate::{
