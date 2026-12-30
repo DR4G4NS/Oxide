@@ -14,6 +14,7 @@ import mindustry.world.blocks.sandbox.LiquidSource.LiquidSourceBuild;
 /** Compare placements, conduit timers, wake order and pressure in one Groups.build update. */
 public final class CheckLiquidTurns {
     static final Map<String,Integer> errors = new LinkedHashMap<>();
+    static int bridges, bridgeWet, bridgeSnapshots;
     static int layout, tick, asleep, wakes, wet, snapshots;
 
     static void equal(String field, int i, float rust, float actual) {
@@ -22,13 +23,25 @@ public final class CheckLiquidTurns {
             System.err.println("layout="+layout+" tick="+tick+" position="+i+" "+field+" Rust="+rust+" JAR="+actual);
     }
 
-    static void line(DataInputStream in) throws IOException {
+    static void reset() {
         Groups.clear();
         Time.clear();
         Vars.state = new GameState();
         Vars.indexer = new BlockIndexer();
         Vars.world.setGenerating(true);
         Vars.world.resize(40,40).fill();
+    }
+
+    static void snapshot(DataInputStream in, Building live, int index) throws IOException {
+        var stream = new DataInputStream(new ByteArrayInputStream(in.readNBytes(in.readUnsignedShort())));
+        var read = live.block.newBuilding().create(live.block,Team.sharded);
+        read.readSync(Reads.get(stream),read.version());
+        if (stream.available()!=0) throw new AssertionError("partial snapshot");
+        equal("snapshot",index,read.liquids.get(Liquids.water),live.liquids.get(Liquids.water));
+    }
+
+    static void line(DataInputStream in) throws IOException {
+        reset();
         int pipe = in.readShort();
         int rotation = in.readUnsignedByte();
         var sites = new Building[5];
@@ -63,13 +76,41 @@ public final class CheckLiquidTurns {
                 sleeping[i] = slot<0;
             }
             if ((tick+1)%120==0) {
-                var stream = new DataInputStream(new ByteArrayInputStream(in.readNBytes(in.readUnsignedShort())));
-                var block = sites[4].block;
-                var read = block.newBuilding().create(block,Team.sharded);
-                read.readSync(Reads.get(stream),read.version());
-                if (stream.available()!=0) throw new AssertionError("partial snapshot");
-                equal("snapshot",4,read.liquids.get(Liquids.water),sites[4].liquids.get(Liquids.water));
+                snapshot(in, sites[4], 4);
                 snapshots++;
+            }
+        }
+    }
+
+    static void bridge(DataInputStream in) throws IOException {
+        reset();
+        int rotation = in.readUnsignedByte();
+        var from = Vars.world.tile(in.readInt());
+        var to = Vars.world.tile(in.readInt());
+        from.setBlock(Vars.content.block(in.readShort()), Team.sharded, rotation);
+        to.setBlock(Vars.content.block(in.readShort()), Team.sharded, rotation);
+        from.build.placed();
+        to.build.placed();
+        Vars.world.setGenerating(false);
+        from.build.updateProximity();
+        to.build.updateProximity();
+        to.build.enabled = false;
+        Time.time = 0;
+        Time.setInternalTime(0);
+        for (tick=0; tick<480; tick++) {
+            Time.delta = in.readFloat();
+            Time.update();
+            from.build.liquids.set(Liquids.water,in.readFloat());
+            to.build.liquids.set(Liquids.water,0);
+            Groups.build.update();
+            float left = from.build.liquids.get(Liquids.water);
+            float moved = to.build.liquids.get(Liquids.water);
+            equal("bridge balance", bridges, in.readFloat(), left);
+            equal("bridge output", bridges, in.readFloat(), moved);
+            if (moved>0) bridgeWet++;
+            if ((tick+1)%120==0) {
+                snapshot(in, from.build, bridges);
+                bridgeSnapshots++;
             }
         }
     }
@@ -81,8 +122,13 @@ public final class CheckLiquidTurns {
             for (layout=0; layout<24; layout++) line(in);
             if (in.read()!=-1) throw new AssertionError("extra pressure steps");
         }
+        try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"liquid-forward.bin"))))) {
+            for (bridges=0; bridges<16; bridges++) bridge(in);
+            if (in.read()!=-1) throw new AssertionError("extra bridge steps");
+        }
         if (!errors.isEmpty()) throw new AssertionError(errors);
         System.out.println("OK liquid turns build="+Version.buildString()+" layouts="+layout+" steps="+(layout*480)
-            +" asleep="+asleep+" wakes="+wakes+" wet="+wet+" snapshots="+snapshots);
+            +" asleep="+asleep+" wakes="+wakes+" wet="+wet+" snapshots="+snapshots
+            +" bridgeSteps="+(bridges*480)+" bridgeWet="+bridgeWet+" bridgeSnapshots="+bridgeSnapshots);
     }
 }

@@ -95,7 +95,7 @@ COMMON_EXPORTS = {
     "CheckLineBarrels": ("line-barrels.bin",),
     "CheckLineCargo": ("line-cargo.bin",),
     "CheckLiquidRouting": ("tank-inputs.bin", "tank-outlets.bin"),
-    "CheckLiquidTurns": ("liquid-turns.bin",),
+    "CheckLiquidTurns": ("liquid-turns.bin", "liquid-forward.bin"),
     "CheckLiveRules": (
         "logic-rules.bin", "messages.bin", "packet-sizes.bin", "rule-content.bin", "rules.bin", "team-edits.bin",
     ),

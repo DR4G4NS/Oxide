@@ -1721,14 +1721,20 @@ before the one-second average can consume them.
 conduit types in three placement orders with full and fractional ticks.
 Each 480-step trace includes a disabled middle segment, draining the tank
 and restarting the source. The JAR checks the five volumes and group
-slots on every update and reads 96 snapshots across 24 traces. Reproduce
+slots on every update and reads 96 snapshots across 24 traces. A further
+16 traces compare both balances for 7,680 bridge updates and read 64
+snapshots. These include sub-tick intervals, links at maximum range,
+unlinked outlets and stock that rounds up when divided and multiplied
+by the bridge capacity. Reproduce
 with `cargo test --locked --lib economy::tests::tanks -- --test-threads=1`
 and the four-JAR gate.
 
 [CheckLiquidRouting](tools/inspect/CheckLiquidRouting.java) checks the 107
 liquid modules with all 11 liquids, including a disabled receiver and the
 two sides of the residual-stock threshold. Six routers, containers and tanks
-feed every edge in 60 layouts over 28,800 ticks. The JAR reads 240 complete
+feed every edge in 72 layouts over 34,560 ticks, including inventories one
+float above and below the initial dump threshold. An ongoing dump can still
+supply later outlets below that threshold. The JAR reads 288 complete
 bodies from BlockSnapshot packets. The tests cover reversed construction,
 hostile neighbours, disabled junctions and chains of 19 junctions. JSON
 restores the outlet order. Native loads share the

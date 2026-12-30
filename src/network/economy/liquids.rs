@@ -207,6 +207,8 @@ pub(crate) fn same_liquid_amount(tile: &DynamicTile, liquid: i16) -> f32 {
 }
 
 /// `BuildingComp.dumpLiquid` offer: `(fract - ofract) * capacity / scaling`.
+/// Check the minimum inventory once at the start of the dump. The last
+/// neighbours can still receive smaller amounts from the remaining balance.
 pub(crate) fn dump_liquid_offer(
     source_amount: f32,
     source_cap: f32,
@@ -214,7 +216,7 @@ pub(crate) fn dump_liquid_offer(
     dest_cap: f32,
     scaling: f32,
 ) -> f32 {
-    if source_cap <= 0.0 || dest_cap <= 0.0 || scaling <= 0.0 || source_amount <= 0.0001 {
+    if source_cap <= 0.0 || dest_cap <= 0.0 || scaling <= 0.0 {
         return 0.0;
     }
     let fract = source_amount / source_cap;
@@ -222,9 +224,9 @@ pub(crate) fn dump_liquid_offer(
     if ofract >= fract {
         return 0.0;
     }
-    ((fract - ofract) * source_cap / scaling)
-        .min(source_amount)
-        .max(0.0)
+    // A bridge dump (scaling = 1) can round one ULP above its stock.
+    // transferLiquid credits that rounded amount and clamps the debit only.
+    (fract - ofract) * source_cap / scaling
 }
 
 /// `accept_liquid` without a known source (no conduit back-fill restriction).
@@ -393,9 +395,12 @@ pub(crate) fn advance(
         t.liquid_amount = snapshot.liquid_amount;
         t.stored_liquid = snapshot.stored_liquid;
     }
-    if snapshot.block == 298 {
-        crate::network::buildings::duct::update_link(world, &snapshot);
-    }
+    let directional = snapshot.block == 298;
+    let auto_link = if directional {
+        crate::network::buildings::duct::update_link(world, &snapshot)
+    } else {
+        None
+    };
     let bridge = matches!(snapshot.block, 293 | 294);
     if bridge {
         changed |= crate::network::buildings::bridge::advance(
@@ -440,11 +445,20 @@ pub(crate) fn advance(
         (snapshot.stored_liquid, snapshot.liquid_amount)
     };
     let conduit = is_conduit(snapshot.block);
-    if source_amount <= if bridge { 0. } else { 0.0001 } {
+    if source_amount <= 0. {
         return changed;
     }
-
-    if conduit {
+    let bridge_link = match snapshot.block {
+        293 => valid_bridge_link(world, &snapshot, 4),
+        294 => valid_bridge_link(world, &snapshot, 12),
+        _ => auto_link,
+    };
+    // A linked bridge pushes every positive balance. Without a link a
+    // directional bridge uses the same minimum and timer as a conduit.
+    if bridge_link.is_none() && source_amount <= 0.0001 {
+        return changed;
+    }
+    if conduit || (directional && bridge_link.is_none()) {
         let now = *world.game_state.simulation_time.read();
         if !flow_due(&snapshot, now) {
             return changed;
@@ -459,17 +473,7 @@ pub(crate) fn advance(
         live.production_progress = now;
         changed = true;
     }
-    let bridge_range = if snapshot.block == 293 || snapshot.block == 298 {
-        // reinforced-bridge-conduit range = 4 (Blocks.java:2434).
-        Some(4)
-    } else if snapshot.block == 294 {
-        Some(12)
-    } else {
-        None
-    };
-    let bridge_link = bridge_range.and_then(|range| valid_bridge_link(world, &snapshot, range));
-    let directional_liquid_bridge = snapshot.block == 298;
-    let pressure_flow = conduit || directional_liquid_bridge || bridge_link.is_some();
+    let pressure_flow = conduit || directional || bridge_link.is_some();
     let targets: Vec<i32> = if let Some(link) = bridge_link {
         vec![link]
     } else if pressure_flow {
@@ -485,7 +489,7 @@ pub(crate) fn advance(
             .collect()
     };
     let capacity = stats.liquid_capacity;
-    if source_amount > 0.0001 && !pressure_flow {
+    if !pressure_flow {
         crate::network::simulation::campaign::produced(world, snapshot.team, 4, source_liquid, 1);
     }
     let mut reacted = false;

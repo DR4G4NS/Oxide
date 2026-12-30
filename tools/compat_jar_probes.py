@@ -557,11 +557,12 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckPumps", f"OK pumps build={target.build} cases=60 ticks=32400 snapshots=360")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "conduit_lines_follow_live_building_turns_fractional_time_and_wakes",
-        ], "CheckLiquidTurns", f"OK liquid turns build={target.build} layouts=24 steps=11520 asleep=1668 wakes=120 wet=8260 snapshots=96")
+            "liquid_bridges_time_unlinked_steps_and_credit_the_rounded_offer",
+        ], "CheckLiquidTurns", f"OK liquid turns build={target.build} layouts=24 steps=11520 asleep=1668 wakes=120 wet=8260 snapshots=96 bridgeSteps=7680 bridgeWet=4632 bridgeSnapshots=64")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "all_liquid_modules_check_inlet_filter_capacity_and_residual_stock",
             "liquid_tanks_dump_across_every_edge_with_order_and_junctions",
-        ], "CheckLiquidRouting", f"OK liquid routing build={target.build} inputs=4708 layouts=60 ticks=28800 snapshots=240")
+        ], "CheckLiquidRouting", f"OK liquid routing build={target.build} inputs=4708 layouts=72 ticks=34560 snapshots=288")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "pressure_reactions_compare_all_pairs_and_coalesced_damage",
         ], "CheckLiquidReactions", f"OK reactions build={target.build} layouts=49 ticks=6288 snapshots=8 damage=630 steam=120")

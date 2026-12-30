@@ -131,3 +131,65 @@ fn conduit_json_keeps_the_interval_but_native_sync_omits_it() {
     simulate_liquids(&w, &NOOP, 0.25, &HashMap::new());
     assert!(volume() > moved);
 }
+
+fn bridge_pressure(bytes: &mut Vec<u8>, rotation: u8, block: i16, linked: bool) -> usize {
+    let world = erekir_test_world();
+    world.wave_rules.write().can_game_over = false;
+    let step = [1 << 16, 1, -(1 << 16), -1][rotation as usize];
+    let receiver = CENTER + if linked { 4 } else { 1 } * step;
+    let target = if linked { 298 } else { 299 };
+    place(&world, CENTER, block, rotation, 1);
+    place(&world, receiver, target, rotation, 1);
+    world.tiles.get_mut(&receiver).unwrap().enabled = false;
+    bytes.write_b(rotation).unwrap();
+    bytes.write_i(CENTER).unwrap();
+    bytes.write_i(receiver).unwrap();
+    bytes.write_s(block).unwrap();
+    bytes.write_s(target).unwrap();
+
+    let mut fed = 0;
+    for tick in 0..480 {
+        let delta = DELTA[tick % DELTA.len()];
+        // The last two values from sector 76 round upward in a bridge dump.
+        let amount = [6., 0.00005, 0.0001, 0.00011, 0.122977905, 0., 1.7949288][tick % 7];
+        set_liquid(&mut world.tiles.get_mut(&CENTER).unwrap(), 0, amount);
+        set_liquid(&mut world.tiles.get_mut(&receiver).unwrap(), 0, 0.);
+        bytes.write_f(delta).unwrap();
+        bytes.write_f(amount).unwrap();
+        world.game_state.simulation_time.advance(delta);
+        frame::update(&world, &NOOP, delta);
+        let left = stored_liquid_amount(&world.tiles.get(&CENTER).unwrap(), 0);
+        let moved = stored_liquid_amount(&world.tiles.get(&receiver).unwrap(), 0);
+        bytes.write_f(left).unwrap();
+        bytes.write_f(moved).unwrap();
+        fed += usize::from(moved > 0.);
+        if block != 298 && amount > 0.0001 {
+            assert_eq!(moved, amount / 100. * 100.);
+            assert_eq!(left, (amount - moved).max(0.));
+        }
+        if tick % 120 == 119 {
+            let tile = world.tiles.get(&CENTER).unwrap().clone();
+            let frame = encode_block_snapshot(&world, &tile, &HashMap::new())
+                .unwrap()
+                .unwrap();
+            let packet = read_tcp_packet(frame.as_slice()).unwrap();
+            let body = &packet[11..];
+            bytes.write_us(u16::try_from(body.len()).unwrap()).unwrap();
+            bytes.extend_from_slice(body);
+        }
+    }
+    fed
+}
+
+#[test]
+fn liquid_bridges_time_unlinked_steps_and_credit_the_rounded_offer() {
+    let mut bytes = Vec::new();
+    let mut moved = Vec::new();
+    for rotation in 0..4 {
+        for (block, linked) in [(298, false), (298, true), (293, false), (294, false)] {
+            moved.push(bridge_pressure(&mut bytes, rotation, block, linked));
+        }
+    }
+    record("liquid-forward.bin", &bytes);
+    assert_eq!(moved, [198, 412, 274, 274].repeat(4));
+}

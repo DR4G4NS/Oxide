@@ -145,7 +145,14 @@ fn route(bytes: &mut Vec<u8>, block: i16, mode: u8, liquid: i16) {
     let mut delivered = false;
     for tick in 1..=480 {
         let enabled = tick % 71 > 12;
-        let source = (capacity * ((tick % 29) as f32 + 1.) / 32.).min(capacity);
+        // Deplete the balance below the starting threshold part-way through
+        // a perimeter, including source inventories at the two adjacent floats.
+        let source = if mode == 5 {
+            let cutoff = 0.0001_f32;
+            [cutoff.next_down(), cutoff, cutoff.next_up(), 0.00025][tick % 4]
+        } else {
+            (capacity * ((tick % 29) as f32 + 1.) / 32.).min(capacity)
+        };
         {
             let mut tile = w.tiles.get_mut(&CENTER).unwrap();
             tile.enabled = enabled;
@@ -159,7 +166,11 @@ fn route(bytes: &mut Vec<u8>, block: i16, mode: u8, liquid: i16) {
         bytes.write_bool(open).unwrap();
         bytes.write_f(source).unwrap();
         for (i, p) in sinks.iter().enumerate() {
-            let amount = ((tick * 3 + i * 29) % 121) as f32;
+            let amount = if mode == 5 {
+                0.
+            } else {
+                ((tick * 3 + i * 29) % 121) as f32
+            };
             set_liquid(&mut w.tiles.get_mut(p).unwrap(), liquid, amount);
             bytes.write_f(amount).unwrap();
         }
@@ -167,8 +178,13 @@ fn route(bytes: &mut Vec<u8>, block: i16, mode: u8, liquid: i16) {
         let tile = w.tiles.get(&CENTER).unwrap().clone();
         let remaining = stored_liquid_amount(&tile, liquid);
         bytes.write_f(remaining).unwrap();
-        if !enabled || (!open && mode >= 3) {
+        if !enabled || (!open && matches!(mode, 3 | 4)) || source <= 0.0001 {
             assert_eq!(remaining, source);
+        } else if mode == 5 {
+            assert!(remaining > 0. && remaining < source / 8.);
+            for p in &sinks {
+                assert!(stored_liquid_amount(&w.tiles.get(p).unwrap(), liquid) > 0.);
+            }
         }
         delivered |= remaining < source;
         for p in &sinks {
@@ -199,9 +215,9 @@ fn route(bytes: &mut Vec<u8>, block: i16, mode: u8, liquid: i16) {
 fn liquid_tanks_dump_across_every_edge_with_order_and_junctions() {
     let mut bytes = Vec::new();
     for block in [289, 290, 291, 299, 300, 301] {
-        for mode in 0..5 {
+        for mode in 0..6 {
             route(&mut bytes, block, mode, 0);
-            route(&mut bytes, block, mode, [1, 2, 3, 5, 6][mode as usize]);
+            route(&mut bytes, block, mode, [1, 2, 3, 5, 6, 7][mode as usize]);
         }
     }
     record("tank-outlets.bin", &bytes);
