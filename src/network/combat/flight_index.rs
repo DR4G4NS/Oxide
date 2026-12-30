@@ -40,6 +40,48 @@ pub(crate) fn initialize_targets(world: &DynamicWorld) {
     *world.strategy.target_sites.write() = Some(sites);
 }
 
+/// A missed placement would make a real target invisible to every spatial
+/// query. Compare the complete registry against the underlying world, even
+/// for teams and positions the fixture's turrets never visit.
+#[cfg(test)]
+pub(crate) fn assert_registered(world: &DynamicWorld) {
+    let mut expected = std::collections::HashMap::new();
+    visit_structures(world, |s| {
+        if s.block > 0 && s.health > 0. && crate::game::content::block_stats(s.block).has_building {
+            assert!(
+                expected.insert(s.pos, (s.team, s.block)).is_none(),
+                "duplicate origin {}",
+                s.pos
+            );
+        }
+    });
+    let bounds = [0., 0., world.width as f32 * 8., world.height as f32 * 8.];
+    let index = world.strategy.target_sites.read();
+    let sites = index
+        .as_ref()
+        .expect("published world needs a building index");
+    for team in 0..=u8::MAX {
+        sites.visit_rect(
+            bounds,
+            |side| side == team,
+            |pos| {
+                let block = sites.block(pos).expect("unregistered building in tree");
+                assert_eq!(
+                    expected.remove(&pos),
+                    Some((team, block)),
+                    "registration at {pos}"
+                );
+            },
+        );
+    }
+    assert!(
+        expected.is_empty(),
+        "{} buildings missing, including {:?}",
+        expected.len(),
+        expected.iter().next()
+    );
+}
+
 impl FlightIndex {
     pub fn units(&self, world: &DynamicWorld) -> &sweep::Frame {
         self.units.get_or_init(|| sweep::Frame::new(world))

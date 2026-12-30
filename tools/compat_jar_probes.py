@@ -72,7 +72,13 @@ def fixture_command(test: str) -> list[str]:
         # execute at a time on a shared worker, including save readbacks.
         lock = os.environ.get("OXIDE_FIXTURE_LOCK")
         return ["flock", lock, *command] if lock else command
-    return ["cargo", "test", "--lib", test, "--", "--test-threads=1"]
+    args = ["cargo", "test", "--lib"]
+    if test == "every_stock_map_can_resume_save_and_send_a_client_world" and "OXIDE_ACTIVE_CHECKPOINTS" in os.environ:
+        # The optional simulation visits millions of building turns. Keep
+        # debug assertions and the same dependencies, optimizing Oxide alone.
+        args += ["--locked", "--config", "profile.test.package.oxide.opt-level=2",
+                 "--config", "profile.test.package.oxide.codegen-units=64"]
+    return [*args, test, "--", "--test-threads=1"]
 
 
 CAMPAIGN_JAR_PROBES = {"CheckCampaign", "CheckNumbered", "CheckRecovery", "CheckMapRotation"}
@@ -89,8 +95,12 @@ def check_fixture(jar: Path, directory: Path, env_key: str, tests: list[str],
                   probe: str, marker: str, *, readback_key: str | None = None,
                   server: Path | None = None, build: str, jvm: ProbeJvm | None = None) -> None:
     env = dict(os.environ, CARGO_TERM_COLOR="never")
+    required = [marker]
     if probe == "CheckCatalog":
         env["OXIDE_CATALOG_PROFILE"] = build
+        if "OXIDE_ACTIVE_CHECKPOINTS" in env:
+            count = 114 if env["OXIDE_ACTIVE_CHECKPOINTS"] == "all" else 1
+            required.append(f"OK active catalog build={build} maps={count} ")
     if env_key == "OXIDE_BASE_FIXTURES":
         env["OXIDE_BASE_JAR"] = str(jar)
     if probe in CAMPAIGN_JAR_PROBES:
@@ -138,7 +148,7 @@ def check_fixture(jar: Path, directory: Path, env_key: str, tests: list[str],
             jvm.command(artifact, options, probe, directory),
             capture_output=True, text=True,
         )
-        if checked.returncode or marker not in checked.stdout:
+        if checked.returncode or any(text not in checked.stdout for text in required):
             fail(f"{edition} {probe} failed:\n{checked.stdout}\n{checked.stderr}")
         print(f"[{edition}] {checked.stdout.strip()}")
         if readback_key:

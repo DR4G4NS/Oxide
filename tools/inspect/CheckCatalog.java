@@ -215,6 +215,72 @@ public final class CheckCatalog {
         maps++;
     }
 
+    // Optional extended run. The two inputs on each side of the host
+    // restart are Rust MSAVs read with the release's actual SaveIO.
+    static void playing(Path root, List<String> paths, String selection) throws Exception {
+        boolean all = selection.equals("all");
+        int checked = 0, datagrams = 0, entries = 0, syncedMaps = 0;
+        long firstCell = cells;
+        int firstCenter = centers, firstUnit = units;
+        var codec = new mindustry.net.ArcNetProvider.PacketSerializer();
+        for (int i = 0; i < paths.size(); i++) {
+            name = paths.get(i);
+            if (!all && !selection.equals(name)) continue;
+            try {
+                CheckWorldSave.load(root.resolve(i + ".live"));
+                var before = new MapState(13);
+                var transientState = new CheckCheckpoint();
+                CheckWorldSave.load(root.resolve(i + ".resume"));
+                before.compare("checkpoint");
+                transientState.compare("checkpoint");
+                Vars.logic.reset();
+                CheckMapEdits.join(root.resolve(i + ".rejoin"));
+                before.compare("join");
+                var pending = new HashSet<Integer>();
+                for (var tile : Vars.world.tiles) {
+                    if (tile.build != null && tile.isCenter()
+                            && tile.block().flags.contains(mindustry.world.meta.BlockFlag.synced))
+                        pending.add(tile.pos());
+                }
+                if (!pending.isEmpty()) syncedMaps++;
+                try (var in = new DataInputStream(new ByteArrayInputStream(
+                        Files.readAllBytes(root.resolve(i + ".blocks"))))) {
+                    while (in.available() != 0) {
+                        int size = in.readUnsignedShort();
+                        var buf = java.nio.ByteBuffer.wrap(in.readNBytes(size));
+                        if (buf.limit() != size) throw new EOFException("truncated block packet");
+                        var packet = (mindustry.gen.BlockSnapshotCallPacket)codec.read(buf);
+                        packet.handled();
+                        if (buf.hasRemaining() || packet.amount <= 0)
+                            throw new AssertionError("block packet length or count");
+                        var body = new DataInputStream(new ByteArrayInputStream(packet.data));
+                        for (int n = 0; n < packet.amount; n++) {
+                            int pos = body.readInt();
+                            int type = body.readShort();
+                            var building = Vars.world.build(pos);
+                            if (!pending.remove(pos) || building == null || building.block.id != type)
+                                throw new AssertionError("unexpected block " + type + " at " + pos);
+                            building.readSync(arc.util.io.Reads.get(body), building.version());
+                            entries++;
+                        }
+                        if (body.read() != -1) throw new AssertionError("unread block records");
+                        datagrams++;
+                    }
+                }
+                if (!pending.isEmpty()) throw new AssertionError("missing block snapshots " + pending.size());
+                checked++;
+            } catch (Exception | AssertionError failure) {
+                throw new AssertionError("active map " + name, failure);
+            }
+        }
+        if (errors != 0 || checked != (all ? paths.size() : 1) || (all && datagrams == 0))
+            throw new AssertionError("active maps=" + checked + " errors=" + errors + " diffs=" + differences);
+        System.out.println("OK active catalog build=" + Version.buildString() + " maps=" + checked
+            + " tiles=" + (cells - firstCell) + " buildings=" + (centers - firstCenter)
+            + " units=" + (units - firstUnit) + " syncedMaps=" + syncedMaps
+            + " frames=" + datagrams + " entries=" + entries);
+    }
+
     public static void main(String[] args) throws Exception {
         Version.init();
         Path root = Path.of(args[0]);
@@ -242,8 +308,11 @@ public final class CheckCatalog {
         if (checkpoints != required || errors != 0 || maps != paths.size() || cells != 19586152 || centers != 718732)
             throw new AssertionError("catalog errors=" + errors + " maps=" + maps + " cells=" + cells
                 + " buildings=" + centers + " checkpoints=" + checkpoints + " diffs=" + differences);
-        System.out.println("OK catalog build=" + Version.buildString() + " maps=" + maps + " tiles=" + cells
+        var summary = "OK catalog build=" + Version.buildString() + " maps=" + maps + " tiles=" + cells
             + " buildings=" + centers + " groups=" + groups + " objectives=" + goals + " edges=" + edges
-            + " units=" + units + " items=" + amounts + " liquids=" + fluids + " checkpoints=" + checkpoints + " profile=" + profile);
+            + " units=" + units + " items=" + amounts + " liquids=" + fluids + " checkpoints=" + checkpoints + " profile=" + profile;
+        String active = System.getenv("OXIDE_ACTIVE_CHECKPOINTS");
+        if (active != null) playing(root, paths, active);
+        System.out.println(summary);
     }
 }

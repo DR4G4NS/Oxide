@@ -257,6 +257,87 @@ fn bundled_maps_stream_with_current_ids_and_one_body_per_center() {
     }
 }
 
+/// Exercise the production simulation and startup path on a live map.
+/// Keep both native projections for an independent SaveIO comparison.
+fn save_running_map(
+    world: &DynamicWorld,
+    root: &std::path::Path,
+    index: usize,
+    name: &str,
+    raw: &[u8],
+) {
+    use crate::network::{
+        buildings::construction::project_world,
+        combat::limits,
+        economy::compute_power_efficiency,
+        simulation::frame,
+        wire::{encode::encode_block_snapshots, persistence::tile_tests::restarted},
+    };
+    let write = |suffix: &str, bytes: Vec<u8>| {
+        std::fs::write(root.join(format!("{index}.{suffix}")), bytes).unwrap();
+    };
+    // The standalone SaveIO reader does not start hosting. Enable the
+    // same gate the live unit and wave pass checks on every update.
+    world
+        .game_state
+        .is_hosting
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    crate::network::combat::assert_registered(world);
+    limits::native_caps(world, &NOOP);
+    let avatars: Vec<_> = world
+        .enemies
+        .iter()
+        .filter_map(|u| u.spawned_by_core.then_some(u.id))
+        .collect();
+    eprintln!(
+        "Hosting map {index} {name} buildings={} units={} avatars={}",
+        world.tiles.len(),
+        world.enemies.len(),
+        avatars.len()
+    );
+    let mut power = None;
+    for step in 0..420 {
+        limits::drain_cap_deaths(world, &NOOP);
+        assert!(
+            world.game_state.is_active(),
+            "inactive host on {name} step {step}"
+        );
+        let dt = world.game_state.simulation_time.advance(1.);
+        power = frame::update(world, &NOOP, dt).power;
+        if step == 0 {
+            for &id in &avatars {
+                assert!(
+                    !world.enemies.contains_key(&id),
+                    "unowned core ship {id} on {name}"
+                );
+            }
+        }
+    }
+    crate::network::combat::assert_registered(world);
+    let supply = power.unwrap_or_else(|| compute_power_efficiency(world));
+    let frames =
+        encode_block_snapshots(world, &supply).unwrap_or_else(|e| panic!("snapshot {name}: {e}"));
+    write("blocks", frames.concat());
+    write(
+        "live",
+        save::save_msav_world(world).unwrap_or_else(|e| panic!("live {name}: {e}")),
+    );
+    let loaded = restarted(world, name, raw);
+    crate::network::combat::assert_registered(&loaded);
+    write(
+        "resume",
+        save::save_msav_world(&loaded).unwrap_or_else(|e| panic!("resume {name}: {e}")),
+    );
+    let projection = project_world(&loaded).unwrap_or_else(|e| panic!("join {name}: {e}"));
+    write("rejoin", personalize(&projection.template));
+    eprintln!(
+        "Running map {index} {name} ticks=420 buildings={} units={} packets={}",
+        loaded.tiles.len(),
+        loaded.enemies.len(),
+        frames.len()
+    );
+}
+
 /// The compatibility gate supplies the official maps and compares both
 /// projections with an independent SaveIO load in each supported JAR.
 #[test]
@@ -280,6 +361,13 @@ fn every_stock_map_can_resume_save_and_send_a_client_world() {
             .unwrap();
     let catalog = std::fs::read_to_string(root.join("catalog.txt")).unwrap();
     assert_eq!(catalog.lines().count(), 114);
+    let active = std::env::var("OXIDE_ACTIVE_CHECKPOINTS").ok();
+    if let Some(query) = active.as_deref() {
+        assert!(
+            query == "all" || catalog.lines().any(|name| name == query),
+            "unknown map {query}"
+        );
+    }
     for (index, name) in catalog.lines().enumerate() {
         let raw = std::fs::read(root.join(format!("{index}.msav"))).unwrap();
         let world = save::load_msav_world_for(&raw, "catalog", version)
@@ -310,6 +398,9 @@ fn every_stock_map_can_resume_save_and_send_a_client_world() {
             let restored =
                 crate::network::wire::persistence::tile_tests::reboot(&world, name, &raw);
             std::fs::write(root.join(format!("{index}.restored")), restored).unwrap();
+        }
+        if active.as_deref().is_some_and(|q| q == "all" || name == q) {
+            save_running_map(&world, root, index, name, &raw);
         }
     }
     std::fs::write(root.join("catalog.profile"), version.name()).unwrap();

@@ -170,6 +170,20 @@ OXIDE_EXHAUSTIVE_CHECKPOINTS=1 bash tools/compat_jar_gate.sh --shard maps --serv
 OXIDE_EXHAUSTIVE_CHECKPOINTS=1 bash tools/compat_jar_gate.sh --previous --shard maps --server-jar .cache/mindustry/server-160.5.jar
 ```
 
+For the slower active-world check, prefix either command with
+`CARGO_INCREMENTAL=0 OXIDE_ACTIVE_CHECKPOINTS=all`. To run a single
+active map, use its exact JAR path instead of `all`, for example
+`OXIDE_ACTIVE_CHECKPOINTS=maps/erekir/origin.msav`.
+[The exporter](src/logic/tests/terrain_save.rs) starts hosting, applies
+native unit caps and runs 420 simulation ticks per selected map. It
+writes the live MSAV, restarts through JSON and sends the recovered
+MSAV and network world to the JAR. The JAR also decodes the block
+snapshot batches from the active world. Maps without synchronized
+buildings must send none. Require a separate `OK active catalog`
+count per JAR. These checks exercise readback of Rust state after
+simulation. Comparing an independently advanced Java world requires
+the per-mechanic probes.
+
 [CheckChains](tools/inspect/CheckChains.java) and
 [CheckSleeping](tools/inspect/CheckSleeping.java) compare 311,040 and
 56,160 building turns with each JAR. Rust serializes and restores the
@@ -201,8 +215,9 @@ must preserve a clock that crosses 1,000 ticks.
 
 [CheckRegen](tools/inspect/CheckRegen.java) follows 12 layouts over
 17,280 ticks. Rust interrupts the simulation's combat state 12 times
-per layout. Each JAR checks 46,757 repairs, 288 sync bodies and
-24 native reloads. [The restart tests](src/network/economy/regen/tests/restart.rs)
+per layout. Each JAR checks target order in 24 initial scans,
+46,757 repairs, 288 sync bodies and 24 native reloads. The scans cover
+both the published building tree and the fallback during initialization. [The restart tests](src/network/economy/regen/tests/restart.rs)
 carry a repair across a replacement and six updates, including the
 last suppressed turn with zero ticks remaining. They reject repeated
 cells, out-of-map positions and values outside the vanilla catalog.
@@ -919,7 +934,11 @@ only a new live building can work. [CheckRouting](tools/inspect/CheckRouting.jav
 then follows rebuilt sorters and gates. Its 7,680 ticks include 1,920
 under direct control, with the pilot aiming at open and blocked exits
 of both router sizes. [CheckProximity](tools/inspect/CheckProximity.java)
-covers six rebuilt layouts before and after MSAV reload.
+covers six rebuilt layouts before and after MSAV reload. It also checks
+the [perimeter iterator](src/network/buildings/router.rs) against
+`Edges.getEdges` for every block, including the order of all 3,752 offsets.
+Only the geometry of the 16 sizes is shared. Each transfer checks the
+current neighbours, their ownership and the saved order.
 [CheckDrills](tools/inspect/CheckDrills.java) includes twelve rebuilt ore
 layouts among its 80 cases. Run the corresponding Rust checks together.
 
@@ -1396,8 +1415,17 @@ view of two battery levels, door state and solidity across another 5,760
 ticks. Diodes and blast doors act at their own places in the building
 group. Each transfer re-reads the available charge in both networks.
 The grid's stored-power statistic still describes the earlier graph pass.
+Run `cargo test --locked --lib power::graph:: -- --test-threads=1` to compare
+the component traversal with an exhaustive walk after link, ownership,
+footprint, range and instance changes. A diode reads the latest battery
+levels on each side even when both graphs retain their membership.
 
 ### Core deposits and statistics
+
+[The adjacency test](src/network/buildings/placement/tests/storage.rs)
+compares indexed capacity and a full scan during transfers and demolition.
+It covers a mirrored vault between two cores, a container touching a
+corner and one touching an edge.
 
 [CheckCoreStorage](tools/inspect/CheckCoreStorage.java) covers 384 topology
 changes and 12,672 deposits to cores and linked containers, including the exact

@@ -1089,6 +1089,41 @@ def test_dual_exports() -> None:
                 local.write_bytes(b"changed")
 
 
+def test_active_catalog() -> None:
+    """An explicit request for active worlds requires both readers."""
+    import contextlib
+    import io
+    import os
+    import subprocess
+    import compat_jar_probes as probes
+
+    test = "every_stock_map_can_resume_save_and_send_a_client_world"
+    with patch.dict(os.environ, {"OXIDE_ACTIVE_CHECKPOINTS": "all"}, clear=True):
+        check("active map tests retain debug assertions with an optimized simulation",
+              "profile.test.package.oxide.opt-level=2" in probes.fixture_command(test))
+        check("other cases keep the normal test profile",
+              "--config" not in probes.fixture_command("another_test"))
+        build = current_build()
+        for mode, reported, accepted in (("all", 114, True), ("all", 1, False),
+                                          ("maps/default/canyon.msav", 1, True),
+                                          ("maps/default/canyon.msav", 114, False)):
+            os.environ["OXIDE_ACTIVE_CHECKPOINTS"] = mode
+            expected = 114 if mode == "all" else 1
+            output = [subprocess.CompletedProcess([], 0, "1 passed; 0 failed", "")]
+            for count in (expected, reported):
+                message = f"OK active catalog build={build} maps={count} tiles=1\nchecked"
+                output.append(subprocess.CompletedProcess([], 0, message, ""))
+            passed = True
+            with patch.object(subprocess, "run", side_effect=output), contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                try:
+                    probes.check_fixture(Path("desktop"), Path("."), "OXIDE_CATALOG_FIXTURES", [test],
+                                         "CheckCatalog", "checked", server=Path("server"), build=build)
+                except SystemExit:
+                    passed = False
+            check(f"active catalog {mode} validates server count {reported}", passed == accepted)
+
+
 def test_jar_shards() -> None:
     """Replay only the registry. The JAR gate still runs every actual export."""
     import contextlib
@@ -1159,6 +1194,7 @@ def main() -> int:
     test_probe_jvm()
     test_dual_exports()
     test_jar_shards()
+    test_active_catalog()
     test_transports()
     test_classifier()
     test_packets_shift()

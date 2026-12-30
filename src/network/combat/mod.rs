@@ -66,6 +66,8 @@ pub(crate) mod bolts;
 mod contact;
 pub(crate) mod contacts;
 mod flight_index;
+#[cfg(test)]
+pub(crate) use flight_index::assert_registered;
 pub(crate) use flight_index::initialize_targets;
 mod flight_order;
 pub(crate) mod force;
