@@ -49,49 +49,47 @@ impl Pulse {
         max * self.strength / 100. * self.efficiency
     }
 
+    fn positions(&self, world: &DynamicWorld, include_base: bool) -> Vec<i32> {
+        crate::network::units::nearby::sites::candidates(world, self.at, self.range, |team| {
+            team == self.team
+        })
+        .unwrap_or_else(|| {
+            let mut positions: Vec<_> = world.tiles.iter().map(|t| t.position).collect();
+            if include_base {
+                positions.extend(world.base_buildings.iter().map(|t| t.position));
+                positions.sort_unstable();
+                positions.dedup();
+            }
+            positions
+        })
+    }
+
     fn mend(&self, world: &DynamicWorld) {
         let mut any = false;
-        for mut tile in world.tiles.iter_mut() {
-            if tile.team != self.team
-                || is_core_block(tile.block)
-                || !self.covers(tile.position, tile.block)
-                || building_heal_suppressed(world, tile.position, tile.block)
+        let mut repair = |pos, team, block, hp: f32| {
+            let max = block_health(block);
+            if team != self.team
+                || is_core_block(block)
+                || hp >= max - 0.001
+                || !self.covers(pos, block)
+                || building_heal_suppressed(world, pos, block)
             {
-                continue;
+                return hp;
             }
-            let max = block_health(tile.block);
-            let hp = dynamic_tile_health(&tile);
-            if hp < max - 0.001 {
-                any = true;
-                tile.health = (hp + self.heal(max)).min(max);
-                world.strategy.health.mark_building(tile.position);
-            }
-        }
-        // Map buildings are mirrored in the auxiliary base registry. Older
-        // checkpoints can also contain buildings only in that registry.
-        let keys: Vec<_> = world
-            .base_buildings
-            .iter()
-            .filter(|b| {
-                b.team == self.team
-                    && !is_core_block(b.block)
-                    && b.health < block_health(b.block) - 0.001
-                    && self.covers(b.position, b.block)
-            })
-            .map(|b| b.position)
-            .collect();
-        for pos in keys {
-            if world.tiles.contains_key(&pos) {
-                continue;
-            }
-            if let Some(mut b) = world.base_buildings.get_mut(&pos) {
-                if building_heal_suppressed(world, pos, b.block) {
-                    continue;
+            any = true;
+            world.strategy.health.mark_building(pos);
+            (hp + self.heal(max)).min(max)
+        };
+        for pos in self.positions(world, true) {
+            // The dynamic copy takes precedence over the base registry.
+            if let Some(mut tile) = world.tiles.get_mut(&pos) {
+                let hp = dynamic_tile_health(&tile);
+                let next = repair(pos, tile.team, tile.block, hp);
+                if next != hp {
+                    tile.health = next;
                 }
-                let max = block_health(b.block);
-                b.health = (b.health + self.heal(max)).min(max);
-                any = true;
-                world.strategy.health.mark_building(pos);
+            } else if let Some(mut tile) = world.base_buildings.get_mut(&pos) {
+                tile.health = repair(pos, tile.team, tile.block, tile.health);
             }
         }
         let cores = team_core_snapshot(world, self.team);
@@ -112,7 +110,10 @@ impl Pulse {
     }
 
     fn boost(&self, world: &DynamicWorld, duration: f32) {
-        for mut t in world.tiles.iter_mut() {
+        for pos in self.positions(world, false) {
+            let Some(mut t) = world.tiles.get_mut(&pos) else {
+                continue;
+            };
             if t.team == self.team
                 && self.covers(t.position, t.block)
                 && crate::game::content::block_stats(t.block).can_overdrive

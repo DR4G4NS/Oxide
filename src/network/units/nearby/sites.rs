@@ -11,6 +11,28 @@ use crate::{
 };
 use std::collections::HashMap;
 
+/// Fetch the origins that can overlap a circular scan, then release the
+/// registry lock before visiting any tiles. Allow for rounding at a
+/// multiblock edge. Callers still apply the exact range and eligibility.
+pub(crate) fn candidates(
+    world: &DynamicWorld,
+    at: (f32, f32),
+    range: f32,
+    allow: impl Fn(u8) -> bool,
+) -> Option<Vec<i32>> {
+    if !range.is_finite() || range < 0. {
+        return None;
+    }
+    let extent = range + 1.;
+    let mut positions = Vec::new();
+    world.strategy.target_sites.read().as_ref()?.visit_rect(
+        [at.0 - extent, at.1 - extent, 2. * extent, 2. * extent],
+        allow,
+        |pos| positions.push(pos),
+    );
+    Some(positions)
+}
+
 #[derive(Debug, Default)]
 struct Bucket {
     count: usize,

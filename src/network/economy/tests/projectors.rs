@@ -94,6 +94,7 @@ fn mend_and_overdrive_heat_charge_and_targets_follow_960_power_and_booster_updat
         for p in &positions {
             assert_eq!(world.tiles.get(p).unwrap().health, 70.);
         }
+        crate::network::combat::initialize_targets(&world);
         let mut pulses = 0;
         for tick in 1..=960 {
             let now = 240. + tick as f32;
