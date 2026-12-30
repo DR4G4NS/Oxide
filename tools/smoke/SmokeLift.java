@@ -7,6 +7,8 @@ import java.nio.file.Path;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import mindustry.Vars;
+import mindustry.ai.types.CommandAI;
+import mindustry.ai.types.LogicAI;
 import mindustry.content.*;
 import mindustry.core.Version;
 import mindustry.game.Team;
@@ -18,6 +20,7 @@ final class SmokeLift implements SmokeJoin1597.OrderProbe {
     private final Path folder;
     private Unit nova;
     private int team, owner, body, seq, cycles, air, ground, transit, blocks, held;
+    private int miner, bound, free, copper, starting;
     private float first = Float.NaN, elapsed;
     private boolean ready;
     private String last = "waiting for players";
@@ -35,14 +38,15 @@ final class SmokeLift implements SmokeJoin1597.OrderProbe {
         while(failure == null && !done.getAsBoolean() && System.nanoTime() < end) wait(75);
         if(failure != null || !done.getAsBoolean())
             throw new AssertionError(phase + " team=" + team + " " + last +
-                " ticks=" + elapsed + " blocks=" + blocks, failure);
+                " ticks=" + elapsed + " blocks=" + blocks + " miner=" + miner + " bound=" + bound +
+                " free=" + free + " copper=" + copper, failure);
     }
 
     public synchronized boolean packet(Object packet) {
         try {
             if(packet instanceof StateSnapshotCallPacket state){
                 state.handled();
-                if(held >= 3){
+                if(held >= 3 && free > 0){
                     if(Float.isNaN(first)) first = state.waveTime;
                     elapsed = first - state.waveTime;
                 }
@@ -54,7 +58,7 @@ final class SmokeLift implements SmokeJoin1597.OrderProbe {
                     var block = Vars.content.block(in.readShort());
                     var b = block.newBuilding().create(block, Team.sharded);
                     b.readSync(Reads.get(in), b.version());
-                    if(pos == ((45 << 16) | 100) && held >= 3){
+                    if(pos == ((45 << 16) | 100) && held >= 3 && free > 0){
                         if(block != Blocks.duo) throw new AssertionError("changed sync site");
                         blocks++;
                     }
@@ -64,6 +68,26 @@ final class SmokeLift implements SmokeJoin1597.OrderProbe {
         }catch(Throwable e){ failure = e; }
         notifyAll();
         return true;
+    }
+
+    private void harvest(SmokeJoin1597.Entities frame, Unit u){
+        if(miner != 0 && miner != u.id) throw new AssertionError("replaced miner");
+        miner = u.id;
+        if(u.flag != 571 && bound == 0) return;
+        if(u.flag != 571 || u.team != Team.sharded || u.mineTile == null ||
+            u.mineTile.x != 47 || u.mineTile.y != 100)
+            throw new AssertionError("lost mine tile " + u.mineTile + " flag=" + u.flag);
+        var control = frame.controllers.get(miner);
+        if(control instanceof LogicAI){
+            if(free > 0) throw new AssertionError("acquired again");
+            bound++;
+            starting = u.stack.amount;
+        }else if(control instanceof CommandAI){
+            free++;
+        }else throw new AssertionError("miner controller " + control);
+        if(u.stack.amount < copper || (u.stack.amount > 0 && u.stack.item != Items.copper))
+            throw new AssertionError("unexpected cargo " + u.stack);
+        copper = u.stack.amount;
     }
 
     public synchronized void entity(SmokeJoin1597.Entities frame){
@@ -85,6 +109,7 @@ final class SmokeLift implements SmokeJoin1597.OrderProbe {
                 }
             }
             for(var u : frame.units.values()){
+                if(u.type == UnitTypes.pulsar) harvest(frame,u);
                 if(u.type != UnitTypes.nova) continue;
                 if(body != 0 && body != u.id) throw new AssertionError("replaced Nova");
                 body = u.id;
@@ -156,10 +181,12 @@ final class SmokeLift implements SmokeJoin1597.OrderProbe {
             phase(client, true);
             phase(client, false);
         }
-        until("periodic sync", () -> elapsed >= 361 && blocks > 0 && transit > 0);
+        until("periodic sync", () -> elapsed >= 361 && blocks > 0 && transit > 0 &&
+            bound >= 2 && free >= 10 && copper - starting >= 10);
         meet("complete");
         System.out.println("SMOKE_OK lift client=" + Version.buildString() + " team=" + team +
             " owner=" + owner + " body=" + body + " cycles=" + cycles + " ticks=" + (int)elapsed +
-            " blocks=" + blocks + " air=" + air + " ground=" + ground + " transit=" + transit);
+            " blocks=" + blocks + " air=" + air + " ground=" + ground + " transit=" + transit +
+            " miner=" + miner + " bound=" + bound + " free=" + free + " copper=" + (copper - starting));
     }
 }

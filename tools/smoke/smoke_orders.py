@@ -79,7 +79,28 @@ jump 14 always 0 0"""
     # The same native save is used to start the JAR. Keep fire off so that
     # both pilots can observe the controller as long as necessary.
     unit = dict(world["enemies"][0], authority="Command")
+    units = [unit]
     if lift:
+        # Both clients can see the handoff once the pilot claims Nova.
+        # Keep the miner clear of the pilot and within reach of the ore.
+        pos = (47 << 16) | 100
+        tiles.append(dict(template, position=pos, occupied=[pos], team=0, block=0, health=0.))
+        units.append(dict(unit, id=3000001, unit_type=6, entity_class=19, x=376., health=320.,
+                          move_speed=0.7, attack_range=65., attack_damage=14., attack_reload_time=36.))
+        mining = b"""ubind @nova
+sensor pilot @unit @controlled
+jump 0 notEqual pilot 2
+setblock floor @stone 47 100 0 0
+setblock ore @ore-copper 47 100 0 0
+ubind @pulsar
+ucontrol mine 47 100 0 0 0
+ucontrol flag 571 0 0 0 0
+wait 1
+ucontrol unbind 0 0 0 0 0
+stop"""
+        host = (47 << 16) | 103
+        tiles.append(dict(template, position=host, occupied=[host], block=443, health=10.,
+                          config=processor_config(mining)))
         unit.update(unit_type=5, entity_class=17, health=200., move_speed=0.55, attack_range=152.,
                     attack_damage=14., attack_reload_time=30.)
     rules = dict(pvp=True, waves=True, waveTimer=True, waveTeam=2, canGameOver=False)
@@ -87,7 +108,7 @@ jump 14 always 0 0"""
         # The pickup lies inside sharded protection. The drop site is outside.
         rules["enemyCoreBuildRadius"] = 328.
     world.update(version=15, tiles=tiles, core_health=1100., core_team_order=[1, 5],
-                 wave_time=10000., enemies=[unit], team_cores=cores, rules_json=json.dumps(rules),
+                 wave_time=10000., enemies=units, team_cores=cores, rules_json=json.dumps(rules),
                  unit_orders=[dict(unit_id=unit["id"], command=0, stances=1 << 1)])
     save.write_text(json.dumps(world))
 
@@ -99,7 +120,7 @@ def main():
     parser.add_argument("--official", action="store_true")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--lift", action="store_true",
-                        help="hold the trigger through three takeoffs and landings of a possessed Nova")
+                        help="watch Nova change height and Pulsar keep mining after processor release")
     action.add_argument("--rival-core", choices=tuple(CORES), default="shard",
                         help="Erekir ships acquire and drop a payload during the trial")
     args = parser.parse_args()
@@ -138,12 +159,14 @@ def main():
                 if args.lift:
                     result = re.search(
                         rf"SMOKE_OK lift client={re.escape(build)} team=(1|5) owner=(-?\d+) body=(\d+) "
-                        r"cycles=3 ticks=(\d+) blocks=(\d+) air=(\d+) ground=(\d+) transit=(\d+)", log.read_text()
+                        r"cycles=3 ticks=(\d+) blocks=(\d+) air=(\d+) ground=(\d+) transit=(\d+) "
+                        r"miner=(\d+) bound=(\d+) free=(\d+) copper=(\d+)", log.read_text()
                     )
                     if (not result or int(result[4]) <= 360 or int(result[5]) < 1
-                            or min(int(result[6]), int(result[7])) < 9 or int(result[8]) < 1):
+                            or min(int(result[6]), int(result[7])) < 9 or int(result[8]) < 1
+                            or int(result[10]) < 2 or int(result[11]) < 10 or int(result[12]) < 10):
                         raise RuntimeError(f"short pilot trace for {build}")
-                    observations.add((result[1], (result[2], result[3])))
+                    observations.add((result[1], (result[2], result[3], result[9])))
                     print(result[0], flush=True)
                     continue
                 result = re.search(
