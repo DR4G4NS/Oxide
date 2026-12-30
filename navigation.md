@@ -2507,6 +2507,17 @@ first five distinct IDs and append three reassigned bodies in encounter
 order. The JAR reopens the recovered save and Rust checks the JAR's output.
 Use `cargo test --locked --lib duplicate_native_ids -- --test-threads=1`.
 
+Five more saves place the largest unit ID at the beginning, in the
+middle and at the end, and repeat two IDs after the maximum. Each
+new body consumes an ID before the reader sets the saved value.
+[The allocation test](src/engine/msav_roundtrip/resume/tests/duplicates.rs)
+compares the next Oct ID and all 2,100 pairs of coordinates during
+420 ticks of flight oscillation per save. Rust also reopens each
+official save. Use `cargo test --locked --lib native_actor_ids -- --test-threads=1`.
+These cases use fresh unit constructors and IDs above both allocators'
+starting values. The JVM also has a process-wide counter and pooled
+objects, so earlier matches can affect numeric IDs.
+
 [CheckResumedActivity](tools/inspect/CheckResumedActivity.java) also asks
 the JAR to save and reload those 65 types with a trigger and a selected
 lead deposit, first in range and then 35 tiles away. Rust checks native

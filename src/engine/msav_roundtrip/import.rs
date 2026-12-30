@@ -151,6 +151,10 @@ impl EntityImport {
         for record in self.records {
             let (slot, class_id, body) = (record.slot, record.class, &self.bytes[record.body]);
             let id = if let Some(saved) = record.id {
+                // A fresh entity claims an ID before its saved ID replaces it.
+                // Records after the largest ID still advance the sequence, even
+                // when their final assignment is deferred as a duplicate.
+                next_entity_id(world);
                 let id = ids.actor(saved);
                 check_next_id(world, id);
                 if self.reassign_duplicates && !used_ids.insert(id) {

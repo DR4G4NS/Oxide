@@ -62,6 +62,35 @@ public final class CheckUnitResume {
         if (save) SaveIO.write(new arc.files.Fi(dir.resolve("duplicates-official.msav").toFile()));
     }
 
+    static void allocation(Path dir) throws Exception {
+        try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(dir.resolve("allocation.bin"))))) {
+            for (int i = 0; i < 5; i++) {
+                String name = "allocation-" + i;
+                CheckWorldSave.load(dir.resolve(name + ".msav"));
+                if (Groups.unit.size() != 6) throw new AssertionError(name + " count " + Groups.unit.size());
+                for (var unit : Groups.unit.copy()) {
+                    int kind = in.readShort(), id = in.readInt();
+                    if (unit.id != id || unit.type.id != kind || Groups.unit.getByID(id) != unit)
+                        throw new AssertionError(name + " expected " + kind + "#" + id + " actual " + unit.type.id + "#" + unit.id);
+                }
+                var oct = mindustry.content.UnitTypes.oct.create(mindustry.game.Team.sharded);
+                int expected = in.readInt();
+                if (oct.id != expected)
+                    throw new AssertionError(name + " next Rust=" + expected + " official=" + oct.id);
+                SaveIO.write(new arc.files.Fi(dir.resolve(name + "-official.msav").toFile()));
+                oct.set(480f, 480f);
+                Time.delta = 1f;
+                for (int t = 1; t <= 420; t++) {
+                    Time.time = t;
+                    oct.wobble();
+                    CheckTerrain.equal(name + " Oct x at " + t, in.readFloat(), oct.x);
+                    CheckTerrain.equal(name + " Oct y at " + t, in.readFloat(), oct.y);
+                }
+            }
+            if (in.read() != -1) throw new AssertionError("trailing allocation data");
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Version.init();
         var dir=Path.of(args[0]);
@@ -73,6 +102,7 @@ public final class CheckUnitResume {
         duplicates(dir,"duplicates.msav",true);
         duplicates(dir,"duplicates-restored.msav",false);
         CheckResumedActivity.verify(dir);
-        System.out.println("OK unit resume build="+Version.buildString()+" bodies=65 steps="+steps+" collisions=3 reads=16");
+        allocation(dir);
+        System.out.println("OK unit resume build="+Version.buildString()+" bodies=65 steps="+steps+" collisions=3 reads=16 allocations=5 wobble=2100");
     }
 }

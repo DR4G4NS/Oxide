@@ -86,3 +86,78 @@ fn duplicate_native_ids_do_not_claim_the_id_of_a_later_unique_unit() {
         fs::write(dir.join("duplicates-restored.msav"), recovered).unwrap();
     }
 }
+
+// In a cold JVM even a record that keeps its saved ID first constructs
+// a new entity. Put the high ID in different positions, then include two
+// deferred assignments. Use increasing ranges so the previous JAR case
+// cannot affect the next one via EntityGroup's process-wide counter.
+#[test]
+fn native_actor_ids_follow_constructor_order_before_the_next_flight() {
+    let official = std::env::var_os("OXIDE_MOTION_READBACK").map(PathBuf::from);
+    let root = std::env::var_os("OXIDE_MOTION_FIXTURES")
+        .map(PathBuf::from)
+        .filter(|_| official.is_none());
+    let mut trace = Vec::new();
+    for (case, (offsets, next)) in [
+        ([0, -1, -2, -3, -4, -5], 6),
+        ([-11, -12, 0, -3, -4, -5], 4),
+        ([-11, -12, -13, -14, -15, 0], 1),
+        // The first allocation sets a floor. A later maximum below the
+        // advanced counter must not roll it back.
+        ([-1, -2, -3, -4, -5, 0], 5),
+        ([0, -1, -1, -2, 0, -3], 8),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let high = 150_000_000 + 1_000_000 * case as i32;
+        let bytes = if let Some(dir) = &official {
+            fs::read(dir.join(format!("allocation-{case}-official.msav"))).unwrap()
+        } else {
+            let w = prepared(GameMode::Sandbox);
+            for (k, offset) in offsets.into_iter().enumerate() {
+                let mut body = new_body(
+                    &w,
+                    enemy_spec(15 + k as i16).unwrap(),
+                    1,
+                    (480., 480.),
+                    113.,
+                    false,
+                );
+                let key = body.id;
+                body.id = high + offset;
+                w.register_unit_group(key);
+                w.enemies.insert(key, body);
+            }
+            save_msav_world(&w).unwrap()
+        };
+        if let Some(dir) = &root {
+            fs::write(dir.join(format!("allocation-{case}.msav")), &bytes).unwrap();
+        }
+        let loaded = load_msav_world(&bytes, "allocation").unwrap();
+        let ids = loaded.active_unit_ids();
+        assert_eq!(ids.len(), offsets.len());
+        for id in ids {
+            let unit = loaded.enemies.get(&id).unwrap();
+            trace.extend(unit.unit_type.to_be_bytes());
+            trace.extend(id.to_be_bytes());
+        }
+        let mut oct = new_body(&loaded, enemy_spec(24).unwrap(), 1, (480., 480.), 0., false);
+        assert_eq!(oct.id, high + next, "case {case}");
+        trace.extend(oct.id.to_be_bytes());
+        for t in 1..=420 {
+            crate::network::units::update_flight_wobble(&mut oct, t as f32, 1.);
+            trace.extend(oct.x.to_be_bytes());
+            trace.extend(oct.y.to_be_bytes());
+        }
+        assert_ne!((oct.x, oct.y), (480., 480.));
+    }
+    if let Some(dir) = root {
+        fs::write(dir.join("allocation.bin"), trace).unwrap();
+    } else if let Some(dir) = official {
+        assert!(
+            trace == fs::read(dir.join("allocation.bin")).unwrap(),
+            "official resave changed allocation or flight"
+        );
+    }
+}

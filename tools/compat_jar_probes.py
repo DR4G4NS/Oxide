@@ -396,7 +396,8 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "serialized_unit_order_and_velocity_survive_a_checkpoint_and_the_next_movement_step",
             "saved_triggers_and_mining_survive_until_the_first_controller_update",
             "duplicate_native_ids_do_not_claim_the_id_of_a_later_unique_unit",
-        ], "CheckUnitResume", f"OK unit resume build={target.build} bodies=65 steps=130 collisions=3 reads=16",
+            "native_actor_ids_follow_constructor_order_before_the_next_flight",
+        ], "CheckUnitResume", f"OK unit resume build={target.build} bodies=65 steps=130 collisions=3 reads=16 allocations=5 wobble=2100",
             readback_key="OXIDE_MOTION_READBACK")
         with zipfile.ZipFile(jar_path) as archive:
             (tmp_path / "canyon.msav").write_bytes(archive.read("maps/default/canyon.msav"))
