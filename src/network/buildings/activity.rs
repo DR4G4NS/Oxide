@@ -7,6 +7,11 @@ use crate::network::{
 
 #[cfg(test)]
 mod audit;
+pub(crate) mod checkpoint;
+
+fn updating(t: &DynamicTile) -> bool {
+    !t.modifiers.editor_placed && crate::game::content::block_stats(t.block).update
+}
 
 fn empty_belt(t: &DynamicTile) -> bool {
     t.conveyor_items.is_empty()
@@ -83,7 +88,6 @@ fn walk<T>(
     select: impl Fn(i32, u64, i16) -> Option<T>,
     mut update: impl FnMut(T, DynamicTile) -> bool,
 ) -> bool {
-    use crate::game::content::block_stats;
     use std::collections::HashMap;
     let group = &w.game_state.extras.buildings;
     let now = *w.game_state.simulation_time.read();
@@ -91,8 +95,7 @@ fn walk<T>(
     let live: HashMap<_, _> = w
         .tiles
         .iter()
-        .filter(|t| !t.modifiers.editor_placed)
-        .filter(|t| block_stats(t.block).update)
+        .filter(|t| updating(t))
         .map(|t| {
             if let Some(inactive) = idle(&t) {
                 // A pulse changes the speed of a sleeping belt but only

@@ -517,6 +517,9 @@ pub(crate) struct TerrainEdits {
     /// The active building index after placement, removal or capture.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub site_order: Vec<crate::network::units::nearby::sites::checkpoint::Layout>,
+    /// Active slot order, sleeping IDs and the previous idle time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub building_order: Option<crate::state::physics::BuildingOrder>,
 }
 
 /// Identity and configuration actually sent to a joining player. Health,
@@ -594,6 +597,7 @@ impl TerrainEdits {
             spawn_order: Vec::new(),
             indexed_metals: None,
             site_order: Vec::new(),
+            building_order: None,
             floors: sorted_layer(&state.extras.floor_overrides),
             overlays: sorted_layer(&state.extras.overlay_overrides),
         }
@@ -618,6 +622,7 @@ impl TerrainEdits {
             && self.spawn_order.is_empty()
             && self.indexed_metals.is_none()
             && self.site_order.is_empty()
+            && self.building_order.is_none()
     }
 }
 

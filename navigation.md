@@ -131,6 +131,16 @@ OXIDE_EXHAUSTIVE_CHECKPOINTS=1 bash tools/compat_jar_gate.sh --shard maps --serv
 OXIDE_EXHAUSTIVE_CHECKPOINTS=1 bash tools/compat_jar_gate.sh --previous --shard maps --server-jar .cache/mindustry/server-160.5.jar
 ```
 
+[CheckChains](tools/inspect/CheckChains.java) and
+[CheckSleeping](tools/inspect/CheckSleeping.java) compare 311,040 and
+56,160 building turns with each JAR. Rust serializes and restores the
+active group eleven times per layout, including the turns around the
+one-second idle threshold. The JARs run without interruptions.
+[The startup tests](src/network/combat/contacts/tests/sleeping/restart.rs)
+also reopen the map and JSON file five times in one run. They check
+which turret moves into the vacated slot and where a belt returns on
+accepting its next item.
+
 [CheckSupportTurns](tools/inspect/CheckSupportTurns.java) puts two regen
 projectors, a shield wall, a radar and a world processor in different
 orders. The test checks 3,840 updates including hydrogen use, repairs,

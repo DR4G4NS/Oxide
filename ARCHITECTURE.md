@@ -360,6 +360,15 @@ To prevent a nonterminating sequence of world edits, Oxide allows up to
 one extra visit per map cell beyond the initial group size. No tile guard
 or group lock crosses an update callback.
 
+A [JSON checkpoint](src/network/buildings/activity/checkpoint.rs) stores
+the resulting order, sleeping positions and partial idle timers when
+the default registration order would lose state. Saving reconciles a
+private copy with the tiles. On restart each updating building must
+appear exactly once with the correct generation. Only a plain belt
+or conduit may carry an idle timer, and a suspended construction site
+may occupy a sleeping slot. The next pass starts at slot zero. Native
+MSAV files and old checkpoints rebuild this group from the map.
+
 [Tileable displays](src/network/buildings/logic_io/display.rs) link
 four-way neighbours from the same team on a pending panel's turn. A
 removal schedules each adjacent panel. Until the next link operation,

@@ -1,5 +1,7 @@
 use crate::engine::arc_rand::ArcRand;
+mod building_group;
 mod unit_group;
+pub(crate) use building_group::BuildingOrder;
 pub(crate) use unit_group::UnitGroup;
 
 /// Stacked bodies draw from an independent stream per layer. A native
@@ -60,7 +62,7 @@ pub(crate) struct BulletFrame {
 
 /// Active building instances in Groups.build order. On removal the final
 /// member takes the retiring building's slot, even across block families.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct BuildingGroup {
     entries: Vec<(i32, u64)>,
     // The next slot to visit. Removals can occur in callbacks, after
