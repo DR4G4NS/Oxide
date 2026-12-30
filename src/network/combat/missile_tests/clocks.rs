@@ -40,10 +40,7 @@ fn fractional_missile_flights_resume_native_and_json_clocks() {
                 .unwrap();
                 let kind = w.enemies.get(&id).unwrap().unit_type;
                 let (life, mut age) = if mode == 3 {
-                    let clock = MissileClock {
-                        lifetime: 62.375,
-                        age: 6.13,
-                    };
+                    let clock = MissileClock::new(62.375, 6.13);
                     let mut unit = w.enemies.get_mut(&id).unwrap();
                     unit.missile_time = clock.remaining();
                     unit.missile_clock = Some(clock);
@@ -91,7 +88,8 @@ fn fractional_missile_flights_resume_native_and_json_clocks() {
                         sync_record(&w, id, &mut data);
                     }
                     if matches!(step, 7 | 19 | 27) && mode != 0 {
-                        w = if mode == 1 || (mode == 3 && step != 19) {
+                        let json = mode == 1 || (mode == 3 && step != 19);
+                        w = if json {
                             Arc::new(restarted(&w, "clock", &map))
                         } else {
                             load_msav_world_for(&save_msav_world(&w).unwrap(), "clock", version)
@@ -100,6 +98,10 @@ fn fractional_missile_flights_resume_native_and_json_clocks() {
                         let restored = w.enemies.get(&id).unwrap();
                         assert_eq!(restored.timed_kill().age, age);
                         assert_eq!(restored.timed_kill().lifetime, life);
+                        assert_eq!(
+                            restored.timed_kill().scan_time,
+                            if json { clock.scan_time } else { None }
+                        );
                         let retained = mode == 1 || (mode == 3 && step < 19);
                         assert_eq!(restored.missile_shooter, retained.then_some(owner));
                     }
@@ -136,18 +138,24 @@ fn legacy_missile_countdowns_load_without_an_elapsed_clock() {
     assert_eq!(fresh.timed_kill().lifetime, life);
 
     old.missile_time = 2.5;
+    old.missile_retarget = 2.;
+    *w.game_state.simulation_time.write() = 240.;
     w.enemies.insert(id, old);
     let restored = restarted(&w, "legacy clock", &source);
     assert_eq!(
         restored.enemies.get(&id).unwrap().timed_kill().age,
         life - 2.5
     );
+    restored.game_state.simulation_time.advance(1.25);
     assert!(simulate_missile_units(&restored, &NOOP, 1.25));
     {
         let unit = restored.enemies.get(&id).unwrap();
         assert_eq!(unit.missile_time, 1.25);
+        assert_eq!(unit.missile_retarget, 0.75);
+        assert_eq!(unit.timed_kill().scan_time, Some(238.));
         assert_eq!(unit.missile_clock.unwrap().age, life - 1.25);
     }
+    restored.game_state.simulation_time.advance(1.25);
     assert!(simulate_missile_units(&restored, &NOOP, 1.25));
     assert!(!restored.enemies.contains_key(&id));
 }
@@ -163,10 +171,7 @@ fn checkpoint_rejects_invalid_missile_clocks_inside_or_outside_a_carrier() {
     let id = spawn_launcher_unit(&w, 92, 2, None, None, 128., 128., 27.).unwrap();
     let mut missile = w.enemies.remove(&id).unwrap().1;
     let mut valid = missile.clone();
-    valid.missile_clock = Some(MissileClock {
-        lifetime: 17.,
-        age: 4.,
-    });
+    valid.missile_clock = Some(MissileClock::new(17., 4.));
     valid.missile_time = 13.;
     assert!(valid.valid_missile_clock());
     for (lifetime, age, left) in [
@@ -178,9 +183,12 @@ fn checkpoint_rejects_invalid_missile_clocks_inside_or_outside_a_carrier() {
         (17., f32::NAN, 0.),
     ] {
         missile.missile_time = left;
-        missile.missile_clock = Some(MissileClock { lifetime, age });
+        missile.missile_clock = Some(MissileClock::new(lifetime, age));
         assert!(!missile.valid_missile_clock());
     }
+    let mut invalid_scan = valid.clone();
+    invalid_scan.missile_clock.as_mut().unwrap().scan_time = Some(f32::INFINITY);
+    assert!(!invalid_scan.valid_missile_clock());
     let mut wrong_type = valid.clone();
     wrong_type.entity_class = 3;
     assert!(!wrong_type.valid_missile_clock());

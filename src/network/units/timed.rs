@@ -7,9 +7,21 @@ use serde::{Deserialize, Serialize};
 pub(crate) struct MissileClock {
     pub lifetime: f32,
     pub age: f32,
+    /// The controller uses the world's visible clock, independent of the
+    /// unit's elapsed age. Native unit bodies omit controller intervals.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scan_time: Option<f32>,
 }
 
 impl MissileClock {
+    pub fn new(lifetime: f32, age: f32) -> Self {
+        Self {
+            lifetime,
+            age,
+            scan_time: None,
+        }
+    }
+
     pub fn remaining(self) -> f32 {
         self.lifetime - self.age
     }
@@ -34,7 +46,7 @@ impl EnemyUnit {
             } else {
                 0.
             };
-            MissileClock { lifetime, age }
+            MissileClock::new(lifetime, age)
         })
     }
 
@@ -43,6 +55,7 @@ impl EnemyUnit {
             self.entity_class == 39
                 && crate::game::unit_types::unit_missile_lifetime(self.unit_type).is_some()
                 && clock.lifetime.is_finite()
+                && clock.scan_time.is_none_or(f32::is_finite)
                 && (0.0..=clock.lifetime).contains(&clock.age)
                 && clock.remaining() == self.missile_time
         })

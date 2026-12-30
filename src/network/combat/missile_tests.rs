@@ -1,6 +1,8 @@
 //! Exercise the complete TimedKillUnit update, including movement on the
 //! creation tick and the tick at which a missile expires.
+mod cargo;
 mod clocks;
+mod scans;
 mod shooters;
 mod turns;
 

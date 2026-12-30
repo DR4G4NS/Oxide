@@ -123,6 +123,14 @@ pub(super) fn resolve_lock(world: &DynamicWorld, team: u8, lock: Lock) -> Option
     locked(world, team, lock.hit)
 }
 
+/// A friendly or temporarily untargetable object still exists. A destroyed
+/// object resets the controller's search timer even if a new building
+/// occupies the same cell.
+pub(super) fn lock_present(world: &DynamicWorld, lock: Lock) -> bool {
+    lock_on(world, lock.hit).generation == lock.generation
+        && locked_if(world, None, lock.hit, |_| true).is_some()
+}
+
 /// The attacker's air/ground mask is checked when accepting the command.
 /// Targetability depends on current cargo and can change every update.
 /// Apply this condition equally to a possessed fighter and a core ship.
@@ -130,18 +138,18 @@ pub(super) fn command_lock(world: &DynamicWorld, team: u8, lock: Lock) -> Option
     if lock_on(world, lock.hit).generation != lock.generation {
         return None;
     }
-    locked_if(world, team, lock.hit, |u| {
+    locked_if(world, Some(team), lock.hit, |u| {
         super::avatar::targetable(u.unit_type, !u.payloads.is_empty())
     })
 }
 
 pub(super) fn locked(world: &DynamicWorld, team: u8, hit: ProjectileHit) -> Option<Target> {
-    locked_if(world, team, hit, |_| true)
+    locked_if(world, Some(team), hit, |_| true)
 }
 
 fn locked_if(
     world: &DynamicWorld,
-    team: u8,
+    exclude: Option<u8>,
     hit: ProjectileHit,
     accept: impl Fn(&EnemyUnit) -> bool,
 ) -> Option<Target> {
@@ -149,21 +157,21 @@ fn locked_if(
         ProjectileHit::Unit(id) => world
             .enemies
             .get(&id)
-            .filter(|u| u.team != team && u.health > 0.0 && accept(u))
+            .filter(|u| Some(u.team) != exclude && u.health > 0.0 && accept(u))
             .map(|u| Target::unit(&u))
             .or_else(|| {
                 world
                     .restored_flight_target(id)
-                    .filter(|u| u.team != team && accept(u))
+                    .filter(|u| Some(u.team) != exclude && accept(u))
                     .as_ref()
                     .map(Target::unit)
             }),
         ProjectileHit::Player(id) => super::avatar::body(world, id)
-            .filter(|u| u.team != team && accept(u))
+            .filter(|u| Some(u.team) != exclude && accept(u))
             .as_ref()
             .map(Target::unit),
         _ => structure(world, hit)
-            .filter(|s| s.team != team)
+            .filter(|s| Some(s.team) != exclude)
             .map(|s| s.target()),
     }
 }

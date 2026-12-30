@@ -329,6 +329,8 @@ public final class CheckMissileFlight {
         CheckMissileOwner.run(args[0]);
         CheckMissileTurns.run(args[0]);
         CheckMissileClocks.run(args[0]);
+        CheckMissileScans.run(args[0]);
+        CheckMissileCargo.run(args[0]);
         if(errors != 0) throw new AssertionError(errors + " missile routes diverged");
         System.out.println("OK missile flights build=" + Version.buildString() + " routes=" + routes + " frames=" + frames + " locks=" + locks + " impacts=" + impacts);
     }

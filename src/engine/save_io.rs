@@ -2154,10 +2154,10 @@ pub(crate) fn read_saved_unit<R: crate::network::codec::Reads + std::io::Seek>(
         if !lifetime.is_finite() || lifetime < 0.0 || !age.is_finite() {
             return Err(Error::new(ErrorKind::InvalidData, "invalid timed unit age"));
         }
-        Some(crate::network::units::timed::MissileClock {
+        Some(crate::network::units::timed::MissileClock::new(
             lifetime,
-            age: age.clamp(0.0, lifetime),
-        })
+            age.clamp(0.0, lifetime),
+        ))
     } else {
         None
     };

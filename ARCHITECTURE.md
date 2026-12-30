@@ -100,6 +100,14 @@ unit sync. A native reload retains the instance's lifetime and age.
 JSON retains both fields alongside the remaining ticks used by older
 readers. Checkpoints with just a countdown derive the elapsed age once.
 
+The missile controller checks for targets on a four-tick interval using
+the world's visible clock. A destroyed target resets the start of the
+interval to one tick in the future. A shorter step can therefore trigger
+the next search immediately. Changing teams or unloading the last
+payload from an Erekir builder can invalidate the lock while leaving
+the timer alone. JSON stores the interval origin. A native load starts
+a new controller with a search due.
+
 [Falling bodies](src/network/combat/destruction/wrecks/checkpoint.rs)
 retain their inventory and payloads. An ordered snapshot combines them
 with the active group before native serialization and entity sync.

@@ -345,7 +345,7 @@ pub(crate) fn missile_turn(
     // MissileAI inherits the flight visuals step. Wobble changes the
     // actual impact position, and prefRotation follows the dragged velocity.
     crate::network::units::steering::visuals(world, &mut missile, None, delta);
-    let clock = missile.timed_kill();
+    let mut clock = missile.timed_kill();
     let elapsed = clock.age;
     if elapsed >= spec.homing_delay {
         if let Some(MissileIntent {
@@ -374,7 +374,18 @@ pub(crate) fn missile_turn(
         ((super::world_to_tile(missile.x)) << 16) | (super::world_to_tile(missile.y) as u16 as i32);
     // Aiming at a belt makes it eligible at acquisition. Passing
     // over it between scans only detonates if it is the current lock.
-    if missile.missile_retarget <= delta {
+    // MissileAI samples Arc time, which can round in either direction,
+    // and begins with a ready interval. Import old checkpoint countdowns
+    // relative to the previous turn.
+    let now = *world.game_state.simulation_time.read();
+    let scan = clock
+        .scan_time
+        .get_or_insert(if missile.missile_retarget > 0. {
+            (now - delta) - (4. - missile.missile_retarget)
+        } else {
+            now - 5.
+        });
+    if super::aim::command::support::due(scan, now, 4.) {
         let aimed = intent.and_then(|i| {
             let (x, y) = i.aim;
             let key = (super::world_to_tile(x) << 16) | (super::world_to_tile(y) as u16 as i32);
@@ -382,16 +393,21 @@ pub(crate) fn missile_turn(
         });
         missile.missile_target = missile_proximity_target(world, &missile, spec, aimed)
             .map(|hit| super::targeting::lock_on(world, hit));
-        missile.missile_retarget = 4.0;
-    } else {
-        missile.missile_retarget -= delta;
     }
     let target = missile
         .missile_target
-        .and_then(|lock| super::targeting::resolve_lock(world, missile.team, lock));
-    if target.is_none() {
-        missile.missile_target = None;
+        .and_then(|lock| super::targeting::command_lock(world, missile.team, lock));
+    if target.is_none()
+        && missile
+            .missile_target
+            .take()
+            .is_some_and(|lock| !super::targeting::lock_present(world, lock))
+    {
+        // Resetting the interval with -1 puts its origin one tick ahead.
+        // A subsequent sub-tick step observes a clock rewind.
+        *scan = now + 1.;
     }
+    missile.missile_retarget = (4. - (now - *scan)).max(0.);
     let proximity = unit_can_shoot(&missile)
         && target.is_some_and(|t| {
             crate::game::within(
