@@ -74,7 +74,14 @@ impl Registrations {
             }
         };
         live.by_wire.insert(wire, slot);
-        live.by_slot.insert(slot, Slot { wire, notice: None, phase: Phase::Pending });
+        live.by_slot.insert(
+            slot,
+            Slot {
+                wire,
+                notice: None,
+                phase: Phase::Pending,
+            },
+        );
         Some(Lease {
             slot,
             wire,
@@ -132,16 +139,15 @@ impl Registrations {
     /// Arc promotes a TCP socket into the connection list only at
     /// RegisterUDP. Queue the acknowledgement while the lease is held.
     /// An unsuccessful queue reservation leaves the handshake retryable.
-    pub(crate) fn confirm(
-        &self,
-        wire: i32,
-        limit: u32,
-        enqueue: impl FnOnce(i32, bool) -> bool,
-    ) {
+    pub(crate) fn confirm(&self, wire: i32, limit: u32, enqueue: impl FnOnce(i32, bool) -> bool) {
         let mut live = self.0.lock();
-        let Some(&slot) = live.by_wire.get(&wire) else { return };
+        let Some(&slot) = live.by_wire.get(&wire) else {
+            return;
+        };
         let full = capacity_reached(limit, live.registered);
-        let Some(entry) = live.by_slot.get_mut(&slot) else { return };
+        let Some(entry) = live.by_slot.get_mut(&slot) else {
+            return;
+        };
         if entry.phase != Phase::Pending || !enqueue(slot, full) {
             return;
         }
@@ -154,7 +160,11 @@ impl Registrations {
     }
 
     pub(crate) fn full(&self, slot: i32) -> bool {
-        self.0.lock().by_slot.get(&slot).is_some_and(|entry| entry.phase == Phase::Full)
+        self.0
+            .lock()
+            .by_slot
+            .get(&slot)
+            .is_some_and(|entry| entry.phase == Phase::Full)
     }
 
     #[cfg(test)]
@@ -171,7 +181,11 @@ pub(crate) fn capacity_reached(limit: u32, registered: usize) -> bool {
 impl Drop for Lease {
     fn drop(&mut self) {
         let mut live = self.owner.0.lock();
-        if live.by_slot.remove(&self.slot).is_some_and(|entry| entry.phase == Phase::Connected) {
+        if live
+            .by_slot
+            .remove(&self.slot)
+            .is_some_and(|entry| entry.phase == Phase::Connected)
+        {
             live.registered -= 1;
         }
         live.by_wire.remove(&self.wire);

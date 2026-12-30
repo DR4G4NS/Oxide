@@ -478,7 +478,10 @@ impl NetworkListener {
                                 }
                                 match apply_register_udp(&connections, id, source) {
                                     RegisterUdpOutcome::Bound => {
-                                        info!("Registered UDP endpoint {} for connection {}", source, id);
+                                        info!(
+                                            "Registered UDP endpoint {} for connection {}",
+                                            source, id
+                                        );
                                         true
                                     }
                                     RegisterUdpOutcome::AlreadyBound => false,
@@ -486,8 +489,12 @@ impl NetworkListener {
                                         warn!("Could not enqueue UDP confirmation for {}", id);
                                         false
                                     }
-                                    RegisterUdpOutcome::UnknownId | RegisterUdpOutcome::IpMismatch => {
-                                        warn!("Rejected invalid UDP registration {} from {}", id, source);
+                                    RegisterUdpOutcome::UnknownId
+                                    | RegisterUdpOutcome::IpMismatch => {
+                                        warn!(
+                                            "Rejected invalid UDP registration {} from {}",
+                                            id, source
+                                        );
                                         false
                                     }
                                 }
