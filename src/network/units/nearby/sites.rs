@@ -1,7 +1,8 @@
 //! BlockIndexer keeps each team's tree until the next map load. A fresh
 //! tree over surviving sites loses the swap removals and the order of
-//! first appearance of teams. Keep only geometry here. Queries still
-//! check live block, owner, fog and health before consulting this order.
+//! first appearance of teams. The ordered flag lists used for block
+//! snapshots also track registration, independently of tree splits.
+//! Queries still check the live block, owner, fog and health.
 pub(crate) mod checkpoint;
 use super::{Entry, Region, CAPACITY, MIN_SIDE};
 use crate::{
@@ -87,7 +88,8 @@ impl Bucket {
 pub(crate) struct Buildings {
     bounds: Region,
     teams: Vec<(u8, Bucket)>,
-    sites: HashMap<i32, (usize, i16)>,
+    sites: HashMap<i32, (usize, i16, u64)>,
+    next_registration: u64,
     edited: bool,
 }
 
@@ -107,6 +109,7 @@ impl Buildings {
             bounds: Region::bounds(world, 0.),
             teams: Vec::new(),
             sites: HashMap::new(),
+            next_registration: 0,
             edited: false,
         }
     }
@@ -115,8 +118,14 @@ impl Buildings {
         self.edited = false;
     }
 
+    /// Moving a building between teams re-registers it even when the
+    /// physical building and its generation have not changed.
+    pub(crate) fn registration(&self, pos: i32) -> Option<u64> {
+        self.sites.get(&pos).map(|entry| entry.2)
+    }
+
     pub(crate) fn register(&mut self, team: u8, pos: i32, block: i16) {
-        if let Some(&(slot, old)) = self.sites.get(&pos) {
+        if let Some(&(slot, old, _)) = self.sites.get(&pos) {
             if old == block && self.teams[slot].0 == team {
                 return;
             }
@@ -138,12 +147,14 @@ impl Buildings {
                 self.teams.len() - 1
             });
         self.teams[index].1.add(self.bounds, site);
-        self.sites.insert(pos, (index, block));
+        self.sites
+            .insert(pos, (index, block, self.next_registration));
+        self.next_registration += 1;
         self.edited = true;
     }
 
     pub(crate) fn retire(&mut self, pos: i32) {
-        if let Some((index, block)) = self.sites.remove(&pos) {
+        if let Some((index, block, _)) = self.sites.remove(&pos) {
             self.edited = true;
             self.teams[index]
                 .1

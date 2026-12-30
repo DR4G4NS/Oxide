@@ -180,11 +180,24 @@ also reopen the map and JSON file five times in one run. They check
 which turret moves into the vacated slot and where a belt returns on
 accepting its next item.
 
+[CheckBlockBatches](tools/inspect/CheckBlockBatches.java) runs under
+[CheckSnapshotClock](tools/inspect/CheckSnapshotClock.java). It replays
+construction, captures, removals, replacements and a map reload. The
+[Rust trace](src/network/simulation/sync/tests/batches.rs) also includes
+a JSON restart while the reference server continues uninterrupted.
+The comparison covers all bytes of 27 packets carrying 861 centers.
+Team IDs sort the groups and registration orders the entries. A batch of
+exactly 800 bytes stays open until a complete entry pushes it over 800.
+Run `cargo test --locked --lib block_batches_follow -- --test-threads=1`
+for the Rust regression or use the JAR gates for the independent replay.
+
 [CheckSupportTurns](tools/inspect/CheckSupportTurns.java) puts two regen
 projectors, a shield wall, a radar and a world processor in different
 orders. The test checks 3,840 updates including hydrogen use, repairs,
 power interruptions, shield recovery, fog radius changes and the
-processor's health and efficiency readings.
+processor's health and efficiency readings. It also compares 7,680
+readings of the projectors' accumulated warmup time. The JSON loader
+must preserve a clock that crosses 1,000 ticks.
 
 [CheckRegen](tools/inspect/CheckRegen.java) follows 12 layouts over
 17,280 ticks. Rust interrupts the simulation's combat state 12 times

@@ -1,3 +1,5 @@
+mod batches;
+
 use super::*;
 use crate::network::{
     codec::{read_tcp_packet, Writes},

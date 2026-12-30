@@ -2,6 +2,7 @@
 //! with exactly five sites. Larger groups must split if geometry allows,
 //! smaller groups must be leaves. Geometry always comes from the live map.
 use super::{geometry, Bucket, Buildings, Entry, Region, CAPACITY, MIN_SIDE};
+use crate::network::buildings::snapshot::is_batch_snapshot_supported;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -11,6 +12,10 @@ pub(crate) struct Layout {
     positions: Vec<i32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     divided: Vec<bool>,
+    /// Flagged centers in registration order. Older images have only
+    /// tree traversal order and retain their rebuilt flag list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    synced: Vec<i32>,
 }
 
 pub(crate) fn valid(layers: &[Layout], within_map: impl Fn(i32) -> bool) -> bool {
@@ -22,6 +27,8 @@ pub(crate) fn valid(layers: &[Layout], within_map: impl Fn(i32) -> bool) -> bool
                 // At most 16 levels fit a map with signed 16-bit tile
                 // coordinates. Each flag accounts for five sites at that depth.
                 && layer.divided.len() <= layer.positions.len() / CAPACITY * 16
+                && layer.synced.len() <= layer.positions.len()
+                && layer.synced.iter().all(|&p| within_map(p))
                 && layer
                     .positions
                     .iter()
@@ -99,6 +106,14 @@ impl Buildings {
                     ..Default::default()
                 };
                 root.capture(&mut saved);
+                saved.synced.extend(
+                    saved
+                        .positions
+                        .iter()
+                        .copied()
+                        .filter(|pos| is_batch_snapshot_supported(self.sites[pos].1)),
+                );
+                saved.synced.sort_by_cached_key(|pos| self.sites[pos].2);
                 saved
             })
             .collect()
@@ -115,14 +130,31 @@ impl Buildings {
                 return None;
             }
             let mut entries = Vec::with_capacity(layer.positions.len());
+            let mut expected = HashSet::with_capacity(layer.synced.len());
             for &pos in &layer.positions {
-                let &(old, block) = self.sites.get(&pos)?;
+                let &(old, block, registration) = self.sites.get(&pos)?;
+                if !layer.synced.is_empty() && is_batch_snapshot_supported(block) {
+                    expected.insert(pos);
+                }
                 if self.teams[old].0 != layer.team
-                    || sites.insert(pos, (teams.len(), block)).is_some()
+                    || sites
+                        .insert(pos, (teams.len(), block, registration))
+                        .is_some()
                 {
                     return None;
                 }
                 entries.push(geometry(pos, block));
+            }
+            // Validate membership before replacing the live index. The
+            // next registration already exceeds every restored rank.
+            if expected.len() != layer.synced.len() {
+                return None;
+            }
+            for (rank, &pos) in layer.synced.iter().enumerate() {
+                if !expected.remove(&pos) {
+                    return None;
+                }
+                sites.get_mut(&pos)?.2 = rank as u64;
             }
             let mut flags = layer.divided.iter().copied();
             let root = Bucket::restore(self.bounds, entries, &mut flags)?;
@@ -145,9 +177,8 @@ impl Buildings {
 mod tests {
     use super::*;
 
-    #[test]
-    fn spatial_targets_resume_rejects_unknown_or_ambiguous_membership_atomically() {
-        let mut live = Buildings {
+    fn empty() -> Buildings {
+        Buildings {
             bounds: Region {
                 left: 0.,
                 bottom: 0.,
@@ -155,9 +186,54 @@ mod tests {
                 height: 320.,
             },
             sites: Default::default(),
+            next_registration: 0,
             teams: Vec::new(),
             edited: false,
-        };
+        }
+    }
+
+    #[test]
+    fn synced_registration_order_is_optional_and_restores_atomically() {
+        let mut live = empty();
+        for pos in [9, 6, 3] {
+            live.register(2, pos, 345);
+        }
+        live.register(2, 12, 216);
+        live.register(1, 15, 345);
+        let before = live.snapshot();
+        assert_eq!(before[0].synced, [9, 6, 3]);
+        for bad in [
+            vec![9, 6],
+            vec![9, 9, 3],
+            vec![9, 6, 15],
+            vec![9, 6, 12],
+            vec![9, 6, 18],
+        ] {
+            let mut edits = before.clone();
+            edits[0].synced = bad;
+            assert!(live.resume(&edits).is_none());
+            assert_eq!(live.snapshot(), before);
+        }
+        let mut reversed = before.clone();
+        reversed[0].synced.reverse();
+        live.resume(&reversed).unwrap();
+        assert_eq!(live.snapshot(), reversed);
+        let mut old = before;
+        for row in &mut old {
+            row.synced.clear();
+        }
+        let json = serde_json::to_string(&old).unwrap();
+        assert!(!json.contains("synced"));
+        live.resume(&serde_json::from_str::<Vec<Layout>>(&json).unwrap())
+            .unwrap();
+        assert_eq!(live.snapshot(), reversed);
+        live.register(2, 18, 345);
+        assert_eq!(live.snapshot()[0].synced, [3, 6, 9, 18]);
+    }
+
+    #[test]
+    fn spatial_targets_resume_rejects_unknown_or_ambiguous_membership_atomically() {
+        let mut live = empty();
         // Two independent groups of six. At five survivors the old
         // split can persist down multiple levels within each quadrant.
         for offset in [2, 32] {

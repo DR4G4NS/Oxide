@@ -59,7 +59,21 @@ pub(crate) fn encode_block_snapshots_with_threshold(
         })
         .map(|tile| tile.value().clone())
         .collect();
-    tiles.sort_unstable_by_key(|tile| tile.position);
+    // Team stats iterate team IDs. Within a team the synced flag list
+    // follows registration, including transfers. A native load builds
+    // that list in map scan order (y, then x).
+    {
+        let sites = world.strategy.target_sites.read();
+        tiles.sort_by_cached_key(|tile| {
+            let index = sites.as_ref().and_then(|s| s.registration(tile.position));
+            (
+                tile.team,
+                index.unwrap_or(u64::MAX),
+                tile.generation,
+                tile.position.rotate_left(16) as u32,
+            )
+        });
+    }
 
     // Snapshot DashMap values before entering Rayon. Codecs that need live
     // topology/targets remain sequential; all other codecs receive only an
@@ -181,24 +195,17 @@ pub(crate) fn encode_block_snapshot_entry(
 pub(crate) fn batch_block_snapshot_entries(entries: &[Vec<u8>]) -> std::io::Result<Vec<Vec<u8>>> {
     let mut batches: Vec<Vec<u8>> = Vec::new();
     let mut current_count = 0usize;
-    let mut current_bytes = 0usize;
-    let mut current_data: Vec<u8> = Vec::new();
-    // Official NetServer.writeBlockSnapshots cuts a batch once its size
-    // exceeds maxSnapshotSize (800 B); the client reads block snapshots
-    // sequentially, so an over-large batch (memory banks, processors,
-    // payloads) would also exceed the 32 KiB ArcNet frame limit and be
-    // silently dropped. Batch by bytes, not by a fixed tile count.
-    const MAX_BATCH_BYTES: usize = 800;
+    let mut current_data = Vec::new();
     for entry in entries {
-        if current_count > 0 && current_bytes + entry.len() > MAX_BATCH_BYTES {
+        current_data.extend_from_slice(entry);
+        current_count += 1;
+        // NetServer tests the size after a whole writeSync. A packet at
+        // exactly 800 bytes still includes the following center.
+        if current_data.len() > super::outbound::MAX_SNAPSHOT_SIZE {
             batches.push(finish_block_snapshot_batch(current_count, &current_data)?);
             current_count = 0;
             current_data.clear();
-            current_bytes = 0;
         }
-        current_bytes += entry.len();
-        current_data.extend_from_slice(entry);
-        current_count += 1;
     }
     if current_count > 0 {
         batches.push(finish_block_snapshot_batch(current_count, &current_data)?);

@@ -139,5 +139,6 @@ public final class CheckSnapshotClock {
             damage(in); // A smaller batch after the first set expanded and cleared.
             updates(in);
         }
+        CheckBlockBatches.check(root);
     }
 }

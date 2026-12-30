@@ -895,6 +895,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckJoinPolicy", f"OK admission build={target.build} cases=192 streams=14 notices=64 custom=6 joins=30")
         fixture_probe(jar_path, tmp_path, "OXIDE_SYNC_FIXTURES", [
             "paused_server_sends_current_health_in_chunks_and_observes_the_runtime_interval",
+            "block_batches_follow_team_registration_and_rebuild_native_order_on_load",
         ], "CheckSnapshotClock", f"OK snapshot clock build={target.build} updates=192 health=340 batches=[200, 200, 40, 200, 40]")
         fixture_probe(jar_path, tmp_path, "OXIDE_HOSTING_FIXTURES", [
             "dedicated_settings_match_assignments_resets_and_restart",

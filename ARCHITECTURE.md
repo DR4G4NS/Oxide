@@ -72,8 +72,13 @@ Equal-cost shots use the traversal order of the team's spatial index.
 The [building tree](src/network/units/nearby/sites.rs) changes during
 placement, retirement and capture. Its optional revision 15 JSON record
 `terrain.site_order` stores positions in visit order and the subdivision
-of groups of exactly five. Restore checks team membership and derives
-bounds from the loaded buildings. Native saves start a fresh index.
+of groups of exactly five. The optional `synced` list for each team
+records the registration order of centers that send periodic updates.
+A capture moves a center to the end of its new team's list. Restore
+checks membership before replacing either order and derives bounds from
+the loaded buildings. Older JSON saves keep the rebuilt flag order.
+Native saves rebuild both indexes by scanning rows from bottom to top,
+then columns from left to right.
 Eligibility, health and fog always come from the live world.
 
 Falling aircraft leave ordinary weapon searches on death but retain a slot in the unit group until impact. [The unit pass](src/network/combat/destruction/wrecks.rs) visits wrecks alongside command and logic controllers. When a body lands, the last member takes its slot and acts immediately. [CheckWreckCombat](tools/inspect/CheckWreckCombat.java) checks the resulting damage, shields, projectile order and random state through overlapping descents.
@@ -855,7 +860,7 @@ Until subclass-typed state exists:
 | Parallax 356 and Segment 359 | `turret.rotation` / `production_progress` | Beam heading and the Segment reload counter. Only the angle persists in MSAV. Target locks are transient. |
 | Mend and overdrive projectors 245–248 | `building_data` | `Projector` holds heat, phase heat, charge and the item clock. It reads legacy `transport_progress`, `output_liquid_amount`, `production_progress` and `ammo_units` on first use. Only heat and phase heat enter the subclass body. |
 | Force projector 249 | `building_data` / `production_progress` / `transport_progress` / `ammo_units` / `output_liquid_amount` | `Force` holds the broken flag, sampled consumption and last booster time. The four floats store buildup (including negative remainders), radius scale, warmup and phase heat in wire order. On import, older JSON uses the config tag as the broken flag and the mass driver angle as elapsed boost time. Its default 90° value is ambiguous and treated as unused. |
-| Regen projector 253 | `building_data` / `production_progress` / `transport_progress` / `ammo_units` | `Regen` records the last scan, power eligibility and sampled efficiencies. The three floats hold phase-fabric time, warmup and total progress. Native saves reset these local clocks. [JSON saves](src/network/combat/checkpoint/healing.rs) retain repairs due at the next unsuppressed update and the remaining duration of suppression. A queued repair follows its cell even after a change of owner. |
+| Regen projector 253 | `building_data` / `production_progress` / `transport_progress` / `ammo_units` | `Regen` records the last scan, power eligibility and sampled efficiencies. The three floats hold phase-fabric time, warmup and accumulated warmup time. That last clock can exceed 1,000 ticks and is independent of ammunition limits. Native saves reset these local clocks. [JSON saves](src/network/combat/checkpoint/healing.rs) retain repairs due at the next unsuppressed update and the remaining duration of suppression. A queued repair follows its cell even after a change of owner. |
 | Shockwave tower 254 | `building_data` / `production_progress` / `transport_progress` | `Shockwave` stores the previous power sample, efficiencies and scan time. The two floats track charge and heat. Native saves contain only the base modules and restart with a randomized charge. JSON checkpoints preserve all three clocks. |
 | MemoryCell 435 / MemoryBank 436 / WorldCell 444 | `memory` / `building_data` | The numeric vector accepts older checkpoints. Each sparse `Memory` entry overrides its address with a typed object, including explicit null. |
 | Reactors 315 and 316 | `building_data` / `production_progress` / `output_liquid_amount` | `LiveGenerator` keeps the last power and efficiency samples. The two legacy slots mirror the fuel clock and the thorium reactor’s temperature or the impact reactor’s warmup. |
