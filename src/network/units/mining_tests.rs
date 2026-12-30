@@ -299,3 +299,25 @@ fn player_mining_keeps_unit_timers_and_delayed_cargo_across_handoffs() {
         std::fs::write(std::path::Path::new(&dir).join("player-ore.bin"), data).unwrap();
     }
 }
+
+#[test]
+fn miners_and_builders_require_a_live_core_even_when_the_map_started_empty() {
+    let mut w = super::authority_tests::authority_world();
+    w.core_position = 0;
+    let mut unit = EnemyUnit {
+        team: 1,
+        unit_type: 58,
+        ..Default::default()
+    };
+    *w.game_state.core_health.write() = 0.;
+    assert_eq!(mining::nearest_mining_core(&w, &unit), None);
+    // A single-core save without a team list still has an authoritative
+    // health mirror. Zero is also a valid packed position in those saves.
+    *w.game_state.core_health.write() = 100.;
+    assert_eq!(mining::nearest_mining_core(&w, &unit), Some((0, 0., 0.)));
+    unit.team = 2;
+    assert_eq!(mining::nearest_mining_core(&w, &unit), None);
+    unit.team = 1;
+    w.strategy.map_has_cores = true;
+    assert_eq!(mining::nearest_mining_core(&w, &unit), None);
+}

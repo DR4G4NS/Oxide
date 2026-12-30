@@ -348,7 +348,14 @@ pub(crate) fn nearest_mining_core(
     unit: &EnemyUnit,
 ) -> Option<(i32, f32, f32)> {
     let cores = team_core_snapshot(world, unit.team);
-    if !world.strategy.map_has_cores && cores.is_empty() && unit.team == 1 && world.cores.is_empty()
+    // A coreless MSAV keeps a fallback spawn coordinate but no health.
+    // Only old single-core worlds can still have a live health mirror.
+    if !world.strategy.map_has_cores
+        && cores.is_empty()
+        && unit.team == 1
+        && world.cores.is_empty()
+        && world.team_core_lists.is_empty()
+        && *world.game_state.core_health.read() > 0.
     {
         let (x, y) = core_world_for_team(world, 1);
         return Some((world.core_position, x, y));
