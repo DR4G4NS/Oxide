@@ -626,13 +626,18 @@ fn steer(
                     s.range - 2.,
                 )
             });
-        let centered = attack.is_some_and(|t| {
-            matches!(
-                t.lock.hit,
-                ProjectileHit::Building(_) | ProjectileHit::Core(..)
-            ) && !s.circle_target
-                && within_target(t.target.radius * 0.9)
-        });
+        let centered = !s.circle_target
+            && match attack {
+                Some(t)
+                    if matches!(
+                        t.lock.hit,
+                        ProjectileHit::Building(_) | ProjectileHit::Core(..)
+                    ) =>
+                {
+                    within_target(t.target.radius * 0.9)
+                }
+                _ => order.command != 5 && waypoint::over_building(world, u, shared),
+            };
         let (point, moving, arrive, unreachable) = if grounded && engaged {
             (goal, true, order.queue.is_empty(), false)
         } else {

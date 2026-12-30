@@ -1130,3 +1130,4 @@ fn impossible_tiles_kill_grounded_units_or_force_a_boost() {
 
 mod bounds;
 mod redirect;
+mod sites;

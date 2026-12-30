@@ -99,6 +99,28 @@ pub(crate) fn route(
     (dest, moving, arrive, unreachable)
 }
 
+fn near_center(u: &EnemyUnit, position: i32, block: i16) -> bool {
+    let (x, y) = crate::network::buildings::construction::building_world_center(position, block);
+    let radius = f32::from(crate::game::content::block_size(block)) * 4. * 0.9;
+    crate::game::within(u.x, u.y, x, y, radius)
+}
+
+/// A move command can point inside a building without targeting that
+/// building for attack. Check the original position, before adding any
+/// formation offset. The unit coasts here even if the waypoint is farther
+/// away than the completion threshold.
+pub(crate) fn over_building(world: &DynamicWorld, u: &EnemyUnit, (x, y): (f32, f32)) -> bool {
+    let cell = (world_to_tile(x) << 16) | (world_to_tile(y) & 0xffff);
+    crate::network::buildings::construction::project_at(world, cell, |t| (t.position, t.block))
+        .or_else(|| {
+            crate::network::combat::enemy::base_building_at(world, cell)
+                .map(|b| (b.position, b.block))
+        })
+        .is_some_and(|(pos, block)| {
+            crate::game::content::block_stats(block).has_building && near_center(u, pos, block)
+        })
+}
+
 fn building(
     world: &DynamicWorld,
     (x, y): (f32, f32),
@@ -211,10 +233,7 @@ pub(crate) fn receiver(
 ) -> ((f32, f32), bool, bool) {
     let t = building(world, point);
     let centered = t.as_ref().is_some_and(|b| {
-        let (x, y) =
-            crate::network::buildings::construction::building_world_center(b.position, b.block);
-        let radius = f32::from(crate::game::content::block_size(b.block)) * 4. * 0.9;
-        (u.x - x) * (u.x - x) + (u.y - y) * (u.y - y) < radius * radius
+        near_center(u, b.position, b.block)
             && unit_stats(u.unit_type).is_none_or(|s| !s.circle_target)
     });
     let accepts = t

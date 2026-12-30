@@ -145,7 +145,7 @@ COMMON_EXPORTS = {
         "entry-routes.bin", "entry.bin", "logic-entry.bin", "logic-freight.bin", "logic-passengers.bin",
         "nested-holds.bin",
     ),
-    "CheckWaypoints": ("waypoints.bin",),
+    "CheckWaypoints": ("waypoints.bin", "building-waypoints.bin"),
 }
 
 

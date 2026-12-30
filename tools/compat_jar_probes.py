@@ -1487,7 +1487,8 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckOrderFlow", f"OK control flow build={target.build} routes=393 ticks=280620 completed=227 retained=165")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "command_waypoints_preserve_inertia_brake_and_finish_in_order",
-        ], "CheckWaypoints", f"OK command routes build={target.build} ticks=147840 completed=120")
+            "position_orders_coast_over_friendly_buildings_before_the_next_waypoint",
+        ], "CheckWaypoints", f"OK command routes build={target.build} ticks=147840 completed=120 buildingRoutes=24 buildingTicks=10080")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "mech_feet_follow_commanded_walks_without_turning_on_external_displacements",
         ], "CheckMechs", f"OK mech steps build={target.build} ticks=9600 turns=5535")

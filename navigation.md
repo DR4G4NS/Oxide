@@ -2476,6 +2476,15 @@ Both clocks start at 1,000 and advance one tick per update so flight
 oscillation has the same phase. Run
 `cargo test --locked --lib formation_tests checkpoint::replay::formation -- --test-threads=1`.
 
+[CheckWaypoints](tools/inspect/CheckWaypoints.java) checks 147,840
+movement steps on 124 open routes. Another 24 routes send a Flare,
+Poly, Mega or Oct through a friendly large copper wall, Vault or
+Cyclone. These are position commands with two queued destinations.
+The JAR compares velocity, rotation, position and queue depth over
+10,080 steps, including the approach to a footprint cell away from
+the origin. Use
+`cargo test --locked --lib position_orders_coast -- --test-threads=1`.
+
 [CheckOrderTargets](tools/inspect/CheckOrderTargets.java) runs 1,512
 scenarios through the original InputHandler. It compares 7,560 observations
 of direct commands, redirects and queues, including 2,172 active
