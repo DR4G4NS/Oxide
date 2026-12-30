@@ -64,6 +64,7 @@ COMMON_EXPORTS = {
     ),
     "CheckOrderFlow": ("flow-routes.bin", "logic-routes.bin"),
     "CheckPayloadProduction": ("payload-production.bin",),
+    "CheckPilotWork": ("pilot-work.bin", "pilot-work-0.msav", "pilot-work-1.msav"),
     "CheckPilotWrecks": ("pilot-guns.bin",),
     "CheckPlayerSites": ("player-sites.bin",),
     "CheckPrebuild": ("prebuild.bin",),

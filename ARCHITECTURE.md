@@ -159,8 +159,11 @@ burst timers until impact. A dead aircraft releases its pilot
 but retains its aim and weapon commands. Both core ships and piloted
 units on the map keep their own aim during projectile cleanup. Manual repair beams keep tracing
 the last aim even if the pilot disconnects or receives a new ship.
-The mining timer and delayed item transfers also follow the aircraft.
-Reapplying a supported command clears the mining tile. A core pilot's
+The mining timer, delayed item transfers and current stack follow the
+aircraft. A core ship takes its queue, pause state and work time from the
+outgoing session. The last reliable snapshot carries its original stack
+while the next pilot inventory starts empty. Reapplying a supported
+command clears the mining tile and construction plans. A core pilot's
 pending deliveries switch to the detached hull ID before the session
 can be reused. Impact retires the mounts and cancels any
 remaining callbacks for that hull. A lethal hit also retires a processor's
@@ -478,7 +481,11 @@ never enter the construction queue, checkpoints or MSAV.
 player under the same lock as the simulation and campaign transitions.
 A respawn can change the unit ID. A replacement connection can reuse
 the UUID. The confirmed player ID and UUID must both match. Registration
-and teardown also take the lock. Direct socket writes happen after release.
+and teardown also take the lock. [Presence](src/network/session/presence.rs)
+owns the matching-session check, disconnect frames, announcement and
+release of control. Only a confirmed session can announce a departure.
+A stale task cannot remove a newer pilot with the same UUID. Direct
+socket writes happen after release.
 
 In the dedicated executable, the console, command socket and TUI read
 completed steps from `GameState.world_ticks`. The listener runs the world.

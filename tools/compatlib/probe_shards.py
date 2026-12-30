@@ -34,6 +34,7 @@ COST = {
     "CheckWaveLive": 10, "CheckWreckCombat": 10, "CheckAirPower": 9,
     "CheckChains": 9, "CheckControlSelect": 9, "CheckDoorPaths": 9,
     "CheckDrills": 9, "CheckFallingBuild": 9, "CheckLaunch": 9,
+    "CheckPilotWork": 9,
     "CheckLiveRules": 9, "CheckMixedDefense": 9, "CheckPilotWrecks": 9, "CheckPrebuild": 9,
     "CheckSavedPlans": 9, "CheckWreckContacts": 9, "CheckBuilderOrders": 8,
     "CheckDeployment": 8, "CheckTurretFire": 8,

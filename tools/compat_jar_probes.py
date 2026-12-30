@@ -1611,6 +1611,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_FALL_ORDER_FIXTURES", [
             "logic_guns_during_descent",
         ], "CheckFallingGuns", "OK descent guns cases=74 samples=3641 firing=1932")
+        fixture_probe(jar_path, tmp_path, "OXIDE_PILOT_WORK", [
+            "pilot_work_after_a_lethal_hit",
+        ], "CheckPilotWork", "OK pilot work cases=96 samples=5472 plans=1832 breaking=324 "
+           "paused=1792 loaded=5376 done=44 syncs=5376")
         fixture_probe(jar_path, tmp_path, "OXIDE_FALL_EFFECTS", [
             "pilot_guns_during_descent",
         ], "CheckPilotWrecks", "OK pilot wrecks cases=90 samples=5040 firing=3584 "

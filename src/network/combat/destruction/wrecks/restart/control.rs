@@ -3,6 +3,7 @@
 mod entry;
 mod freight;
 mod guns;
+mod pilot_work;
 mod pilots;
 mod properties;
 mod tasks;

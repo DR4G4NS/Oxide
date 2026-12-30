@@ -2035,6 +2035,19 @@ the beam but preserves elapsed time. Rust repeats all flights with JSON
 restarts at turns 11, 22 and 47 and verifies removal on impact.
 Run `cargo test --locked --lib pilot_guns_during_descent -- --test-threads=1`.
 
+[CheckPilotWork](tools/inspect/CheckPilotWork.java) compares 96 lethal hits
+on ten builder types. It distinguishes a fresh core ship, a core pilot
+with an earlier order and possession with and without a saved command.
+The pilot leaves on turn eight. The official reader checks 5,376 bodies
+for stack, queue, plan location and type, rotation and construction toggle.
+Each JAR compares the site and copper stock through impact for 5,472
+samples. The cases include 324 samples of demolition, 1,792 paused
+and 44 completed jobs. Rust repeats with JSON restores at turns 1, 19
+and 47. Run `cargo test --locked --lib pilot_work_after_a_lethal_hit --
+--test-threads=1` and the JAR gate. The listener test
+`enemy_roles_apply_suicide_orbits_support_and_armor` reads the final stack
+from the reliable snapshot and checks that respawn starts empty.
+
 [CheckFlightProperties](tools/inspect/CheckFlightProperties.java) runs
 16 processor programs on six aircraft. Each profile checks 6,816 frames
 and 96 removals. In `status false wet plane 2` only 160.9 treats `wet` as

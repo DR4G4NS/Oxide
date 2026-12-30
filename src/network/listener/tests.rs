@@ -7123,6 +7123,8 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     session.id = 1_000_001;
     session.unit_id = 2_000_001;
     session.uuid = "horizon-target".into();
+    session.carried_item = 1;
+    session.carried_amount = 3;
     world.player_sessions.insert(session.unit_id, session);
     assert_eq!(encode_all_player_snapshots(&world).unwrap().len(), 1);
     assert!(fly_projectiles(&world, &connections, 31));
@@ -7205,6 +7207,18 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         let _elevation = snapshot.read_f().unwrap();
         let _flag = snapshot.read_l().unwrap();
         assert_eq!(snapshot.read_f().unwrap(), 0.0);
+        let _shooting = snapshot.read_bool().unwrap();
+        let _mine = snapshot.read_i().unwrap();
+        for _ in 0..snapshot.read_b().unwrap() {
+            let _flags = snapshot.read_b().unwrap();
+            let _aim = (snapshot.read_f().unwrap(), snapshot.read_f().unwrap());
+        }
+        assert_eq!(snapshot.read_i().unwrap(), 0); // no plans
+        let _rotation = snapshot.read_f().unwrap();
+        let _shield = snapshot.read_f().unwrap();
+        assert!(snapshot.read_bool().unwrap());
+        assert_eq!(snapshot.read_s().unwrap(), 1);
+        assert_eq!(snapshot.read_i().unwrap(), 3);
     }
     // The Alpha stays hittable until impact. Advance its fall during the
     // respawn wait so it cannot intercept the next encounter's shots.
@@ -7225,7 +7239,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     let final_sync = lifecycle_packets
         .iter()
         .position(|packet| *packet == ENTITY_SNAPSHOT_PACKET_ID)
-        .expect("a reliable final empty-stack sync must precede player death");
+        .expect("a reliable final body sync must precede player death");
     let death = lifecycle_packets
         .iter()
         .position(|packet| *packet == UNIT_DEATH_PACKET_ID)
@@ -7242,7 +7256,10 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     }
     assert!(!world.player_sessions.contains_key(&2_000_001));
     let (_, removed_session) = world.player_sessions.remove(&2_500_000).unwrap();
-    let disconnect_frames = encode_player_disconnect_frames(&removed_session, &world).unwrap();
+    assert_eq!(removed_session.carried_item, -1);
+    assert_eq!(removed_session.carried_amount, 0);
+    let disconnect_frames =
+        crate::network::wire::encode_player_disconnect_frames(&removed_session, &world).unwrap();
     let disconnect_packet = read_packet(std::io::Cursor::new(&disconnect_frames[0][2..])).unwrap();
     let despawn_packet = read_packet(std::io::Cursor::new(&disconnect_frames[1][2..])).unwrap();
     assert_eq!(disconnect_packet[0], PLAYER_DISCONNECT_PACKET_ID);

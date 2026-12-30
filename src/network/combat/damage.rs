@@ -320,6 +320,23 @@ fn keep_pilot_input(world: &DynamicWorld, body: &mut EnemyUnit, session: &Sessio
     body.mine_progress = session.mining_progress;
     body.restored_activity = crate::network::units::activity::Activity::cold(shooting, mine);
     if body.spawned_by_core {
+        body.update_building = session.building;
+        // Core ships have no live EnemyUnit. Move the player queue and
+        // fractional work onto the old body before a new ship can spawn.
+        let queue = world.strategy.player_plans.remove_if(&body.id, |_, q| {
+            q.body == body.id.into() && q.player == session.id
+        });
+        if let Some((_, q)) = queue {
+            body.build_plans = q.plans;
+            body.update_building = q.updating;
+            world
+                .game_state
+                .extras
+                .builders
+                .entry(body.id)
+                .or_default()
+                .credit = q.credit.clamp(0., 10.);
+        }
         for item in world
             .game_state
             .extras
@@ -331,6 +348,11 @@ fn keep_pilot_input(world: &DynamicWorld, body: &mut EnemyUnit, session: &Sessio
                 item.avatar = None;
             }
         }
+    }
+    // A retained command is applied only when the new controller accepts
+    // it. The same command clears both the beam and construction plans.
+    if reissued {
+        body.build_plans.clear();
     }
     world.weapon_aims.insert((false, body.id), aim);
 }
@@ -377,15 +399,16 @@ pub(super) fn apply_core_hit(
         player.health = 0.;
         player.dead = true;
         player.respawn_timer = crate::network::units::respawn::DELAY;
-        // Send the final body with an empty item stack and the intact
-        // hold. The latter belongs to the falling unit until it lands.
+        // The old ship keeps its stack and hold through impact. Retire
+        // the session's copy so that respawning cannot duplicate either.
         world
             .player_sessions
             .get_mut(&player.unit_id)
             .map(|mut session| {
+                let last = session.clone();
                 session.carried_item = -1;
                 session.carried_amount = 0;
-                session.clone()
+                last
             })
     } else {
         None

@@ -107,6 +107,18 @@ public final class CheckFallingSave {
                                 u.mineTile == null ? -1 : u.mineTile.pos());
                             check("held item",copy.stack.item.id,u.stack.item.id);
                             check("held amount",copy.stack.amount,u.stack.amount);
+                            check("builder enabled",copy.updateBuilding?1:0,u.updateBuilding?1:0);
+                            check("plans",copy.plans.size,u.plans.size);
+                            for(int p=0;p<u.plans.size;p++){
+                                var sent=copy.plans.get(p);
+                                var held=u.plans.get(p);
+                                check("site",sent.tile().pos(),held.tile().pos());
+                                check("breaking",sent.breaking?1:0,held.breaking?1:0);
+                                if(!held.breaking){
+                                    check("block",sent.block.id,held.block.id);
+                                    check("rotation",sent.rotation,held.rotation);
+                                }
+                            }
                         }
                     }
                     if(copy.isShooting!=u.isShooting)throw new AssertionError(context+" shooting expected "+u.isShooting);

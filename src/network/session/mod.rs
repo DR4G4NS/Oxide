@@ -50,6 +50,7 @@ mod admission;
 mod operator;
 mod presence;
 pub(crate) use operator::admin_request;
+pub(crate) use presence::release_player;
 #[cfg(test)]
 mod diagnostics;
 mod ingress;
@@ -102,49 +103,6 @@ pub(crate) fn close_match(
     world.strategy.joining.lock().clear();
     admin.clear_connections();
     count
-}
-
-/// A socket can finish after its replacement has already joined. Only the
-/// task that removed the matching session may release control or notify peers.
-pub(crate) fn release_player(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    admin: &Administration,
-    player_id: i32,
-    unit_id: i32,
-) {
-    let session = world
-        .player_sessions
-        .remove_if(&unit_id, |_, player| player.id == player_id);
-    let confirmed = session.is_some();
-    if let Some((_, mut session)) = session {
-        crate::network::wire::snapshots::retire(world);
-        crate::network::units::formation::disconnected(world, session.id);
-        presence::announce(out, admin, session.id, &session.name, false);
-        if let Ok(frames) = encode_player_disconnect_frames(&session, world) {
-            for frame in frames {
-                out.broadcast(frame);
-            }
-        }
-        admin.unregister_session(&session.uuid, player_id);
-        crate::network::units::release_player_control(world, &mut session);
-    }
-    // A client can disconnect during the world stream, before ConnectConfirm.
-    joining::cancel_stream(world, player_id, unit_id);
-    if let Some((_, profile)) = world
-        .players
-        .remove_if(&unit_id, |_, player| player.player_id == player_id)
-    {
-        if !profile.dead && !world.enemies.contains_key(&unit_id) {
-            world.release_unit_slot(unit_id);
-        }
-        crate::network::combat::mounts::release_pilot(world, unit_id);
-        world.persistence_dirty.store(true, Ordering::Relaxed);
-    }
-    // A living core ship leaves Groups.sync before its controller.
-    if confirmed {
-        crate::network::simulation::teams::assignment::disconnected(world, player_id);
-    }
 }
 
 /// In relaxed mode a returning client may arrive before the old socket times
