@@ -157,8 +157,20 @@ pub(crate) fn route(
     true
 }
 
-pub(super) fn edge_offsets(block: i16) -> Vec<(i32, i32)> {
-    let size = i32::from(block_stats(block).size);
+pub(in crate::network) fn edge_offsets(block: i16) -> impl ExactSizeIterator<Item = (i32, i32)> {
+    // Only the size determines a perimeter. Never cache its occupants or
+    // the router's proximity order, which can change in the same frame.
+    use std::sync::OnceLock;
+    type Ring = Vec<(i32, i32)>;
+    static RINGS: [OnceLock<Ring>; 256] = [const { OnceLock::new() }; 256];
+    let size = crate::game::content::block_size(block);
+    RINGS[usize::from(size)]
+        .get_or_init(|| sorted_edges(i32::from(size)))
+        .iter()
+        .copied()
+}
+
+fn sorted_edges(size: i32) -> Vec<(i32, i32)> {
     let bottom = -((size - 1) / 2);
     let top = size / 2;
     let mut offsets = Vec::with_capacity((4 * size) as usize);

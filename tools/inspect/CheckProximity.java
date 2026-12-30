@@ -109,12 +109,24 @@ public final class CheckProximity {
         Version.init();
         CheckTerrain.init();
         Vars.world.setGenerating(false);
+        int edges = 0;
         try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0], "proximity.bin"))));
              var out = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(Path.of(args[0], "ports.bin"))))) {
             for (int i = 0; i < 12; i++) run(in, out);
+            for (var block : Vars.content.blocks()) {
+                if (in.readUnsignedByte() != block.size) throw new AssertionError("size " + block);
+                for (var offset : mindustry.world.Edges.getEdges(block.size)) {
+                    int x = in.readByte(), y = in.readByte();
+                    if (x != offset.x || y != offset.y) {
+                        throw new AssertionError(block + " edge " + edges + " " + x + "," + y + " vs " + offset);
+                    }
+                    edges++;
+                }
+            }
             if (in.read() != -1) throw new AssertionError("trailing schedule");
         }
         System.out.println("OK proximity build=" + Version.buildString()
-            + " placements=12 reloads=12 replacements=24 rotations=48 ticks=11520 snapshots=96");
+            + " placements=12 reloads=12 replacements=24 rotations=48 ticks=11520 snapshots=96"
+            + " blocks=" + Vars.content.blocks().size + " edges=" + edges);
     }
 }

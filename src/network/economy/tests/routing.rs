@@ -368,6 +368,20 @@ fn router_placement_native_reload_and_reopened_ports_keep_the_proximity_order() 
     if let Some(rest) = oracle {
         assert!(rest.is_empty());
     }
+    // Include all content IDs, even non-updating blocks. The order
+    // matters for ties in subsequent deliveries and proximity callbacks.
+    let mut perimeter = 0;
+    for id in 0..crate::game::content::BLOCK_COUNT as i16 {
+        let size = crate::game::content::block_size(id);
+        let edges = router::edge_offsets(id);
+        assert_eq!(edges.len(), 4 * usize::from(size));
+        perimeter += edges.len();
+        schedule.push(size);
+        for (x, y) in edges {
+            schedule.extend([x as u8, y as u8]);
+        }
+    }
+    assert_eq!(perimeter, 3752);
     if let Some(dir) = std::env::var_os("OXIDE_PORT_FIXTURES") {
         std::fs::write(PathBuf::from(dir).join("proximity.bin"), schedule).unwrap();
     }
