@@ -5,7 +5,7 @@ both servers with the same map, inputs and snapshot setting. The older
 159.7 runs used different waves, UUID widths and build sites. The figures
 below use the two pinned releases, 160.9 and 160.5.
 
-All measurements use the same Oxide 0.5.0 development binary from
+All live server measurements use the same Oxide 0.5.0 development binary from
 [`bbb56c4`](https://github.com/DR4G4NS/Oxide/commit/bbb56c4204224fd8f8afd529012721123bac6d75).
 Later commits changed console commands, admission, unit orders and
 construction. These results describe the linked binary.
@@ -150,6 +150,48 @@ with 194.58–235.96 MiB for Java. Average TPS stayed near 60 on all
 four runs. The p95 round trip on loopback stayed below 2.2 ms for
 Oxide and 16.8 ms for Java. One trial per server and profile cannot
 establish how memory use will evolve over longer games.
+
+## Preparing a stationary world for joining players
+
+[bench_world_stream](examples/bench_world_stream.rs) times the shared
+world projection in isolation. This includes encoding the live map,
+rules and team plans, compression, and a byte comparison with the initial
+projection. The clock starts after loading and one warm-up. Per-player
+assembly, transport and the client's processing happen outside the timer.
+
+On Archipelago (500 × 500), the median of eight process means fell from
+**9.37 ms** at `d8a5a5f` to **4.14 ms** at `298b62c`. Each process made
+256 timed projections pinned to one logical CPU. The corresponding ranges
+were 9.01–10.53 ms and 3.92–4.75 ms. Other cores ran compatibility checks.
+All 16 processes returned 31,746 bytes with SHA-256
+`0860adc0ec9ad4f8815a8469904da05b11bdd35f96980d27db14d27fdba4381b`.
+The changes combine two compression passes and skip terrain allocations
+when locating the stream's variable sections. Use the live benchmarks
+for end-to-end join and ping times.
+
+Run from the repository root in Bash, choosing an available CPU. The
+driver is copied into each revision and each build uses a separate target.
+
+```bash
+set -eu
+area=$(mktemp -d)
+cpu=4
+for rev in d8a5a5fdf2b7d1ec8f1761506e1ad4a58d0c8a1a 298b62c55d6704624ca3e8d59b4e04f4edfebeb5; do
+    git worktree add --detach "$area/$rev" "$rev"
+    cp examples/bench_world_stream.rs "$area/$rev/examples/"
+    (cd "$area/$rev" && CARGO_TARGET_DIR="$area/${rev:0:7}-build" \
+        cargo build --locked --release --example bench_world_stream)
+    mv "$area/$rev/examples/bench_world_stream.rs" "$area/$rev.rs"
+    git worktree remove "$area/$rev"
+done
+for trial in 1 2; do
+    for rev in d8a5a5f 298b62c 298b62c d8a5a5f 298b62c d8a5a5f d8a5a5f 298b62c; do
+        echo "$rev"
+        taskset -c "$cpu" "$area/$rev-build/release/examples/bench_world_stream" \
+            third_party/mindustry-maps/archipelago.msav 256
+    done
+done
+```
 
 ## Reproduction
 
