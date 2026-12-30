@@ -130,10 +130,7 @@ impl Administration {
     pub(crate) fn set_limit(&self, key: &str, value: &str) -> Result<(), &'static str> {
         let mut limits = self.limits.write();
         let number = || {
-            value
-                .parse::<u32>()
-                .ok()
-                .filter(|n| *n <= i32::MAX as u32)
+            crate::engine::arc_number::nonnegative(value)
                 .ok_or("expected a nonnegative 32-bit integer")
         };
         let boolean = || match value.to_ascii_lowercase().as_str() {

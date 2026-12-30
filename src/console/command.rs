@@ -451,7 +451,8 @@ impl ServerCommand {
                 [text] if text.eq_ignore_ascii_case("off") => {
                     Some(ServerCommand::PlayerLimit { limit: Some(0) })
                 }
-                [text] => parse_u32(text)
+                [text] => crate::engine::arc_number::nonnegative(text)
+                    .filter(|&limit| limit != 0)
                     .map(|limit| ServerCommand::PlayerLimit { limit: Some(limit) })
                     .or_else(|| Some(ServerCommand::Unknown(trimmed.to_string()))),
                 _ => Some(ServerCommand::Unknown(trimmed.to_string())),

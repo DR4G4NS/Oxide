@@ -124,6 +124,16 @@ fn client_commands_route_colored_chat_and_private_usage_to_confirmed_recipients(
         "/help 2",
         "/help +1",
         "/help 01",
+        "/help -2147483648",
+        "/help -2147483647",
+        "/help 2147483647",
+        "/help 2147483648",
+        "/help １",
+        "/help +١",
+        "/help ०১",
+        "/help 𝟙",
+        "/help -０",
+        "/help ²",
         "/help error",
         "/help 2 1",
         "/help  1",
@@ -205,7 +215,7 @@ fn client_commands_route_colored_chat_and_private_usage_to_confirmed_recipients(
             assert!(rx.try_recv().is_err());
         }
     }
-    assert_eq!(counts, [1024, 32, 40]);
+    assert_eq!(counts, [1024, 32, 50]);
     assert!(unopened.try_recv().is_err());
     // Revocation takes effect between two packets even with a stale session snapshot.
     assert!(admin.remove_admin(&senders[3].uuid));

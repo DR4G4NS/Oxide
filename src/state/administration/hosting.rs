@@ -189,7 +189,7 @@ impl Administration {
         };
         let number = |initial| match value {
             "default" => Ok(initial),
-            _ => value.parse::<i32>().map_err(|_| "expected an integer"),
+            _ => crate::engine::arc_number::signed(value).ok_or("expected an integer"),
         };
         let result = match key {
             "logging" => {
@@ -227,9 +227,9 @@ impl Administration {
                 options.operator.socket_input_port = if value == "default" {
                     defaults.operator.socket_input_port
                 } else {
-                    value
-                        .parse()
-                        .map_err(|_| "expected a port from 0 to 65535")?
+                    crate::engine::arc_number::signed(value)
+                        .and_then(|n| u16::try_from(n).ok())
+                        .ok_or("expected a port from 0 to 65535")?
                 };
                 options.operator.socket_input_port.to_string()
             }
@@ -237,9 +237,9 @@ impl Administration {
                 options.port = if value == "default" {
                     defaults.port
                 } else {
-                    value
-                        .parse()
-                        .map_err(|_| "expected a port from 0 to 65535")?
+                    crate::engine::arc_number::signed(value)
+                        .and_then(|n| u16::try_from(n).ok())
+                        .ok_or("expected a port from 0 to 65535")?
                 };
                 options.port.to_string()
             }

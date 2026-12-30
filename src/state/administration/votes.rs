@@ -145,12 +145,14 @@ impl Votes {
         let Some((key, reason)) = args.split_once(' ').filter(|(_, r)| !r.trim().is_empty()) else {
             return Err("[orange]You need a valid reason to kick the player. Add a reason after the player name.".into());
         };
-        let id = key.strip_prefix('#').and_then(|s| s.parse::<i32>().ok());
+        let id = key
+            .strip_prefix('#')
+            .and_then(crate::engine::arc_number::index);
         let target = players
             .iter()
             .find(|p| match id {
                 Some(id) => p.id == id,
-                None => p.name.to_lowercase() == key.to_lowercase(),
+                None => crate::engine::arc_text::same_name(&p.name, key),
             })
             .ok_or_else(|| format!("[scarlet]No player [orange]'{key}'[scarlet] found."))?;
         if target.uuid == actor.uuid {

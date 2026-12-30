@@ -46,6 +46,33 @@ public final class CheckHosting {
             eq("end of settings",-1,in.read());
         }
     }
+    static void numbers(Path root) throws Exception {
+        if(commands == null) return; // Only the server JAR registers console commands.
+        int oldLimit = netServer.admins.getPlayerLimit();
+        var previous = new java.util.HashMap<Config, Integer>();
+        try(var in = new DataInputStream(Files.newInputStream(root.resolve("numbers.bin")))){
+            int count = in.readUnsignedByte();
+            eq("numeric edits", 17, count);
+            for(int i = 0; i < count; i++){
+                String command = in.readUTF();
+                Config option = null;
+                if(command.startsWith("config ")){
+                    String key = command.split(" ")[1];
+                    option = Config.all.find(c -> c.name.equals(key));
+                    previous.putIfAbsent(option, option.num());
+                }
+                commands.handleMessage(command);
+                int value = option == null ? netServer.admins.getPlayerLimit() : option.num();
+                eq(command, in.readInt(), value);
+            }
+            eq("end of numeric edits", -1, in.read());
+            System.out.println("OK console numbers=" + count);
+        }finally{
+            previous.forEach((key, value) -> key.set(value));
+            netServer.admins.setPlayerLimit(oldLimit);
+        }
+    }
+
     static void localSocket() throws Exception {
         if(server==null)return;
         Config.logging.set(false);
@@ -273,6 +300,7 @@ public final class CheckHosting {
         journal(root);
         localSocket();
         settings(root);
+        numbers(root);
         int wave = state.wave;
         observeHostPort=true;
         if(commands!=null) CheckMapRotation.commands(commands);

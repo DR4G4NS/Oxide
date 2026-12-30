@@ -186,7 +186,18 @@ fn client_votes_match_command_feedback_and_results_through_timeout() {
             t.scenario(count, &actions);
         }
     }
-    assert_eq!(t.counts, [61, 149, 27, 243, 12, 49]);
+    t.scenario(
+        4,
+        &[
+            (0, "/votekick #𝟜01 unknown"),
+            (0, "/votekick #2147483648 overflow"),
+            (0, "/votekick #-2147483648 sentinel"),
+            (0, "/votekick #+٤０१ grief"),
+            (0, "expire"),
+        ],
+    );
+    t.scenario(4, &[(1, "/votekick ırİs grief"), (1, "expire")]);
+    assert_eq!(t.counts, [63, 154, 30, 249, 12, 51]);
     if let Some(path) = std::env::var_os("OXIDE_VOTE_FIXTURES") {
         let mut bytes = vec![];
         put(&mut bytes, t.counts[0] as i32);

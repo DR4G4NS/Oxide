@@ -971,7 +971,7 @@ impl ConsoleHandler {
         }
         if key.eq_ignore_ascii_case("snapshotInterval") {
             if let Some(value) = value {
-                if let Ok(millis) = value.parse::<i32>() {
+                if let Some(millis) = crate::engine::arc_number::signed(value) {
                     self.admin.set_snapshot_interval(millis);
                     println!("snapshotInterval set to {millis}.");
                 } else {
@@ -987,9 +987,7 @@ impl ConsoleHandler {
         }
         if key.eq_ignore_ascii_case("roundExtraTime") {
             if let Some(value) = value {
-                if let Some(ticks) = value
-                    .parse::<u32>()
-                    .ok()
+                if let Some(ticks) = crate::engine::arc_number::nonnegative(value)
                     .and_then(|seconds| seconds.checked_mul(60))
                 {
                     self.admin.set_round_wait_ticks(ticks);
@@ -1149,6 +1147,7 @@ impl ConsoleHandler {
 
 #[cfg(test)]
 mod tests {
+    mod numbers;
     use super::*;
     use crate::state::administration::ConnectedPlayer;
     use tokio::sync::mpsc;

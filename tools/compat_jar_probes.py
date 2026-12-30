@@ -847,12 +847,12 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "delivered=41 warnings=19 floods=4 kicks=1")
         fixture_probe(jar_path, tmp_path, "OXIDE_CHAT_FIXTURES", [
             "client_commands_route_colored_chat_and_private_usage_to_confirmed_recipients",
-        ], "CheckChat", f"OK chat build={target.build} commands=568 recipients=1096 team=1024 admin=32 private=40")
+        ], "CheckChat", f"OK chat build={target.build} commands=578 recipients=1106 team=1024 admin=32 private=50")
         fixture_probe(jar_path, tmp_path, "OXIDE_VOTE_FIXTURES", [
             "client_votes_match_command_feedback_and_results_through_timeout",
             "private_vote_reply_uses_null_chat_metadata_and_reaches_only_the_sender",
-        ], "CheckVotes", f"OK votes build={target.build} scenarios=61 commands=149 replies=27 "
-            "broadcasts=243 kicks=12 timeouts=49")
+        ], "CheckVotes", f"OK votes build={target.build} scenarios=63 commands=154 replies=30 "
+            "broadcasts=249 kicks=12 timeouts=51")
         fixture_probe(jar_path, tmp_path, "OXIDE_JOIN_POLICY_FIXTURES", [
             "allowlist_custom_build_decisions_and_history_follow_connect_packet_order",
             "login_names_match_the_live_roster_and_saved_history_without_case_expansion",
@@ -862,6 +862,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckSnapshotClock", f"OK snapshot clock build={target.build} updates=192 health=340 batches=[200, 200, 40, 200, 40]")
         fixture_probe(jar_path, tmp_path, "OXIDE_HOSTING_FIXTURES", [
             "dedicated_settings_match_assignments_resets_and_restart",
+            "numeric_settings_and_admission_caps_survive_invalid_edits_and_restart",
             "log_rotation_uses_byte_lengths_and_reopens_the_first_available_file",
             "startup_commands_preserve_order_and_only_edit_the_next_invocation",
             "server_autosaves_follow_arc_time_manual_pause_ownership_and_file_selection",
