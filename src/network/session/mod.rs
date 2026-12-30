@@ -502,10 +502,7 @@ pub async fn handle_tcp(
             continue;
         }
         let new_round = joined && awaiting_confirm && !refreshing;
-        if (joined
-            && awaiting_confirm
-            && packet_data[0] != CONNECT_CONFIRM_PACKET_ID
-            && !(new_round && packet_data[0] == CLIENT_SNAPSHOT_PACKET_ID))
+        if (joined && awaiting_confirm && !ingress::during_transfer(packet_data[0]))
             || (session_player.is_some()
                 && host_maps != world.game_state.host_map_events.load(Ordering::Acquire))
         {
@@ -1638,13 +1635,13 @@ pub async fn handle_tcp(
                         "RequestDebugStatus payload must be empty",
                     ));
                 }
-                // NetServer.requestDebugStatus is a server-only diagnostic
-                // callback. It answers only after the connection has a Player;
-                // a pre-connect packet is consumed but cannot receive a reply.
+                // A map change removes Player from the world until confirmation,
+                // but keeps the connection and its snapshot counter. A /sync
+                // leaves the same player in the same world throughout.
                 let Some(player) = session_player.as_ref() else {
                     continue;
                 };
-                let flags = status_flags(false, joined, joined, true);
+                let flags = status_flags(false, joined, joined && !new_round, true);
                 let reliable = encode_debug_status_client(
                     DEBUG_STATUS_CLIENT_PACKET_ID,
                     flags,

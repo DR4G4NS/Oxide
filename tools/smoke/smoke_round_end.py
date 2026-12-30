@@ -52,14 +52,16 @@ def match(binary, trial, java, jar, build, port, reference=None):
             wait_ready(client, client_log, "ROUND reloaded")
             check_pending(port, send)
             expected = f"OK rounds client={build} maps=2 winner=2 kick=4"
-            if client.wait(timeout=20) or expected not in client_log.read_text():
-                raise RuntimeError(client_log.read_text()[-800:])
+            result = client.wait(timeout=20)
+            transcript = client_log.read_text()
+            if result or expected not in transcript or transcript.count("DIAG ") != 7:
+                raise RuntimeError(transcript[-1200:])
         send("status")
         wait_ready(server, server_log, "server closed" if reference else "Status: STOPPED")
         send("exit")
         if server.wait(timeout=20):
             raise RuntimeError(server_log.read_text()[-800:])
-    print(f"SMOKE_OK rounds host={host} client={build} maps=2 winner=2 kick=4 pending=4", flush=True)
+    print(f"SMOKE_OK rounds host={host} client={build} maps=2 winner=2 kick=4 pending=4 pings=7 tcp=7 udp=7", flush=True)
 
 
 def main():

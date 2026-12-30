@@ -326,6 +326,9 @@ The 22 valid callbacks run through the generated server handlers.
 `InputHandler.tileTap` and the menu and text callbacks raise events with
 no installed vanilla listener. The two asset-stage requests have no effect
 outside negotiation. The test fails on any reply or closed connection.
+The empty payload check shared by `RequestDebugStatus` does not suppress
+its replies. [SmokeVotes](tools/smoke/SmokeVotes.java) checks both transports
+during an active session and two types of world transfer.
 Run
 `cargo test --locked --lib session::ingress -- --test-threads=1`
 for datagram isolation, packet direction and input limits.
@@ -2908,6 +2911,14 @@ Run `python3 tools/smoke/smoke_round_end.py 6645 --official` with the
 four pinned JARs in `.cache/mindustry/`. This starts each Java server and
 then Oxide in the corresponding profile. A confirmed desktop client sees
 the full PvP notice, the winner and one reload from Glacier to Veins.
+The same client first requests `/sync`. At seven stages it checks a ping
+and compares the reliable and datagram status replies. Snapshot IDs
+advance from 41 to 52 during the refresh and to 74 in the next game,
+despite late samples 51 and 73. The early input and probes travel over
+UDP between the last world chunk and the TCP confirmation. Other probes
+use TCP. The connection retains its last ID
+across each world stream. Status flags stay at 14 during `/sync`, drop
+to 10 while the new world waits for confirmation, then return to 14.
 A pending ArcNet peer joins before the second game ends. With an empty
 queue and `shuffle none`, both connections receive kick reason 4 followed
 by EOF. The console reports a closed server. The shared CI group runs the

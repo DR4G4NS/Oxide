@@ -806,7 +806,11 @@ explicit pause survives a hot switch. A paused host still owns its sockets.
    A map switch removes each pilot from the roster while the new stream
    loads. Confirmation restores the player and any elapsed respawn delay.
    A living pilot starts the new map with 60 ticks left. An ordinary
-   `/sync` keeps both the player and the controlled unit.
+   `/sync` keeps both the player and the controlled unit. During either
+   transfer a connected client may ping, query status and send snapshots.
+   The acknowledgement belongs to the connection. A map switch accepts
+   camera input only until confirmation. Other actions wait for a fresh
+   packet in the new world.
    A new ship starts with launch velocity and reloading weapons. Cursor
    samples taken before it existed stay on the player. Its first control
    packet can aim the mounts even if the client's unit ID still differs.

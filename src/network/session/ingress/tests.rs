@@ -3,6 +3,22 @@ use crate::network::codec::{Writes, FRAMEWORK_MESSAGE_ID};
 use crate::network::listener::valid_client_noop_payload;
 
 #[test]
+fn only_confirmation_snapshots_and_diagnostics_cross_world_transfers() {
+    let allowed: Vec<_> = (0..=u8::MAX)
+        .filter(|&id| may_dispatch_packet(id, true) && during_transfer(id))
+        .collect();
+    let mut expected = [
+        CLIENT_SNAPSHOT_PACKET_ID,
+        CONNECT_CONFIRM_PACKET_ID,
+        PING_PACKET_ID,
+        REQUEST_DEBUG_STATUS_PACKET_ID,
+    ];
+    expected.sort_unstable();
+    assert_eq!(allowed, expected);
+    assert!(!may_dispatch_packet(REQUEST_DEBUG_STATUS_PACKET_ID, false));
+}
+
+#[test]
 fn endpoint_checks_precede_body_decoding_and_isolate_datagrams() {
     for bytes in [
         &[ENTITY_SNAPSHOT_PACKET_ID, 0, 0, 0][..],

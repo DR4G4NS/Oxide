@@ -74,6 +74,11 @@ public final class SmokeVotes implements AutoCloseable {
     }
 
     void join() throws Exception {
+        readWorld();
+        send(new ConnectConfirmCallPacket());
+    }
+
+    void readWorld() throws Exception {
         var stream = new ByteArrayOutputStream();
         int id = -1, length = -1;
         while (stream.size() != length) {
@@ -91,7 +96,6 @@ public final class SmokeVotes implements AutoCloseable {
         try (var world = new InflaterInputStream(new ByteArrayInputStream(stream.toByteArray()))) {
             if (world.transferTo(OutputStream.nullOutputStream()) == 0) throw new AssertionError("empty map");
         }
-        send(new ConnectConfirmCallPacket());
     }
 
     void chat(String message) throws IOException {
@@ -127,6 +131,17 @@ public final class SmokeVotes implements AutoCloseable {
     void rounds() throws Exception {
         join();
         expect("has connected.", null);
+        var diagnostics = new TransferStatus(this);
+        diagnostics.camera(41, false);
+        diagnostics.check("join", 14, 41, false);
+        // NetServer ignores chat during the first 500 ms.
+        Thread.sleep(650);
+        chat("/sync");
+        long deadline = System.nanoTime() + 8_000_000_000L;
+        while (!(read() instanceof WorldDataBeginCallPacket)) {
+            if (System.nanoTime() >= deadline) throw new AssertionError("missing /sync");
+        }
+        diagnostics.transfer("sync", 14, 41, 52);
         System.out.println("ROUND joined");
         socket.setSoTimeout(20000);
         String notice = "[accent]The \uf77d[#f25555ff]crux[] team is victorious![]\n\n"
@@ -147,7 +162,7 @@ public final class SmokeVotes implements AutoCloseable {
                 throw new AssertionError("desktop restart");
             } else if (packet instanceof WorldDataBeginCallPacket) {
                 if (phase != 2) throw new AssertionError("unexpected reload at phase " + phase);
-                join();
+                diagnostics.transfer("reload", 10, 52, 74);
                 System.out.println("ROUND reloaded");
                 phase++;
             } else if (packet instanceof KickCallPacket2 kick) {
@@ -277,5 +292,95 @@ public final class SmokeVotes implements AutoCloseable {
             }
             System.out.println("OK votes client=" + Version.buildString() + " players=3 vote=true recentKick=true");
         }
+    }
+}
+
+/** Observe the connection between the final stream chunk and ConnectConfirm. */
+final class TransferStatus {
+    record Status(int flags, int snapshot) {}
+    final SmokeVotes peer;
+    long token = 7000;
+
+    TransferStatus(SmokeVotes peer) {
+        this.peer = peer;
+    }
+
+    void send(Object packet, boolean datagram) throws IOException {
+        if (datagram) {
+            peer.codec.write(peer.buffer.clear(), packet);
+            peer.udp.send(new DatagramPacket(peer.buffer.array(), peer.buffer.position(), SmokeVotes.endpoint));
+        } else {
+            peer.send(packet);
+        }
+    }
+
+    void camera(int id, boolean datagram) throws Exception {
+        var sample = new ClientSnapshotCallPacket();
+        sample.snapshotID = id;
+        sample.unitID = -1;
+        sample.dead = true;
+        sample.x = sample.viewX = sample.pointerX = 324f;
+        sample.y = sample.viewY = sample.pointerY = 800f;
+        sample.viewWidth = sample.viewHeight = 800f;
+        sample.plans = new arc.struct.Queue<>();
+        send(sample, datagram);
+    }
+
+    void transfer(String phase, int flags, int prior, int sample) throws Exception {
+        peer.readWorld();
+        check(phase + "-start", flags, prior, false);
+        // Send the early input and both probes on the same loopback socket.
+        // Wait for both replies before confirming on the other transport.
+        camera(sample, true);
+        camera(sample - 1, true); // A stale sample cannot move the acknowledgement backwards.
+        check(phase + "-early", flags, sample, true);
+        peer.send(new ConnectConfirmCallPacket());
+        check(phase + "-confirmed", 14, sample, false);
+    }
+
+    void check(String stage, int flags, int snapshot, boolean datagramInput) throws Exception {
+        var expected = new Status(flags, snapshot);
+        var ping = new PingCallPacket();
+        ping.time = ++token;
+        send(new RequestDebugStatusCallPacket(), datagramInput);
+        send(ping, datagramInput);
+        Status tcp = null, udp = null;
+        boolean echoed = false;
+        long end = System.nanoTime() + 6_000_000_000L;
+        int previous = peer.socket.getSoTimeout();
+        int datagramTimeout = peer.udp.getSoTimeout();
+        peer.socket.setSoTimeout(5000);
+        peer.udp.setSoTimeout(5000);
+        try {
+            while (System.nanoTime() < end && (tcp == null || !echoed)) {
+                var packet = peer.read();
+                if (packet instanceof DebugStatusClientCallPacket status) {
+                    status.handled();
+                    tcp = new Status(status.value, status.lastClientSnapshot);
+                } else if (packet instanceof PingResponseCallPacket reply) {
+                    reply.handled();
+                    if (reply.time != token) throw new AssertionError("wrong ping " + reply.time);
+                    echoed = true;
+                }
+            }
+            while (System.nanoTime() < end && udp == null) {
+                var datagram = new DatagramPacket(peer.buffer.array(), peer.buffer.capacity());
+                peer.udp.receive(datagram);
+                var packet = peer.codec.read(peer.buffer.clear().limit(datagram.getLength()));
+                if (packet instanceof DebugStatusClientUnreliableCallPacket status) {
+                    status.handled();
+                    udp = new Status(status.value, status.lastClientSnapshot);
+                }
+            }
+        } catch (SocketTimeoutException timeout) {
+            throw new AssertionError(stage + " timed out ping=" + echoed + " tcp=" + tcp + " udp=" + udp, timeout);
+        } finally {
+            peer.socket.setSoTimeout(previous);
+            peer.udp.setSoTimeout(datagramTimeout);
+        }
+        if (!echoed || !expected.equals(tcp) || !expected.equals(udp)) {
+            throw new AssertionError(stage + " expected " + expected + " ping=" + echoed + " tcp=" + tcp + " udp=" + udp);
+        }
+        System.out.println("DIAG " + stage + " ping=" + echoed + " tcp=" + tcp + " udp=" + udp);
     }
 }

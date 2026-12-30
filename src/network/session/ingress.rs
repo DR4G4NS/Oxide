@@ -95,5 +95,18 @@ pub(super) fn may_dispatch_packet(id: u8, confirmed: bool) -> bool {
     }
 }
 
+/// A confirmed connection keeps answering diagnostics across world streams.
+/// Snapshot dispatch treats replacement worlds as cameras until confirmation.
+/// A direct /sync keeps the live body, subject to the usual input checks.
+pub(super) fn during_transfer(id: u8) -> bool {
+    matches!(
+        id,
+        CONNECT_CONFIRM_PACKET_ID
+            | CLIENT_SNAPSHOT_PACKET_ID
+            | PING_PACKET_ID
+            | REQUEST_DEBUG_STATUS_PACKET_ID
+    )
+}
+
 #[cfg(test)]
 mod tests;
