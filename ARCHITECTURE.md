@@ -426,6 +426,15 @@ mining tile on update and yields to new controller orders. A paused
 checkpoint keeps the recorded activity in the optional JSON field
 `restored_activity`.
 
+A passenger leaves the unit group while its processor clock is paused.
+The optional `restored_activity.logic` preserves aim, boost, mining and the
+processor's build credit alongside the movement in `stored_order`. On
+release the controller follows the passenger's new ID. The next update
+checks the processor's building generation before spending any time.
+JSON restoration discards references to vanished targets but retains
+their last coordinates. MSAV records the processor position and starts
+a fresh controller with the native defaults.
+
 [Rule metadata](src/network/units/rules/metadata.rs) validates client display
 settings, mission text, tags and research hints through the same assignments
 for operator edits and persisted rules. Research hints are independent of

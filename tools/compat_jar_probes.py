@@ -1298,6 +1298,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "direct_entry_compares_every_payload_building_and_unit_at_range_boundaries",
             "moving_entry_matches_flight_boost_and_direct_ground_approaches",
             "logic_entry_compares_control_select_and_payload_motion_at_edges",
+            "logic_passengers_resume_commands_until_processor_replacement_or_expiry",
             "logic_freight_selects_passengers_across_reach_and_clock_boundaries",
             "boarding_a_loaded_carrier_releases_its_nested_hold_only_on_success",
         ], "CheckUnitEntry", f"OK unit entry build={target.build} tests=26448 entered=1757 steps=1907")

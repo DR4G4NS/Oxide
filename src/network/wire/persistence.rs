@@ -1031,9 +1031,29 @@ pub(super) fn materialize_checkpoint(
                 && command.target_y.is_finite()
         })
         .collect();
+    let resolve = |payload: &mut CarriedPayload| {
+        if payload.resolve_passenger_logic(within_map, &enemy_ids) {
+            Ok(())
+        } else {
+            Err(Error::new(
+                ErrorKind::InvalidData,
+                "invalid passenger controller",
+            ))
+        }
+    };
+    for payload in enemies
+        .iter_mut()
+        .flat_map(|u| &mut u.payloads)
+        .chain(players.iter_mut().flat_map(|p| &mut p.payloads))
+    {
+        resolve(payload)?;
+    }
     // Orders also belong to units held by buildings, not just live entities.
     let mut ordered_unit_ids = enemy_ids.clone();
-    for tile in tiles.iter() {
+    for mut tile in tiles.iter_mut() {
+        if let Some(payload) = tile.payload.as_deref_mut() {
+            resolve(payload)?;
+        }
         if let Some(CarriedPayload::Unit(unit)) = tile.payload.as_deref() {
             ordered_unit_ids.insert(unit.id);
             let mut unit = unit.clone();

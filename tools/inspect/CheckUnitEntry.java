@@ -101,6 +101,7 @@ public final class CheckUnitEntry {
         int steps=approaches(Path.of(args[0],"entry-routes.bin"));
         CheckLogicFreight.check(Path.of(args[0]));
         CheckCarrierRemoval.check(Path.of(args[0]));
+        CheckPassengerOrders.check(Path.of(args[0]));
         System.out.println("OK unit entry build="+Version.buildString()+" tests="+tests+" entered="+entered+" steps="+steps);
     }
 }

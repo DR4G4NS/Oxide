@@ -21,7 +21,9 @@ use crate::{
         outbound::FrameEmit,
         units::{default_unit_authority, fresh_command_order},
         wire::{encode::encode_unit_spawn_frame, encode_block_snapshot},
-        world::{BuildingIdentity, CarriedPayload, DynamicTile, DynamicWorld, EnemyUnit},
+        world::{
+            BuildingIdentity, CarriedPayload, DynamicTile, DynamicWorld, EnemyUnit, UnitAuthority,
+        },
     },
 };
 use serde::{Deserialize, Serialize};
@@ -260,7 +262,9 @@ fn discharge(world: &DynamicWorld, mut unit: EnemyUnit) -> Option<Vec<u8>> {
     }
     launch_unit_payload(world, &mut unit);
     crate::network::combat::guidance::released(world, previous, &unit);
-    unit.authority = default_unit_authority(world, &unit);
+    if !matches!(unit.authority, UnitAuthority::Logic { .. }) {
+        unit.authority = default_unit_authority(world, &unit);
+    }
     let mut order = unit
         .stored_order
         .take()

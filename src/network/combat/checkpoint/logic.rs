@@ -67,19 +67,31 @@ pub(super) fn valid(rows: &[Control], bodies: &[EnemyUnit], within: impl Fn(i32)
             return row.last_transfer.is_some();
         };
         matches!(authority, UnitAuthority::Logic { .. })
-            && c.mine_tile.is_none_or(&within)
-            && (0.0..=10.0).contains(&c.build_credit)
-            && c.target_timer.is_finite()
-            && c.target_timer <= 40.
-            && c.last_plan.as_ref().is_none_or(|p| {
+            && c.valid_for(&within, |id| live.contains_key(&id))
+    })
+}
+
+impl LogicControlState {
+    /// Live and stored controllers share the same field limits, including
+    /// the reusable placement plan and the last observed target position.
+    pub(crate) fn valid_for(
+        &self,
+        within: impl Fn(i32) -> bool,
+        registered: impl Fn(i32) -> bool,
+    ) -> bool {
+        self.mine_tile.is_none_or(&within)
+            && (0.0..=10.0).contains(&self.build_credit)
+            && self.target_timer.is_finite()
+            && self.target_timer <= 40.
+            && self.last_plan.as_ref().is_none_or(|p| {
                 (p.position == -1 || within(p.position))
                     && block_name_from_id(p.block).is_some()
                     && p.rotation < 4
                     && p.config.len() <= 32 * 1024
                     && Object::try_from(p.config.clone()).is_ok()
             })
-            && c.aim.is_none_or(|a| {
-                a.unit.is_none_or(|id| live.contains_key(&id))
+            && self.aim.is_none_or(|a| {
+                a.unit.is_none_or(registered)
                     && a.target.is_none_or(|target| {
                         point(target.point)
                             && point(target.velocity)
@@ -88,7 +100,7 @@ pub(super) fn valid(rows: &[Control], bodies: &[EnemyUnit], within: impl Fn(i32)
                             && target.elevation.is_finite()
                     })
             })
-    })
+    }
 }
 
 pub(super) fn install(rows: Vec<Control>, state: &GameState) {

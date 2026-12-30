@@ -858,7 +858,7 @@ pub(crate) fn drop_passenger(
                 }
             }
         }
-    } else {
+    } else if !matches!(unit.authority, UnitAuthority::Logic { .. }) {
         unit.authority = default_unit_authority(world, &unit);
     }
     let restore_order = !live

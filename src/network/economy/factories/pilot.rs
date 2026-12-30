@@ -74,6 +74,11 @@ fn select(
     };
     let previous = original.restored_activity.clone();
     original.pack_activity(world, pilot);
+    let movement = if matches!(driver, UnitAuthority::Logic { .. }) {
+        world.unit_orders.get(&id).map(|o| o.clone())
+    } else {
+        None
+    };
     let Some(mut target) = world.tiles.get_mut(&t.position).filter(|v| {
         v.identity() == t.identity()
             && v.team == t.team
@@ -90,7 +95,10 @@ fn select(
     held.authority = authority;
     held.id = world.next_entity_id();
     let passenger = held.id;
-    if held.authority == UnitAuthority::Command {
+    if let Some(mut order) = movement {
+        order.unit_id = passenger;
+        held.stored_order = Some(Box::new(order));
+    } else if held.authority == UnitAuthority::Command {
         let command = pilot
             .and_then(|p| p.last_command)
             .filter(|&c| crate::network::decoders::unit_allows_command(held.unit_type, c))

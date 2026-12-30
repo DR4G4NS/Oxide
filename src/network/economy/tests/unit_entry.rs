@@ -211,5 +211,6 @@ fn entry_routes(legacy: bool) -> Vec<u8> {
     data
 }
 mod freight;
+mod leases;
 mod logic;
 mod nested;

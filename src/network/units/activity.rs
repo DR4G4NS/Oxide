@@ -1,13 +1,14 @@
 //! Native saves carry the unit trigger and the selected mining tile.
 //! Neither implies an acquired target on a newly reconstructed mount.
 use super::mining;
+use crate::network::world::logic_control;
 use crate::{
     game::mounts::weapon_mounts,
     network::{
         combat::{aim, checkpoint},
         world::{CarriedPayload, DynamicWorld, EnemyUnit, SessionPlayer, UnitAuthority},
     },
-    state::weapons::Armament,
+    state::{game_state::LogicControlState, weapons::Armament},
 };
 
 #[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
@@ -16,6 +17,10 @@ pub(crate) struct Activity {
     pub(crate) mine: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     carried: Option<Box<Weapons>>,
+    /// A passenger is outside the active groups. Its controller does not
+    /// spend lease time, but a replacement processor still breaks the lease.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    logic: Option<Box<LogicControlState>>,
     /// Placing a factory that has already released its passenger keeps
     /// a reference to the same body. The reference travels with the cargo.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -45,6 +50,42 @@ impl Activity {
         self.mine.filter(|&p| {
             (0..world.width).contains(&(p >> 16)) && (0..world.height).contains(&(p as i16 as i32))
         })
+    }
+}
+
+impl CarriedPayload {
+    /// Resolve references only after the checkpoint has admitted its bodies.
+    /// A lost target keeps its last position. Its ID could be reused later.
+    pub(crate) fn resolve_passenger_logic(
+        &mut self,
+        within: impl Fn(i32) -> bool + Copy,
+        known: &std::collections::HashSet<i32>,
+    ) -> bool {
+        let unit = match self {
+            CarriedPayload::Build(b) => {
+                return b
+                    .tile
+                    .payload
+                    .as_deref_mut()
+                    .is_none_or(|p| p.resolve_passenger_logic(within, known))
+            }
+            CarriedPayload::Unit(u) => u,
+        };
+        if let Some(ai) = unit
+            .restored_activity
+            .as_mut()
+            .and_then(|a| a.logic.as_mut())
+        {
+            if let Some(aim) = &mut ai.aim {
+                aim.unit = aim.unit.filter(|id| known.contains(id));
+            }
+            if !ai.valid_for(within, |_| true) {
+                return false;
+            }
+        }
+        unit.payloads
+            .iter_mut()
+            .all(|p| p.resolve_passenger_logic(within, known))
     }
 }
 
@@ -79,7 +120,7 @@ impl EnemyUnit {
     pub(crate) fn cancel_restored_mining(&mut self) {
         if let Some(a) = &mut self.restored_activity {
             a.mine = None;
-            if !a.shooting && a.carried.is_none() {
+            if !a.shooting && a.carried.is_none() && a.logic.is_none() {
                 self.restored_activity = None;
             }
         }
@@ -93,6 +134,34 @@ impl EnemyUnit {
     pub(crate) fn valid_activity(&self, passenger: bool) -> bool {
         if self.live_output() && (!passenger || self.id <= 0) {
             return false;
+        }
+        if let Some(ai) = self
+            .restored_activity
+            .as_ref()
+            .and_then(|a| a.logic.as_ref())
+        {
+            let UnitAuthority::Logic {
+                remaining_ticks, ..
+            } = self.authority
+            else {
+                return false;
+            };
+            if !passenger
+                || !remaining_ticks.is_finite()
+                || remaining_ticks > super::LOGIC_CONTROL_TIMEOUT_TICKS
+                || !ai.valid_for(|p| p >= 0 && p as i16 >= 0, |_| true)
+                || self.stored_order.as_ref().is_some_and(|order| {
+                    order.logic_control > logic_control::AUTO_PATHFIND
+                        || (order.logic_control == logic_control::APPROACH
+                            && !f32::from_bits(order.target_id as u32).is_finite())
+                        || order.target_x.is_some() != order.target_y.is_some()
+                        || order.target_x.is_some_and(|x| !x.is_finite())
+                        || order.target_y.is_some_and(|y| !y.is_finite())
+                        || order.queue.len() > 100
+                })
+            {
+                return false;
+            }
         }
         self.restored_activity
             .as_ref()
@@ -137,17 +206,47 @@ impl EnemyUnit {
         } else {
             None
         };
-        self.restored_activity = (shooting || mine.is_some() || carried.is_some()).then(|| {
-            Box::new(Activity {
-                shooting,
-                mine,
-                carried,
-                live_output: false,
-            })
-        });
+        let logic = if matches!(self.authority, UnitAuthority::Logic { .. }) {
+            let mut state = world
+                .game_state
+                .extras
+                .logic_controls
+                .get(&self.id)
+                .map(|c| c.clone())
+                .unwrap_or_default();
+            if let Some(aim) = &mut state.aim {
+                // Keep a departed pilot's last coordinates, not a reusable session ID.
+                aim.unit = aim
+                    .unit
+                    .filter(|id| !world.player_sessions.contains_key(id));
+            }
+            Some(Box::new(state))
+        } else {
+            None
+        };
+        self.restored_activity =
+            (shooting || mine.is_some() || carried.is_some() || logic.is_some()).then(|| {
+                Box::new(Activity {
+                    shooting,
+                    mine,
+                    carried,
+                    logic,
+                    live_output: false,
+                })
+            });
     }
 
     pub(crate) fn unpack_activity(&mut self, world: &DynamicWorld) {
+        if matches!(self.authority, UnitAuthority::Logic { .. }) && !self.live_output() {
+            // MSAV stores just the owner. Live transfers and JSON can
+            // resume movement, targeting and builder credit as well.
+            let ai = self
+                .restored_activity
+                .as_mut()
+                .and_then(|a| a.logic.take())
+                .unwrap_or_default();
+            world.game_state.extras.logic_controls.insert(self.id, *ai);
+        }
         let Some(a) = &mut self.restored_activity else {
             return;
         };

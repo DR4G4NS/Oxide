@@ -1935,6 +1935,15 @@ boards a Mace near the edge of a disabled payload conveyor. Both peers
 apply the selection and check the passenger against a later building
 snapshot after more than 360 ticks and a scheduled storage update.
 
+[CheckPassengerOrders](tools/inspect/CheckPassengerOrders.java) follows
+orders through two sizes of payload conveyor and an Oct. Each JAR checks
+the payload bytes and nine observations per trip, up to 601 updates after
+release. The 168 trips cover live and native passengers, processor replacement
+and natural expiry. The 1,512 observations include 756 with a processor
+controller. Rust repeats the live trips through JSON and restarts a complete
+world on each route. Run `cargo test --locked --lib unit_entry::leases
+-- --test-threads=1` for these tests and the stale target checks.
+
 [CheckCarrierRemoval](tools/inspect/CheckCarrierRemoval.java) starts eight
 carrier types with a wall in the hold. It compares commands, player
 selection, `payEnter` and `payTake`. Removing the live carrier clears the
