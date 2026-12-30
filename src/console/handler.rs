@@ -600,7 +600,7 @@ impl ConsoleHandler {
 
     /// `players`: official format `[A] name / ID: uuid / IP: ip`.
     fn list_players(&self) {
-        let players = self.admin.connected_players_list();
+        let players = self.admin.console_players();
         if players.is_empty() {
             println!("No players are currently in the server.");
             return;
@@ -614,7 +614,10 @@ impl ConsoleHandler {
             };
             println!(
                 " {} {} / ID: {} / IP: {}",
-                marker, player.name, player.uuid, player.ip
+                marker,
+                crate::state::administration::display::strip_colors(&player.name),
+                player.uuid,
+                player.ip
             );
         }
     }
@@ -703,7 +706,7 @@ impl ConsoleHandler {
                 let name = self.admin.find_connected_by_uuid(target).map(|p| p.name);
                 Some((Some(target.to_owned()), None, name))
             }
-            BanKind::Name => self.admin.find_connected_by_name(target).map(|player| {
+            BanKind::Name => self.admin.named_ban(target).map(|player| {
                 // banPlayer short-circuits on the first successful ID ban.
                 let ip = self
                     .admin

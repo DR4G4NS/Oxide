@@ -133,11 +133,6 @@ impl Drop for ClientLogin {
 }
 
 impl Administration {
-    pub(crate) fn unregister_session(&self, uuid: &str, id: i32) {
-        self.connected_players
-            .remove_if(uuid, |_, player| player.player_id == id);
-    }
-
     pub fn strict_connections(&self) -> bool {
         !self.identities.read().relaxed
     }

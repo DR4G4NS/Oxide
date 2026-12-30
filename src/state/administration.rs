@@ -11,6 +11,7 @@ pub(crate) use identity::{ClientKey, ClientLogin};
 mod limits;
 mod names;
 mod overrides;
+mod roster;
 pub(crate) use limits::ChatDecision;
 use limits::{AddressWindows, LastMessage, Limits};
 pub(crate) mod votes;
@@ -169,6 +170,7 @@ pub struct Administration {
     pub player_limit: Arc<AtomicU32>,
     /// Connected players keyed by uuid (populated by listener.rs).
     pub connected_players: Arc<DashMap<String, ConnectedPlayer>>,
+    roster: Arc<RwLock<Vec<String>>>,
     file: Arc<RwLock<PathBuf>>,
     player_info: Arc<RwLock<BTreeMap<String, PlayerRecord>>>,
     save_lock: Arc<parking_lot::Mutex<()>>,
@@ -277,6 +279,7 @@ impl Administration {
             identities: Default::default(),
             player_limit: Arc::new(AtomicU32::new(max_players)),
             connected_players: Arc::new(DashMap::new()),
+            roster: Arc::default(),
             file: Arc::new(RwLock::new(path)),
             player_info: Default::default(),
             save_lock: Default::default(),
@@ -386,18 +389,6 @@ impl Administration {
 
     // --- connected player registry (orchestrator integration) ---
 
-    pub fn register_connection(&self, player: ConnectedPlayer) {
-        self.connected_players.insert(player.uuid.clone(), player);
-    }
-
-    pub fn unregister_connection(&self, uuid: &str) {
-        self.connected_players.remove(uuid);
-    }
-
-    pub fn clear_connections(&self) {
-        self.connected_players.clear();
-    }
-
     /// Snapshot of all connected players (never holds a DashMap guard across
     /// the caller's use of the returned vector).
     pub fn connected_players_list(&self) -> Vec<ConnectedPlayer> {
@@ -408,19 +399,6 @@ impl Administration {
             .collect();
         players.sort_by(|left, right| left.name.cmp(&right.name));
         players
-    }
-
-    pub fn find_connected_by_name(&self, name: &str) -> Option<ConnectedPlayer> {
-        let wanted = display::strip_colors(name);
-        self.connected_players
-            .iter()
-            .find(|entry| {
-                crate::engine::arc_text::same_name(
-                    &display::strip_colors(&entry.value().name),
-                    &wanted,
-                )
-            })
-            .map(|entry| entry.value().clone())
     }
 
     pub fn find_connected_by_uuid(&self, uuid: &str) -> Option<ConnectedPlayer> {
