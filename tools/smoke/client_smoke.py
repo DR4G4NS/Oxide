@@ -101,15 +101,19 @@ def prepare_clients(prefix, port):
     return ROOT / "target" / profile / "oxide", trial, clients
 
 
+def processor_config(code):
+    payload = zlib.compress(struct.pack(">Bi", 1, len(code)) + code + bytes(4))
+    return list(struct.pack(">Bi", 14, len(payload)) + payload)
+
+
 def write_dagger_world(output):
     """Load a Dagger with cargo and a processor that reclaims idle units."""
     world = json.loads((ROOT / "tools/smoke/smoke-unit-payload-world-1597.json").read_text())
     processor = world["tiles"][0]
     pos = (45 << 16) | 100
     source = b"ubind @dagger\nucontrol flag 37 0 0 0 0\nucontrol idle 0 0 0 0 0\nend"
-    code = zlib.compress(struct.pack(">Bi", 1, len(source)) + source + bytes(4))
     processor.update(block=432, position=pos, occupied=[pos], enabled=True, inventory=[],
-                     config=list(struct.pack(">Bi", 14, len(code)) + code), health=40.0, power_links=[])
+                     config=processor_config(source), health=40.0, power_links=[])
     world.update(version=15, tiles=[processor], core_health=6000, wave_time=10000)
     # Simulate an interrupted session that had been driving this unit.
     world["enemies"][0].update(items=[[1, 3]], flag=0.0, authority={"Player": {"player_id": 777}})

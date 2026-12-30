@@ -6,7 +6,7 @@ import re
 import sys
 from contextlib import ExitStack
 
-from client_smoke import ROOT, prepare_clients, running, simulation_profile, wait_ready
+from client_smoke import ROOT, prepare_clients, processor_config, running, simulation_profile, wait_ready
 from smoke_pilot import reference_command
 
 
@@ -20,6 +20,24 @@ def write_match(save, rival="shard"):
     template = dict(world["tiles"][0], inventory=[], power_links=[], enabled=True)
     site = (45 << 16) | 100
     tiles = [dict(template, position=site, block=349, health=250., occupied=[site])]
+    # Both guns hold fire. The second only receives an object command
+    # after the first reports the requested point in tile coordinates.
+    for x in (120, 134):
+        pos = (x << 16) | 54
+        tiles.append(dict(template, position=pos, occupied=[pos], block=349, health=250.,
+                          turret=dict(rotation=90., last_length=0., magazine=[[0, 20]])))
+    source = b"""getblock building first 120 54
+getblock building second 134 54
+control shoot first 124.25 58.25 0 0
+sensor x first @shootX
+sensor y first @shootY
+jump 0 notEqual x 124.25
+jump 0 notEqual y 58.25
+control shootp second first 0 0 0
+end"""
+    processor = (128 << 16) | 54
+    tiles.append(dict(template, position=processor, occupied=[processor], block=443, health=10.,
+                      config=processor_config(source)))
     cores = []
     for team, x, name in [(1, 40, "shard"), (5, 75, rival)]:
         block, size, hp = CORES[name]
@@ -86,7 +104,8 @@ def main():
                 result = re.search(
                     rf"SMOKE_OK orders client={re.escape(build)} team=(1|5) target=(\d+) "
                     rf"ticks=(\d+) blocks=(\d+) moved=(\d+) cleared=1 "
-                    rf"core={args.rival_core} drops={0 if args.rival_core == 'shard' else 3}", log.read_text()
+                    rf"core={args.rival_core} drops={0 if args.rival_core == 'shard' else 3} "
+                    rf"point=([1-9]\d*) object=([1-9]\d*)", log.read_text()
                 )
                 if not result or int(result[3]) <= 360 or int(result[4]) < 1 or int(result[5]) < 3:
                     raise RuntimeError(f"short command trace for {build}")

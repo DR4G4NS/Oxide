@@ -15,6 +15,7 @@ import mindustry.content.UnitTypes;
 import mindustry.core.Version;
 import mindustry.game.Team;
 import mindustry.gen.*;
+import mindustry.world.blocks.defense.turrets.Turret.TurretBuild;
 
 /** Observe the same CommandAI on both sides of a PvP match. Neither client
  * simulates the controller. Only movement of the target comes from input. */
@@ -23,6 +24,7 @@ final class SmokeOrders implements SmokeJoin1597.OrderProbe {
     private final String core;
     private final boolean cargo;
     private int loaded, unladen, dropped;
+    private int pointAims, objectAims;
     private boolean armed;
     private int attempts, retained;
     private Unit pilot;
@@ -77,10 +79,29 @@ final class SmokeOrders implements SmokeJoin1597.OrderProbe {
                     int pos = in.readInt();
                     var block = Vars.content.block(in.readShort());
                     var build = block.newBuilding().create(block, Team.sharded);
+                    in.mark(in.available());
                     build.readSync(Reads.get(in), build.version());
                     if (pos == ((45 << 16) | 100) && followed >= 3) {
                         if (block != Blocks.duo) throw new AssertionError("wrong sync site");
                         blocks++;
+                    }
+                    if (followed >= 3 && (pos == ((120 << 16) | 54) || pos == ((134 << 16) | 54))) {
+                        if (block != Blocks.duo) throw new AssertionError("wrong processor target");
+                        // readSync intentionally keeps the local rotation. Read the
+                        // exact same bytes as a full building to check the wire angle.
+                        if (((TurretBuild)build).rotation != 90f)
+                            throw new AssertionError("client prediction was overwritten");
+                        int left = in.available();
+                        in.reset();
+                        var gun = (TurretBuild)block.newBuilding().create(block, Team.sharded);
+                        gun.readAll(Reads.get(in), gun.version());
+                        if (in.available() != left) throw new AssertionError("wrong gun record length");
+                        boolean point = (pos >> 16) == 120;
+                        float expected = point ? 45f : 180f;
+                        if (!arc.math.Angles.within(gun.rotation, expected, 0.05f))
+                            throw new AssertionError("processor gun " + (pos >> 16) + " angle " + gun.rotation);
+                        if (point) pointAims++;
+                        else objectAims++;
                     }
                 }
                 if (in.available() != 0) throw new AssertionError("trailing building data");
@@ -246,7 +267,8 @@ final class SmokeOrders implements SmokeJoin1597.OrderProbe {
                 Thread.sleep(40);
             }
         }
-        until("movement", () -> moved >= 3 && elapsed >= 361 && blocks > 0);
+        until("movement", () -> moved >= 3 && elapsed >= 361 && blocks > 0
+            && pointAims > 0 && objectAims > 0);
         meet("tracked");
         if (cargo) drop(client);
         if (team == 1) command(client, false, false);
@@ -254,6 +276,7 @@ final class SmokeOrders implements SmokeJoin1597.OrderProbe {
         meet("cleared");
         System.out.println("SMOKE_OK orders client=" + Version.buildString() + " team=" + team +
             " target=" + target + " ticks=" + (int)elapsed + " blocks=" + blocks +
-            " moved=" + moved + " cleared=1 core=" + core + " drops=" + attempts);
+            " moved=" + moved + " cleared=1 core=" + core + " drops=" + attempts
+            + " point=" + pointAims + " object=" + objectAims);
     }
 }

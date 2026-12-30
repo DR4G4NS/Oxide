@@ -4,15 +4,9 @@ import argparse
 import json
 import struct
 import sys
-import zlib
 
-from client_smoke import ROOT, prepare_clients, running, wait_ready
+from client_smoke import ROOT, prepare_clients, processor_config, running, wait_ready
 from smoke_rules import check_clients
-
-
-def processor_config(code):
-    payload = zlib.compress(struct.pack(">Bi", 1, len(code)) + code + bytes(4))
-    return list(struct.pack(">Bi", 14, len(payload)) + payload)
 
 
 def check_processor_rules(trial, clients, command, save):
