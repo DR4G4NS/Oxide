@@ -1028,7 +1028,7 @@ def test_dual_exports() -> None:
             check(f"reject {case} dual output", rejected and not (pool / "CheckEscort").exists())
 
         def check_mixed(probe, common, stems):
-            shared = {f"{s}.bin" for s in common}
+            shared = {s if "." in s else f"{s}.bin" for s in common}
             specific = {b: {f"{s}-{b}.bin" for s in stems} for b in builds}
 
             def write(directory):
@@ -1047,6 +1047,11 @@ def test_dual_exports() -> None:
         check_mixed("CheckMissileFlight", ("missiles", "missile-locks", "missile-owner"),
                     ("clock", "mscan", "builder-lock", "missile-impacts", "missile-turns"))
         check_mixed("CheckBuilderOrders", ("builder-orders",), ("builder-lift",))
+        check_mixed("CheckCarriers", ("boarding-order", "cargo-restart", "carriers"), ("armed-cargo",))
+        check_mixed("CheckFormation", ("target-orders",), ("formation", "group-march"))
+        check_mixed("CheckWaveLive", ("naval-emp",), ("wave-live",))
+        check_mixed("CheckNameBans",
+                    ("assertions", "invalid-windows", "names.tsv", "patterns", "references", "windows"), ())
         check_mixed("CheckInputs", ("input", "input-chat", "pilot-land"), ("pilot-lift",))
         check_mixed("CheckLogicOrders", ("logic-actions", "logic-flight", "logic-reuse"),
                     ("logic-targets", "logic-motion", "logic-vela", "logic-bombers", "logic-pilots"))

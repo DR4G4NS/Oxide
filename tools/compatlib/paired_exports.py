@@ -53,11 +53,31 @@ DUAL_EXPORTS = {
 }
 
 
+# Some suites vary the reference JVM or run both builds inside a single
+# trace. Neither their Rust inputs nor their filenames depend on the reader.
+COMMON_EXPORTS = {
+    "CheckAssistOrders": ("assist-orders.bin", "assist-range.bin", "lead-orders.bin", "tower-helper.bin"),
+    "CheckLogicBuilders": ("build-credit.bin", "logic-build.bin"),
+    "CheckNameBans": (
+        "assertions.bin", "invalid-windows.bin", "names.tsv", "patterns.bin", "references.bin", "windows.bin",
+    ),
+    "CheckOrderFlow": ("flow-routes.bin", "logic-routes.bin"),
+    "CheckPayloadProduction": ("payload-production.bin",),
+    "CheckPlayerSites": ("player-sites.bin",),
+    "CheckPrebuild": ("prebuild.bin",),
+    "CheckWaypoints": ("waypoints.bin",),
+}
+
+
 # These probes combine common files and profile-specific traces without
 # any JAR input. Thirteen of the 65 airlift saves are mid-ride checkpoints.
 # Check both counts before publishing either copy.
 SAVE_EXPORTS = {
     "CheckBuilderOrders": {"builder-orders.bin": 1, "builder-lift-{build}.bin": 1},
+    "CheckCarriers": {
+        "armed-cargo-{build}.bin": 1, "boarding-order.bin": 1, "cargo-restart.bin": 1, "carriers.bin": 1,
+    },
+    "CheckFormation": {"formation-{build}.bin": 1, "group-march-{build}.bin": 1, "target-orders.bin": 1},
     "CheckInputs": {
         "input.bin": 1, "input-chat.bin": 1, "pilot-land.bin": 1, "pilot-lift-{build}.bin": 1,
     },
@@ -75,6 +95,7 @@ SAVE_EXPORTS = {
         "clock-{build}.bin": 1, "mscan-{build}.bin": 1, "builder-lock-{build}.bin": 1,
         "missile-impacts-{build}.bin": 1, "missile-turns-{build}.bin": 1,
     },
+    "CheckWaveLive": {"naval-emp.bin": 1, "wave-live-{build}.bin": 1},
     "CheckFallingOrders": {
         "orders-*.bin": 126, "orders-*.msav": 126,
         "flight-targets.bin": 1, "flight-*.msav": 160,
@@ -95,10 +116,12 @@ SAVE_EXPORTS = {
     },
 }
 
-PAIRED_EXPORTS = DUAL_EXPORTS.keys() | SAVE_EXPORTS.keys()
+PAIRED_EXPORTS = COMMON_EXPORTS.keys() | DUAL_EXPORTS.keys() | SAVE_EXPORTS.keys()
 
 
 def export_names(files: Path, probe: str, build: str) -> set[str]:
+    if probe in COMMON_EXPORTS:
+        return set(COMMON_EXPORTS[probe])
     if probe in DUAL_EXPORTS:
         return {f"{stem}-{build}.bin" for stem in DUAL_EXPORTS[probe]}
     names = set()

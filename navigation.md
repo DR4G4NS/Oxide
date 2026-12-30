@@ -50,11 +50,12 @@ can overlap. A failure in either release fails the job after both have finished.
 The [paired exports](tools/compatlib/paired_exports.py) generate both
 versions in one Rust run. Four aircraft probes also produce common native
 saves and traces. Missile comparisons share three files and read five
-additional traces per release. Player input, logic, builder and miner probes
-also separate common traces from the output for each release. The job checks
-file counts, rejects unexpected or empty files, and gives each release a private
-copy of its own files and the
-common inputs. It discards them when it exits. Exports that read a JAR or require a Rust
+additional traces per release. Player input, logic, builder, miner, carrier, formation and
+wave probes also separate common traces from the output for each release.
+Other tests, including name filters and order routing, use the same inputs
+for all four JARs. The job checks file counts, rejects unexpected or empty
+files and gives each release a private copy of its own files and the common
+inputs. It discards them when it exits. Exports that read a JAR or require a Rust
 readback run separately for each release.
 The groups cover manifests and tables, the complete map catalog, fresh terrain
 generation, sector generation and six sets of fixtures.
