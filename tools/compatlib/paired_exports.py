@@ -169,6 +169,7 @@ SAVE_EXPORTS = {
     },
     "CheckMinerFlight": {
         "miner-flight.bin": 1, "miner-scans.bin": 1, "miner-limits.bin": 1,
+        "miner-controller.bin": 1,
         "armed-miners-{build}.bin": 1,
         "miner-lift-{build}.bin": 1,
     },

@@ -2,7 +2,7 @@
 //! re-exports through crate::network::units::*.
 
 use crate::network::economy::default_unit_command;
-use crate::network::units::controller::unit_uses_command_ai;
+use crate::network::units::controller::creates_command_ai;
 use crate::network::world::*;
 use dashmap::DashMap;
 
@@ -182,7 +182,7 @@ pub(crate) fn unit_is_logic_controllable(world: &DynamicWorld, unit_id: i32) -> 
 /// The authority `Unit.resetController()` (`type.createController`)
 /// installs: CommandAI for player-commandable teams, plain AI otherwise.
 pub(crate) fn default_unit_authority(world: &DynamicWorld, unit: &EnemyUnit) -> UnitAuthority {
-    if unit_uses_command_ai(Some(world), unit) {
+    if creates_command_ai(Some(world), unit) {
         UnitAuthority::Command
     } else {
         UnitAuthority::DefaultAi
@@ -559,10 +559,7 @@ pub(crate) fn clear_replaced_controller(world: &DynamicWorld, unit_id: i32) {
 /// Safe to call while holding an `enemies` read guard: neither branch takes
 /// a conflicting write lock.
 pub(crate) fn unit_command_ai_reachable(world: &DynamicWorld, unit: &EnemyUnit) -> bool {
-    !matches!(
-        unit.authority,
-        UnitAuthority::Player { .. } | UnitAuthority::Logic { .. }
-    ) && super::unit_uses_command_ai(Some(world), unit)
+    super::unit_uses_command_ai(Some(world), unit)
         && !world
             .unit_orders
             .get(&unit.id)

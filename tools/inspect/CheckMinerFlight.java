@@ -109,6 +109,62 @@ public final class CheckMinerFlight {
         return ticks;
     }
 
+    static int controllers(Path root)throws Exception{
+        int ticks=0;
+        var ore=(34<<16)|34;
+        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(root.resolve("miner-controller.bin"))))){
+            for(int trial=0;trial<8;trial++){
+                var core=arena(40,ore);
+                var rules=Vars.state.rules;
+                rules.waves=true;
+                rules.defaultTeam=Team.crux;
+                rules.waveTeam=Team.sharded;
+                rules.coreIncinerates=false;
+                var lead=Vars.content.item(1);
+                core.items.set(lead,in.readInt());
+                Time.time=0;
+                Time.setInternalTime(0);
+                var unit=Vars.content.unit(20).create(Team.sharded);
+                unit.set(264f,272f);
+                unit.id=5150;
+                unit.rotation=110f;
+                unit.stack.set(lead,7);
+                if(in.readBoolean())unit.mineTile=Vars.world.tile(ore);
+                if(unit.isCommandable())throw new AssertionError("expected a wave unit");
+                unit.controller(mindustry.io.TypeIO.readController(arc.util.io.Reads.get(in),unit.controller()));
+                if(!unit.isCommandable() || unit.command().currentCommand()!=UnitCommand.mineCommand)
+                    throw new AssertionError("missing saved mine command");
+                for(int tick=1;tick<=420;tick++){
+                    Time.delta=1f;
+                    Time.update();
+                    Time.time=tick;
+                    unit.update();
+                    var key="restored miner trial="+trial+" step="+tick;
+                    int amount=in.readInt(),stock=in.readInt(),tile=in.readInt();
+                    if(amount!=unit.stack.amount || stock!=core.items.get(lead)
+                        || tile!=(unit.mineTile==null?-1:unit.mineTile.pos()) || !unit.isCommandable()){
+                        throw new AssertionError(key+" expected "+amount+"/"+stock+"/"+tile
+                            +" observed "+unit.stack.amount+"/"+core.items.get(lead)+"/"+unit.mineTile);
+                    }
+                    CheckTerrain.equal(key+" clock",in.readFloat(),unit.mineTimer);
+                    CheckTerrain.equal(key+" x",in.readFloat(),unit.x);
+                    CheckTerrain.equal(key+" y",in.readFloat(),unit.y);
+                    CheckTerrain.equal(key+" angle",in.readFloat(),unit.rotation);
+                    CheckTerrain.equal(key+" vx",in.readFloat(),unit.vel.x);
+                    CheckTerrain.equal(key+" vy",in.readFloat(),unit.vel.y);
+                    ticks++;
+                }
+                unit.resetController();
+                var bytes=new ByteArrayOutputStream();
+                mindustry.io.TypeIO.writeController(arc.util.io.Writes.get(new DataOutputStream(bytes)),unit.controller());
+                if(unit.isCommandable() || !java.util.Arrays.equals(in.readNBytes(bytes.size()),bytes.toByteArray()))
+                    throw new AssertionError("unexpected controller after reset");
+            }
+            if(in.read()!=-1)throw new AssertionError("trailing miner controllers");
+        }
+        return ticks;
+    }
+
     public static void main(String[] args)throws Exception{
         Version.init();
         CheckTerrain.init();
@@ -120,6 +176,7 @@ public final class CheckMinerFlight {
         CheckMinerSchedule.run(args[0]);
         CheckWorkerLift.compare(Path.of(args[0]), "miner");
         System.out.println("OK miner flight build="+Version.buildString()+" ticks=46080 delivered="+deliveries
-            +" counters="+counters+" extracted="+produced+" deposited="+deposits+" limitTicks="+limits(Path.of(args[0])));
+            +" counters="+counters+" extracted="+produced+" deposited="+deposits+" limitTicks="+limits(Path.of(args[0]))
+            +" restoredTicks="+controllers(Path.of(args[0])));
     }
 }

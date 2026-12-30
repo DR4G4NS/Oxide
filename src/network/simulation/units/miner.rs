@@ -113,8 +113,19 @@ fn command(
     {
         target.mine_tile = None;
     }
+    // The status pass (or the fall) already spent this turn on the
+    // saved tile. Adopt the surviving beam only after that debit, so a
+    // controller that clears it below also stops the next turn's work.
+    let inherited = snapshot.restored_activity.as_ref().and_then(|a| a.mine);
+    if let Some(tile) = inherited {
+        target.mine_tile.get_or_insert(tile);
+        snapshot.cancel_restored_mining();
+    }
     steering::visuals(world, snapshot, target.mine_tile, dt);
     if let Some(mut live) = world.enemies.get_mut(&unit_id) {
+        if inherited.is_some() {
+            live.cancel_restored_mining();
+        }
         live.x = snapshot.x;
         live.y = snapshot.y;
         live.rotation = snapshot.rotation;
@@ -250,14 +261,17 @@ fn work(
             }
         }
     }
+    // A pending ore search does not cancel a valid beam. In particular
+    // the first scan can be sixty turns after loading a native map.
     let Some(pos) = target.ore else {
-        target.mine_tile = None;
         return Continue(false);
     };
     let (tx, ty) = ((pos >> 16) as f32 * 8.0, pos as i16 as f32 * 8.0);
     let drop = crate::network::units::mining::unit_mine_result(world, stats, pos)
         .filter(|_| crate::game::within(tx, ty, snapshot.x, snapshot.y, stats.mine_range));
-    target.mine_tile = drop.map(|_| pos);
+    if drop.is_some() {
+        target.mine_tile = Some(pos);
+    }
     let flying = snapshot.elevation >= 0.09;
     steering::approach(
         world,

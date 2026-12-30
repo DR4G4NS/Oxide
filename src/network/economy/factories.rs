@@ -628,8 +628,7 @@ fn insert_released_unit(
     if let Some(mut order) = unit.stored_order.take() {
         order.unit_id = unit.id;
         world.unit_orders.insert(unit.id, *order);
-    } else if !world.unit_orders.contains_key(&unit.id)
-        && (unit.authority == UnitAuthority::Command || unit_uses_command_ai(Some(world), &unit))
+    } else if !world.unit_orders.contains_key(&unit.id) && unit_uses_command_ai(Some(world), &unit)
     {
         // Only a commandable passenger can inherit a factory rally. Wave
         // units with their own AI retain it even when a rally is configured.

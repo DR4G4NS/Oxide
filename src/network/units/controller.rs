@@ -24,7 +24,7 @@ pub(crate) fn builder_uses_wave_ai(world: &DynamicWorld, team: u8) -> bool {
 /// default team is player-commandable unless the AI team has `rtsAi` enabled
 /// (UnitType.java:281). The `None` fallback is used only by deterministic
 /// codec fixtures, whose allied units are team 1.
-pub(crate) fn unit_uses_command_ai(world: Option<&DynamicWorld>, unit: &EnemyUnit) -> bool {
+pub(super) fn creates_command_ai(world: Option<&DynamicWorld>, unit: &EnemyUnit) -> bool {
     if !crate::game::unit_types::unit_stats(unit.unit_type).is_some_and(|stats| stats.command_ai) {
         return false;
     }
@@ -38,6 +38,17 @@ pub(crate) fn unit_uses_command_ai(world: Option<&DynamicWorld>, unit: &EnemyUni
         }
         true
     })
+}
+
+/// TypeIO can install a CommandAI on a unit whose type would now
+/// select a wave controller. Keep its command, even if idle, until the
+/// controller is reset. Untagged bodies still use the type provider.
+pub(crate) fn unit_uses_command_ai(world: Option<&DynamicWorld>, unit: &EnemyUnit) -> bool {
+    match unit.authority {
+        UnitAuthority::Command => true,
+        UnitAuthority::DefaultAi => creates_command_ai(world, unit),
+        UnitAuthority::Logic { .. } | UnitAuthority::Player { .. } => false,
+    }
 }
 
 pub(crate) fn controlling_player_for_unit(world: &DynamicWorld, unit_id: i32) -> Option<i32> {
@@ -111,11 +122,7 @@ pub(crate) fn write_controller_for(
         output.write_i(processor_pos)?;
         return Ok(());
     }
-    if !matches!(
-        unit.authority,
-        crate::network::world::UnitAuthority::Command
-    ) && !unit_uses_command_ai(world, unit)
-    {
+    if !unit_uses_command_ai(world, unit) {
         // TypeIO identifies AssemblerAI explicitly so a restored drone
         // accepts its perimeter assignment on the first building update.
         output.write_b(if unit.unit_type == 63 { 5 } else { 2 })?;

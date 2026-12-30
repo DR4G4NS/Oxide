@@ -168,3 +168,113 @@ fn miner_stops_and_drops_cargo_at_the_core_stack_limit_in_both_modes() {
         std::fs::write(std::path::Path::new(&dir).join("miner-limits.bin"), data).unwrap();
     }
 }
+
+/// A native map can carry an explicit mine command on a team whose
+/// newly created units would use the wave provider (e.g. sector 13).
+#[test]
+fn wave_miner_keeps_the_saved_command_until_reset_and_advances_the_beam_once() {
+    use crate::network::{
+        simulation::simulate_allied_units,
+        units::{self, activity::Activity, mining::active_mine_tile},
+        world::UnitAuthority,
+    };
+    let ore = (34 << 16) | 34;
+    let mut data = Vec::new();
+    let mut first = Vec::new();
+    for stock in [4000, 0] {
+        for stance in [7, 8] {
+            for inherited in [true, false] {
+                let mut world = erekir_test_world();
+                world.floors.fill(33);
+                world.overlays[34 * 40 + 34] = 168;
+                {
+                    let mut rules = world.wave_rules.write();
+                    rules.waves_enabled = true;
+                    rules.default_team = 2;
+                    rules.wave_team = 1;
+                    rules.core_incinerates = false;
+                }
+                *world.game_state.core_items.write() = vec![0; 22];
+                world.game_state.core_items.write()[1] = stock;
+                let id = 5150;
+                let mut body = ground_unit_on_tile(id, 20, (33 << 16) | 34, 100., 1.);
+                body.team = 1;
+                body.x = 264.;
+                body.y = 272.;
+                body.rotation = 110.;
+                body.items = vec![(1, 7)];
+                body.restored_activity = Activity::cold(false, inherited.then_some(ore));
+                body.authority = units::default_unit_authority(&world, &body);
+                assert_eq!(body.authority, UnitAuthority::DefaultAi);
+                world.enemies.insert(id, body.clone());
+                data.write_i(stock).unwrap();
+                data.write_bool(inherited).unwrap();
+
+                let mut order = fresh_command_order(id, 4);
+                order.stances = 1 << stance;
+                body.authority = UnitAuthority::Command;
+                body.stored_order = Some(Box::new(order));
+                let start = data.len();
+                units::write_unit_controller_sync(&mut data, Some(&world), &body).unwrap();
+                let mut cursor = std::io::Cursor::new(&data[start..]);
+                let state = units::read_unit_controller(&mut cursor, id).unwrap();
+                assert_eq!(state.tag, 9);
+                assert_eq!(cursor.position() as usize, data.len() - start);
+                units::apply_controller_snapshot(&world, id, state);
+                units::finalize_controller_after_load(&world, id);
+                for tick in 1..=420 {
+                    *world.game_state.simulation_time.write() = tick as f32;
+                    advance_mining_transfers(&world, 1.);
+                    let prior = world.enemies.get(&id).unwrap().clone();
+                    units::activity::advance(&world, &prior, 1.);
+                    simulate_allied_units(&world, &NOOP, 1.);
+                    let unit = world.enemies.get(&id).unwrap().clone();
+                    assert_eq!(unit.authority, UnitAuthority::Command);
+                    let tile = active_mine_tile(&world, &unit, None);
+                    let carried = inventory_count(&unit.items, 1);
+                    if tick == 1 {
+                        first.push((carried, tile.is_some(), unit.mine_progress));
+                    }
+                    data.write_i(carried).unwrap();
+                    data.write_i(world.game_state.core_items.read()[1]).unwrap();
+                    data.write_i(tile.unwrap_or(-1)).unwrap();
+                    for v in [
+                        unit.mine_progress,
+                        unit.x,
+                        unit.y,
+                        unit.rotation,
+                        unit.velocity_x,
+                        unit.velocity_y,
+                    ] {
+                        data.write_f(v).unwrap();
+                    }
+                }
+                units::reset_unit_authority(&world, id);
+                let reset = world.enemies.get(&id).unwrap().clone();
+                assert_eq!(reset.authority, UnitAuthority::DefaultAi);
+                assert!(!units::unit_uses_command_ai(Some(&world), &reset));
+                units::write_unit_controller_sync(&mut data, Some(&world), &reset).unwrap();
+            }
+        }
+    }
+    assert_eq!(
+        first,
+        [
+            (0, false, 2.5),
+            (0, false, 0.),
+            (7, true, 2.5),
+            (7, false, 0.),
+            (7, true, 2.5),
+            (7, false, 0.),
+            (7, true, 2.5),
+            (7, false, 0.)
+        ]
+    );
+    if let Some(dir) = std::env::var_os("OXIDE_BUILDING_FIXTURES") {
+        std::fs::write(
+            std::path::Path::new(&dir).join("miner-controller.bin"),
+            data,
+        )
+        .unwrap();
+    }
+}

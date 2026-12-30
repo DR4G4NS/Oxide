@@ -1609,6 +1609,14 @@ a team with `fillItems` reaches 1,073,741,823 units of each resource,
 including the lead on sector 13. A miner drops its load at that limit.
 A conveyor can still send a single item to the incinerator.
 
+Another eight traces start with the wave team's default provider, then
+read a saved type 9 controller via `TypeIO`. The saved mine order can
+select copper only on a lead field. Automatic selection uses the field.
+The probe follows both choices with and without an inherited beam at an
+empty or full core. It checks 3,360 steps of movement, cargo, core stock,
+beam position and clock, then compares the controller bytes after reset.
+The status pass advances a saved beam once before MinerAI can cancel it.
+
 [CheckArmedMiners](tools/inspect/CheckArmedMiners.java)
 runs another 16 routes and 5,760 updates with a moving enemy. The two
 profiles match the JAR's 3,044 firing ticks and 224 complete sync records.

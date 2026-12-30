@@ -18595,15 +18595,21 @@ fn e01_controller_not_team_selects_simulation_path() {
     ally.elevation = 1.0;
     world.enemies.insert(3_100_040, ally);
     let snapshot = world.enemies.get(&3_100_040).unwrap().clone();
+    assert_eq!(
+        crate::network::units::default_unit_authority(&world, &snapshot),
+        UnitAuthority::DefaultAi,
+        "team 5 defaults to FlyingAI when waves are on (Team.isAI)"
+    );
     assert!(
-        !crate::network::units::unit_uses_command_ai(Some(&world), &snapshot),
-        "team 5 is GroundAI when waves are on (Team.isAI)"
+        crate::network::units::unit_uses_command_ai(Some(&world), &snapshot),
+        "an explicit CommandAI overrides the team's default"
     );
     world.wave_rules.write().waves_enabled = false;
     let snapshot = world.enemies.get(&3_100_040).unwrap().clone();
-    assert!(
-        crate::network::units::unit_uses_command_ai(Some(&world), &snapshot),
-        "team 5 is CommandAI when waves are off"
+    assert_eq!(
+        crate::network::units::default_unit_authority(&world, &snapshot),
+        UnitAuthority::Command,
+        "team 5 defaults to CommandAI when waves are off"
     );
     world.wave_rules.write().waves_enabled = true;
 
