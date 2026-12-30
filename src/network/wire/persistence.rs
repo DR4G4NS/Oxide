@@ -305,6 +305,14 @@ fn infinite_effect(effect: i16, time: f32, statuses: &[crate::game::status::Acti
 }
 
 pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<LoadedWorld> {
+    load_tiles_from(path, map_size, None)
+}
+
+pub(super) fn load_tiles_from(
+    path: &Path,
+    map_size: Option<(i32, i32)>,
+    source: Option<(&[u8], crate::compat_target::SimulationVersion)>,
+) -> std::io::Result<LoadedWorld> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == ErrorKind::NotFound => {
@@ -350,7 +358,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         Err(err) => return Err(err),
     };
     let saved = decode_checkpoint(&bytes)?;
-    materialize_checkpoint(saved, map_size.unwrap_or((MAP_WIDTH, MAP_HEIGHT)))
+    materialize_checkpoint(saved, map_size.unwrap_or((MAP_WIDTH, MAP_HEIGHT)), source)
 }
 
 pub(super) fn decode_checkpoint(bytes: &[u8]) -> std::io::Result<PersistedWorldCompat> {
@@ -360,6 +368,7 @@ pub(super) fn decode_checkpoint(bytes: &[u8]) -> std::io::Result<PersistedWorldC
 pub(super) fn materialize_checkpoint(
     saved: PersistedWorldCompat,
     (map_width, map_height): (i32, i32),
+    source: Option<(&[u8], crate::compat_target::SimulationVersion)>,
 ) -> std::io::Result<LoadedWorld> {
     let (
         saved,
@@ -917,6 +926,7 @@ pub(super) fn materialize_checkpoint(
             "duplicate unit lifecycle record",
         ));
     }
+    let mut origins = crate::engine::msav_roundtrip::CoreSpawns::new(source);
     let mut enemy_ids = HashSet::new();
     let mut enemies = Vec::with_capacity(saved_enemies.len());
     for mut enemy in saved_enemies {
@@ -927,12 +937,12 @@ pub(super) fn materialize_checkpoint(
         // subtree cannot reserve an ID, or mask a subsequent valid unit.
         let mut candidate_ids = HashSet::new();
         let falling = airborne.get(&enemy.id).is_some_and(|row| row.valid(&enemy));
+        let nearby = (-128.0..=(map_width as f32 * 8.0 + 128.0)).contains(&enemy.x)
+            && (-128.0..=(map_height as f32 * 8.0 + 128.0)).contains(&enemy.y);
         let valid = (enemy.id > 0 || (falling && enemy.spawned_by_core && enemy.id != 0))
             && candidate_ids.insert(enemy.id)
             && enemy.x.is_finite()
             && enemy.y.is_finite()
-            && (-128.0..=(map_width as f32 * 8.0 + 128.0)).contains(&enemy.x)
-            && (-128.0..=(map_height as f32 * 8.0 + 128.0)).contains(&enemy.y)
             && enemy.rotation.is_finite()
             && enemy.velocity_x.is_finite()
             && enemy.velocity_y.is_finite()
@@ -953,7 +963,10 @@ pub(super) fn materialize_checkpoint(
                 || infinite_effect(enemy.status_effect, enemy.status_duration, &enemy.statuses))
             && sanitize_unit_payloads(&mut enemy, &mut candidate_ids, 0)
             && candidate_ids.is_disjoint(&enemy_ids);
-        if !valid {
+        let native = valid
+            && (!nearby || enemy.entity_class != spec.entity_class)
+            && origins.claim(&enemy)?;
+        if !valid || (!nearby && !native) {
             warn!("Ignored invalid persisted enemy {}", enemy.id);
             continue;
         }
@@ -961,7 +974,9 @@ pub(super) fn materialize_checkpoint(
             airborne.remove(&enemy.id);
         }
         enemy_ids.extend(candidate_ids);
-        enemy.entity_class = spec.entity_class;
+        if !native {
+            enemy.entity_class = spec.entity_class;
+        }
         enemy.move_speed = spec.speed;
         enemy.attack_damage = spec.attack_damage;
         enemy.attack_reload_time = spec.attack_reload;

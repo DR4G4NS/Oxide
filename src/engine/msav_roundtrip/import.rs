@@ -185,3 +185,81 @@ impl EntityImport {
         Ok(())
     }
 }
+
+/// A paused host can checkpoint a core avatar before the first unit
+/// update despawns it. Old maps can be cropped around that saved body.
+/// Consult the original source only when a class or position would
+/// otherwise be lost. Never admit extra copies from the JSON file.
+pub(crate) struct CoreSpawns<'a> {
+    source: Option<(&'a [u8], SimulationVersion)>,
+    remaining: HashMap<Spawn, usize>,
+}
+
+#[derive(Hash, Eq, PartialEq)]
+struct Spawn {
+    id: Option<i32>,
+    class: u8,
+    kind: i16,
+    team: u8,
+    position: [u32; 2],
+}
+
+impl Spawn {
+    fn new(body: &crate::network::world::EnemyUnit, id: Option<i32>) -> Self {
+        Self {
+            id,
+            class: body.entity_class,
+            kind: body.unit_type,
+            team: body.team,
+            position: [body.x.to_bits(), body.y.to_bits()],
+        }
+    }
+}
+
+impl<'a> CoreSpawns<'a> {
+    pub(crate) fn new(source: Option<(&'a [u8], SimulationVersion)>) -> Self {
+        Self {
+            source,
+            remaining: HashMap::new(),
+        }
+    }
+
+    pub(crate) fn claim(&mut self, body: &crate::network::world::EnemyUnit) -> Result<bool> {
+        if !body.spawned_by_core {
+            return Ok(false);
+        }
+        if let Some((bytes, profile)) = self.source.take() {
+            let mut table = EntityImport::read(bytes, &HashSet::new())?;
+            table.ids.profile = profile;
+            for record in table.records {
+                if record.slot != WorldEntitySlot::Unit {
+                    continue;
+                }
+                let mut input = Cursor::new(&table.bytes[record.body]);
+                let (unit, _) = read_saved_unit(
+                    &mut input,
+                    record.class,
+                    record.id.unwrap_or_default(),
+                    0,
+                    &table.ids,
+                )?;
+                if unit.spawned_by_core {
+                    *self
+                        .remaining
+                        .entry(Spawn::new(&unit, record.id))
+                        .or_default() += 1;
+                }
+            }
+        }
+        // Save4 and Save5 did not serialize entity IDs.
+        for id in [Some(body.id), None] {
+            if let Some(n) = self.remaining.get_mut(&Spawn::new(body, id)) {
+                if *n > 0 {
+                    *n -= 1;
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+}

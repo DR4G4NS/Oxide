@@ -85,6 +85,45 @@ public final class CheckCoreOrigins {
         }
     }
 
+    record Spawn(int kind, int cls, int team, float x, float y, float health) {}
+
+    static void cropped(Path dir) throws Exception {
+        Spawn expected = null;
+        for (String name : List.of("cropped.msav", "cropped-160.9.msav", "cropped-160.5.msav")) {
+            CheckWorldSave.load(dir.resolve(name));
+            if (Vars.world.width()!=4 || Vars.world.height()!=4 || Groups.unit.size()!=1)
+                throw new AssertionError(name+" geometry or bodies");
+            Unit u = Groups.unit.first();
+            Spawn observed = new Spawn(u.type.id, u.classId(), u.team.id, u.x, u.y, u.health);
+            if (expected == null) expected = observed;
+            if (!expected.equals(observed) || !u.spawnedByCore || u.isPlayer() || u.dead)
+                throw new AssertionError(name+" origin "+observed+" vs "+expected);
+            var normal = Vars.net;
+            var removed = new ArrayList<Integer>();
+            Vars.net = new Net(null) {
+                public boolean active(){return true;}
+                public boolean client(){return false;}
+                public boolean server(){return true;}
+                public void send(Object packet,boolean reliable) {
+                    if (packet instanceof UnitDespawnCallPacket p) {
+                        if (!reliable) throw new AssertionError("unreliable despawn");
+                        removed.add(p.unit.id);
+                    }
+                }
+            };
+            int id = u.id;
+            Time.delta = 1f;
+            Vars.state.teams.updateTeamStats();
+            Groups.unit.update();
+            if (Groups.unit.size()!=0 || !removed.equals(List.of(id)))
+                throw new AssertionError(name+" first turn removed "+removed+" for "+id);
+            Groups.unit.update();
+            if (Groups.unit.size()!=0 || removed.size()!=1)
+                throw new AssertionError(name+" duplicate avatar");
+            Vars.net = normal;
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         var dir=Path.of(args[0]);
         Version.init();
@@ -95,7 +134,8 @@ public final class CheckCoreOrigins {
         resume(dir,"origins.msav");
         resume(dir,"origins-json.msav");
         clearance(dir);
+        cropped(dir);
         System.out.println("OK core origins build="+Version.buildString()+" despawns="+despawns+
-            " clearance="+checks+" blocked="+blockers);
+            " clearance="+checks+" blocked="+blockers+" cropped=3");
     }
 }

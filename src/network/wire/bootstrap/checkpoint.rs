@@ -7,7 +7,8 @@ use crate::{
         combat::enemy::hostile_unit_count,
         units::unit_order_has_active_rts_target,
         wire::persistence::{
-            apply_loaded_team_cores, apply_loaded_team_items, apply_loaded_wave_rules, load_tiles,
+            apply_loaded_team_cores, apply_loaded_team_items, apply_loaded_wave_rules,
+            load_tiles_from,
         },
         world::{DynamicWorld, LoadedWorld, UnitAuthority, WorldStore},
     },
@@ -36,7 +37,11 @@ pub(crate) fn startup(
         .map(crate::engine::save_io::SaveIO::read_meta)
         .transpose()?
         .map(|meta| (i32::from(meta.width), i32::from(meta.height)));
-    let loaded = load_tiles(save, map_size)?;
+    let loaded = load_tiles_from(
+        save,
+        map_size,
+        source.map(|b| (b, state.simulation_version)),
+    )?;
     if let Some(saved) = &loaded.map_name {
         if saved != &name {
             return Err(Error::new(
@@ -238,8 +243,16 @@ pub(crate) fn slot(store: &WorldStore, path: &Path, admin: &Administration) -> R
         name,
         template,
         size,
+        source,
     } = maps::slot_map(&old, path, &saved)?;
-    let loaded = crate::network::wire::persistence::materialize_checkpoint(saved, size)?;
+    let loaded = crate::network::wire::persistence::materialize_checkpoint(
+        saved,
+        size,
+        source
+            .as_deref()
+            .map(|b| (b, old.game_state.simulation_version)),
+    )?;
+    drop(source);
     let mode = loaded
         .map_start
         .map(|start| start.mode)

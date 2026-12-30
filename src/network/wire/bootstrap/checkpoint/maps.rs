@@ -187,6 +187,7 @@ pub(super) struct SlotMap {
     pub name: String,
     pub template: Vec<u8>,
     pub size: (i32, i32),
+    pub source: Option<Vec<u8>>,
 }
 
 impl SlotMap {
@@ -199,6 +200,7 @@ impl SlotMap {
                 &bytes,
             )?,
             size: (i32::from(meta.width), i32::from(meta.height)),
+            source: Some(bytes),
         })
     }
 }
@@ -236,6 +238,7 @@ pub(super) fn slot_map(
                         name: name.clone(),
                         template: world_stream::embedded_map_template()?,
                         size: (MAP_WIDTH, MAP_HEIGHT),
+                        source: None,
                     }),
                 };
             }
@@ -250,5 +253,6 @@ pub(super) fn slot_map(
         name: active,
         template: (*old.network_template).clone(),
         size: (old.width, old.height),
+        source: None,
     })
 }

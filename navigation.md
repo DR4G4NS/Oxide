@@ -2353,7 +2353,14 @@ cap admits a new unit without reversing a previous rejection.
 [CheckCoreOrigins](tools/inspect/CheckCoreOrigins.java) restores six
 player avatars alongside ordinary AI units of the same six types. It
 compares the 12 despawns across two saves and 576 clearance checks on
-three assemblers. [CheckUnitEntry](tools/inspect/CheckUnitEntry.java)
+three assemblers. It also loads a cropped Archipelago Save5 before
+and after JSON restarts in both profiles, checking the original position,
+class, health and one reliable despawn on the first turn. The
+[checkpoint test](src/network/wire/bootstrap/checkpoint/tests/maps.rs)
+exercises both cold and named loads and rejects altered or duplicate
+outlying bodies.
+
+[CheckUnitEntry](tools/inspect/CheckUnitEntry.java)
 distinguishes both origins in 26,448 attempts to enter a payload block.
 The JAR accepts 1,757. The routes to entry cover 1,907 movement steps.
 A second Rust pass supplies the receiver ID used by older saves and checks

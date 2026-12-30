@@ -529,6 +529,15 @@ use immutable local files in `match-bases/`. A map swap commits its base
 with the new checkpoint. Startup retains the verified file before accepting
 connections. Supplying it again reuses an identical copy or creates a new
 generation if the previous copy went missing or changed.
+
+A server may save while paused before the first unit turn. Some cropped
+maps still contain a core avatar at its original coordinates. For an
+outlying position or a legacy entity class, the [native reader](src/engine/msav_roundtrip/import.rs)
+checks the original map's avatars by class, unit type, team, coordinates
+and serialized ID when available. Each matching record admits only one
+body. Without the source, the normal bounds and class checks still apply.
+The first active unit turn removes a core avatar without its player.
+
 Archived sectors have their own identity and exclude
 `map_start`. A named load decodes one JSON document, selects that
 document's base and uses its dimensions to validate the tile, entity and

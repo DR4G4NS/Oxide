@@ -1345,8 +1345,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
            "over=828 cases=620 pilots=120 incompatible=408 destroyed=1438 requests=2483 held=56 legacy=9")
         fixture_probe(jar_path, tmp_path, "OXIDE_ORIGIN_FIXTURES", [
             "native_orphaned_avatars_despawn_but_regular_core_ship_types_resume",
+            "paused_legacy_avatar_reopens_before_first_turn_with_its_original_map",
             "assembler_spawn_clearance_uses_actual_unit_origin",
-        ], "CheckCoreOrigins", f"OK core origins build={target.build} despawns=12 clearance=576 blocked=63")
+        ], "CheckCoreOrigins", f"OK core origins build={target.build} despawns=12 clearance=576 blocked=63 cropped=3")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "direct_entry_compares_every_payload_building_and_unit_at_range_boundaries",
             "moving_entry_matches_flight_boost_and_direct_ground_approaches",

@@ -182,7 +182,7 @@ pub fn apply_msav_entities(world: &DynamicWorld, msav: &[u8]) -> std::io::Result
 }
 
 mod import;
-pub(crate) use import::EntityImport;
+pub(crate) use import::{CoreSpawns, EntityImport};
 
 fn check_next_id(world: &DynamicWorld, id: i32) {
     // EntityGroup.checkNextId: lastId = max(lastId, id + 1)

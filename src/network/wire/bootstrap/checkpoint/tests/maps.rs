@@ -1,4 +1,5 @@
 use super::*;
+use crate::network::wire::persistence::load_tiles;
 use crate::state::game_state::MapBase;
 use std::path::PathBuf;
 
@@ -376,5 +377,110 @@ fn spatial_targets_keep_swapped_sites_in_json_and_rescan_native_tiles() {
     assert_eq!(order(&restored), [c, b, d]);
     if let Some(folder) = std::env::var_os("OXIDE_SQUAD_FIXTURES") {
         fs::write(PathBuf::from(folder).join("site-order.msav"), native).unwrap();
+    }
+}
+
+#[test]
+fn paused_legacy_avatar_reopens_before_first_turn_with_its_original_map() {
+    use crate::{
+        compat_target::SimulationVersion,
+        network::{
+            outbound::NOOP,
+            simulation::simulate_all_unit_statuses,
+            wire::persistence::{
+                decode_checkpoint, materialize_checkpoint, tile_tests::checkpoint,
+            },
+            world::PersistedWorldCompat,
+        },
+    };
+    let raw = fs::read("tests/fixtures/msav-world-entities/v5-archipelago-poly.msav").unwrap();
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        let dir = directory();
+        let save = dir.join("world.json");
+        let named = dir.join("world-paused.json");
+        let admin = Administration::with_file(dir.join("admin.json"));
+        let start = || {
+            let state = GameState {
+                simulation_version: version,
+                ..GameState::new()
+            };
+            state.start_hosting("cropped".into(), GameMode::Survival);
+            state.is_paused.store(true, Ordering::Relaxed);
+            let template =
+                world_stream::replace_map_from_msav(world_stream::embedded_template(), &raw)
+                    .unwrap();
+            startup(
+                &state,
+                template,
+                "cropped".into(),
+                &save,
+                Some(&raw),
+                &admin,
+            )
+            .unwrap()
+        };
+        let original = start();
+        assert_eq!((original.width, original.height), (4, 4));
+        retain_explicit_file(&original, &raw).unwrap();
+        let id = original.active_unit_ids()[0];
+        let first = original.enemies.get(&id).unwrap().clone();
+        let verify = |w: &DynamicWorld| {
+            assert_eq!(w.active_unit_ids(), [id]);
+            let u = w.enemies.get(&id).unwrap();
+            assert_eq!(
+                (u.unit_type, u.entity_class, u.spawned_by_core),
+                (37, 18, true)
+            );
+            assert_eq!((u.x, u.y, u.health), (first.x, first.y, first.health));
+        };
+        verify(&original);
+        fs::rename(checkpoint(&original), &save).unwrap();
+        let boot = start();
+        verify(&boot);
+        fs::rename(checkpoint(&boot), &named).unwrap();
+        let store = WorldStore::new(boot);
+        slot(&store, &named, &admin).unwrap();
+        let resumed = store.load();
+        verify(&resumed);
+        if let Some(root) = std::env::var_os("OXIDE_ORIGIN_FIXTURES") {
+            let out = Path::new(&root);
+            fs::write(out.join("cropped.msav"), &raw).unwrap();
+            fs::write(
+                out.join(format!("cropped-{}.msav", version.name())),
+                msav_roundtrip::save_msav_world(&resumed).unwrap(),
+            )
+            .unwrap();
+        }
+        assert!(simulate_all_unit_statuses(&resumed, &NOOP, 1.));
+        assert!(resumed.active_unit_ids().is_empty());
+
+        // Exercise the body validator without combat/group references
+        // that would independently reject a missing ID.
+        for edit in 0..7 {
+            let mut data = decode_checkpoint(&fs::read(&named).unwrap()).unwrap();
+            let PersistedWorldCompat::Current(ref mut saved) = data else {
+                panic!()
+            };
+            saved.combat = None;
+            saved.entity_groups = None;
+            let body = &mut saved.enemies[0];
+            match edit {
+                0 => body.x += 1.,
+                1 => body.y += 1.,
+                2 => body.spawned_by_core = false,
+                3 => body.entity_class = 31,
+                4 => body.team = 2,
+                5 => {
+                    let mut copy = body.clone();
+                    copy.id += 1;
+                    saved.enemies.push(copy);
+                }
+                _ => {}
+            }
+            let basis = (edit != 6).then_some((raw.as_slice(), version));
+            let loaded = materialize_checkpoint(data, (4, 4), basis).unwrap();
+            assert_eq!(loaded.enemies.len(), usize::from(edit == 5), "edit {edit}");
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 }
