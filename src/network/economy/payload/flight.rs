@@ -260,6 +260,9 @@ fn advance_build(
         let e = crate::network::combat::shockwave::in_flight(w, out, t, dt, center);
         power_ready = crate::network::combat::shockwave::supplied(t);
         (e, e, true)
+    } else if t.block == 428 {
+        let e = crate::network::buildings::landing::carried::update(w, out, t, dt);
+        (e, e, true)
     } else if matches!(t.block, 426 | 427) {
         let (e, active) = crate::network::buildings::landing::in_flight(w, t, dt, center);
         (e, e, active)

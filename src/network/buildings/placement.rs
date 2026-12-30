@@ -497,6 +497,9 @@ pub fn detach_building_from_world(
         world,
         &occupied_cells(carried.position, &carried),
     );
+    if carried.block == 428 {
+        super::landing::carried::picked(world, &mut carried);
+    }
     let origin = carried.position;
     crate::network::combat::relocate_turret(
         world,
@@ -546,6 +549,9 @@ pub fn attach_building_to_world(
         crate::network::economy::payload::EMPTY_TILE,
         position,
     );
+    if tile.block == 428 {
+        super::landing::carried::placed(world, &tile, position);
+    }
     tile = tile.into_world_tile();
     tile.modifiers.editor_placed = world.wave_rules.read_recursive().editor;
     tile.position = position;

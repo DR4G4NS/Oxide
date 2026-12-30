@@ -3100,6 +3100,17 @@ and 666 BlockSnapshot payloads. Four notices go to a site without a pad.
 Ten go to a different pad, including replacements with a different centre.
 The former competitors swap priorities even when one has left the map.
 
+[CheckPadFlight](tools/inspect/CheckPadFlight.java) has an Oct lift a pad
+before and after a reservation, during descent and after touchdown.
+Run `cargo test --locked --lib oct_moves_a_landing_pad -- --test-threads=1`.
+The [48 flights](src/network/economy/tests/shipping/air.rs) include a second
+pad, pickups at six ages, campaign and sandbox play, and a change to
+`unitPayloadUpdate` while airborne. The JAR consumes 16,044 complete payload
+records and 46,824 ground bodies, with 339 BlockSnapshot checks. Of the 42
+touchdowns on the moving pad, 16 happen in flight. Of 1,954 notices, 1,892
+target the empty tile and deliver nothing. Checkpoints during flight
+restore the carried building and the sector queue separately.
+
 [CheckFreightRestore](tools/inspect/CheckFreightRestore.java) calls
 `Sector.saveInfo` and `Sector.loadInfo` with the stock JSON serializers.
 It compares 108,000 float values across 5,400 ticks, eight sector changes,

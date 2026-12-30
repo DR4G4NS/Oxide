@@ -82,12 +82,20 @@ struct LegacyFlight {
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub(crate) enum Location {
+    Pickup,
+    EmptyTile,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 pub(crate) struct Request {
     pub pos: i32,
     pub generation: u64,
     pub item: i16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retired_priority: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carried: Option<Location>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -113,6 +121,9 @@ pub(crate) struct Freight {
     flights: Vec<LegacyFlight>,
     pub timers: [f32; ITEMS],
     pub waiting: Vec<Request>,
+    /// Units and buildings share the first landing pad update of each frame.
+    #[serde(skip)]
+    pub queue_updated: bool,
 }
 
 impl Freight {
@@ -134,7 +145,9 @@ impl Freight {
                 !(0. ..=sources * i32::MAX as f32).contains(v)
             })
             || self.timers.iter().any(|n| !n.is_finite() || *n < 0.)
-            || self.waiting.iter().any(|r| r.item as usize >= ITEMS)
+            || self.waiting.iter().any(|r| {
+                r.item as usize >= ITEMS || r.carried.is_some() && r.retired_priority.is_none()
+            })
         {
             return Err(invalid("invalid sector shipping data"));
         }
@@ -161,6 +174,7 @@ impl Freight {
         // Pad requests belong to this instance of the map.
         self.flights.clear();
         self.waiting.clear();
+        self.queue_updated = false;
         if !active_pads {
             self.clear_exports();
         }
@@ -233,6 +247,7 @@ impl Campaign {
             freight.import_rates = None;
             freight.carried = None;
             freight.waiting.clear();
+            freight.queue_updated = false;
             if !active_pads && self.active.as_ref() == Some(id) {
                 freight.clear_exports();
             }
@@ -412,6 +427,7 @@ impl Campaign {
         let Some(freight) = self.freight() else {
             return ([0; ITEMS], false);
         };
+        freight.queue_updated = false;
         if now - freight.sampled_at + freight.carried.unwrap_or(0.) >= 60.
             || now < freight.sampled_at
         {

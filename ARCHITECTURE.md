@@ -672,6 +672,11 @@ tracks a building generation for the priority exchange. On removal the
 final selection decides whether to retain its rank for the next pass.
 The landing RPC targets the original cell. Only the pad occupying that
 cell can begin a descent, using its own selected item and timer.
+[Carried pads](src/network/buildings/landing/carried.rs) keep the same
+building identity. The first payload update changes the callback target
+to the empty tile. Dropping the pad rebinds it to the landing site.
+An existing descent can complete in the hold when payload updates
+are enabled. All pads in that frame share a single import timer update.
 
 [Research funding](src/state/campaign/research/funding.rs) builds one donor
 table per purchase in numeric sector order. It includes every available

@@ -21,6 +21,7 @@ use crate::{
         world::{DynamicTile, DynamicWorld},
     },
 };
+pub(crate) mod carried;
 mod shipping;
 use serde::{Deserialize, Serialize};
 pub(super) use shipping::retire;
@@ -299,6 +300,14 @@ impl Landing {
     }
 }
 
+fn receipt(world: &DynamicWorld, team: u8, item: i16) {
+    let amount = block_stats(428).item_capacity;
+    crate::network::simulation::campaign::produced(world, team, 0, item, amount);
+    if let Some(f) = world.game_state.extras.campaign.lock().freight() {
+        f.receive(item, amount);
+    }
+}
+
 fn notify(out: &dyn FrameEmit, pos: i32) {
     if let Ok(frame) =
         frame_generated_packet(LANDING_PAD_LANDED_PACKET_ID, &pos.to_be_bytes(), false)
@@ -379,7 +388,7 @@ impl Turns {
         };
         if let Some(owner) = owner.filter(|_| !self.started) {
             self.started = true;
-            self.queue = shipping::Queue::advance(world, out, dt, owner);
+            self.queue = shipping::Queue::advance(world, out, dt, owner, None);
         }
         let Some(s) = pad(block) else {
             return false;
@@ -423,11 +432,7 @@ impl Turns {
         let team = live.team;
         let attempts = state.update(&mut live, s, dt);
         if arrival >= 0 && state.arriving < 0 && Some(team) == owner {
-            let amount = block_stats(block).item_capacity;
-            crate::network::simulation::campaign::produced(world, team, 0, arrival, amount);
-            if let Some(freight) = world.game_state.extras.campaign.lock().freight() {
-                freight.receive(arrival, amount);
-            }
+            receipt(world, team, arrival);
         }
         if attempts > 0 {
             // Reserve one candidate per item and attempt while locked. This

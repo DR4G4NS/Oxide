@@ -1073,6 +1073,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "pending_arrivals_distinguish_a_removed_competitor_from_a_reconfigured_one",
         ], "CheckLandingQueue", f"OK landing queue build={target.build} cases=80 ticks=32080 calls=90 empty=4 replaced=10 lead=4 bodies=89040 snapshots=666")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "oct_moves_a_landing_pad_across_a_reservation_and_touchdown",
+        ], "CheckPadFlight", f"OK pad flight build={target.build} cases=48 ticks=38688 payloads=16044 floor=46824 snapshots=339 calls=1954 empty=1892 touchdowns=42 flying=16")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "accelerator_builds_a_nucleus_and_preserves_fractional_progress",
         ], "CheckAccelerator", f"OK accelerator build={target.build} cases=16 steps=7680 "
             "active=6029 ready=4708 limits=168960 saves=112 hidden=7656")

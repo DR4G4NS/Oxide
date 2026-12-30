@@ -1,5 +1,6 @@
 //! Byte-for-byte freight replays. CheckShipping replays the same inputs
 //! using the stock buildings, payloads, sector statistics and universe.
+mod air;
 mod flight;
 mod pending;
 mod rates;

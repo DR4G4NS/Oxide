@@ -105,6 +105,7 @@ fn cold_rate_seed_expires_while_partial_samples_and_requests_are_transient() {
         generation: 2,
         item: 0,
         retired_priority: None,
+        carried: None,
     });
     f.timers[0] = 0.75;
     let mut warm = checkpoint(&c);

@@ -6,7 +6,7 @@ use crate::network::buildings::construction::replacement;
 const PADS: [i32; 3] = [A, B, C];
 const TICKS: i32 = 401;
 
-fn place(world: &DynamicWorld, pos: i32, item: i16, rank: i32) {
+pub(super) fn place(world: &DynamicWorld, pos: i32, item: i16, rank: i32) {
     replacement::set_network_block(world, pos, 428, 1);
     let mut pad = world.tiles.get_mut(&pos).unwrap();
     assert_eq!(pad.block, 428);
