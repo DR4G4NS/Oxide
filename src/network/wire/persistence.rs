@@ -1691,7 +1691,9 @@ fn persist_checked(
     permit: Option<&SavePermit>,
 ) -> std::io::Result<u64> {
     check_checkpoint_limits(saved)?;
-    let bytes = serde_json::to_vec_pretty(saved).map_err(Error::other)?;
+    // The periodic checkpoint can contain tens of thousands of tiles.
+    // Preserve the schema and atomic write path without indenting each field.
+    let bytes = serde_json::to_vec(saved).map_err(Error::other)?;
     write_atomic(path, &bytes, permit)
 }
 

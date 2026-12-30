@@ -116,3 +116,29 @@ fn oversized_sections_leave_the_previous_checkpoint_intact() {
     check(&saved, "rule bytes");
     fs::remove_file(file).unwrap();
 }
+
+#[test]
+fn compact_and_indented_world_files_restore_the_same_disconnected_profile() {
+    let raw = source("[]");
+    let path = std::path::PathBuf::from(format!("target/compact-{}.json", std::process::id()));
+    let world = boot(&path, &raw);
+    let id = "visitor-α".to_owned();
+    let mut guest = fresh_profile(&world, 9, 1_000_009, 2_000_009, id.clone());
+    guest.flag = 19.25;
+    world.player_profiles.insert(id.clone(), guest);
+    let save = checkpoint(&world);
+    let compact = fs::read(&save).unwrap();
+    let saved: crate::network::world::PersistedWorld = serde_json::from_slice(&compact).unwrap();
+    let indented = serde_json::to_vec_pretty(&saved).unwrap();
+    assert!(compact.len() < indented.len());
+    let parsed = |bytes: &[u8]| serde_json::from_slice::<serde_json::Value>(bytes).unwrap();
+    assert_eq!(parsed(&compact), parsed(&indented));
+    for bytes in [&compact, &indented] {
+        fs::write(&save, bytes).unwrap();
+        let restored = boot(&save, &raw);
+        assert_eq!(restored.player_profiles.get(&id).unwrap().flag, 19.25);
+        assert!(restored.players.is_empty());
+        assert!(restored.active_unit_ids().is_empty());
+    }
+    fs::remove_file(save).unwrap();
+}
