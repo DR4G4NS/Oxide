@@ -1,10 +1,12 @@
 """The benchmark must reject incomplete or unrepresentative measurements."""
+import errno
 import hashlib
 import unittest
 import zlib
+from unittest.mock import MagicMock, patch
 from types import SimpleNamespace
 
-from bench import distribution, fixed_map, parse_clients, resources
+from bench import distribution, fixed_map, local_port, parse_clients, resources
 from report import rows
 from table import stability, table
 
@@ -29,6 +31,23 @@ BUILD = SimpleNamespace(map="archipelago", workload="build", duration=8, hz=10)
 
 
 class BenchTest(unittest.TestCase):
+    def test_select_another_tcp_port_if_the_first_is_busy_on_udp(self):
+        tcp1, udp1, tcp2, udp2 = sockets = [MagicMock() for _ in range(4)]
+        tcp1.__enter__.return_value.getsockname.return_value = ("127.0.0.1", 40000)
+        udp1.__enter__.return_value.bind.side_effect = OSError(errno.EADDRINUSE, "busy")
+        tcp2.__enter__.return_value.getsockname.return_value = ("127.0.0.1", 40001)
+        with patch("bench.socket.socket", side_effect=sockets):
+            self.assertEqual(local_port(), 40001)
+        udp2.__enter__.return_value.bind.assert_called_once_with(("127.0.0.1", 40001))
+        for sock in sockets:
+            sock.__exit__.assert_called_once()
+
+    def test_port_selection_propagates_other_errors(self):
+        tcp, udp = MagicMock(), MagicMock()
+        udp.__enter__.return_value.bind.side_effect = PermissionError(errno.EACCES, "unavailable")
+        with patch("bench.socket.socket", side_effect=[tcp, udp]), self.assertRaises(PermissionError):
+            local_port()
+
     def test_benchmark_map_keeps_world_regions_and_other_tags(self):
         for version, original in [(4, {}), (5, {b"genfilters": b"[{class:scatter}]"}),
                                   (7, {b"genfilters": b"[]"})]:
