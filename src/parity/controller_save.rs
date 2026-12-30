@@ -1,5 +1,4 @@
 //! Parity differential probes — controller_save domain (M3 rehearsal split from src/parity.rs).
-//! Mechanical movement only; assertions unchanged.
 
 use crate::network::world::DynamicWorld;
 
@@ -291,6 +290,11 @@ fn compare_controller_save_fixture(fixture: &Value) -> Result<(), String> {
                     y: 120.0,
                 },
             );
+            // ParControllerSave158.materializeAttack explicitly supplies the
+            // destination before saving. Issuing the reference alone does not.
+            assert_eq!((order.target_x, order.target_y), (None, None));
+            order.target_x = Some(120.0);
+            order.target_y = Some(120.0);
         } else {
             set_order_active_target(
                 &mut order,
@@ -340,20 +344,24 @@ fn compare_controller_save_fixture(fixture: &Value) -> Result<(), String> {
                 },
             ],
         );
-        roundtrip_controller_save(&world, unit_id).map_err(|error| {
-            format!("parity error: fixture '{probe}' command_roundtrip: {error}")
-        })?;
-        let mut expected = fixture["scenarios"]["command_roundtrip"]["after"].clone();
-        expected["attack_unit_id"] = json!(foe_id);
-        if let Some(queue) = expected["queue"].as_array_mut() {
-            for entry in queue {
-                if entry.get("kind").and_then(Value::as_str) == Some("unit") {
-                    entry["id"] = json!(foe_id);
+        for phase in ["before", "after"] {
+            if phase == "after" {
+                roundtrip_controller_save(&world, unit_id).map_err(|error| {
+                    format!("parity error: fixture '{probe}' command_roundtrip: {error}")
+                })?;
+            }
+            let mut expected = fixture["scenarios"]["command_roundtrip"][phase].clone();
+            expected["attack_unit_id"] = json!(foe_id);
+            if let Some(queue) = expected["queue"].as_array_mut() {
+                for entry in queue {
+                    if entry.get("kind").and_then(Value::as_str) == Some("unit") {
+                        entry["id"] = json!(foe_id);
+                    }
                 }
             }
+            let actual = controller_save_command_snapshot(&world, unit_id);
+            compare_controller_snapshot(&probe, "command_roundtrip", phase, &expected, &actual)?;
         }
-        let actual = controller_save_command_snapshot(&world, unit_id);
-        compare_controller_snapshot(&probe, "command_roundtrip", "after", &expected, &actual)?;
     }
 
     // logic_roundtrip
