@@ -57,6 +57,19 @@ DUAL_EXPORTS = {
 # any JAR input. Thirteen of the 65 airlift saves are mid-ride checkpoints.
 # Check both counts before publishing either copy.
 SAVE_EXPORTS = {
+    "CheckBuilderOrders": {"builder-orders.bin": 1, "builder-lift-{build}.bin": 1},
+    "CheckInputs": {
+        "input.bin": 1, "input-chat.bin": 1, "pilot-land.bin": 1, "pilot-lift-{build}.bin": 1,
+    },
+    "CheckLogicOrders": {
+        "logic-actions.bin": 1, "logic-flight.bin": 1, "logic-reuse.bin": 1,
+        "logic-targets-{build}.bin": 1, "logic-motion-{build}.bin": 1,
+        "logic-vela-{build}.bin": 1, "logic-bombers-{build}.bin": 1, "logic-pilots-{build}.bin": 1,
+    },
+    "CheckMinerFlight": {
+        "miner-flight.bin": 1, "miner-scans.bin": 1, "armed-miners-{build}.bin": 1,
+        "miner-lift-{build}.bin": 1,
+    },
     "CheckMissileFlight": {
         "missiles.bin": 1, "missile-locks.bin": 1, "missile-owner.bin": 1,
         "clock-{build}.bin": 1, "mscan-{build}.bin": 1, "builder-lock-{build}.bin": 1,

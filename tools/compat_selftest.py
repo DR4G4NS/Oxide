@@ -1027,20 +1027,30 @@ def test_dual_exports() -> None:
                 rejected = True
             check(f"reject {case} dual output", rejected and not (pool / "CheckEscort").exists())
 
-        shared = {"missiles.bin", "missile-locks.bin", "missile-owner.bin"}
-        stems = ("clock", "mscan", "builder-lock", "missile-impacts", "missile-turns")
-        specific = {b: {f"{s}-{b}.bin" for s in stems} for b in builds}
+        def check_mixed(probe, common, stems):
+            shared = {f"{s}.bin" for s in common}
+            specific = {b: {f"{s}-{b}.bin" for s in stems} for b in builds}
 
-        def missiles(directory):
-            for name in shared.union(*specific.values()):
-                (directory / name).write_bytes(b"trace")
+            def write(directory):
+                for name in shared.union(*specific.values()):
+                    (directory / name).write_text(name)
 
-        for release in builds:
-            target = pool / release / "missiles"
-            target.mkdir()
-            probes.share_export(pool, "CheckMissileFlight", release, target, missiles)
-            check(f"missile traces for {release} exclude the other simulation profile",
-                  {p.name for p in target.iterdir()} == shared | specific[release])
+            for release in builds:
+                target = pool / release / probe
+                target.mkdir()
+                probes.share_export(pool, probe, release, target, write)
+                expected = shared | specific[release]
+                check(f"{probe} traces for {release} exclude the other simulation profile",
+                      {p.name for p in target.iterdir()} == expected
+                      and all((target / name).read_text() == name for name in expected))
+
+        check_mixed("CheckMissileFlight", ("missiles", "missile-locks", "missile-owner"),
+                    ("clock", "mscan", "builder-lock", "missile-impacts", "missile-turns"))
+        check_mixed("CheckBuilderOrders", ("builder-orders",), ("builder-lift",))
+        check_mixed("CheckInputs", ("input", "input-chat", "pilot-land"), ("pilot-lift",))
+        check_mixed("CheckLogicOrders", ("logic-actions", "logic-flight", "logic-reuse"),
+                    ("logic-targets", "logic-motion", "logic-vela", "logic-bombers", "logic-pilots"))
+        check_mixed("CheckMinerFlight", ("miner-flight", "miner-scans"), ("armed-miners", "miner-lift"))
 
         def saves(output):
             (output / "shared.msav").write_bytes(b"common")
