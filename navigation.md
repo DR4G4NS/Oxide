@@ -52,17 +52,28 @@ versions in one Rust run. Four aircraft probes also produce common native
 saves and traces. Missile comparisons share three files and read five
 additional traces per release. Player input, logic, builder, miner, carrier, formation and
 wave probes also separate common traces from the output for each release.
-Other tests, including name filters and order routing, use the same inputs
-for all four JARs. The job checks file counts, rejects unexpected or empty
+The same file can serve all four JARs for tests including name filters,
+order routing, production, world logic, landing pads and live rules.
+The job checks file counts, rejects unexpected or empty
 files and gives each release a private copy of its own files and the common
 inputs. It discards them when it exits. Exports that read a JAR or require a Rust
-readback run separately for each release.
+readback run separately for each release. This includes Rust tests that
+read maps extracted from a JAR. The self-tests compare the exporter names
+and environment keys between profiles before accepting a shared case.
+
 The groups cover manifests and tables, the complete map catalog, fresh terrain
 generation, sector generation and six sets of fixtures.
 The [scheduler](tools/compatlib/probe_shards.py) balances the longer tests across those
 groups. Its weights count both profiles and both JARs, including the
 serialized Rust work and the time spent waiting for path workers.
 Weights only choose a group. They never skip or shorten a comparison.
+The paired fixture jobs start with the same test for both releases to
+train the class archives. The previous release then starts halfway
+through its group and wraps around to the second test. This separates
+long serial exports that would otherwise compete for the same lock.
+The self-tests compare group membership, inputs, markers and readback
+keys in both orders. Single-profile and unsharded runs keep the original
+registration order.
 The `sectors` job combines `geography`, `landscape` and `numbered`,
 which also work as individual replay options. Each fixture goes through both official editions.
 To repeat one failing group, use `python3 tools/compat_jar_probes.py --list-shards`

@@ -16,7 +16,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 
 from compatlib.paired_exports import PAIRED_EXPORTS, share_export
-from compatlib.probe_shards import CI_SHARDS, SECTOR_PARTS, fixture_shards, includes
+from compatlib.probe_shards import CI_SHARDS, SECTOR_PARTS, fixture_shards, replay_order
 from compatlib.probe_jvm import ProbeJvm
 from compatlib.rpc import call_transports
 from compatlib.release_jar import ReleaseResolutionError, target_from_file, verify_current_jar
@@ -75,6 +75,16 @@ def fixture_command(test: str) -> list[str]:
     return ["cargo", "test", "--lib", test, "--", "--test-threads=1"]
 
 
+CAMPAIGN_JAR_PROBES = {"CheckCampaign", "CheckNumbered", "CheckRecovery", "CheckMapRotation"}
+
+
+def needs_jar(probe: str, env_key: str) -> bool:
+    """Include maps extracted by check_fixtures before dispatching Rust."""
+    return probe in CAMPAIGN_JAR_PROBES or env_key in {
+        "OXIDE_CANYON_FIXTURES", "OXIDE_CATALOG_FIXTURES", "OXIDE_FILTER_FIXTURES", "OXIDE_BASE_FIXTURES",
+    }
+
+
 def check_fixture(jar: Path, directory: Path, env_key: str, tests: list[str],
                   probe: str, marker: str, *, readback_key: str | None = None,
                   server: Path | None = None, build: str, jvm: ProbeJvm | None = None) -> None:
@@ -83,7 +93,7 @@ def check_fixture(jar: Path, directory: Path, env_key: str, tests: list[str],
         env["OXIDE_CATALOG_PROFILE"] = build
     if env_key == "OXIDE_BASE_FIXTURES":
         env["OXIDE_BASE_JAR"] = str(jar)
-    if probe in {"CheckCampaign", "CheckNumbered", "CheckRecovery", "CheckMapRotation"}:
+    if probe in CAMPAIGN_JAR_PROBES:
         env["OXIDE_CAMPAIGN_JAR"] = str(jar.resolve())
 
     def run_test(test: str, output: Path = directory) -> None:
@@ -100,7 +110,9 @@ def check_fixture(jar: Path, directory: Path, env_key: str, tests: list[str],
             run_test(test, output)
 
     pool = os.environ.get("OXIDE_PAIRED_EXPORTS")
-    if pool and probe in PAIRED_EXPORTS and not readback_key:
+    if pool and probe in PAIRED_EXPORTS:
+        if readback_key or needs_jar(probe, env_key):
+            fail(f"{probe} cannot share exports with JAR inputs or Rust readbacks")
         share_export(Path(pool), probe, build, directory, generate)
     else:
         generate(directory)
@@ -1652,16 +1664,17 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "live_additions_post_rejections_for_waves_children_and_reinforcements",
         ], "CheckLiveCap", f"OK live caps build={target.build} cases=280 bodies=1240 "
            "rejected=352 destroyed=352 effects=1000")
-        # Decide the groups after registration. Preserve declaration order
-        # and perform both official readbacks before the following fixture.
+        # Offset the paired profiles so they contend less for the serial
+        # Rust runner. Keep both official readbacks inside each fixture.
         schedule = fixture_shards(fixtures)
+        stagger = args.previous and bool(os.environ.get("OXIDE_PAIRED_EXPORTS"))
         with tempfile.TemporaryDirectory(prefix="probe-jvm-") as scratch:
             shared = os.environ.get("OXIDE_PROBE_CDS") == "1" and (args.shard or "").startswith("fixtures-")
             jvm = ProbeJvm(TOOLS_CLASSES, Path(scratch) if shared else None)
-            for probe, (params, kwargs) in fixtures.items():
-                if includes(args.shard, schedule[probe]):
-                    check_fixture(*params, **kwargs, server=server, build=target.build, jvm=jvm)
-                    selected += 1
+            for probe in replay_order(schedule, fixtures, args.shard, stagger=stagger):
+                params, kwargs = fixtures[probe]
+                check_fixture(*params, **kwargs, server=server, build=target.build, jvm=jvm)
+                selected += 1
 
     if not selected:
         fail(f"no probes selected for {args.shard}")

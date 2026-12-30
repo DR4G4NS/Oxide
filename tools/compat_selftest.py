@@ -1050,6 +1050,8 @@ def test_dual_exports() -> None:
         check_mixed("CheckCarriers", ("boarding-order", "cargo-restart", "carriers"), ("armed-cargo",))
         check_mixed("CheckFormation", ("target-orders",), ("formation", "group-march"))
         check_mixed("CheckWaveLive", ("naval-emp",), ("wave-live",))
+        check_mixed("CheckSiteOrder", ("site-order.bin", "site-order.msav"), ())
+        check_mixed("CheckHeatTurns", ("heat-turns", "heat-turrets"), ())
         check_mixed("CheckNameBans",
                     ("assertions", "invalid-windows", "names.tsv", "patterns", "references", "windows"), ())
         check_mixed("CheckInputs", ("input", "input-chat", "pilot-land"), ("pilot-lift",))
@@ -1091,6 +1093,7 @@ def test_jar_shards() -> None:
     """Replay only the registry. The JAR gate still runs every actual export."""
     import contextlib
     import io
+    import os
     import zipfile
     from collections import Counter
     from types import SimpleNamespace
@@ -1098,7 +1101,7 @@ def test_jar_shards() -> None:
     import compat_jar_probes as probes
     from compatlib.probe_shards import CI_SHARDS, COST, MAP_PROBES, SECTOR_PARTS, fixture_shards
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, OXIDE_PAIRED_EXPORTS=""):
         jar = Path(tmp) / "catalog.zip"
         with zipfile.ZipFile(jar, "w") as output:
             for name in ("canyon", "fortress", "shattered"):
@@ -1111,8 +1114,9 @@ def test_jar_shards() -> None:
             with patch.object(probes, "check_fixture") as run, contextlib.redirect_stdout(io.StringIO()):
                 probes.check_fixtures(jar, target, args, server)
             return [(c.args[4], tuple(c.args[3]), c.args[5], c.args[0], c.kwargs["server"],
-                     c.kwargs.get("readback_key")) for c in run.call_args_list]
+                     c.args[2], c.kwargs.get("readback_key")) for c in run.call_args_list]
 
+        paired = []
         for previous in (False, True):
             expected = registry(None, previous)
             by_group = {s: registry(s, previous) for s in CI_SHARDS if s != "tables"}
@@ -1127,10 +1131,24 @@ def test_jar_shards() -> None:
                   Counter(p for part in SECTOR_PARTS for p in registry(part, previous)) == Counter(by_group["sectors"]))
             check(f"{profile} shard hints refer to registered comparisons",
                   set(COST).union(MAP_PROBES).issubset(names))
-            check(f"{profile} paired exports exclude readbacks",
-                  probes.PAIRED_EXPORTS <= {row[0] for row in expected if not row[-1]})
+            paired.append({r[0]: (r[1], r[5]) for r in expected if r[0] in probes.PAIRED_EXPORTS})
+            check(f"{profile} paired exports exclude readbacks and JAR inputs",
+                  probes.PAIRED_EXPORTS <= {r[0] for r in expected if not r[-1] and not probes.needs_jar(r[0], r[5])})
             check(f"{profile} shard placement ignores registration order",
                   fixture_shards(names) == fixture_shards(reversed(names)))
+            with patch.dict(os.environ, OXIDE_PAIRED_EXPORTS=tmp):
+                staggered = {s: registry(s, previous) for s in by_group}
+                check(f"{profile} unsharded gate preserves declaration order", registry(None, previous) == expected)
+            for shard, original in by_group.items():
+                order = staggered[shard]
+                if previous and shard.startswith("fixtures-"):
+                    middle = len(original) // 2
+                    check(f"{shard} previous gate keeps its first replay and shifts every other input",
+                          order == [original[0], *original[middle:], *original[1:middle]] and
+                          Counter(order) == Counter(original))
+                else:
+                    check(f"{shard} {profile} gate preserves declaration order", order == original)
+        check("shared exports run the same Rust tests with the same output key", paired[0] == paired[1])
 
 
 def main() -> int:

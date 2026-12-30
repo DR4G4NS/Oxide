@@ -14,36 +14,29 @@ MAP_PROBES = {
     "CheckNumbered": "numbered",
 }
 
-# Scheduling hints for two profiles on one two-core runner. Measured
-# both Rust exports and all four JAR replays for each fixture family.
-# Start from half their CPU time, allow another quarter of serial Rust
-# time for lock contention and include worker waits for batteries and
-# door paths. Keep the common case at four and list costs of seven or more.
+# Approximate cost of an export and four JAR replays on a two-core
+# worker. Allow for serialized Rust work and for the real path worker
+# waits in Battery and DoorPaths. Keep short probes at the common cost.
 DEFAULT_COST = 4
 COST = {
-    "CheckBattery": 31, "CheckAttackOrders": 30, "CheckWaveAI": 23,
-    "CheckFallingOrders": 19, "CheckFormation": 19, "CheckRecovery": 16,
-    "CheckLogicBuilders": 14,
-    "CheckLogicOrders": 14, "CheckMarch": 14, "CheckPlayerSites": 14,
-    "CheckTurretHits": 14,
-    "CheckOrderFlow": 13, "CheckSectorResume": 13,
-    "CheckAssistOrders": 12, "CheckConvoy": 12, "CheckEscort": 12,
-    "CheckSurfaceTurns": 12, "CheckBaseGrowth": 11, "CheckCampaign": 11,
-    "CheckMissileFlight": 11, "CheckBuildingActions": 10, "CheckCoreStorage": 10,
-    "CheckFallingEffects": 10, "CheckInputs": 10, "CheckNameBans": 10,
-    "CheckWaveLive": 10, "CheckWreckCombat": 10, "CheckAirPower": 9,
-    "CheckChains": 9, "CheckControlSelect": 9, "CheckDoorPaths": 9,
-    "CheckDrills": 9, "CheckFallingBuild": 9, "CheckLaunch": 9,
-    "CheckPilotWork": 9,
-    "CheckLiveRules": 9, "CheckMixedDefense": 9, "CheckPilotWrecks": 9, "CheckPrebuild": 9,
-    "CheckSavedPlans": 9, "CheckWreckContacts": 9, "CheckBuilderOrders": 8,
-    "CheckDeployment": 8, "CheckTurretFire": 8,
-    "CheckWaypoints": 8, "CheckAirTurrets": 7, "CheckAssemblyFlight": 7,
-    "CheckCarriers": 7, "CheckCoreBuilders": 7, "CheckDefeat": 7,
-    "CheckFallingGuns": 7, "CheckForce": 7, "CheckLineCargo": 7, "CheckLiquidRouting": 7,
-    "CheckMinerFlight": 7, "CheckPayloadProduction": 7, "CheckPossession": 7,
-    "CheckReleasedTargets": 7,
-    "CheckSkirmish": 7, "CheckSquadOrders": 7, "CheckUnitLimits": 7,
+    "CheckAttackOrders": 34, "CheckBattery": 29, "CheckFallingOrders": 20, "CheckFormation": 18,
+    "CheckWaveAI": 18, "CheckSectorResume": 17, "CheckAssistOrders": 16, "CheckCampaign": 16,
+    "CheckLogicBuilders": 16, "CheckOrderFlow": 16, "CheckRecovery": 16, "CheckSurfaceTurns": 16,
+    "CheckTurretHits": 16, "CheckPlayerSites": 15, "CheckConvoy": 14, "CheckMarch": 14,
+    "CheckFallingBuild": 13, "CheckFallingEffects": 13, "CheckUnitResume": 13, "CheckEscort": 12,
+    "CheckSavedPlans": 12, "CheckBuildingActions": 11, "CheckControlSelect": 11,
+    "CheckCoreStorage": 11, "CheckInputs": 11, "CheckThermalRoutes": 11, "CheckAirPower": 10,
+    "CheckBaseGrowth": 10, "CheckBuilderOrders": 10, "CheckLogicOrders": 10,
+    "CheckMissileFlight": 10, "CheckUnitLimits": 10, "CheckWaveLive": 10, "CheckWreckCombat": 10,
+    "CheckBeamTurns": 9, "CheckDeployment": 9, "CheckNameBans": 9, "CheckPartialBuild": 9,
+    "CheckPathfinder": 9, "CheckPlayerQueue": 9, "CheckPrebuild": 9, "CheckRespawn": 9,
+    "CheckSquadOrders": 9, "CheckChains": 8, "CheckLiveRules": 8, "CheckMinerFlight": 8,
+    "CheckPadFlight": 8, "CheckPossession": 8, "CheckResumeSave": 8, "CheckSkirmish": 8,
+    "CheckTurretFire": 8, "CheckWreckContacts": 8, "CheckAutoPath": 7, "CheckCarriers": 7,
+    "CheckCoreCapture": 7, "CheckCoreRegions": 7, "CheckDefeat": 7, "CheckFallingGuns": 7,
+    "CheckHosting": 7, "CheckLandingQueue": 7, "CheckMapEdits": 7, "CheckMixedDefense": 7,
+    "CheckRegen": 7, "CheckSquads": 7, "CheckStatusTicks": 7, "CheckTargetOrder": 7,
+    "CheckUnitHistory": 7, "CheckWaypoints": 7,
 }
 
 
@@ -65,3 +58,12 @@ def fixture_shards(probes: Iterable[str]) -> dict[str, str]:
 
 def includes(requested: str | None, group: str) -> bool:
     return requested is None or requested == group or (requested == "sectors" and group in SECTOR_PARTS)
+
+
+def replay_order(schedule: dict[str, str], probes: Iterable[str], shard: str | None, *, stagger: bool) -> list[str]:
+    """Keep the class archive warm-up first, then put the second gate half a group ahead."""
+    order = [name for name in probes if includes(shard, schedule[name])]
+    if not stagger or shard not in FIXTURE_SHARDS or len(order) < 4:
+        return order
+    middle = len(order) // 2
+    return [order[0], *order[middle:], *order[1:middle]]
