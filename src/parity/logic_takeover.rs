@@ -1,5 +1,6 @@
 //! Parity differential probes — logic_takeover domain (M3 rehearsal split from src/parity.rs).
-//! Mechanical movement only; assertions unchanged.
+//! ParLogicTakeover158 observes the mining tile, independently of the
+//! physical work clock also exercised by CheckFallingOrders.
 
 use crate::logic::compile;
 use crate::logic::ExecutorState;
@@ -29,11 +30,26 @@ fn takeover_dirty_plan() -> crate::network::world::UnitBuildPlan {
     }
 }
 
+const ORE: i32 = (4 << 16) | 4;
+
+fn mining_tile(world: &DynamicWorld, unit_id: i32) -> Option<i32> {
+    let unit = world.enemies.get(&unit_id).unwrap().clone();
+    assert_eq!(
+        unit.mine_progress, 42.0,
+        "a command must not spend mining time"
+    );
+    crate::network::units::mining::active_mine_tile(world, &unit, None)
+}
+
 fn seed_takeover_dirty(world: &DynamicWorld, unit_id: i32, logic_build: bool) {
     if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
+        // Match the direct assignment in the JAR probe, before any
+        // ore or range check by the next mining update.
+        unit.restored_activity = crate::network::units::activity::Activity::cold(false, Some(ORE));
         unit.mine_progress = 42.0;
         unit.build_plans = vec![takeover_dirty_plan()];
     }
+    assert_eq!(mining_tile(world, unit_id), Some(ORE));
     if logic_build {
         if let Some(mut order) = world.unit_orders.get_mut(&unit_id) {
             order.target_kind = 9;
@@ -125,10 +141,7 @@ fn compare_logic_takeover_fixture(fixture: &Value) -> Result<(), String> {
     drive_takeover_tick(&world, processor_pos, &mut state); // ubind
     drive_takeover_tick(&world, processor_pos, &mut state); // first move
     let first_logic = owner_logic_of(&world, unit_id).is_some();
-    let first_mine_null = world
-        .enemies
-        .get(&unit_id)
-        .is_some_and(|unit| unit.mine_progress == 0.0)
+    let first_mine_null = mining_tile(&world, unit_id).is_none()
         && !world
             .unit_orders
             .get(&unit_id)
@@ -143,10 +156,7 @@ fn compare_logic_takeover_fixture(fixture: &Value) -> Result<(), String> {
     seed_takeover_dirty(&world, unit_id, true);
     drive_takeover_tick(&world, processor_pos, &mut state); // second move
     let second_logic = owner_logic_of(&world, unit_id).is_some();
-    let second_mine_kept = world
-        .enemies
-        .get(&unit_id)
-        .is_some_and(|unit| unit.mine_progress == 42.0);
+    let second_mine_kept = mining_tile(&world, unit_id) == Some(ORE);
     let second_plans = world
         .enemies
         .get(&unit_id)
@@ -199,10 +209,7 @@ fn compare_logic_takeover_fixture(fixture: &Value) -> Result<(), String> {
         .get(&unit_id)
         .is_some_and(|unit| unit.authority == UnitAuthority::Command);
     let fail_became_logic = owner_logic_of(&world, unit_id).is_some();
-    let fail_mine_kept = world
-        .enemies
-        .get(&unit_id)
-        .is_some_and(|unit| unit.mine_progress == 42.0);
+    let fail_mine_kept = mining_tile(&world, unit_id) == Some(ORE);
     let fail_plans_kept = world
         .enemies
         .get(&unit_id)
