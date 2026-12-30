@@ -80,7 +80,7 @@ fn weather_schedule_logic_sensors_wind_opacity_and_native_bodies() {
             }
             *w.wave_rules.get_mut() = parse_wave_rules(&json);
             let seed = 246801i64 + i64::from(id) * 7 + mode as i64;
-            w.game_state.extras.weather.write().random = ArcRand::new(seed).state();
+            w.game_state.extras.destruction.lock().rand = ArcRand::new(seed);
             trace.write_s(id).unwrap();
             trace.write_b(mode as u8).unwrap();
             trace.write_l(seed).unwrap();
@@ -126,6 +126,9 @@ fn weather_schedule_logic_sensors_wind_opacity_and_native_bodies() {
                     trace.write_all(&packet[1..]).unwrap();
                     counts[2] += 1;
                 }
+                let (s0, s1) = w.game_state.extras.destruction.lock().rand.state();
+                trace.write_l(s0 as i64).unwrap();
+                trace.write_l(s1 as i64).unwrap();
                 for attr in [1, 2, 4] {
                     trace.write_f(ambient(&w, attr)).unwrap();
                 }
@@ -358,4 +361,59 @@ fn null_weather_is_preserved_at_join_then_removed_on_the_first_weather_update() 
     assert_eq!(live.weather[0].id, 1);
     assert_eq!(live.weather[0].cooldown, 350.);
     assert!(world.game_state.extras.weather.read().entries.is_empty());
+}
+
+/// Legacy JSON kept the weather clock independent of combat. New games
+/// share the stream so a subsequent AI scan starts at the native offset.
+#[test]
+fn weather_and_controller_draws_keep_their_checkpoint_streams() {
+    use crate::network::units::controller_intervals;
+    for shared in [true, false] {
+        let w = erekir_test_world();
+        let rules = event(1, 1);
+        *w.wave_rules.write() = parse_wave_rules(&rules);
+        let mut weather = ArcRand::new(603);
+        let mut combat = ArcRand::new(112);
+        w.game_state.extras.destruction.lock().rand = combat.clone();
+        w.game_state.extras.weather.write().random = weather.state();
+        let mut json = serde_json::to_value(checkpoint(&w)).unwrap();
+        if !shared {
+            json["weather"]
+                .as_object_mut()
+                .unwrap()
+                .remove("shared_random");
+        }
+        let path = std::env::temp_dir().join(format!(
+            "oxide-weather-rand-{}-{shared}.json",
+            std::process::id()
+        ));
+        std::fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
+        let saved = load_tiles(&path, Some((40, 40))).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let other = erekir_test_world();
+        apply_loaded_wave_rules(&other, &saved);
+        restore_checkpoint(&other, saved.weather);
+        saved
+            .combat
+            .unwrap()
+            .restore_world(&other, saved.driver_bolts);
+        assert_eq!(other.game_state.extras.weather.read().shared_random, shared);
+        // Simulate earlier work between restore and the first weather event.
+        controller_intervals(&other);
+        combat.next_float();
+        combat.next_float();
+        schedule(&other, 1.);
+        let stream = if shared { &mut combat } else { &mut weather };
+        for _ in 0..3 {
+            stream.next_float();
+        }
+        let events = other.game_state.extras.weather.read();
+        assert_eq!(events.entries.len(), 1);
+        assert_eq!(events.random, stream.state());
+        drop(events);
+        assert_eq!(
+            controller_intervals(&other),
+            (combat.next_float() * 40., combat.next_float() * 60.)
+        );
+    }
 }

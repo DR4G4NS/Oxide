@@ -73,7 +73,7 @@ pub(crate) fn restore_entity(w: &DynamicWorld, id: i32, body: &[u8]) -> Result<(
         return Err(invalid());
     }
     if revision < 2 {
-        entry.wind = state.direction();
+        entry.wind = state.direction(&mut w.game_state.extras.destruction.lock().rand);
     }
     w.strategy.synced.add(Member::Weather(id));
     state.entries.push(entry);

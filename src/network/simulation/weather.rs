@@ -1,7 +1,6 @@
 //! Weather rules run before buildings sample the environment. Each live
 //! entity changes its opacity and affects units during the entity pass.
 use crate::{
-    engine::arc_rand::ArcRand,
     game::weather::{get, Weather, FADE, LIMIT},
     network::{
         combat::{avatar, unit_hit_size},
@@ -18,11 +17,8 @@ pub(crate) fn play(w: &DynamicWorld) {
     let mut rules = w.wave_rules.write();
     let mut state = w.game_state.extras.weather.write();
     *state = WeatherState::default();
-    let (s0, s1) = w.game_state.extras.rand_seeds();
-    if s0 != 0 || s1 != 0 {
-        state.random = (s0 as u64, s1 as u64);
-    }
-    let mut random = ArcRand::from_state(state.random.0, state.random.1);
+    let mut events = w.game_state.extras.destruction.lock();
+    let random = &mut events.rand;
     let mut order: Vec<_> = (0..rules.weather.len()).collect();
     for i in (0..order.len()).rev() {
         order.swap(i, random.below(i as u32 + 1) as usize);
@@ -40,15 +36,19 @@ fn spawn(w: &DynamicWorld, state: &mut WeatherState, id: i16, intensity: f32, li
     if state.entries.len() >= LIMIT {
         return;
     }
-    let wind = state.direction();
+    let wind = {
+        let mut events = w.game_state.extras.destruction.lock();
+        let wind = state.direction(&mut events.rand);
+        if state.free == 0 {
+            state.sample(&mut events.rand);
+        } else {
+            state.free -= 1
+        }
+        wind
+    };
     let Ok(frame) = encode_create_weather_frame(id, intensity, life, wind.0, wind.1) else {
         return;
     };
-    if state.free == 0 {
-        state.sample();
-    } else {
-        state.free -= 1
-    }
     let entity_id = w.next_entity_id();
     w.strategy.synced.add(Member::Weather(entity_id));
     state.entries.push(WeatherEntry {
@@ -94,14 +94,20 @@ pub(crate) fn schedule(w: &DynamicWorld, delta: f32) -> bool {
     for event in &mut rules.weather {
         event.cooldown -= delta;
         if (event.cooldown < 0. || event.always) && !state.active(event.id) {
+            // Weather consumes the same random stream as the unit
+            // controllers created later in this turn. A permanent
+            // event still draws its frequency, but skips duration.
+            let mut events = w.game_state.extras.destruction.lock();
             let duration = if event.always {
                 f32::INFINITY
             } else {
-                event.min_duration + state.sample() * (event.max_duration - event.min_duration)
+                event.min_duration
+                    + state.sample(&mut events.rand) * (event.max_duration - event.min_duration)
             };
             event.cooldown = duration
                 + (event.min_frequency
-                    + state.sample() * (event.max_frequency - event.min_frequency));
+                    + state.sample(&mut events.rand) * (event.max_frequency - event.min_frequency));
+            drop(events);
             spawn(w, &mut state, event.id, event.intensity, duration);
         }
     }

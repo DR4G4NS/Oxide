@@ -42,6 +42,13 @@ Valid handler: decode with limits → authenticate → delegate **without** hold
 
 [Unit aim](src/network/combat/aim.rs) drives the [weapon mounts](src/network/combat/mounts.rs) from the initialized catalog. Each mount advances its own reload, rotation and pending shots. The fixed volleys in `combat/projectiles/legacy.rs` and the older shared weapon clock in `combat/unit_combat/legacy.rs` compile only for regression tests that inject shots. Use [CheckVolleys](tools/inspect/CheckVolleys.java) and [CheckMounts](tools/inspect/CheckMounts.java) to compare the live path.
 
+A saved CommandAI takes precedence over the team's default provider.
+Controller reset consults the current rules again. A wave team's rebuild
+or assist order keeps CommandAI as its owner while BuilderAI delegates
+movement to FlyingAI or GroundAI. On a worker with a saved mining tile,
+the status pass charges the first tick. MinerAI takes over the remaining
+beam after that pass and can clear it immediately at a full core.
+
 CommandAI and LogicAI steer before changing elevation. Their weapons use the new height for firing permission. An explicit attack or the target acquired during patrol can bring a boosted unit down within range. The [landing check](src/network/units/terrain.rs) shares an index across these turns. MinerAI and BuilderAI also adjust height before firing. An early return, for example when a core is full or the leader stops building, preserves the current height. For a possessed unit, the network input checks the trigger at the height observed on receipt. The pilot then updates lift before weather and unit updates, including in the editor. Its weapons see the new height. Simultaneous landing requests use [player group order](src/network/simulation/teams/assignment.rs). Each pilot sees the heights set by earlier pilots.
 
 Flare, Horizon and Quad use the last displacement divided by the tick length to decide if the aircraft is moving fast enough to fire. Remote players supply velocity directly. A projectile can inherit the aircraft's velocity even when a collision changes its displacement. Horizon and Quad share one secondary target across their mounts. The controller retains the target while the two hit circles overlap. JSON checkpoints preserve this lock and the generation of the building.

@@ -41,6 +41,10 @@ pub(crate) struct WeatherState {
     /// the native pool samples one initial direction before the Call's
     /// wind is assigned. Reusing a released state skips that draw.
     pub random: (u64, u64),
+    /// Older JSON checkpoints had a private weather stream. Keep
+    /// spending that stream for games already in progress.
+    #[serde(default)]
+    pub shared_random: bool,
     pub free: usize,
     pub queued: usize,
 }
@@ -50,6 +54,7 @@ impl Default for WeatherState {
         Self {
             entries: vec![],
             random: ArcRand::new(0).state(),
+            shared_random: true,
             free: 0,
             queued: 0,
         }
@@ -71,14 +76,20 @@ impl WeatherState {
     pub fn active(&self, id: i16) -> bool {
         self.entries.iter().any(|entry| entry.weather_id == id)
     }
-    pub fn sample(&mut self) -> f32 {
-        let mut random = ArcRand::from_state(self.random.0, self.random.1);
+    pub fn sample(&mut self, shared: &mut ArcRand) -> f32 {
+        let mut legacy;
+        let random = if self.shared_random {
+            shared
+        } else {
+            legacy = ArcRand::from_state(self.random.0, self.random.1);
+            &mut legacy
+        };
         let value = random.next_float();
         self.random = random.state();
         value
     }
-    pub fn direction(&mut self) -> (f32, f32) {
-        let angle = self.sample() * std::f32::consts::TAU;
+    pub fn direction(&mut self, random: &mut ArcRand) -> (f32, f32) {
+        let angle = self.sample(random) * std::f32::consts::TAU;
         (crate::game::arc_cos(angle), crate::game::arc_sin(angle))
     }
 }

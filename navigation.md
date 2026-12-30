@@ -3447,7 +3447,11 @@ checks the 96 resulting events, including frequencies, durations and
 seeded cooldowns. Play resets the schedule with a shuffled copy. The
 [weather replay](tools/inspect/CheckWeather.java) then compares the world
 ticks, effect refreshes, packets and native reloads. A status can expire
-long before the weather event ends.
+long before the weather event ends. Each of the 21,840 steps also
+compares both words of the shared Arc generator before unit updates.
+Weather scheduling, wind and construction of a new weather entity can
+shift the next AI scan. Loading a JSON checkpoint from before the
+`shared_random` field retains its private weather stream.
 
 [CheckWeatherTurns](tools/inspect/CheckWeatherTurns.java) runs all six
 weather types over Dagger, Atrax and Flare. It compares movement, status
