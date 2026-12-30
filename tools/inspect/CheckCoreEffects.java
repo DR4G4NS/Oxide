@@ -34,9 +34,9 @@ final class CheckCoreEffects {
                 if(!p.isValidController() || u.getPlayer()!=p || !u.isAdded() || !u.spawnedByCore || u.elevation!=1)
                     throw new AssertionError("pilot setup "+type);
                 u.health=0.166f;
-                u.shield=mode==3?0.01f:mode==4?0.34f:0f;
+                u.shield=mode==3?0.01f:mode==4?0.34f:mode==8?30f:0f;
                 if(mode==2)u.apply(StatusEffects.overdrive,50f);
-                if(mode!=5)u.apply(StatusEffects.burning,mode==4?5f:2f);
+                if(mode<5 || mode==6)u.apply(StatusEffects.burning,mode==4?5f:2f);
                 if(mode==1)u.apply(StatusEffects.overdrive,50f);
                 Vars.net=trace.net;
                 for(int tick=1;tick<=60;tick++){
@@ -46,7 +46,12 @@ final class CheckCoreEffects {
                     Time.time=tick;
                     Vars.state.updateId++;
                     Vars.state.teams.updateTeamStats();
-                    if(mode>=5 && tick==1)u.damagePierce(0.666f);
+                    if((mode==5 || mode==6 || mode==9) && tick==1)u.damagePierce(0.666f);
+                    if(mode>=7 && tick==(mode==9?2:1)){
+                        u.apply(StatusEffects.wet,120f);
+                        u.apply(StatusEffects.shocked,60f);
+                    }
+                    if(mode>=7 && tick==5)u.unapply(StatusEffects.wet);
                     if(u.isAdded())u.update();
                     if(!u.dead && (p.dead() || u.getPlayer()!=p))throw new AssertionError("lost pilot "+trace.where);
                     int events=trace.net.sequence;
@@ -63,12 +68,13 @@ final class CheckCoreEffects {
                     trace.check("elevation",in.readFloat(),u.elevation);
                     trace.check("fire",in.readFloat(),u.getDuration(StatusEffects.burning));
                     trace.check("overdrive",in.readFloat(),u.getDuration(StatusEffects.overdrive));
+                    trace.check("wet",in.readFloat(),u.getDuration(StatusEffects.wet));
                 }
                 Vars.net=original;
                 cases++;
             }
         }finally{Vars.net=original;}
         System.out.println("Core effects cases="+cases+" deaths="+deaths+" removed="+removed+" present="+present);
-        if(cases!=42 || deaths!=30 || removed!=30 || present!=2388 || !trace.errors.isEmpty())throw new AssertionError(trace.errors);
+        if(cases!=60 || deaths!=42 || removed!=42 || present!=3408 || !trace.errors.isEmpty())throw new AssertionError(trace.errors);
     }
 }

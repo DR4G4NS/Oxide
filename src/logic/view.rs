@@ -870,40 +870,6 @@ impl<'a> WorldView<'a> {
         Some(id)
     }
 
-    /// Official ApplyEffectI: apply or unapply a status object on a unit object.
-    /// Duration is seconds (`* 60` ticks). Unknown effects no-op.
-    pub fn apply_effect(&self, clear: bool, status: i16, unit: &LVar, duration_seconds: f64) {
-        let LObject::Unit(id) = unit.objval else {
-            return;
-        };
-        if status <= 0 {
-            return;
-        }
-        let apply_to = |target: &mut dyn crate::network::units::StatusContainer| {
-            if clear {
-                let (effect_field, duration_field, statuses) = target.status_fields();
-                statuses.retain(|entry| entry.effect != status);
-                let (legacy, time) = crate::game::status::sync_legacy_view(statuses);
-                *effect_field = legacy;
-                *duration_field = time;
-            } else {
-                crate::network::units::apply_status_in_world(
-                    target,
-                    self.world,
-                    status,
-                    (duration_seconds as f32) * 60.0,
-                );
-            }
-        };
-        if let Some(mut enemy) = self.world.enemies.get_mut(&id) {
-            apply_to(&mut *enemy);
-            return;
-        }
-        if let Some(mut player) = self.world.players.get_mut(&id) {
-            apply_to(&mut *player);
-        }
-    }
-
     /// Official SpawnWaveI: `natural` runs `Logic.skipWave()`; otherwise
     /// spawn groups for the current wave at the given TILE coordinates
     /// without incrementing the wave counter.

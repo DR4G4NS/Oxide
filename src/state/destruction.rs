@@ -223,11 +223,18 @@ impl Destruction {
     }
 
     pub(crate) fn begin_descent(&mut self, id: i32) -> Option<Wreck> {
-        let index = self.wrecks.iter().position(|body| body.unit.id == id)?;
         debug_assert!(self.updating.is_none());
+        self.begin_fall_edit(id).map(|(_, body)| body)
+    }
+
+    pub(crate) fn begin_fall_edit(&mut self, id: i32) -> Option<(usize, Wreck)> {
+        if self.updating.is_some() {
+            return None;
+        }
+        let index = self.wrecks.iter().position(|body| body.unit.id == id)?;
         let body = self.wrecks.remove(index);
         self.updating = Some(body.clone());
-        Some(body)
+        Some((index, body))
     }
 
     pub(crate) fn finish_descent(&mut self, next: Option<Wreck>) {

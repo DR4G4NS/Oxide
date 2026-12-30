@@ -18,6 +18,53 @@ impl Wreck {
     }
 }
 
+impl DynamicWorld {
+    /// Privileged writes use the same detached turn as the controller.
+    /// Keep the last published frame visible while resolving a status or
+    /// a campaign unlock. A property edit must not reorder other impacts.
+    pub(crate) fn edit_falling_unit(
+        &self,
+        id: i32,
+        out: &dyn super::FrameEmit,
+        sets_health: bool,
+        write: impl FnOnce(&mut super::EnemyUnit) -> bool,
+    ) -> bool {
+        let queue = &self.game_state.extras.destruction;
+        let Some((index, mut flight)) = queue.lock().begin_fall_edit(id) else {
+            return false;
+        };
+        let mut body = flight.snapshot();
+        let changed = write(&mut body);
+        let mut killed = false;
+        if changed {
+            if flight.controller_active && body.health > 0. {
+                queue.lock().finish_descent(None);
+                self.enemies.insert(id, body);
+                return true;
+            }
+            killed = flight.controller_active && (sets_health || body.health < flight.health);
+            if killed {
+                flight.controller_active = false;
+            }
+            flight.health = body.health;
+            flight.shield = body.shield;
+            flight.vx = body.velocity_x;
+            flight.vy = body.velocity_y;
+            *flight.unit = body;
+        }
+        {
+            let mut queue = queue.lock();
+            queue.finish_descent(None);
+            let index = index.min(queue.wrecks.len());
+            queue.wrecks.insert(index, flight);
+        }
+        if killed {
+            super::super::damage::announce_death(out, id);
+        }
+        changed
+    }
+}
+
 fn hitbox(w: &Wreck) -> FallingHitbox {
     FallingHitbox {
         hittable: w.hittable,
@@ -180,7 +227,10 @@ fn advance_wreck(
     w.unit.elevation = w.elevation;
     // The live turn that triggered a death already ran this pass.
     // Subsequent turns continue to consume durations in entry order.
-    if !status_applied && (w.unit.status_effect >= 0 || !w.unit.statuses.is_empty()) {
+    // Even an empty pass fixes the multipliers for this turn. A processor
+    // writing an effect later sees the new duration at once, but its
+    // modifiers take effect only on the next turn.
+    if !status_applied {
         w.unit.health = w.health;
         w.unit.shield = w.shield;
         let kind = w.unit.unit_type;

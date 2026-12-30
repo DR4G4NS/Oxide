@@ -1727,12 +1727,22 @@ JSON restarts before ticks 6, 23 and 41. Run `cargo test --locked --lib
 wrecks::restart::effects -- --test-threads=1`.
 
 The same probe runs [CheckCoreEffects](tools/inspect/CheckCoreEffects.java)
-with a registered pilot and the six core ships. Seven damage sequences
-per hull cover shields, effect order and direct hits. The four JARs each
-check 2,520 turns, 2,388 visible bodies, 30 deaths and 30 removals before
+with a registered pilot and the six core ships. Ten sequences per hull
+cover shields, effect order, direct hits and the reaction of wet units to
+shock before and after a kill. The four JARs each check 3,600 turns,
+3,408 visible bodies, 42 deaths and 42 removals before
 any respawn. Rust checks each unit ID for duplicates and the dead profile
 for zero health. Run `cargo test --locked --lib avatar_status_tests --
 --test-threads=1`.
+
+[CheckFlightProperties](tools/inspect/CheckFlightProperties.java) runs
+16 processor programs on six aircraft. Each profile checks 6,816 frames
+and 96 removals. In `status false wet plane 2` only 160.9 treats `wet` as
+a content name. Both versions resolve `@status-wet`. Across these cases
+160.9 emits 63 deaths and shows 156 frames with positive health on a
+live unit. The 160.5 counts are 58 and 324. Each trajectory also runs
+in Rust with JSON restarts before steps 4, 8, 19 and 34. Run
+`cargo test --locked --lib wrecks::restart::control::properties -- --test-threads=1`.
 
 [CheckFallingFreight](tools/inspect/CheckFallingFreight.java) compares
 45 descents across nine types. A privileged processor still has a reference

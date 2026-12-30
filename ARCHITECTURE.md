@@ -113,6 +113,14 @@ the death flag is clear. A restored hull that recovers above zero before
 another kill finishes its turn in the same slot and resumes live updates
 on the next frame.
 
+A world processor with a unit reference can still use `setprop` and
+`status` during the descent. The body leaves the impact queue for the
+write and returns at the same position. A positive health write can
+restore a controller loaded from MSAV. Once the processor has caused
+a death, even a second instruction in the same program sees the dead
+body. The new status durations are visible before the next unit turn
+applies their modifiers.
+
 The core ship uses the same status pass. On a lethal hit its falling body
 keeps the resulting health, including overkill or a later heal. The profile
 waits for respawn with zero health. Only an in-progress group turn advances

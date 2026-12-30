@@ -2,6 +2,7 @@
 //! reload that retains the aircraft but has lost its transient death flag.
 mod entry;
 mod freight;
+mod properties;
 mod tasks;
 use super::*;
 use crate::{

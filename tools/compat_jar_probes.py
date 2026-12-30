@@ -1580,6 +1580,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_FALL_EFFECTS", [
             "status_deaths_retire_core_ships_once_even_after_a_later_heal",
             "falling_statuses_expire_damage_heal_and_preserve_order_through_restart",
+            "world_processor_writes_follow_the_aircraft_until_impact",
         ], "CheckFallingEffects", f"OK falling effects build={target.build} cases=78")
         fixture_probe(jar_path, tmp_path, "OXIDE_FALL_LOADER", [
             "manifold_tether_observes_original_loader_through_death_and_native_descent",
