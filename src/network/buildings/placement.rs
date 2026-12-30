@@ -51,11 +51,8 @@ pub(super) fn after_creation(world: &DynamicWorld, position: i32, initial_config
 /// Rebuild this building's own proximity order. Neighbours keep their
 /// existing port order. The rotated block wakes before its friendly peers.
 pub(crate) fn after_rotation(world: &DynamicWorld, tile: &crate::network::world::DynamicTile) {
-    use super::router::{proximity, Router};
-    if matches!(tile.block, 270 | 439)
-        || Router::tracks(tile.block)
-        || crate::network::economy::heat::contacts::stores_order(tile.block)
-    {
+    use super::router::proximity;
+    if proximity::tracks(tile.block) {
         proximity::initialize(world, tile, None);
     }
     let buildings = &world.game_state.extras.buildings;

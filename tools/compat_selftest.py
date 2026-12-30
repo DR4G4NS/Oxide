@@ -1104,18 +1104,27 @@ def test_active_catalog() -> None:
         check("other cases keep the normal test profile",
               "--config" not in probes.fixture_command("another_test"))
         build = current_build()
-        for mode, reported, turns, accepted in (
-                ("all", 114, 114, True), ("all", 1, 114, False), ("all", 114, 1, False),
-                ("maps/default/canyon.msav", 1, 1, True),
-                ("maps/default/canyon.msav", 114, 1, False),
-                ("maps/default/canyon.msav", 1, 114, False)):
+        for mode, reported, turns, identities, accepted in (
+                ("all", 114, 114, None, True), ("all", 1, 114, None, False), ("all", 114, 1, None, False),
+                ("maps/default/canyon.msav", 1, 1, None, True),
+                ("maps/default/canyon.msav", 114, 1, None, False),
+                ("maps/default/canyon.msav", 1, 114, None, False),
+                ("all", 114, 114, 114, True), ("all", 114, 114, 113, False),
+                ("maps/default/canyon.msav", 1, 1, 114, False),
+                ("maps/default/canyon.msav", 1, 1, 1, True)):
             os.environ["OXIDE_ACTIVE_CHECKPOINTS"] = mode
+            if identities is None:
+                os.environ.pop("OXIDE_OBSERVED_IDENTITIES", None)
+            else:
+                os.environ["OXIDE_OBSERVED_IDENTITIES"] = "recorded/identities"
             expected = 114 if mode == "all" else 1
             output = [subprocess.CompletedProcess([], 0, "1 passed; 0 failed", "")]
-            for count, simulated in ((expected, expected), (reported, turns)):
+            for count, simulated, matched in ((expected, expected, expected), (reported, turns, identities)):
                 message = f"OK active catalog build={build} maps={count} tiles=1\nchecked"
                 output.append(subprocess.CompletedProcess([], 0, message, ""))
                 clocks = f"OK catalog turns build={build} maps={simulated} ticks={simulated * 420} deployments=0"
+                if identities is not None:
+                    clocks += f" verifiedIdentities={matched}"
                 output.append(subprocess.CompletedProcess([], 0, clocks, ""))
             passed = True
             with patch.object(subprocess, "run", side_effect=output), contextlib.redirect_stdout(io.StringIO()), \
@@ -1125,7 +1134,7 @@ def test_active_catalog() -> None:
                                          "CheckCatalog", "checked", server=Path("server"), build=build)
                 except SystemExit:
                     passed = False
-            check(f"active catalog {mode} validates server saves {reported} and turns {turns}", passed == accepted)
+            check(f"active catalog {mode} saves {reported}, turns {turns}, identities {identities}", passed == accepted)
 
 
 def test_jar_shards() -> None:

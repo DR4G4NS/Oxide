@@ -225,6 +225,35 @@ coordinate and initial value before tick one. Leave this variable unset
 for an unmodified load. These reports are observations. Their differences
 are separate from the deployment and clock assertions above.
 
+To isolate the order of pre-existing neighbours, record an independent
+JAR run and then repeat it with the same initial building identities.
+Both runs keep the standard save, join and simulation checks. For example,
+run these commands from the repository root.
+
+```sh
+(
+  export CARGO_INCREMENTAL=0 OXIDE_MATCH_PROJECTORS=1 OXIDE_RECORD_IDENTITIES=1
+  export OXIDE_ACTIVE_CHECKPOINTS=maps/serpulo/geothermalStronghold.msav
+  OXIDE_PRODUCTION_REPORT=target/natural-ports \
+    bash tools/compat_jar_gate.sh --shard maps --server-jar .cache/mindustry/server-160.9.jar
+  OXIDE_PRODUCTION_REPORT=target/replayed-ports \
+    OXIDE_OBSERVED_IDENTITIES=target/natural-ports/160.9-desktop/identities \
+    bash tools/compat_jar_gate.sh --shard maps --server-jar .cache/mindustry/server-160.9.jar
+)
+```
+
+Use `--previous` and replace both version strings for 160.5. For the
+entire catalog set `OXIDE_ACTIVE_CHECKPOINTS=all` on both passes. Keep
+the same JDK and JVM options. The first run writes a sorted table of
+building positions and identity hashes to `identities/<index>.bin` for
+each edition. The [Rust replay](src/logic/tests/terrain_save/identities.rs)
+checks the profile, map, count and key uniqueness, then rebuilds contacts
+before tick one. It gets no transfer outcomes, simulation state or sorted
+neighbour lists from Java. Both JARs must reproduce the identity tables
+byte for byte. A different draw fails this diagnostic. Check
+`verifiedIdentities` against the selected map count. Neither the tables
+nor the comparison flags affect the server executable.
+
 [CheckChains](tools/inspect/CheckChains.java) and
 [CheckSleeping](tools/inspect/CheckSleeping.java) compare 311,040 and
 56,160 building turns with each JAR. Rust serializes and restores the

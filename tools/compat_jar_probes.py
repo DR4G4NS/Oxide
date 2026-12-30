@@ -99,6 +99,8 @@ def check_fixture(jar: Path, directory: Path, env_key: str, tests: list[str],
     if probe == "CheckCatalog":
         env["OXIDE_CATALOG_PROFILE"] = build
         if "OXIDE_ACTIVE_CHECKPOINTS" in env:
+            if env.get("OXIDE_RECORD_IDENTITIES") == "1" and not env.get("OXIDE_PRODUCTION_REPORT"):
+                fail("recording contact identities requires OXIDE_PRODUCTION_REPORT")
             count = 114 if env["OXIDE_ACTIVE_CHECKPOINTS"] == "all" else 1
             required.append(f"OK active catalog build={build} maps={count} ")
     if env_key == "OXIDE_BASE_FIXTURES":
@@ -159,7 +161,9 @@ def check_fixture(jar: Path, directory: Path, env_key: str, tests: list[str],
                 command.append(str(Path(report).resolve() / f"{build}-{edition}"))
             turns = subprocess.run(command, capture_output=True, text=True)
             expected = f"OK catalog turns build={build} maps={count} ticks={count * 420} "
-            if turns.returncode or expected not in turns.stdout:
+            observed = "OXIDE_OBSERVED_IDENTITIES" in env
+            matched = f"verifiedIdentities={count}" in turns.stdout.split()
+            if turns.returncode or expected not in turns.stdout or (observed and not matched):
                 fail(f"{edition} CheckCatalogTurns failed:\n{turns.stdout}\n{turns.stderr}")
             print(f"[{edition}] {turns.stdout.strip()}")
         if readback_key:

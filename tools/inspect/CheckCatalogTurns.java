@@ -93,7 +93,7 @@ public final class CheckCatalogTurns {
         var production = args.length > 1 ? new TraceCatalogProduction() : null;
         var spawns = new ArrayList<Short>();
         Events.on(UnitSpawnEvent.class, event -> spawns.add(event.unit.type.id));
-        int checked = 0, deployed = 0, ships = 0, projectors = 0;
+        int checked = 0, deployed = 0, ships = 0, projectors = 0, verified = 0;
         for (int i = 0; i < paths.size(); i++) {
             if (!selection.equals("all") && !selection.equals(paths.get(i))) continue;
             try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(root.resolve(i + ".turns"))))) {
@@ -104,6 +104,12 @@ public final class CheckCatalogTurns {
                 Vars.player = Player.create();
                 CheckWorldSave.load(root.resolve(i + ".msav"));
                 Vars.player = null;
+                Path identity = root.resolve(i + ".identities");
+                boolean recording = production != null && "1".equals(System.getenv("OXIDE_RECORD_IDENTITIES"));
+                if (recording || Files.exists(identity)) {
+                    Path out = recording ? Path.of(args[1], "identities", i + ".bin") : null;
+                    verified += TraceCatalogProduction.contacts(identity, out, paths.get(i));
+                }
                 if ("1".equals(System.getenv("OXIDE_MATCH_PROJECTORS")))
                     projectors += TraceCatalogProduction.matchCharges(root.resolve(i + ".charges"), (i + 1L) * 5);
                 Vars.state.set(GameState.State.playing);
@@ -127,6 +133,6 @@ public final class CheckCatalogTurns {
         if (production != null) production.write(Path.of(args[1]), root, paths);
         System.out.println("OK catalog turns build=" + Version.buildString() + " maps=" + checked
             + " ticks=" + (checked * 420) + " deployments=" + deployed + " coreShips=" + ships
-            + " matchedProjectors=" + projectors);
+            + " matchedProjectors=" + projectors + " verifiedIdentities=" + verified);
     }
 }

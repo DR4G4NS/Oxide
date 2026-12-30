@@ -1,3 +1,5 @@
+mod identities;
+
 use super::*;
 use crate::{
     engine::{msav_roundtrip as save, world_stream},
@@ -318,6 +320,10 @@ fn save_running_map(
     let seed = (index as i64 + 1) * 5;
     if std::env::var("OXIDE_MATCH_PROJECTORS").as_deref() == Ok("1") {
         write("charges", match_projector_charges(world, seed));
+    }
+    if let Some(dir) = std::env::var_os("OXIDE_OBSERVED_IDENTITIES") {
+        let data = identities::restore(world, index, name, std::path::Path::new(&dir));
+        write("identities", data);
     }
     let state = &world.game_state.extras;
     state.destruction.lock().rand = crate::engine::arc_rand::ArcRand::new(seed);

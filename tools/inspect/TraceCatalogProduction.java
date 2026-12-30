@@ -11,6 +11,41 @@ import mindustry.world.blocks.units.UnitFactory.UnitFactoryBuild;
 
 /** Optional observations at tick 420. Preserve both sides even when identities or random phases differ. */
 final class TraceCatalogProduction {
+    // Collect inputs to ObjectSet without exporting the proximity order.
+    // A sorted position key is stable across the original and replay worlds.
+    static byte[] identities(String name) throws IOException {
+        var rows = new TreeMap<Integer, Integer>();
+        for (var tile : Vars.world.tiles) {
+            if (tile.isCenter() && tile.build != null) {
+                rows.put(tile.pos(), System.identityHashCode(tile.build));
+            }
+        }
+        var bytes = new ByteArrayOutputStream();
+        try (var data = new DataOutputStream(bytes)) {
+            data.writeUTF(mindustry.core.Version.buildString());
+            data.writeUTF(name);
+            data.writeInt(rows.size());
+            for (var row : rows.entrySet()) {
+                data.writeInt(row.getKey());
+                data.writeInt(row.getValue());
+            }
+        }
+        return bytes.toByteArray();
+    }
+
+    static int contacts(Path file, Path out, String name) throws IOException {
+        var actual = identities(name);
+        boolean replay = Files.exists(file);
+        if (replay && !Arrays.equals(actual, Files.readAllBytes(file))) {
+            throw new AssertionError("different initial building identities on " + name);
+        }
+        if (out != null) {
+            Files.createDirectories(out.getParent());
+            Files.write(out, actual);
+        }
+        return replay ? 1 : 0;
+    }
+
     static int matchCharges(Path file, long seed) throws IOException {
         var expected = new TreeMap<Integer, Float>();
         for (var tile : Vars.world.tiles) {
