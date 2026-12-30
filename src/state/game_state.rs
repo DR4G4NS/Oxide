@@ -12,6 +12,11 @@ use std::sync::Arc;
 pub(crate) enum BuilderLead {
     Player(i32),
     Unit(i32),
+    #[serde(skip)]
+    Tower {
+        position: i32,
+        generation: u64,
+    },
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default)]
@@ -42,7 +47,7 @@ pub(crate) struct BuilderState {
     pub assist_scan: f32,
     pub primary: Option<BuilderLead>,
     pub blueprint: Option<i32>,
-    pub player: Option<i32>,
+    pub player: Option<BuilderLead>,
     pub retreat: super::weapons::Support,
     pub boosting: Option<bool>,
 }

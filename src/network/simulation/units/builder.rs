@@ -1,6 +1,6 @@
 //! Builders perform work on their previous plan before looking
 //! for a leader, returning to safety or choosing the next team blueprint.
-mod leaders;
+pub(crate) mod leaders;
 pub(crate) mod prebuild;
 use super::*;
 use crate::{
@@ -483,30 +483,24 @@ fn work_order(
     };
     let mut moving = false;
     let mut lost = false;
-    let player = state
+    let mut player = state
         .player
-        .and_then(|id| leaders::tracked(world, u.team, id));
-    if player.is_none() {
-        state.player = None;
-    }
+        .and_then(|lead| leaders::lookup(world, u.team, lead));
+    state.player = player.as_ref().map(|lead| lead.lead);
     // The chosen pilot can start a new plan between idle scans, even
     // while the assistant is still copying another builder.
-    let retained;
-    let leader = if player.as_ref().is_some_and(|lead| lead.plan.is_some()) {
-        player.as_ref()
-    } else {
-        retained = state
+    let leader = player.take_if(|lead| lead.plan.is_some()).or_else(|| {
+        state
             .primary
-            .and_then(|lead| leaders::lookup(world, u.team, lead));
-        retained.as_ref()
-    };
-    state.primary = leader.map(|lead| lead.lead);
+            .and_then(|lead| leaders::lookup(world, u.team, lead))
+    });
+    state.primary = leader.as_ref().map(|lead| lead.lead);
     if let Some(leader) = leader {
         state.retreat.retreat = 0.;
         state.blueprint = None;
         u.build_plans.clear();
-        if let Some(plan) = leader.plan.as_ref() {
-            u.build_plans.push(plan.clone());
+        if let Some(plan) = leader.plan {
+            u.build_plans.push(plan);
         } else {
             state.primary = None;
             lost = true;

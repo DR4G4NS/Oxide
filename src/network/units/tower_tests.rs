@@ -488,6 +488,13 @@ fn tower_helper(rate: f32, local: f32, data: &mut Vec<u8>) {
     place(&w, POS, 252, 1);
     *w.game_state.core_items.write() = vec![500; 22];
     w.wave_rules.write().enemy_core_build_radius = 0.;
+    let mut avatar =
+        super::respawn::fresh_profile(&w, 1, actor.id, actor.unit_id, actor.uuid.clone());
+    avatar.x = actor.x;
+    avatar.y = actor.y;
+    avatar.core_kind = Some(35);
+    w.players.insert(actor.unit_id, avatar);
+    w.register_unit_group(actor.unit_id);
     w.player_sessions.insert(actor.unit_id, actor.clone());
     let events = Frames::default();
     let power = HashMap::from([(POS, 1.)]);

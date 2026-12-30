@@ -3,12 +3,10 @@
 //! ability to start work during the same update.
 use super::{
     base::set_liquid,
-    construction::{
-        active_player_plan, building_world_center, dynamic_at, effective_block, is_construct_block,
-        remove_team_plan, work,
-    },
+    construction::{building_world_center, dynamic_at, is_construct_block, remove_team_plan, work},
     data::BuildingData,
 };
+use crate::state::game_state::BuilderLead;
 use crate::{
     game::{
         arc_angle,
@@ -21,8 +19,8 @@ use crate::{
         codec::{Reads, Writes},
         economy::{building_heal_suppressed, items_for_team, stored_liquid_amount},
         outbound::FrameEmit,
-        simulation::units::finish_ai_reconstruction,
-        units::{controlling_session_for_building, StatusContainer},
+        simulation::units::{builder::leaders, finish_ai_reconstruction},
+        units::controlling_session_for_building,
         wire::{auth::player_team, persistence::outbound_typeio_object},
         world::{
             BuilderRef, ControlledUnit, DynamicTile, DynamicWorld, SessionPlayer, UnitBuildPlan,
@@ -41,12 +39,6 @@ const NITROGEN: i16 = 9;
 const FLOW: f32 = 3. / 60.;
 const SCAN: f32 = 15.;
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-enum Lead {
-    Player(i32),
-    Unit(i32),
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Tower {
     rotation: f32,
@@ -59,7 +51,7 @@ pub struct Tower {
     scan: f32,
     #[serde(default)]
     break_scan: f32,
-    following: Option<Lead>,
+    following: Option<BuilderLead>,
     blueprint: Option<i32>,
     plans: Vec<UnitBuildPlan>,
     updating: bool,
@@ -142,6 +134,19 @@ pub(crate) fn plan_position(t: &DynamicTile) -> Option<i32> {
     Tower::get(t)?.plans.first().map(|p| p.position)
 }
 
+/// The embedded unit keeps its plan across a power cut. An existing
+/// follower still reads it even when the tower cannot accept new work.
+pub(crate) fn builder_plan(t: &DynamicTile) -> Option<(i16, Option<UnitBuildPlan>)> {
+    if t.block != BLOCK || t.health <= 0. {
+        return None;
+    }
+    let plan = Tower::get(t)
+        .filter(|tower| tower.updating)
+        .and_then(|tower| tower.plans.first())
+        .cloned();
+    Some((BUILDER, plan))
+}
+
 pub(crate) fn sample(t: &DynamicTile) -> f32 {
     Tower::get(t).map_or(0., |s| s.efficiency)
 }
@@ -176,12 +181,20 @@ pub(crate) fn pilot(w: &DynamicWorld, pos: i32, p: &SessionPlayer) -> Option<Dyn
     .then_some(tile)
 }
 
+pub(crate) fn credit(w: &DynamicWorld, pos: i32) -> f32 {
+    w.tiles
+        .get(&pos)
+        .and_then(|t| Tower::get(&t).map(|s| s.credit))
+        .unwrap_or_default()
+}
+
 pub(crate) fn receive(
     w: &DynamicWorld,
     pos: i32,
     p: &SessionPlayer,
     plans: &[UnitBuildPlan],
     updating: bool,
+    credit: Option<f32>,
 ) {
     let Some(snapshot) = pilot(w, pos, p) else {
         return;
@@ -193,6 +206,9 @@ pub(crate) fn receive(
         .cloned()
         .collect();
     tower.updating = updating;
+    if let Some(value) = credit {
+        tower.credit = value;
+    }
     tower.blueprint = None;
     tower.following = None;
     if let Some(mut t) = w
@@ -375,64 +391,6 @@ fn blueprint(w: &DynamicWorld, t: &DynamicTile, range: f32) -> Option<UnitBuildP
     None
 }
 
-fn lead_plan(w: &DynamicWorld, t: &DynamicTile, id: Lead) -> Option<(f32, f32, UnitBuildPlan)> {
-    match id {
-        Lead::Player(id) => {
-            let session = w.player_sessions.get(&id)?.clone();
-            if session.controlled_unit != ControlledUnit::Core {
-                return None;
-            }
-            Some((
-                session.x,
-                session.y,
-                active_player_plan(w, t.team, &session)?,
-            ))
-        }
-        Lead::Unit(id) => {
-            let u = w.enemies.get(&id)?.clone();
-            if u.team != t.team || u.health <= 0. || !u.update_building {
-                return None;
-            }
-            let plan = u.build_plans.first()?;
-            let stats = unit_stats(u.unit_type)?;
-            let block = if plan.breaking {
-                effective_block(w, plan.position)
-            } else {
-                plan.block
-            };
-            let (x, y) = building_world_center(plan.position, block);
-            if stats.build_speed <= 0.
-                || u.status_aggregate().build_speed <= 0.
-                || (!work::unrestricted(w) && !within(u.x, u.y, x, y, stats.build_range))
-            {
-                return None;
-            }
-            Some((u.x, u.y, plan.clone()))
-        }
-    }
-}
-
-fn follow(w: &DynamicWorld, t: &DynamicTile, range: f32) -> Option<Lead> {
-    let mut players: Vec<_> = w.player_sessions.iter().map(|p| *p.key()).collect();
-    players.sort_unstable();
-    players
-        .into_iter()
-        .map(Lead::Player)
-        .chain(w.active_unit_ids().into_iter().map(Lead::Unit))
-        .find(|&lead| {
-            let Some((x, y, p)) = lead_plan(w, t, lead) else {
-                return false;
-            };
-            if !nearby(t, x, y, range) {
-                return false;
-            }
-            dynamic_at(w, p.position).is_some_and(|site| {
-                let (sx, sy) = center(&site);
-                is_construct_block(site.block) && nearby(t, sx, sy, range)
-            })
-        })
-}
-
 impl Tower {
     /// A pilot can dismantle a site that was being rebuilt. The tower
     /// checks for this conflict every 30 ticks, independently of acquisition.
@@ -463,7 +421,7 @@ impl Tower {
         if let Some(id) = self.following {
             self.plans.clear();
             self.blueprint = None;
-            if let Some((_, _, p)) = lead_plan(w, t, id) {
+            if let Some(p) = leaders::lookup(w, t.team, id).and_then(|leader| leader.plan) {
                 self.plans.push(p);
             } else {
                 self.following = None;
@@ -493,7 +451,10 @@ impl Tower {
                     self.plans.push(p);
                 }
             } else {
-                self.following = follow(w, t, range);
+                self.following = leaders::at_site(w, t.team, center(t), range, None, |site| {
+                    let (sx, sy) = center(site);
+                    nearby(t, sx, sy, range)
+                });
             }
         }
     }
@@ -562,7 +523,7 @@ pub(super) fn live_turn(
     power: f32,
 ) -> bool {
     let controller = controlling_session_for_building(w, t.position);
-    let mut changed = tick(w, out, t, dt, power, controller.is_some());
+    let mut changed = tick(w, out, t, dt, power, controller.as_ref());
     if let Some(pilot) = controller {
         changed |= super::construction::player_turn(w, out, &pilot, dt);
     }
@@ -575,7 +536,7 @@ fn tick(
     t: &DynamicTile,
     dt: f32,
     power: f32,
-    controlled: bool,
+    pilot: Option<&SessionPlayer>,
 ) -> bool {
     let Some(stats) = unit_stats(BUILDER) else {
         return false;
@@ -621,8 +582,21 @@ fn tick(
     s.warmup += (goal - s.warmup) * (0.1 * dt).clamp(0., 1.);
     s.multiplier = potential * t.modifiers.time_scale;
     let mut changed = before != after;
-    if controlled {
-        // The player queue owns work credit while possessed.
+    if let Some(pilot) = pilot {
+        // The embedded unit is already updating before the first input
+        // arrives. Once attached, the queue advances the same timer.
+        let attached = w
+            .strategy
+            .player_plans
+            .get(&pilot.unit_id)
+            .is_some_and(|q| {
+                q.player == pilot.id
+                    && q.body == BuilderRef::Building(t.position)
+                    && q.team == t.team
+            });
+        if !attached && s.updating && s.multiplier > 0. {
+            s.credit = (s.credit + dt).min(10.);
+        }
         s.following = None;
         s.blueprint = None;
     } else {
@@ -674,7 +648,7 @@ pub(crate) fn advance(
                 &t,
                 dt.max(0.),
                 power.get(&key).copied().unwrap_or(0.),
-                controlling_session_for_building(w, t.position).is_some(),
+                controlling_session_for_building(w, t.position).as_ref(),
             );
         }
     }

@@ -15,6 +15,10 @@ pub(super) fn receive(
     updating: bool,
 ) {
     let body = session_builder_ref(player);
+    let initial = match player.controlled_unit {
+        ControlledUnit::Building(pos) => crate::network::buildings::build_tower::credit(world, pos),
+        _ => 0.,
+    };
     let mut row = world
         .strategy
         .player_plans
@@ -26,7 +30,7 @@ pub(super) fn receive(
         body,
         team,
         updating,
-        credit: if same { row.credit } else { 0. },
+        credit: if same { row.credit } else { initial },
         plans,
         ..Default::default()
     };
@@ -254,9 +258,9 @@ fn advance_one(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32, id: i32) -
         crate::network::buildings::plans::detach_player_plans(world, id, queue.player);
         return false;
     }
-    let Some(body) = player::Builder::resolve(world, &actor, team) else {
-        return false;
-    };
+    // BuilderComp validates even during a power outage. If a helper
+    // completed the plan, followers must see an empty queue this turn.
+    let builder = player::Builder::resolve(world, &actor, team).filter(|_| queue.updating);
     queue.plans.retain(|p| replacement::pending(world, team, p));
     actor.active_plans.retain(|key| {
         queue
@@ -264,7 +268,7 @@ fn advance_one(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32, id: i32) -
             .iter()
             .any(|p| *key == (p.breaking, p.position, p.block))
     });
-    if queue.updating {
+    if builder.is_some() {
         queue.credit += delta;
         queue.credit = if queue.credit.is_finite() {
             queue.credit.min(10.)
@@ -272,7 +276,7 @@ fn advance_one(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32, id: i32) -
             0.
         };
     }
-    if queue.updating && !queue.plans.is_empty() {
+    if let Some(body) = builder.filter(|_| !queue.plans.is_empty()) {
         let rules = world.wave_rules.read().clone();
         let unlimited = construction_is_instant(world);
         let instant = unlimited && rules.instant_build;
@@ -294,7 +298,13 @@ fn advance_one(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32, id: i32) -
             }
         }
     }
-    sync_unit_build_plans(world, &actor, &queue.plans, queue.updating);
+    sync_unit_build_plans(
+        world,
+        &actor,
+        &queue.plans,
+        queue.updating,
+        Some(queue.credit),
+    );
     if let Some(mut session) = world
         .player_sessions
         .get_mut(&id)

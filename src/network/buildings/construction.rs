@@ -528,7 +528,7 @@ pub(crate) fn apply_build_plans(
 
         accepted.push(plan.clone());
     }
-    sync_unit_build_plans(world, player, &accepted, update_building);
+    sync_unit_build_plans(world, player, &accepted, update_building, None);
     if world.player_sessions.contains_key(&player.unit_id) {
         queue::receive(world, player, team, accepted, update_building);
         return Ok(());

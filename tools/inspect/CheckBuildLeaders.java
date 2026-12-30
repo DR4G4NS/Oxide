@@ -12,6 +12,7 @@ import mindustry.entities.units.BuildPlan;
 import mindustry.game.*;
 import mindustry.gen.*;
 import mindustry.world.*;
+import mindustry.world.blocks.defense.BuildTurret.BuildTurretBuild;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 import mindustry.world.blocks.ConstructBlock.ConstructBuild;
 
@@ -75,8 +76,15 @@ final class CheckBuildLeaders {
         return bytes.toByteArray();
     }
 
+    static void supply(BuildTurretBuild tower,float power){
+        tower.power.status=power;
+        tower.liquids.set(Liquids.nitrogen,10f);
+        tower.updateConsumption();
+        tower.updateTile();
+    }
+
     static void run(DataInputStream in,int kind,int mode)throws Exception{
-        boolean dismantle=mode==1||mode==7||mode==9;
+        boolean dismantle=mode==1||mode==7||mode==9||mode==11||mode==13;
         boolean conflict=mode>=4&&mode<=6;
         var team=Team.sharded;
         var core=arena(team);
@@ -87,16 +95,28 @@ final class CheckBuildLeaders {
         var plans=team.data().plans;
         if(conflict)plans.addLast(new Teams.BlockPlan(tile.x,tile.y,(short)0,wall,null));
 
-        var lead=(mode>=8?UnitTypes.poly:UnitTypes.alpha).create(team);
-        lead.id=in.readInt();
-        lead.set(mode==5?170f:580f,510f);
-        lead.add();
-        lead.updateLastPosition();
+        Unit lead;
+        BuildTurretBuild tower=null;
+        int source=in.readInt();
+        if(mode>=10){
+            var site=Vars.world.tile(64,64);
+            if(source!=site.pos())throw new AssertionError("tower origin");
+            site.setBlock(Blocks.buildTower, team, 0);
+            tower=(BuildTurretBuild)site.build;
+            lead=tower.unit();
+        }else{
+            lead=(mode>=8?UnitTypes.poly:UnitTypes.alpha).create(team);
+            lead.id=source;
+            lead.set(mode==5?170f:580f,510f);
+            lead.add();
+            lead.updateLastPosition();
+        }
         var player=Player.create();
         player.team(team);
         player.unit(lead);
         player.set(lead.x,lead.y);
         player.add();
+        if(tower!=null)supply(tower,1f);
         var u=Vars.content.unit(kind).create(team);
         u.id=in.readInt();
         u.set(mode==7?392f:529f,401f);
@@ -124,12 +144,13 @@ final class CheckBuildLeaders {
             // In conflict cases the request is visible before the player
             // contributes. This separates AI cancellation from demolition.
             var previous=tile.build instanceof ConstructBuild b?b:null;
-            if(!conflict)lead.updateBuildLogic();
+            if(tower!=null)supply(tower,mode>=12&&t>=20&&t<70?0f:1f);
+            else if(!conflict)lead.updateBuildLogic();
             if(t==1)arc.math.Mathf.rand.setSeed(1111);
             u.update();
             CheckAssistOrders.tick=t;
             CheckAssistOrders.sample(in,u,tile,core);
-            if(t==60||t==360){
+            if(tower==null&&(t==60||t==360)){
                 try {
                     CheckPlayerSites.snapshot(in,tile,tile.build instanceof ConstructBuild b?b:null);
                 } catch(AssertionError e) {
@@ -162,13 +183,14 @@ final class CheckBuildLeaders {
         }
         if(tile.block()==(dismantle||mode==3?Blocks.air:wall))goals++;
         player.remove();
-        if(lead.isAdded())lead.remove();
+        if(tower!=null)tower.remove();
+        else if(lead.isAdded())lead.remove();
         u.remove();
         core.remove();
         if(tile.build!=null)tile.build.remove();
     }
 
-    static int other;
+    static int other, towers;
     static void contest(DataInputStream in, int i)throws Exception{
         var team=Team.sharded;
         var core=arena(team);
@@ -212,6 +234,22 @@ final class CheckBuildLeaders {
         var nearest=candidates[0];
         for(var worker:candidates)if(worker.dst2(u)<nearest.dst2(u))nearest=worker;
         if(nearest!=ai.following)other++;
+
+        var site=Vars.world.tile(64,64);
+        site.setBlock(Blocks.buildTower,team,0);
+        var tower=(BuildTurretBuild)site.build;
+        for(int t=0;t<2;t++){
+            Time.time+=1f;
+            supply(tower,1f);
+        }
+        int choice=tower.unit().buildPlan()==null?-1:tower.unit().buildPlan().tile().pos();
+        int expected=in.readInt();
+        if(choice!=-1)towers++;
+        if(choice!=expected){
+            CheckAssistOrders.errors++;
+            System.err.println("tower contest "+i+" Oxide="+expected+" JAR="+choice);
+        }
+        tower.remove();
         u.remove();
         for(var worker:candidates){
             worker.buildPlan().tile().build.remove();
@@ -275,7 +313,7 @@ final class CheckBuildLeaders {
         delegate.setAccessible(true);
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(folder.resolve("lead-orders.bin"))))){
             for(int kind:new int[]{5,21,22,24,36})
-                for(int mode=0;mode<10;mode++)run(in,kind,mode);
+                for(int mode=0;mode<14;mode++)run(in,kind,mode);
             for(int i=0;i<72;i++)contest(in,i);
             for(int kind:new int[]{35,36,37,58,59,60})
                 for(int seed:new int[]{1,2,3,7,21,322,1111,1609})
@@ -283,10 +321,10 @@ final class CheckBuildLeaders {
             if(in.read()!=-1)throw new AssertionError("trailing pilot data");
         }
         System.out.println("Builder pilots samples="+samples+" locked="+locked+" breaking="+breaking+
-            " goals="+goals+" cancelled="+conflicts+" contests=72 nonNearest="+other+
+            " goals="+goals+" cancelled="+conflicts+" contests=72 nonNearest="+other+" towers="+towers+
             " snapshots="+CheckPlayerSites.snapshots+" packets="+packets+" players="+credited+" scans="+scans+" immediate="+immediate);
-        if(samples!=21000||locked!=3895||breaking!=1292||goals!=41||conflicts!=3292||
-            other!=61||CheckPlayerSites.snapshots!=41||packets!=48||credited!=37||
+        if(samples!=29400||locked!=4648||breaking!=1659||goals!=61||conflicts!=3292||
+            other!=61||towers!=61||CheckPlayerSites.snapshots!=41||packets!=68||credited!=57||
             scans!=3840||immediate!=48)throw new AssertionError("pilot coverage");
     }
 }

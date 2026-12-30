@@ -226,11 +226,15 @@ work from older saves is settled before the power and building passes.
 An [assistant](src/network/simulation/units/builder/leaders.rs) follows
 the physical builder. It can select a nearby work site through the team
 tree and independently track the nearest player who can build. That
-player's active order takes precedence, including demolition. Each helper
+player's active order takes precedence, including demolition. A tower
+is identified by position and generation. A replacement does not
+inherit the follower. The embedded unit retains its work timer through
+changes of pilot and drops completed plans even when power is out. Each helper
 spends its own time against the site's material ledger in its group turn.
 The [finish packet](src/network/buildings/construction/work.rs) names
 the last player-controlled builder to work on the site. This includes
-an active turn at zero global or team speed. If there was none, it names the unit or tower that finished the job. This reference
+an active turn at zero global or team speed. If there
+was none, it names the unit or tower that finished the job. This reference
 expires on replacement or reload. The ledger survives both JSON and
 MSAV round trips.
 

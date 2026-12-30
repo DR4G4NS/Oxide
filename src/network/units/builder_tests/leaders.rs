@@ -14,6 +14,64 @@ use std::sync::Arc;
 
 const SITE: i32 = (84 << 16) | 59;
 const WALL: i16 = 217;
+const TOWER: i32 = (64 << 16) | 64;
+
+fn supply(w: &DynamicWorld, power: f32) {
+    use crate::network::buildings::{base::set_liquid, build_tower};
+    set_liquid(&mut w.tiles.get_mut(&TOWER).unwrap(), 9, 10.);
+    build_tower::advance(
+        w,
+        &NOOP,
+        1.,
+        &std::collections::HashMap::from([(TOWER, power)]),
+    );
+}
+
+#[test]
+fn tower_time_and_assistance_belong_to_the_same_physical_builder() {
+    use crate::network::{
+        buildings::{build_tower, plans::detach_player_plans},
+        simulation::units::builder::leaders,
+        world::stamp_new_building,
+    };
+    use crate::state::game_state::BuilderLead;
+    let w = Arc::new(builder_world());
+    place(&w, (20 << 16) | 20, 339, 1);
+    place(&w, TOWER, 252, 1);
+    let old = BuilderLead::Tower {
+        position: TOWER,
+        generation: w.tiles.get(&TOWER).unwrap().generation,
+    };
+    let credit = || build_tower::credit(&w, TOWER);
+    assert!(leaders::lookup(&w, 1, old).is_some());
+    assert!(leaders::lookup(&w, 2, old).is_none());
+    supply(&w, 1.);
+    assert_eq!(credit(), 1.);
+    let mut actor = session(771);
+    actor.controlled_unit = ControlledUnit::Building(TOWER);
+    w.player_sessions.insert(actor.unit_id, actor.clone());
+    supply(&w, 0.);
+    assert_eq!(credit(), 1.);
+    supply(&w, 1.);
+    assert_eq!(credit(), 2.);
+    let admin = Administration::with_file(
+        std::env::temp_dir().join(format!("oxide-clock-{}.json", std::process::id())),
+    );
+    apply_build_plans(&mut actor, &[], &w, &NOOP, &admin, true).unwrap();
+    supply(&w, 1.);
+    player_turn(&w, &NOOP, &actor, 1.);
+    assert_eq!(credit(), 3.);
+    detach_player_plans(&w, actor.unit_id, actor.id);
+    w.player_sessions.remove(&actor.unit_id);
+    supply(&w, 1.);
+    assert_eq!(credit(), 4.);
+    let mut fresh = w.tiles.get(&TOWER).unwrap().clone();
+    stamp_new_building(&w, &mut fresh);
+    fresh.building_data = None;
+    w.tiles.insert(TOWER, fresh);
+    assert!(leaders::lookup(&w, 1, old).is_none());
+    assert_eq!(credit(), 0.);
+}
 
 #[derive(Default)]
 struct Coverage {
@@ -36,7 +94,7 @@ fn run(admin: &Administration, kind: i16, mode: u8, data: &mut Vec<u8>, seen: &m
     }
     place(w, (20 << 16) | 20, 339, 1);
     *w.game_state.core_items.write() = vec![500; 22];
-    let dismantle = matches!(mode, 1 | 7 | 9);
+    let dismantle = matches!(mode, 1 | 7 | 9 | 11 | 13);
     let conflict = matches!(mode, 4..=6);
     if dismantle {
         place(w, SITE, WALL, 1);
@@ -51,7 +109,11 @@ fn run(admin: &Administration, kind: i16, mode: u8, data: &mut Vec<u8>, seen: &m
     avatar.x = pilot.x;
     avatar.y = pilot.y;
     w.players.insert(pilot.unit_id, avatar);
-    let lead = if mode >= 8 {
+    let lead = if mode >= 10 {
+        place(w, TOWER, 252, 1);
+        pilot.controlled_unit = ControlledUnit::Building(TOWER);
+        TOWER
+    } else if mode >= 8 {
         let body = spawn_unit_world(w, 21, 1, pilot.x, pilot.y, 50.).unwrap();
         w.enemies.get_mut(&body).unwrap().authority = UnitAuthority::Player {
             player_id: pilot.id,
@@ -70,6 +132,15 @@ fn run(admin: &Administration, kind: i16, mode: u8, data: &mut Vec<u8>, seen: &m
     index_world(Arc::get_mut(&mut world).unwrap());
     let w = &world;
     let events = crate::network::units::tower_tests::Frames::default();
+    if mode >= 10 {
+        // Spend the idle powered turn in the building group on both
+        // servers. Only the second pair has already sent its empty queue.
+        if mode >= 12 {
+            apply_build_plans(&mut pilot, &[], w, &NOOP, admin, true).unwrap();
+        }
+        supply(w, 1.);
+        player_turn(w, &events, &pilot, 1.);
+    }
     for tick in 1..=420 {
         *w.game_state.simulation_time.write() = 1000. + tick as f32;
         if tick == 1
@@ -102,6 +173,10 @@ fn run(admin: &Administration, kind: i16, mode: u8, data: &mut Vec<u8>, seen: &m
             w.player_sessions.insert(pilot.unit_id, pilot.clone());
         }
         collision::sample_motion(w, 1.);
+        if mode >= 10 {
+            let off = mode >= 12 && (20..70).contains(&tick);
+            supply(w, if off { 0. } else { 1. });
+        }
         if !conflict {
             player_turn(w, &events, &pilot, 1.);
         }
@@ -113,7 +188,7 @@ fn run(admin: &Administration, kind: i16, mode: u8, data: &mut Vec<u8>, seen: &m
         advance_sites(w, &events, 1.);
         let u = w.enemies.get(&id).unwrap().clone();
         let (block, _) = sample(w, &u, SITE, data);
-        if tick == 60 || tick == 360 {
+        if mode < 10 && (tick == 60 || tick == 360) {
             if is_construct_block(block) {
                 seen.sites += 1;
                 crate::network::units::player_build_tests::snapshot(w, data);
@@ -131,7 +206,8 @@ fn run(admin: &Administration, kind: i16, mode: u8, data: &mut Vec<u8>, seen: &m
         if let Some(packet) = finishes.next() {
             assert!(finishes.next().is_none());
             seen.finishes += 1;
-            seen.pilots += usize::from(packet[7] == 2 && packet[8..12] == lead.to_be_bytes());
+            let tag = if mode >= 10 { 1 } else { 2 };
+            seen.pilots += usize::from(packet[7] == tag && packet[8..12] == lead.to_be_bytes());
             data.write_us(u16::try_from(packet.len()).unwrap()).unwrap();
             data.extend_from_slice(&packet);
         } else {
@@ -219,6 +295,17 @@ fn contest(data: &mut Vec<u8>, i: usize) {
         panic!("no leader in team tree {i}")
     };
     data.write_i(lead).unwrap();
+
+    // A tower searches the same team tree with a smaller radius. A
+    // second turn copies the selected unit's plan into the tower.
+    place(&w, TOWER, 252, 1);
+    for _ in 0..2 {
+        *w.game_state.simulation_time.write() += 1.;
+        supply(&w, 1.);
+    }
+    let tower = w.tiles.get(&TOWER).unwrap();
+    let plan = crate::network::buildings::build_tower::plan_position(&tower);
+    data.write_i(plan.unwrap_or(-1)).unwrap();
 }
 
 // A new core ship owns a randomized assistance clock, independent of
@@ -276,9 +363,11 @@ fn commanded_assist_follows_player_queues_and_honours_dismantling() {
     );
     let mut data = Vec::new();
     let mut seen = Coverage::default();
+    let mut towers = Coverage::default();
     for kind in [5, 21, 22, 24, 36] {
-        for mode in 0..10 {
-            run(&admin, kind, mode, &mut data, &mut seen);
+        for mode in 0..14 {
+            let counts = if mode < 10 { &mut seen } else { &mut towers };
+            run(&admin, kind, mode, &mut data, counts);
         }
     }
     assert_eq!(
@@ -286,6 +375,8 @@ fn commanded_assist_follows_player_queues_and_honours_dismantling() {
         (3895, 1292, 3292)
     );
     assert_eq!((seen.finishes, seen.pilots, seen.sites), (48, 37, 41));
+    assert_eq!((towers.tracking, towers.removing), (753, 367));
+    assert_eq!((towers.finishes, towers.pilots), (20, 20));
     for i in 0..72 {
         contest(&mut data, i);
     }

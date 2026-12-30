@@ -2,11 +2,11 @@
 //! builder. An assistant follows the physical unit that received the plan.
 use super::*;
 use crate::network::{
-    combat::avatar, simulation::teams::assignment::ordered_sessions, units::nearby,
-    world::ControlledUnit,
+    buildings::build_tower, combat::avatar, simulation::teams::assignment::ordered_sessions,
+    units::nearby, world::ControlledUnit,
 };
 
-pub(super) struct Leader {
+pub(crate) struct Leader {
     pub lead: BuilderLead,
     at: (f32, f32),
     kind: i16,
@@ -16,7 +16,10 @@ pub(super) struct Leader {
 
 impl Leader {
     pub fn move_toward(&self, world: &DynamicWorld, u: &mut EnemyUnit, dt: f32) -> bool {
-        let distance = unit_hit_size(self.kind) + unit_hit_size(u.unit_type) / 2. + 60.;
+        // Follow spacing uses the type, whose hit size for the tower
+        // proxy is zero even though its physical block has a footprint.
+        let leader_size = crate::game::content::unit_movement(self.kind).hit_size;
+        let distance = leader_size + unit_hit_size(u.unit_type) / 2. + 60.;
         steering::approach(world, u, self.at, distance, 100., u.elevation >= 0.09, dt);
         !within(u.x, u.y, self.at.0, self.at.1, distance + 5.)
     }
@@ -37,17 +40,35 @@ impl Leader {
                     .cloned(),
             )
         };
-        let plan = normalize(world, plan).filter(|p| {
-            let center = building_world_center(p.position, p.block);
-            work::unrestricted(world)
-                || within(at.0, at.1, center.0, center.1, unit_build_range(kind))
-        });
+        let plan = reachable(world, at, kind, plan);
         Some(Self {
             lead: BuilderLead::Unit(id),
             at,
             kind,
             plan,
             can_build,
+        })
+    }
+
+    fn tower(
+        world: &DynamicWorld,
+        team: u8,
+        t: &crate::network::world::DynamicTile,
+    ) -> Option<Self> {
+        if t.team != team {
+            return None;
+        }
+        let (kind, plan) = build_tower::builder_plan(t)?;
+        let at = building_world_center(t.position, t.block);
+        Some(Self {
+            lead: BuilderLead::Tower {
+                position: t.position,
+                generation: t.generation,
+            },
+            at,
+            kind,
+            plan: reachable(world, at, kind, plan),
+            can_build: build_tower::multiplier(t) > 0.,
         })
     }
 
@@ -69,6 +90,18 @@ impl Leader {
     }
 }
 
+fn reachable(
+    world: &DynamicWorld,
+    at: (f32, f32),
+    kind: i16,
+    plan: Option<UnitBuildPlan>,
+) -> Option<UnitBuildPlan> {
+    normalize(world, plan).filter(|p| {
+        let center = building_world_center(p.position, p.block);
+        work::unrestricted(world) || within(at.0, at.1, center.0, center.1, unit_build_range(kind))
+    })
+}
+
 /// Break plans arrive without a block ID. The assisted unit needs the
 /// live block's offset for heading and the hold-position check.
 fn normalize(world: &DynamicWorld, mut plan: Option<UnitBuildPlan>) -> Option<UnitBuildPlan> {
@@ -78,31 +111,41 @@ fn normalize(world: &DynamicWorld, mut plan: Option<UnitBuildPlan>) -> Option<Un
     plan
 }
 
-pub(super) fn lookup(world: &DynamicWorld, team: u8, lead: BuilderLead) -> Option<Leader> {
+pub(crate) fn lookup(world: &DynamicWorld, team: u8, lead: BuilderLead) -> Option<Leader> {
     match lead {
         BuilderLead::Player(id) => Leader::player(world, team, id),
         BuilderLead::Unit(id) => Leader::unit(world, team, id),
+        BuilderLead::Tower {
+            position,
+            generation,
+        } => {
+            let tile = world
+                .tiles
+                .get(&position)
+                .filter(|t| t.generation == generation)?
+                .clone();
+            Leader::tower(world, team, &tile)
+        }
     }
 }
 
-pub(super) fn tracked(world: &DynamicWorld, team: u8, id: i32) -> Option<Leader> {
-    Leader::unit(world, team, id).or_else(|| Leader::player(world, team, id))
-}
-
-pub(super) fn nearest_player(world: &DynamicWorld, u: &EnemyUnit) -> Option<i32> {
+pub(super) fn nearest_player(world: &DynamicWorld, u: &EnemyUnit) -> Option<BuilderLead> {
     // Ties keep the first player in the player group.
     ordered_sessions(world)
         .into_iter()
         .filter_map(|pilot| {
-            let id = match pilot.controlled_unit {
-                ControlledUnit::Core => pilot.unit_id,
-                ControlledUnit::Standard(id) => id,
-                ControlledUnit::Building(_) => return None,
-            };
-            let leader = tracked(world, u.team, id).filter(|l| l.can_build)?;
+            let leader = match pilot.controlled_unit {
+                ControlledUnit::Core => Leader::player(world, u.team, pilot.unit_id),
+                ControlledUnit::Standard(id) => Leader::unit(world, u.team, id),
+                ControlledUnit::Building(pos) => {
+                    let tile = build_tower::pilot(world, pos, &pilot)?;
+                    Leader::tower(world, u.team, &tile)
+                }
+            }
+            .filter(|l| l.can_build)?;
             let dx = leader.at.0 - u.x;
             let dy = leader.at.1 - u.y;
-            Some((dx * dx + dy * dy, id))
+            Some((dx * dx + dy * dy, leader.lead))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, id)| id)
@@ -111,8 +154,19 @@ pub(super) fn nearest_player(world: &DynamicWorld, u: &EnemyUnit) -> Option<i32>
 /// Acquire a leader at a real construction site. The first eligible
 /// builder in the team tree wins, independently of the site's distance.
 pub(super) fn acquire(world: &DynamicWorld, u: &EnemyUnit) -> Option<BuilderLead> {
-    const RANGE: f32 = 1500.;
-    let mut members = nearby::allied_health(world, u.team);
+    at_site(world, u.team, (u.x, u.y), 1500., Some(u.id), |_| true)
+}
+
+/// A stationary builder also checks that the site itself is in reach.
+pub(crate) fn at_site(
+    world: &DynamicWorld,
+    team: u8,
+    (x, y): (f32, f32),
+    range: f32,
+    exclude: Option<i32>,
+    accepts: impl Fn(&crate::network::world::DynamicTile) -> bool,
+) -> Option<BuilderLead> {
+    let mut members = nearby::allied_health(world, team);
     if members.iter().any(|m| m.value.core) {
         // The core ships are stored separately from the other units.
         let slots: HashMap<_, _> = world
@@ -126,11 +180,11 @@ pub(super) fn acquire(world: &DynamicWorld, u: &EnemyUnit) -> Option<BuilderLead
         members.sort_by_key(|m| slots.get(&m.value.id).copied().unwrap_or(usize::MAX));
     }
     let mut selected = None;
-    let area = [u.x - RANGE, u.y - RANGE, 2. * RANGE, 2. * RANGE];
+    let area = [x - range, y - range, 2. * range, 2. * range];
     nearby::visit_allies(world, &members, area, |m| {
         if selected.is_some()
-            || m.value.id == u.id
-            || !within(m.x, m.y, u.x, u.y, RANGE + m.size / 2.)
+            || Some(m.value.id) == exclude
+            || !within(m.x, m.y, x, y, range + m.size / 2.)
         {
             return;
         }
@@ -139,14 +193,14 @@ pub(super) fn acquire(world: &DynamicWorld, u: &EnemyUnit) -> Option<BuilderLead
         } else {
             BuilderLead::Unit(m.value.id)
         };
-        let Some(builder) = lookup(world, u.team, key).filter(|v| v.can_build) else {
+        let Some(builder) = lookup(world, team, key).filter(|v| v.can_build) else {
             return;
         };
         let Some(plan) = builder.plan else {
             return;
         };
         if dynamic_at(world, plan.position)
-            .is_some_and(|b| construction::is_construct_block(b.block))
+            .is_some_and(|b| construction::is_construct_block(b.block) && accepts(&b))
         {
             selected = Some(key);
         }

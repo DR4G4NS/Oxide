@@ -43,9 +43,10 @@ pub(crate) fn sync_unit_build_plans(
     player: &SessionPlayer,
     plans: &[BuildPlan],
     update_building: bool,
+    credit: Option<f32>,
 ) {
     if let ControlledUnit::Building(position) = player.controlled_unit {
-        super::build_tower::receive(world, position, player, plans, update_building);
+        super::build_tower::receive(world, position, player, plans, update_building, credit);
         return;
     }
     let ControlledUnit::Standard(unit_id) = player.controlled_unit else {
