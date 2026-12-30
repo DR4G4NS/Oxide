@@ -623,12 +623,7 @@ pub async fn handle_tcp(
                     world.game_state.simulation_version
                         == crate::compat_target::SimulationVersion::Current,
                 );
-                if admin.is_banned(&ip, &connect.uuid)
-                    || admin.check_uuid_changes(&ip, &connect.uuid, std::time::Instant::now())
-                    || admin.is_name_banned(&connect.name)
-                {
-                    let reason = KickReason::Banned;
-                    admin.kick_address(&ip, reason.cooldown());
+                if let Some(reason) = admission::ban_reason(&admin, &ip, &connect) {
                     writer.write_all(&kick_reason_frame(&reason)?).await?;
                     return Ok(());
                 }

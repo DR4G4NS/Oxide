@@ -451,13 +451,23 @@ position for the assertion and the surrounding expression. For example,
 `xbot BOT`. The table includes Java 17's distinct lookbehind windows
 for a literal emoji and its hexadecimal escape.
 
+The [backreference table](src/state/administration/names/comparison/references.rs)
+checks another 48 expressions against 330 names, including 379 positive
+results in 15,840 checks. It covers numbered and named groups, case changes
+at the reference, optional and empty captures, repeated references and
+independent lookarounds. Run
+`cargo test --locked --lib repeated_names_reload -- --test-threads=1`
+to check the search limit, its effect on another login at the same address
+and the cooldown for an actual match.
+
 Rust repeats each pattern after an administration file reload. The stored
 spelling is also the key for removal. A filter that exceeded the compilation
 budget only after expansion can still load with its legacy matcher.
 Run `cargo test --locked --lib administration::names:: -- --test-threads=1`.
 The operator test in `tools/smoke/smoke_rules.py` first admits both
 versions under a negative assertion and then checks a quoted ban with a
-positive assertion on reconnect.
+positive assertion on reconnect. Both clients send a mixed-case repetition
+under a named backreference before testing the subnet ban.
 
 Run `python3 tools/smoke/smoke_votes.py 6615 --official` to exercise
 each desktop client against Oxide and its dedicated JAR. Three players

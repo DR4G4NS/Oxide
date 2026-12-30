@@ -488,21 +488,23 @@ impl Administration {
 
     /// Run installed patterns against the original, untrimmed packet name.
     pub fn is_name_banned(&self, name: &str) -> bool {
-        if self
-            .name_patterns
-            .read()
-            .iter()
-            .any(|pattern| pattern.is_match(name))
-        {
-            return true;
+        self.check_name_ban(name).unwrap_or(true)
+    }
+
+    pub(crate) fn check_name_ban(&self, name: &str) -> Result<bool, &'static str> {
+        for pattern in self.name_patterns.read().iter() {
+            if pattern.evaluate(name)? {
+                return Ok(true);
+            }
         }
         if self.banned_names.is_empty() {
-            return false;
+            return Ok(false);
         }
         let normalized = name.trim().to_ascii_lowercase();
-        self.banned_names
+        Ok(self
+            .banned_names
             .iter()
-            .any(|banned| normalized.contains(&banned.to_ascii_lowercase()))
+            .any(|banned| normalized.contains(&banned.to_ascii_lowercase())))
     }
 
     pub fn ban_name(&self, name: &str) -> bool {

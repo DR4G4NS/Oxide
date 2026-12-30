@@ -10,6 +10,28 @@ use crate::{
     },
 };
 
+/// Evaluate the unformatted name after the address and UUID checks.
+/// Reaching a search limit rejects just this login without imposing
+/// the ban cooldown on other users at the same address.
+pub(super) fn ban_reason(
+    admin: &Administration,
+    ip: &str,
+    connect: &ConnectPacket,
+) -> Option<KickReason> {
+    if !admin.is_banned(ip, &connect.uuid)
+        && !admin.check_uuid_changes(ip, &connect.uuid, std::time::Instant::now())
+    {
+        match admin.check_name_ban(&connect.name) {
+            Ok(false) => return None,
+            Ok(true) => (),
+            Err(message) => return Some(KickReason::Custom(message.into())),
+        }
+    }
+    let reason = KickReason::Banned;
+    admin.kick_address(ip, reason.cooldown());
+    Some(reason)
+}
+
 fn duplicate_name_key(name: &str) -> String {
     crate::engine::arc_text::case_key(strip_colors(name).trim_matches(|ch| ch <= ' '))
 }

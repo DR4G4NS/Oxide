@@ -135,3 +135,28 @@ fn allowlist_custom_build_decisions_and_history_follow_connect_packet_order() {
         fs::write(Path::new(&dir).join("admission.bin"), rows).unwrap();
     }
 }
+
+#[test]
+fn repeated_names_reload_and_excessive_search_never_blocks_a_shared_address() {
+    let file = std::env::temp_dir().join(format!("name-references-{}.json", rand::random::<u64>()));
+    let admin = Administration::with_file(file.clone());
+    admin
+        .add_name_pattern(r"^(?<word>[a-z]+)-\k<word>$")
+        .unwrap();
+    admin.add_name_pattern(r"^(.*)(.*)(.*)\3\2\1!$").unwrap();
+    let admin = Administration::with_file(file.clone());
+    let ip = "192.0.2.119";
+    let login = |name: &str| {
+        let (connect, _) = packet(812, 160, Some("official"), name);
+        ban_reason(&admin, ip, &connect)
+    };
+    assert!(matches!(
+        login(&"a".repeat(256)),
+        Some(KickReason::Custom(_))
+    ));
+    assert!(admin.kick_time("guest", ip).is_none());
+    assert!(login("Oxide-Rust").is_none());
+    assert!(matches!(login("Oxide-OXIDE"), Some(KickReason::Banned)));
+    assert!(admin.kick_time("guest", ip).is_some());
+    fs::remove_file(file).unwrap();
+}

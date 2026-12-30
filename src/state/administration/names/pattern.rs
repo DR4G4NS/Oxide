@@ -3,6 +3,8 @@
 //! the width of dots, complements and word boundaries. Adapt the parsed
 //! atoms, leaving repetition, nesting and set operations to regex-syntax.
 use super::case;
+mod references;
+pub(super) use references::Comparison;
 use regex_syntax::ast::{
     self, AssertionKind, Ast, ClassPerl, ClassPerlKind, ClassSetItem, ClassUnicode,
     ClassUnicodeKind, Flag, Flags, Span, Visitor,
@@ -137,10 +139,11 @@ impl Mode {
 }
 
 /// A capture slot in the temporary expression used to compile positional
-/// assertions. Real captures can be discarded for a boolean search.
+/// assertions. Indices refer to the original expression before rewriting.
 #[derive(Clone, Copy)]
 pub(super) enum Slot {
-    Capture,
+    Capture(u32),
+    Reference(u32, Comparison),
     Ahead(bool),
     Behind { positive: bool, utf16: bool },
     Boundary(bool),
@@ -158,6 +161,7 @@ struct Rewrite<'a> {
     out: String,
     mode: Mode,
     stack: Vec<Mode>,
+    groups: references::Groups,
 }
 
 impl Rewrite<'_> {
@@ -180,8 +184,9 @@ impl Rewrite<'_> {
                 },
             )
         } else {
-            if group.is_capturing() {
-                slots.push(Slot::Capture);
+            if let Some(index) = group.capture_index() {
+                self.groups.record(group, index);
+                slots.push(Slot::Capture(index));
             }
             return false;
         };
@@ -262,7 +267,25 @@ impl Visitor for Rewrite<'_> {
                 }
             }
             Ast::Flags(flags) => self.apply(&flags.flags),
-            Ast::Literal(literal) => self.letter(literal),
+            Ast::Literal(literal) => {
+                let start = literal.span.start.offset;
+                if start < self.next {
+                    return Ok(());
+                }
+                if let Some(slots) = &mut self.slots {
+                    if let Some((id, cmp, len)) =
+                        self.groups.reference(&self.source[start..], self.mode)
+                    {
+                        slots.push(Slot::Reference(id, cmp));
+                        // Keep a byte in the marker so the HIR builder
+                        // preserves repetitions of the reference.
+                        self.replace(literal.span, r"(\x00)");
+                        self.next = start + len;
+                        return Ok(());
+                    }
+                }
+                self.letter(literal);
+            }
             Ast::ClassPerl(class) => self.shorthand(class),
             Ast::ClassUnicode(class) => self.property(class),
             // Lookbehind has a four-byte opener. Skip the padding dot
@@ -376,7 +399,8 @@ pub(super) fn positioned(source: &str) -> Result<(String, Vec<Slot>), Box<ast::E
         .replace("(?!", "(?:")
         .replace("(?<=", "(?:.")
         .replace("(?<!", "(?:.");
-    let mut slots = vec![Slot::Capture];
+    let mask = references::mask(&mask);
+    let mut slots = vec![Slot::Capture(0)];
     let adjusted = rewrite(source, &mask, Some(&mut slots))?;
     Ok((adjusted, slots))
 }
@@ -408,6 +432,7 @@ fn rewrite(
             ..Mode::default()
         },
         stack: Vec::new(),
+        groups: references::Groups::default(),
     };
     Ok(ast::visit(&tree, writer).unwrap())
 }

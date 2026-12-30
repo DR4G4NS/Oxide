@@ -28,10 +28,16 @@ The bleeding-edge JAR updater (`autoUpdate`) does not run in Oxide.
 The [name matcher](src/state/administration/names/look.rs) evaluates
 positive and negative lookaround at shared positions, including nested
 conditions and repeated groups. The [JAR comparison](tools/inspect/CheckNameBans.java)
-uses Java 17. Backreferences remain unsupported. Filters share a limit of
-2 MiB per compiled expression and 128 assertion tables per search. Other
-Java regex constructs, Unicode properties, case mappings and combinations
-of assertions within surrogate pairs can still differ.
+uses Java 17. Each filter allows 2 MiB of compiled code and 128 assertion
+tables. [Backreferences](src/state/administration/names/look/captures.rs)
+can read up to four distinct groups outside lookarounds. The matcher
+rejects expressions that read or write those registers inside a lookaround.
+Searches with backreferences allow 16,384 pending paths, 16,384 states
+with distinct capture histories per offset, 1,048,576 transitions and
+8 MiB of captured text comparisons. Exceeding a search budget rejects
+only that login. The JAR has no equivalent work limit. Java regex syntax,
+Unicode properties, case mappings and matches within surrogate pairs can
+still differ.
 
 ### Discovery requests on 160.5
 

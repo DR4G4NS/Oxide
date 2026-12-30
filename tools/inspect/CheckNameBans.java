@@ -15,9 +15,10 @@ public final class CheckNameBans {
         return new String(in.readNBytes(in.readInt()), StandardCharsets.UTF_8);
     }
 
-    static void cases(Path folder, Administration admin) throws IOException {
+    static void cases(Path path, Administration admin, int count, int comparisons, int matches)
+            throws IOException {
         int patterns = 0, checks = 0, matched = 0, differences = 0;
-        try (var in = new DataInputStream(Files.newInputStream(folder.resolve("patterns.bin")))) {
+        try (var in = new DataInputStream(Files.newInputStream(path))) {
             String[] names = new String[in.readInt()];
             for (int i = 0; i < names.length; i++) names[i] = text(in);
             while (in.available() > 0) {
@@ -41,7 +42,7 @@ public final class CheckNameBans {
                 }
             }
         }
-        if (patterns != 285 || checks != 74955 || matched != 11916 || differences != 0)
+        if (patterns != count || checks != comparisons || matched != matches || differences != 0)
             throw new AssertionError(patterns + " patterns, " + checks + " checks, " + matched
                 + " matches, " + differences + " pattern mismatches");
         System.out.println("OK pattern classes=" + patterns + " checks=" + checks + " matches=" + matched);
@@ -71,7 +72,8 @@ public final class CheckNameBans {
             if (banned) matched++;
         }
         if (errors > 0) throw new AssertionError(errors + " mismatches");
-        cases(Path.of(args[0]), admin);
+        cases(Path.of(args[0], "patterns.bin"), admin, 285, 74955, 11916);
+        cases(Path.of(args[0], "references.bin"), admin, 48, 15840, 379);
         System.out.println("OK name bans build=" + Version.buildString()
             + " checks=" + checked + " banned=" + matched);
     }

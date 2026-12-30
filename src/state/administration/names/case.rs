@@ -20,6 +20,10 @@ fn lower(c: char) -> char {
     c.to_lowercase().next().unwrap()
 }
 
+pub(super) fn equal(left: char, right: char) -> bool {
+    left == right || lower(upper(left)) == lower(upper(right))
+}
+
 pub(super) fn variants(start: char, end: char, literal: bool) -> Option<String> {
     let mut set = ClassUnicode::new([ClassUnicodeRange::new(start, end)]);
     let source = set.clone();

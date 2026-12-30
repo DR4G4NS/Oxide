@@ -2172,6 +2172,9 @@ public final class SmokeJoin1597 {
                 // The streamed Player must contain the display name after trimming
                 // whitespace and discarding transparent markup.
                 packet.name = operator == null ? name : " \t[clear]" + name + "  ";
+                if (role.startsWith("banned-repeat-")) {
+                    packet.name = name + ":" + name.toUpperCase(java.util.Locale.ROOT);
+                }
                 packet.locale = "en";
                 packet.uuid = breaker || oldClient ? "CAcGBQQDAgE=" : "AQIDBAUGBwg=";
                 // Two independent clients must also have independent per-server IDs.

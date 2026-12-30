@@ -618,6 +618,10 @@ explicit pause survives a hot switch. A paused host still owns its sockets.
    over the full input, up to 128 tables including default word boundaries.
    The outer expression consults those bits as it advances. No connection
    compiles a pattern or starts a separate search at each possible offset.
+   [Backreferences](src/state/administration/names/look/captures.rs) track
+   the last complete span of each referenced group. At each input offset,
+   paths at the same state with identical registers merge. Exceeding a
+   search budget rejects this attempt without a ban or an IP cooldown.
    [Console lookups](src/state/administration/roster.rs)
    track confirmation and swap removal independently of the sorted
    dashboard. Repeat confirmations keep their slot. A replaced socket

@@ -31,9 +31,15 @@ impl Matcher {
 }
 
 impl NameFilter {
-    pub(super) fn is_match(&self, name: &str) -> bool {
+    #[cfg(test)]
+    fn is_match(&self, name: &str) -> bool {
+        self.evaluate(name)
+            .expect("name filter exceeded its execution budget")
+    }
+
+    pub(super) fn evaluate(&self, name: &str) -> Result<bool, &'static str> {
         match &self.matcher {
-            Matcher::Search(regex) => regex.is_match(name),
+            Matcher::Search(regex) => Ok(regex.is_match(name)),
             Matcher::Positions(filter) => filter.is_match(name),
         }
     }
@@ -53,6 +59,8 @@ fn compile(text: &str) -> Result<NameFilter, String> {
             if matches!(
                 e.kind(),
                 regex_syntax::ast::ErrorKind::UnsupportedLookAround
+                    | regex_syntax::ast::ErrorKind::UnsupportedBackreference
+                    | regex_syntax::ast::ErrorKind::EscapeUnrecognized
             ) =>
         {
             look::compile(&expanded)?

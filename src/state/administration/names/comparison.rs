@@ -1,4 +1,5 @@
 use super::*;
+mod references;
 
 const PATTERNS: &[&str] = &[
     "^k.$",
@@ -640,9 +641,10 @@ fn assertion_plans_bound_memory_and_reject_unsupported_syntax() {
         r"(?=a",
         r"(?<!)(",
         r"(?=a{5000000})",
-        r"^(ab)\1$",
         r"(?=(a))\1",
-        r"(?<name>x)\k<name>",
+        r"(a)(?=\1)",
+        r"(?<name>x)\k<other>",
+        r"(a)(b)(c)(d)(e)\1\2\3\4\5",
     ] {
         assert!(compile(unsupported).is_err(), "{unsupported}");
     }
@@ -654,4 +656,40 @@ fn assertion_plans_bound_memory_and_reject_unsupported_syntax() {
     assert!(filter.is_match(&name));
     name.push_str("bot");
     assert!(!filter.is_match(&name));
+}
+
+#[test]
+fn captures_are_recalled_with_the_flags_at_each_reference() {
+    for (pattern, good, bad) in [
+        (r"^(ab)\1$", "aBAB", "aba"),
+        (r"(?<name>x)\k<name>", "xX", "xy"),
+        (r"^(?:(ab)|cd)\1$", "abab", "cd"),
+        (r"^((?:a|b)*)\1$", "abAB", "ababab"),
+        (r"^([ab])(?-i:\1)$", "AA", "Aa"),
+        (r"(?u)^([é])\1$", "éÉ", "éá"),
+        (r"^(ab)?\1$", "abab", ""),
+        (r"^(ab|)\1$", "", "ab"),
+        (r"^(ab|cd)+\1$", "abcdcd", "abcdab"),
+        (r"^(a(b)?)+\2$", "abab", "aa"),
+        (r"^(\d)\12$", "552", "551"),
+        (r"^()()()()()()()()()(a)\10$", "aa", "a0"),
+        (r"^(?=a)(a)[.]\1\b$", "a.A", "a.x"),
+        (r"^(?<=^)([a-z])\1{2,3}(?!\d)$", "BBB", "bb"),
+        (r"^(.)(.)(.)\3\2\1$", "abcCBA", "abcabc"),
+        (r"^(\\1)\1$", r"\1\1", "11"),
+        (r"^\Q\1\E(.)\1$", r"\1bb", "1bb"),
+        (r"^(?-i:(😸)\1)$", "😸😸", "😸🍏"),
+    ] {
+        let pattern = compile(pattern).unwrap();
+        assert!(
+            pattern.is_match(good),
+            "{} should include {good}",
+            pattern.text
+        );
+        assert!(
+            !pattern.is_match(bad),
+            "{} should exclude {bad}",
+            pattern.text
+        );
+    }
 }

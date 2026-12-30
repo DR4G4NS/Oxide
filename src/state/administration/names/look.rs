@@ -2,6 +2,8 @@
 //! once for every character boundary, from the innermost groups out. A
 //! forward pass finds all valid ends for a lookbehind. The reverse pass
 //! finds all valid starts for a lookahead, including overlapping matches.
+mod captures;
+
 use super::{
     pattern::{self, Slot},
     Matcher, FILTER_SIZE_LIMIT,
@@ -33,25 +35,45 @@ struct Pass {
     nfa: NFA,
     reverse: bool,
     conditions: Vec<Condition>,
+    has_registers: bool,
 }
 
 enum Condition {
     At { pass: usize, positive: bool },
     Start,
     End(bool),
+    Store(usize),
+    Recall(usize, pattern::Comparison),
 }
 
 pub(super) fn compile(source: &str) -> Result<Matcher, String> {
     let (adjusted, slots) = pattern::positioned(source).map_err(|e| e.to_string())?;
     let expr = regex_syntax::parse(&adjusted).map_err(|e| e.to_string())?;
     let words = slots.iter().any(|s| matches!(s, Slot::Boundary(_)));
+    // Unreferenced captures cost no registers and remain on the
+    // ordinary positional search path.
+    let mut registers = vec![];
+    for slot in &slots {
+        if let Slot::Reference(group, _) = *slot {
+            if group == 0 {
+                return Err("unknown name in a backreference".into());
+            }
+            if !registers.contains(&group) {
+                if registers.len() == captures::GROUPS {
+                    return Err("too many referenced groups in name filter".into());
+                }
+                registers.push(group);
+            }
+        }
+    }
     let mut plan = Plan {
         words,
+        registers,
         passes: vec![],
         slots,
         remaining: FILTER_SIZE_LIMIT,
     };
-    plan.compile(expr, Direction::Forward)?;
+    plan.compile(expr, Direction::Forward, true)?;
     Ok(Matcher::Positions(Filter {
         passes: plan.passes,
         words: words.then(|| std::sync::LazyLock::force(&WORDS)),
@@ -62,13 +84,20 @@ struct Plan {
     words: bool,
     passes: Vec<Pass>,
     slots: Vec<Slot>,
+    registers: Vec<u32>,
     remaining: usize,
 }
 
 impl Plan {
-    fn compile(&mut self, expr: Hir, dir: Direction) -> Result<usize, String> {
+    fn compile(&mut self, expr: Hir, dir: Direction, outer: bool) -> Result<usize, String> {
         let mut conditions = vec![];
         let expr = self.prepare(expr, dir, &mut conditions)?;
+        let has_registers = conditions
+            .iter()
+            .any(|test| matches!(test, Condition::Store(_) | Condition::Recall(..)));
+        if !outer && has_registers {
+            return Err("name backreferences cannot depend on a lookaround".into());
+        }
         let window = (dir == Direction::Utf16).then(|| width(&expr));
         let nfa = NFA::compiler()
             .configure(NFA::config().nfa_size_limit(Some(self.remaining)))
@@ -86,6 +115,7 @@ impl Plan {
             .ok_or("name filter conditions are too large")?;
         self.passes.push(Pass {
             nfa,
+            has_registers,
             reverse: dir == Direction::Reverse,
             window,
             conditions,
@@ -93,9 +123,8 @@ impl Plan {
         Ok(index)
     }
 
-    // Capture states with an empty body give the machine a stable local
-    // index for a zero-width check. Ordinary captures can be erased since
-    // backreferences are rejected by the parser.
+    // NFA capture indices point to assertions and register actions.
+    // Retain a group's body only when a later transition can read it.
     fn prepare(
         &mut self,
         expr: Hir,
@@ -114,9 +143,23 @@ impl Plan {
             HirKind::Look(look) => Hir::look(look),
             HirKind::Capture(cap) => {
                 let test = match self.slots[cap.index as usize] {
-                    Slot::Capture => return self.prepare(*cap.sub, dir, tests),
+                    Slot::Capture(group) => {
+                        let Some(reg) = self.registers.iter().position(|&key| key == group) else {
+                            return self.prepare(*cap.sub, dir, tests);
+                        };
+                        tests.push(Condition::Store(reg));
+                        return Ok(Hir::capture(Capture {
+                            index: tests.len() as u32,
+                            name: None,
+                            sub: Box::new(self.prepare(*cap.sub, dir, tests)?),
+                        }));
+                    }
+                    Slot::Reference(group, cmp) => {
+                        let reg = self.registers.iter().position(|&key| key == group).unwrap();
+                        Condition::Recall(reg, cmp)
+                    }
                     Slot::Ahead(positive) => Condition::At {
-                        pass: self.compile(*cap.sub, Direction::Reverse)?,
+                        pass: self.compile(*cap.sub, Direction::Reverse, false)?,
                         positive,
                     },
                     Slot::Behind { positive, utf16 } => Condition::At {
@@ -127,6 +170,7 @@ impl Plan {
                             } else {
                                 Direction::Forward
                             },
+                            false,
                         )?,
                         positive,
                     },
@@ -134,11 +178,16 @@ impl Plan {
                     Slot::LineStart => Condition::Start,
                     Slot::LineEnd(multi) => Condition::End(multi),
                 };
+                let sub = if matches!(test, Condition::Recall(..)) {
+                    Box::new(Hir::literal([0]))
+                } else {
+                    Box::new(Hir::empty())
+                };
                 tests.push(test);
                 Hir::capture(Capture {
                     index: tests.len() as u32,
                     name: None,
-                    sub: Box::new(Hir::empty()),
+                    sub,
                 })
             }
             HirKind::Repetition(mut rep) => {
@@ -208,6 +257,7 @@ impl Positions {
 impl Condition {
     fn holds(&self, text: &str, at: usize, rows: &[Positions]) -> bool {
         match *self {
+            Self::Store(_) | Self::Recall(..) => unreachable!("capture pass required"),
             Self::At { pass, positive } => {
                 let found = rows[pass].0[at / 64] & (1 << (at % 64)) != 0;
                 found == positive
@@ -233,7 +283,7 @@ impl Condition {
 }
 
 impl Filter {
-    pub(super) fn is_match(&self, text: &str) -> bool {
+    pub(super) fn is_match(&self, text: &str) -> Result<bool, &'static str> {
         let reversed: String = if self.passes.iter().any(|p| p.reverse) {
             text.chars().rev().collect()
         } else {
@@ -249,6 +299,9 @@ impl Filter {
             rows.push(boundaries);
         }
         for (index, pass) in self.passes.iter().enumerate() {
+            if pass.has_registers {
+                return captures::search(pass, text, &rows);
+            }
             let mut marks = Positions(vec![0; 1 + text.len() / 64]);
             let scan = if pass.reverse { &reversed } else { text };
             if pass.run(
@@ -258,11 +311,11 @@ impl Filter {
                 &mut marks,
                 index + 1 == self.passes.len(),
             ) {
-                return true;
+                return Ok(true);
             }
             rows.push(marks);
         }
-        false
+        Ok(false)
     }
 }
 

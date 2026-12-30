@@ -152,6 +152,12 @@ def check_operator_commands(binary, trial, clients, port):
         reconnect("banned", "SMOKE_OK rejected client={build} reason=banned")
         send(f"name-ban remove {name_pattern}")
         wait_ready(server, log, f"Removed name ban: {name_pattern}")
+        repeat = r"^(?<client>oxide-160\.[59]):\k<client>$"
+        send(f"name-ban add {repeat}")
+        wait_ready(server, log, f"Banned names by regex: {repeat}")
+        reconnect("banned-repeat", "SMOKE_OK rejected client={build} reason=banned")
+        send(f"name-ban remove {repeat}")
+        wait_ready(server, log, f"Removed name ban: {repeat}")
         send("subnet-ban add 127.0.0.")
         wait_ready(server, log, "Banned subnet 127.0.0.")
         reconnect("banned-subnet", "SMOKE_OK rejected client={build} reason=banned")
