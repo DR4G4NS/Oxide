@@ -193,6 +193,76 @@ for trial in 1 2; do
 done
 ```
 
+## Reading and writing a stationary MSAV
+
+The [driver](tools/bench/compare_msav.py) compares two Rust revisions on the same
+world without advancing the simulation. The baseline is `b82f004`.
+At `76e395d` the reader reuses a content table only when the header
+bytes match. Remapped headers still resolve the saved names. The writer
+reads the original template once for the sections it carries forward.
+Neither change alters the MSAV format.
+
+The table gives the median time in milliseconds for a complete read and
+write, baseline → candidate. Each process averages 64 round trips per
+profile. A run repeats the sequence baseline, candidate, candidate,
+baseline three times, giving six means per binary. Read and write
+medians in [the recorded results](tools/bench/msav.csv) are calculated
+separately. The total uses paired measurements within each process.
+Timing excludes file I/O, setup, byte comparisons and final verification.
+These are single-process Rust timings on the Linux machine above. Other
+tests ran concurrently in runs 1 and 2. Run 3 kept the benchmark on CPU 4
+with only the separate catalog probe on CPU 2.
+
+| Map | Version | Run 1 | Run 2 | Run 3 |
+| --- | --- | ---: | ---: | ---: |
+| archipelago | 160.9 | 16.42 → 12.49 | 14.75 → 13.30 | 15.51 → 13.28 |
+| archipelago | 160.5 | 14.91 → 13.02 | 14.61 → 13.30 | 14.54 → 13.41 |
+| frontier | 160.9 | 21.58 → 22.37 | 23.37 → 19.98 | 21.11 → 18.11 |
+| frontier | 160.5 | 24.36 → 18.24 | 20.93 → 20.39 | 20.75 → 17.90 |
+| frozenForest | 160.9 | 5.82 → 4.99 | 8.68 → 6.70 | 6.20 → 5.13 |
+| frozenForest | 160.5 | 6.31 → 4.93 | 7.62 → 6.06 | 6.17 → 5.11 |
+| groundZero | 160.9 | 8.45 → 6.95 | 9.95 → 8.89 | 7.81 → 6.81 |
+| groundZero | 160.5 | 7.86 → 6.76 | 10.37 → 8.72 | 7.77 → 6.66 |
+
+The candidate took less time in 23 of 24 pairs. Frontier on 160.9 rose
+from 21.58 to 22.37 ms in the first run and decreased in both repeats.
+The improvement on that map is sensitive to other activity on the host.
+
+For the full catalog, all four pinned JARs contained the same 114 input
+maps. Across both profiles, all 228 pairs had equal dimensions, byte
+counts and SHA-256 of the rewritten output. The Rust example reloads that
+output and checks its dimensions. The separate `CheckCatalog` gate
+uses Mindustry to read Rust saves.
+
+To repeat, populate the [four pinned JARs](navigation.md) locally for
+`--catalog`. The timing command needs only the four maps already in the
+repository. Use the same driver in both worktrees.
+
+```bash
+set -eu
+area=$(mktemp -d)
+cpu=4
+before=b82f004cc37124c13e5b60bd2743baf887a05ffe
+after=76e395d8a500b8d6ca048c3fb872c71d08431e38
+for rev in "$before" "$after"; do
+    git worktree add --detach "$area/$rev" "$rev"
+    if [ "$rev" = "$before" ]; then
+        cp examples/bench_msav.rs "$area/$rev/examples/"
+    fi
+    (cd "$area/$rev" && CARGO_TARGET_DIR="$area/$rev-build" \
+        cargo build --locked --release --example bench_msav)
+    if [ "$rev" = "$before" ]; then
+        mv "$area/$rev/examples/bench_msav.rs" "$area/driver.rs"
+    fi
+    git worktree remove "$area/$rev"
+done
+drivers=("$area/$before-build/release/examples/bench_msav" "$area/$after-build/release/examples/bench_msav")
+taskset -c "$cpu" python3 tools/bench/compare_msav.py "${drivers[@]}" --catalog
+for run in 1 2 3; do
+    taskset -c "$cpu" python3 tools/bench/compare_msav.py "${drivers[@]}"
+done
+```
+
 ## Reproduction
 
 Use a Linux host with procfs, taskset, JDK 17, Python 3.11 or later and
