@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 from bench import distribution, fixed_map, parse_clients, resources
 from report import rows
-from table import table
+from table import stability, table
 
 
 TERRAIN = "ab" * 32
@@ -132,14 +132,33 @@ class BenchTest(unittest.TestCase):
         raw = raw.replace("WEAPONS true", "WEAPONS false")
         self.assertEqual(parse_clients(raw, idle, 2)["places"], 0)
 
-    def test_tables_check_pairing_and_average_trial_percentiles_but_keep_longest_gap(self):
+    @staticmethod
+    def paired_trials():
         data = parse_clients(DATA, BUILD, 2)
         data.update(resources([(0, 5, 16.), (8, 9, 24.)]))
         data.update(players=2, profile="160.9")
         pair = [dict(data, server=s, case=s) for s in ("oxide", "java")]
         options = dict(vars(BUILD), players=[2], trials=2, warmup=10, interval=50)
-        runs = list(rows(dict(options=options, revision="rev", binary_sha256="sha", map_sha256="map",
+        return list(rows(dict(options=options, revision="rev", binary_sha256="sha", map_sha256="map",
                               runs=pair + pair[::-1])))
+
+    def test_stability_lists_each_trial_and_rejects_inconsistent_samples(self):
+        runs = self.paired_trials()
+        runs[-1].update(rss_peak_mib=80, rtt_p99_ms=10)
+        details = stability(reversed(runs)).splitlines()
+        self.assertEqual(len(details), 6)
+        self.assertIn("| Oxide | 1 | 16.00 | 24.00 | 24.00 |", details[2])
+        self.assertIn("| Oxide | 2 | 16.00 | 80.00 | 24.00 |", details[3])
+        self.assertIn(" 10.00 |", details[3])
+        for change in (dict(rss_first_mib=81), dict(min_states=2.5), dict(min_blocks=-1),
+                       dict(tps_p05="nan"), dict(rtt_p99_ms="inf"), dict(sites_sha256="other")):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                stability(runs[:-1] + [dict(runs[-1], **change)])
+        with self.assertRaises(ValueError):
+            stability(runs[:-1])
+
+    def test_tables_check_pairing_and_average_trial_percentiles_but_keep_longest_gap(self):
+        runs = self.paired_trials()
         runs[-1].update(cpu_pct=10, rtt_p95_ms=7.0, max_state_gap_ms=200)
         output = table([{key: str(value) for key, value in run.items()} for run in runs])
         self.assertIn("Oxide | 30.00 | 20.00 | 59.50 | 6.00 |", output)
