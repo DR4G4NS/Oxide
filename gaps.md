@@ -25,14 +25,13 @@ The bleeding-edge JAR updater (`autoUpdate`) does not run in Oxide.
 
 ### Console name filters
 
-The [name matcher](src/state/administration/names/pattern.rs) uses the
-finite automaton in Rust's regex crate. The
-[comparison](tools/inspect/CheckNameBans.java) covers common flags,
-classes, escapes, lookaheads anchored at the start of the input and
-positive lookaround at the relevant outer edge. Backreferences and
-assertions that require agreeing on a position inside the match remain
-unsupported. Additional Unicode properties, inline flags and line or
-word boundaries outside the tested set can differ between engines.
+The [name matcher](src/state/administration/names/look.rs) evaluates
+positive and negative lookaround at shared positions, including nested
+conditions and repeated groups. The [JAR comparison](tools/inspect/CheckNameBans.java)
+uses Java 17. Backreferences remain unsupported. Filters share a limit of
+2 MiB per compiled expression and 128 assertion tables per search. Other
+Java regex constructs, Unicode properties, case mappings and combinations
+of assertions within surrogate pairs can still differ.
 
 ### Discovery requests on 160.5
 

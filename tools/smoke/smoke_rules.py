@@ -138,13 +138,18 @@ def check_operator_commands(binary, trial, clients, port):
         reconnect("foreign", "SMOKE_OK rejected client={build} reason=whitelist")
         send("config desc off")
         wait_ready(server, log, "desc set to off.")
+        except_supported = r"^OXIDE-(?!160\.(5|9)$).+"
+        send(f"name-ban add {except_supported}")
+        wait_ready(server, log, f"Banned names by regex: {except_supported}")
         reconnect("return", "ok reconnect=true")
-        name_pattern = r"^\QOXIDE-160.\E[59]$"
+        send(f"name-ban remove {except_supported}")
+        wait_ready(server, log, f"Removed name ban: {except_supported}")
+        name_pattern = r"^\QOXIDE-160.\E(?=[59]$)\d$"
         send(f"name-ban add {name_pattern}")
-        wait_ready(server, log, "Banned names by regex")
+        wait_ready(server, log, f"Banned names by regex: {name_pattern}")
         reconnect("banned", "SMOKE_OK rejected client={build} reason=banned")
         send(f"name-ban remove {name_pattern}")
-        wait_ready(server, log, "Removed name ban")
+        wait_ready(server, log, f"Removed name ban: {name_pattern}")
         send("subnet-ban add 127.0.0.")
         wait_ready(server, log, "Banned subnet 127.0.0.")
         reconnect("banned-subnet", "SMOKE_OK rejected client={build} reason=banned")

@@ -440,21 +440,23 @@ checks 63 ballots and attempted starts, including 154 commands, 30 private
 replies, 249 announcements, 12 kicks and 51 timeouts.
 
 [CheckNameBans](tools/inspect/CheckNameBans.java) submits 570 raw name
-checks and a second table of 108 patterns against 120 names. The second
-table compares all 12,960 decisions, including 1,923 matches. It separates
-ASCII case folding and predefined character classes from Unicode dots,
-word boundaries, line endings, quoted literals and scoped flags.
-[Lookaround](src/state/administration/names/look.rs) at a fixed start
-can test several conditions with one compiled set. For example,
-`^(?=.*bot)(?!robot$).+$` selects names containing `bot` and exempts `robot`.
-A leading positive lookbehind or trailing positive lookahead may consume
-its match because the caller only asks whether a match exists. Rust runs
-each pattern before and after an administration file reload. The stored
+checks and a second table of 285 patterns against 263 names. The second
+table compares all 74,955 decisions, including 11,916 matches. The cases
+cover ASCII and Unicode case folding, word boundaries, quoted literals,
+scoped flags, line endings and nested assertions in repeated groups.
+[Lookaround](src/state/administration/names/look.rs) uses the same input
+position for the assertion and the surrounding expression. For example,
+`(?<!x)bot` can skip the first occurrence and match the second in
+`xbot BOT`. The table includes Java 17's distinct lookbehind windows
+for a literal emoji and its hexadecimal escape.
+
+Rust repeats each pattern after an administration file reload. The stored
 spelling is also the key for removal. A filter that exceeded the compilation
 budget only after expansion can still load with its legacy matcher.
 Run `cargo test --locked --lib administration::names:: -- --test-threads=1`.
-The operator test in `tools/smoke/smoke_rules.py` checks a quoted ban and
-the rejection on reconnect.
+The operator test in `tools/smoke/smoke_rules.py` first admits both
+versions under a negative assertion and then checks a quoted ban with a
+positive assertion on reconnect.
 
 Run `python3 tools/smoke/smoke_votes.py 6615 --official` to exercise
 each desktop client against Oxide and its dedicated JAR. Three players

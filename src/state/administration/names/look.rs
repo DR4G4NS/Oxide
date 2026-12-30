@@ -1,105 +1,371 @@
-//! Decompose position-independent Java assertions at installation time.
-//! An interior assertion needs both sides to agree on a position. Reject
-//! those expressions instead of searching every substring during admission.
+//! Java name bans only ask whether a match exists. Evaluate each assertion
+//! once for every character boundary, from the innermost groups out. A
+//! forward pass finds all valid ends for a lookbehind. The reverse pass
+//! finds all valid starts for a lookahead, including overlapping matches.
+use super::{
+    pattern::{self, Slot},
+    Matcher, FILTER_SIZE_LIMIT,
+};
+use regex_automata::nfa::thompson::{State, NFA};
+use regex_syntax::hir::{Capture, Hir, HirKind};
 
-use super::{pattern, Matcher, FILTER_SIZE_LIMIT};
-use regex::RegexSetBuilder;
-use regex_syntax::ast::{self, AssertionKind, Ast, Flag};
+// Java 17's default word boundary differs from \w. A nonspacing mark
+// extends a run of letters or decimal digits, but not a lone underscore.
+static WORDS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"(?:[[\p{L}\p{Nd}]&&[\x00-\x{ffff}]]\p{Mn}*|[\p{L}\p{Nd}_])+")
+        .expect("word boundary classes")
+});
+
+pub(super) struct Filter {
+    passes: Vec<Pass>,
+    words: Option<&'static regex::Regex>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Direction {
+    Forward,
+    Reverse,
+    Utf16,
+}
+
+struct Pass {
+    window: Option<usize>,
+    nfa: NFA,
+    reverse: bool,
+    conditions: Vec<Condition>,
+}
+
+enum Condition {
+    At { pass: usize, positive: bool },
+    Start,
+    End(bool),
+}
 
 pub(super) fn compile(source: &str) -> Result<Matcher, String> {
-    // The ordinary parser rejected a lookaround. Give each opening delimiter
-    // the same byte width as before, so we can locate real top-level groups
-    // in the original text, without interpreting literals or nested groups.
-    let masked = source
-        .replace("(?=", "(?:")
-        .replace("(?!", "(?:")
-        .replace("(?<=", "(?:x")
-        .replace("(?<!", "(?:x");
-    let tree = ast::parse::Parser::new()
-        .parse(&masked)
-        .map_err(|e| e.to_string())?;
-    let mut items = match &tree {
-        Ast::Concat(seq) => seq.asts.as_slice(),
-        one => std::slice::from_ref(one),
+    let (adjusted, slots) = pattern::positioned(source).map_err(|e| e.to_string())?;
+    let expr = regex_syntax::parse(&adjusted).map_err(|e| e.to_string())?;
+    let words = slots.iter().any(|s| matches!(s, Slot::Boundary(_)));
+    let mut plan = Plan {
+        words,
+        passes: vec![],
+        slots,
+        remaining: FILTER_SIZE_LIMIT,
     };
-    let mut multiline = false;
-    while let [Ast::Flags(flags), rest @ ..] = items {
-        multiline = flags.flags.flag_state(Flag::MultiLine).unwrap_or(multiline);
-        items = rest;
+    plan.compile(expr, Direction::Forward)?;
+    Ok(Matcher::Positions(Filter {
+        passes: plan.passes,
+        words: words.then(|| std::sync::LazyLock::force(&WORDS)),
+    }))
+}
+
+struct Plan {
+    words: bool,
+    passes: Vec<Pass>,
+    slots: Vec<Slot>,
+    remaining: usize,
+}
+
+impl Plan {
+    fn compile(&mut self, expr: Hir, dir: Direction) -> Result<usize, String> {
+        let mut conditions = vec![];
+        let expr = self.prepare(expr, dir, &mut conditions)?;
+        let window = (dir == Direction::Utf16).then(|| width(&expr));
+        let nfa = NFA::compiler()
+            .configure(NFA::config().nfa_size_limit(Some(self.remaining)))
+            .build_from_hir(&expr)
+            .map_err(|e| e.to_string())?;
+        let index = self.passes.len() + usize::from(self.words);
+        // One bit per input byte per inner pass. A modified-UTF name
+        // fits in a u16 byte length, so these tables use at most 1 MiB.
+        if index > 128 {
+            return Err("too many name filter assertions".into());
+        }
+        self.remaining = self
+            .remaining
+            .checked_sub(nfa.memory_usage() + conditions.len() * size_of::<Condition>())
+            .ok_or("name filter conditions are too large")?;
+        self.passes.push(Pass {
+            nfa,
+            reverse: dir == Direction::Reverse,
+            window,
+            conditions,
+        });
+        Ok(index)
     }
 
-    let mut body = source.to_owned();
-    consume(&mut body, items.last(), "(?=");
-    consume(&mut body, items.first(), "(?<=");
-    if let [Ast::Assertion(anchor), rest @ ..] = items {
-        if anchor.kind == AssertionKind::StartText
-            || (anchor.kind == AssertionKind::StartLine && !multiline)
-        {
-            let first = rest
-                .iter()
-                .position(|e| !matches!(e, Ast::Flags(_)))
-                .unwrap_or(rest.len());
-            if let Some(matcher) = anchored(&body, &rest[first..])? {
-                return Ok(matcher);
+    // Capture states with an empty body give the machine a stable local
+    // index for a zero-width check. Ordinary captures can be erased since
+    // backreferences are rejected by the parser.
+    fn prepare(
+        &mut self,
+        expr: Hir,
+        dir: Direction,
+        tests: &mut Vec<Condition>,
+    ) -> Result<Hir, String> {
+        Ok(match expr.into_kind() {
+            HirKind::Empty => Hir::empty(),
+            HirKind::Literal(text) if dir == Direction::Reverse => {
+                let text = std::str::from_utf8(&text.0).map_err(|e| e.to_string())?;
+                Hir::literal(text.chars().rev().collect::<String>().into_bytes())
+            }
+            HirKind::Literal(text) => Hir::literal(text.0),
+            HirKind::Class(class) if dir == Direction::Utf16 => surrogate_class(class),
+            HirKind::Class(class) => Hir::class(class),
+            HirKind::Look(look) => Hir::look(look),
+            HirKind::Capture(cap) => {
+                let test = match self.slots[cap.index as usize] {
+                    Slot::Capture => return self.prepare(*cap.sub, dir, tests),
+                    Slot::Ahead(positive) => Condition::At {
+                        pass: self.compile(*cap.sub, Direction::Reverse)?,
+                        positive,
+                    },
+                    Slot::Behind { positive, utf16 } => Condition::At {
+                        pass: self.compile(
+                            *cap.sub,
+                            if utf16 {
+                                Direction::Utf16
+                            } else {
+                                Direction::Forward
+                            },
+                        )?,
+                        positive,
+                    },
+                    Slot::Boundary(positive) => Condition::At { pass: 0, positive },
+                    Slot::LineStart => Condition::Start,
+                    Slot::LineEnd(multi) => Condition::End(multi),
+                };
+                tests.push(test);
+                Hir::capture(Capture {
+                    index: tests.len() as u32,
+                    name: None,
+                    sub: Box::new(Hir::empty()),
+                })
+            }
+            HirKind::Repetition(mut rep) => {
+                rep.sub = Box::new(self.prepare(*rep.sub, dir, tests)?);
+                Hir::repetition(rep)
+            }
+            HirKind::Concat(mut parts) => {
+                if dir == Direction::Reverse {
+                    parts.reverse();
+                }
+                Hir::concat(
+                    parts
+                        .into_iter()
+                        .map(|part| self.prepare(part, dir, tests))
+                        .collect::<Result<_, _>>()?,
+                )
+            }
+            HirKind::Alternation(parts) => Hir::alternation(
+                parts
+                    .into_iter()
+                    .map(|part| self.prepare(part, dir, tests))
+                    .collect::<Result<_, _>>()?,
+            ),
+        })
+    }
+}
+
+// Java 17 counts the maximum length of a lookbehind in UTF-16 units
+// unless a supplementary literal occurs in the remaining pattern. A
+// match may then start at the low half of a pair, even for a single dot.
+// 0xff is impossible in UTF-8. Only virtual starts can consume it.
+const LOW: u8 = 0xff;
+
+fn surrogate_class(class: regex_syntax::hir::Class) -> Hir {
+    let includes_gap = match &class {
+        regex_syntax::hir::Class::Unicode(set) => set
+            .iter()
+            .any(|r| r.start() <= '\u{d7ff}' && r.end() >= '\u{e000}'),
+        _ => false,
+    };
+    let normal = Hir::class(class);
+    if includes_gap {
+        Hir::alternation(vec![normal, Hir::literal([LOW])])
+    } else {
+        normal
+    }
+}
+
+fn width(expr: &Hir) -> usize {
+    match expr.kind() {
+        HirKind::Look(_) | HirKind::Empty | HirKind::Capture(_) => 0,
+        HirKind::Literal(s) => std::str::from_utf8(&s.0).map_or(1, |s| s.chars().count()),
+        HirKind::Class(_) => 1,
+        HirKind::Repetition(r) => width(&r.sub).saturating_mul(r.max.unwrap_or(u32::MAX) as usize),
+        HirKind::Concat(parts) => parts.iter().map(width).fold(0, usize::saturating_add),
+        HirKind::Alternation(parts) => parts.iter().map(width).max().unwrap_or(0),
+    }
+}
+
+struct Positions(Vec<u64>);
+impl Positions {
+    fn insert(&mut self, at: usize) {
+        self.0[at / 64] |= 1 << (at % 64);
+    }
+}
+
+impl Condition {
+    fn holds(&self, text: &str, at: usize, rows: &[Positions]) -> bool {
+        match *self {
+            Self::At { pass, positive } => {
+                let found = rows[pass].0[at / 64] & (1 << (at % 64)) != 0;
+                found == positive
+            }
+            Self::Start | Self::End(_) => {
+                let left = text[..at].chars().next_back();
+                let right = text[at..].chars().next();
+                if left == Some('\r') && right == Some('\n') {
+                    return false;
+                }
+                let newline = |c| matches!(c, '\n' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}');
+                if let Self::End(multi) = *self {
+                    right.is_none_or(|c| {
+                        newline(c)
+                            && (multi || at + c.len_utf8() == text.len() || &text[at..] == "\r\n")
+                    })
+                } else {
+                    right.is_some() && left.is_none_or(newline)
+                }
             }
         }
     }
-
-    let adjusted = pattern::adapt(&body).map_err(|e| e.to_string())?;
-    Matcher::search(&adjusted)
 }
 
-/// At the beginning of the input all conditions have the same origin.
-/// Match them together under the same memory budget as one expression.
-fn anchored(source: &str, mut items: &[Ast]) -> Result<Option<Matcher>, String> {
-    let Some(head) = items.first() else {
-        return Ok(None);
-    };
-    let prefix = &source[..head.span().start.offset];
-    let mut clauses = Vec::new();
-    let mut required = Vec::new();
-    let mut after = prefix.len();
-    let mut size = 0;
-    while let [Ast::Group(group), rest @ ..] = items {
-        let part = &source[group.span.start.offset..group.span.end.offset];
-        let want = match part.get(..3) {
-            Some("(?=") => true,
-            Some("(?!") => false,
-            _ => break,
+impl Filter {
+    pub(super) fn is_match(&self, text: &str) -> bool {
+        let reversed: String = if self.passes.iter().any(|p| p.reverse) {
+            text.chars().rev().collect()
+        } else {
+            String::new()
         };
-        let pattern = format!("{prefix}(?:{}", &part[3..]);
-        let adjusted = pattern::adapt(&pattern).map_err(|e| e.to_string())?;
-        size += adjusted.len();
-        if size > FILTER_SIZE_LIMIT {
-            return Err("name filter conditions are too large".into());
+        let mut rows = Vec::new();
+        if let Some(words) = self.words {
+            let mut boundaries = Positions(vec![0; 1 + text.len() / 64]);
+            for word in words.find_iter(text) {
+                boundaries.insert(word.start());
+                boundaries.insert(word.end());
+            }
+            rows.push(boundaries);
         }
-        clauses.push(adjusted);
-        required.push(want);
-        after = group.span.end.offset;
-        items = rest;
+        for (index, pass) in self.passes.iter().enumerate() {
+            let mut marks = Positions(vec![0; 1 + text.len() / 64]);
+            let scan = if pass.reverse { &reversed } else { text };
+            if pass.run(
+                scan,
+                text,
+                &rows,
+                &mut marks,
+                index + 1 == self.passes.len(),
+            ) {
+                return true;
+            }
+            rows.push(marks);
+        }
+        false
     }
-    if clauses.is_empty() {
-        return Ok(None);
-    }
-
-    let rest = format!("{prefix}{}", &source[after..]);
-    clauses.push(pattern::adapt(&rest).map_err(|e| e.to_string())?);
-    required.push(true);
-    let tests = RegexSetBuilder::new(&clauses)
-        .size_limit(FILTER_SIZE_LIMIT)
-        .build()
-        .map_err(|e| e.to_string())?;
-    Ok(Some(Matcher::Conditions { tests, required }))
 }
 
-/// Administration asks only whether find() succeeds. A single positive
-/// lookbehind at the left edge or lookahead at the right can therefore
-/// consume its match. Keep groups intact for alternation and scoped flags.
-fn consume(expr: &mut String, edge: Option<&Ast>, opening: &str) {
-    if let Some(Ast::Group(group)) = edge {
-        let start = group.span.start.offset;
-        if expr[start..].starts_with(opening) {
-            expr.replace_range(start..start + opening.len(), "(?:");
+impl Pass {
+    // Advance every possible start together. At a given offset the
+    // continuation of a state is independent of the path that reached
+    // it, including inside a repeated group with an empty alternative.
+    fn run(
+        &self,
+        scan: &str,
+        text: &str,
+        rows: &[Positions],
+        marks: &mut Positions,
+        outer: bool,
+    ) -> bool {
+        let mut seen = vec![usize::MAX; self.nfa.states().len()];
+        let mut pending = Vec::new();
+        let mut next = Vec::new();
+        let mut pair_end = 0;
+        let mut units = 0;
+        for pos in 0..=scan.len() {
+            let at = if self.reverse { text.len() - pos } else { pos };
+            let boundary = scan.is_char_boundary(pos);
+            let input = scan.as_bytes().get(pos).copied();
+            if boundary {
+                if self.window.is_some() {
+                    if pos != 0 {
+                        units += 1 + usize::from(pos == pair_end);
+                    }
+                    if input.is_some_and(|b| b >= 0xf0) {
+                        pair_end = pos + 4;
+                    }
+                }
+                pending.push((self.nfa.start_anchored(), units));
+            } else if pos + 1 == pair_end {
+                pending.push((self.nfa.start_anchored(), units + 1));
+            }
+            while let Some((id, start)) = pending.pop() {
+                if self
+                    .window
+                    .is_some_and(|max| units.saturating_sub(start) > max)
+                {
+                    continue;
+                }
+                let half = start > units;
+                let byte = if half { Some(LOW) } else { input };
+                let last = &mut seen[id.as_usize()];
+                if *last == pos {
+                    continue;
+                }
+                *last = pos;
+                match self.nfa.state(id) {
+                    State::Match { .. } => {
+                        if !boundary {
+                            continue;
+                        }
+                        if outer {
+                            return true;
+                        }
+                        marks.insert(at);
+                    }
+                    State::Fail => {}
+                    State::ByteRange { trans } => {
+                        if byte.is_some_and(|b| trans.matches_byte(b)) {
+                            next.push((trans.next, start));
+                        }
+                    }
+                    State::Sparse(map) => {
+                        next.extend(byte.and_then(|b| map.matches_byte(b)).map(|id| (id, start)))
+                    }
+                    State::Dense(map) => {
+                        next.extend(byte.and_then(|b| map.matches_byte(b)).map(|id| (id, start)))
+                    }
+                    State::BinaryUnion { alt1, alt2 } => {
+                        pending.extend([(*alt1, start), (*alt2, start)])
+                    }
+                    State::Union { alternates } => {
+                        pending.extend(alternates.iter().map(|&id| (id, start)))
+                    }
+                    State::Look { look, next } => {
+                        // Even for reverse passes, ^, \b and friends
+                        // inspect the full input in its original order.
+                        if !half && self.nfa.look_matcher().matches(*look, text.as_bytes(), at) {
+                            pending.push((*next, start));
+                        }
+                    }
+                    State::Capture {
+                        group_index, next, ..
+                    } => {
+                        let group = group_index.as_usize();
+                        if group == 0 || !half && self.conditions[group - 1].holds(text, at, rows) {
+                            pending.push((*next, start));
+                        }
+                    }
+                }
+            }
+            // The most recent start reaches each state first. An older
+            // one can only expire sooner within the lookbehind window.
+            if self.window.is_some() {
+                next.reverse();
+            }
+            std::mem::swap(&mut pending, &mut next);
         }
+        false
     }
 }

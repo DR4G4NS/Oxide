@@ -2,8 +2,9 @@
 //! connection never compiles an operator expression or runs a backtracker.
 
 use super::Administration;
-use regex::{Regex, RegexBuilder, RegexSet};
+use regex::{Regex, RegexBuilder};
 
+mod case;
 #[cfg(test)]
 mod comparison;
 mod look;
@@ -16,10 +17,7 @@ pub(super) struct NameFilter {
 
 enum Matcher {
     Search(Regex),
-    Conditions {
-        tests: RegexSet,
-        required: Vec<bool>,
-    },
+    Positions(look::Filter),
 }
 
 impl Matcher {
@@ -36,13 +34,7 @@ impl NameFilter {
     pub(super) fn is_match(&self, name: &str) -> bool {
         match &self.matcher {
             Matcher::Search(regex) => regex.is_match(name),
-            Matcher::Conditions { tests, required } => {
-                let hits = tests.matches(name);
-                required
-                    .iter()
-                    .enumerate()
-                    .all(|(i, &want)| hits.matched(i) == want)
-            }
+            Matcher::Positions(filter) => filter.is_match(name),
         }
     }
 }
@@ -55,6 +47,7 @@ fn compile(text: &str) -> Result<NameFilter, String> {
     }
     let expanded = pattern::escapes(text);
     let matcher = match pattern::adapt(&expanded) {
+        Ok(_) if expanded.contains(r"\b") || expanded.contains(r"\B") => look::compile(&expanded)?,
         Ok(adjusted) => Matcher::search(&adjusted)?,
         Err(e)
             if matches!(

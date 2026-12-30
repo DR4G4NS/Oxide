@@ -109,6 +109,7 @@ The server runs without a JVM. For autonomous base construction, place the selec
 | `save-msav before`, `load-msav before` | Export or resume a native Mindustry match |
 | `saves` | List available slots |
 | `config startCommands config motd Welcome,config autoPause true` | Run commands in order at startup. Leave no space after the comma. Clear with `config startCommands default` |
+| `name-ban add ^bot(?![a-z])` | Reject names starting with `bot` unless the next character is an ASCII letter. Remove the filter with `name-ban remove ^bot(?![a-z])`. |
 | `config autoPause true` | Pause when the last confirmed player leaves |
 | `config autosave true`, `config autosaveAmount 10`, `config autosaveSpacing 300` | Rotate native saves every 300 seconds of play |
 | `config motd Welcome`, `config showConnectMessages false` | Set a private greeting or hide public connection notices |
@@ -309,6 +310,7 @@ El servidor funciona sin una JVM. Para que la IA pueda usar los diseños origina
 | `save-msav antes`, `load-msav antes` | Exportar o reanudar una partida nativa de Mindustry |
 | `saves` | Consultar las partidas disponibles |
 | `config startCommands config motd Bienvenido,config autoPause true` | Ejecutar comandos en orden al arrancar, sin espacio tras la coma. Borrar con `config startCommands default` |
+| `name-ban add ^bot(?![a-z])` | Rechazar nombres que empiezan por `bot` salvo que siga una letra ASCII. Retirar el filtro con `name-ban remove ^bot(?![a-z])`. |
 | `config autoPause true` | Pausar al salir el último jugador confirmado |
 | `config autosave true`, `config autosaveAmount 10`, `config autosaveSpacing 300` | Rotar guardados nativos cada 300 segundos de partida |
 | `config motd Bienvenido`, `config showConnectMessages false` | Configurar un saludo privado u ocultar los avisos públicos de conexión |

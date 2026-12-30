@@ -599,7 +599,14 @@ explicit pause survives a hot switch. A paused host still owns its sockets.
    publishing the endpoint. A peer already registered when the cap
    changes still reaches the separate player check on ConnectPacket.
    The TCP address is checked after the acknowledgement. A banned peer
-   receives its kick before a UUID is required. [Console lookups](src/state/administration/roster.rs)
+   receives its kick before a UUID is required.
+   [Name filters](src/state/administration/names.rs) compile on installation
+   or reload and search the raw name. Nested lookarounds share a 2 MiB
+   compilation budget. Each assertion records one bit per byte position
+   over the full input, up to 128 tables including default word boundaries.
+   The outer expression consults those bits as it advances. No connection
+   compiles a pattern or starts a separate search at each possible offset.
+   [Console lookups](src/state/administration/roster.rs)
    track confirmation and swap removal independently of the sorted
    dashboard. Repeat confirmations keep their slot. A replaced socket
    can only release its own registration.

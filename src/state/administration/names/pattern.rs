@@ -2,6 +2,7 @@
 //! default. Making the whole expression byte-oriented would also change
 //! the width of dots, complements and word boundaries. Adapt the parsed
 //! atoms, leaving repetition, nesting and set operations to regex-syntax.
+use super::case;
 use regex_syntax::ast::{
     self, AssertionKind, Ast, ClassPerl, ClassPerlKind, ClassSetItem, ClassUnicode,
     ClassUnicodeKind, Flag, Flags, Span, Visitor,
@@ -26,12 +27,16 @@ pub(super) fn escapes(text: &str) -> String {
             if c == '\\' && chars.next_if_eq(&'E').is_some() {
                 quoted = false;
             } else {
-                write!(out, r"\x{{{:x}}}", c as u32).unwrap();
+                if c.len_utf16() == 2 {
+                    out.push(c);
+                } else {
+                    write!(out, r"\x{{{:x}}}", c as u32).unwrap();
+                }
             }
         } else if c == '\\' {
             match chars.next() {
                 Some('Q') => quoted = true,
-                Some('Z') => out.push_str(END),
+                Some('Z') => out.push_str("(?-m:$)"),
                 Some('R') => out.push_str(r"(?:\r\n|[\x0a-\x0d\x85\u2028\u2029])"),
                 Some('e') => out.push_str(r"\x1b"),
                 Some(c @ ('h' | 'H' | 'v' | 'V')) => {
@@ -82,7 +87,9 @@ impl Mode {
         let mut set = String::new();
         let mut unset = String::new();
         for (letter, value) in [
-            ('i', Some(self.fold && self.unicode_case)),
+            // Java folds literals and ranges differently. Keep property
+            // classes outside the engine's Unicode case expansion.
+            ('i', Some(false)),
             ('s', change.flag_state(Flag::DotMatchesNewLine)),
             ('m', change.flag_state(Flag::MultiLine)),
             ('x', change.flag_state(Flag::IgnoreWhitespace)),
@@ -129,7 +136,21 @@ impl Mode {
     }
 }
 
+/// A capture slot in the temporary expression used to compile positional
+/// assertions. Real captures can be discarded for a boolean search.
+#[derive(Clone, Copy)]
+pub(super) enum Slot {
+    Capture,
+    Ahead(bool),
+    Behind { positive: bool, utf16: bool },
+    Boundary(bool),
+    LineStart,
+    LineEnd(bool),
+}
+
 struct Rewrite<'a> {
+    slots: Option<&'a mut Vec<Slot>>,
+    last_pair: Option<usize>,
     source: &'a str,
     next: usize,
     first: usize,
@@ -140,6 +161,37 @@ struct Rewrite<'a> {
 }
 
 impl Rewrite<'_> {
+    // The mask only changed the opening delimiters. Work on real group
+    // spans, so parentheses in quoted text, classes or comments stay literal.
+    fn assertion(&mut self, group: &ast::Group) -> bool {
+        let Some(slots) = self.slots.as_mut() else {
+            return false;
+        };
+        let start = group.span.start.offset;
+        let rest = &self.source[start..];
+        let (width, slot) = if rest.starts_with("(?=") || rest.starts_with("(?!") {
+            (3, Slot::Ahead(rest.as_bytes()[2] == b'='))
+        } else if rest.starts_with("(?<=") || rest.starts_with("(?<!") {
+            (
+                4,
+                Slot::Behind {
+                    positive: rest.as_bytes()[3] == b'=',
+                    utf16: self.last_pair.is_none_or(|at| at < start),
+                },
+            )
+        } else {
+            if group.is_capturing() {
+                slots.push(Slot::Capture);
+            }
+            return false;
+        };
+        slots.push(slot);
+        self.out.push_str(&self.source[self.next..start]);
+        self.out.push('(');
+        self.next = start + width;
+        true
+    }
+
     fn replace(&mut self, span: Span, value: &str) {
         self.out
             .push_str(&self.source[self.next..span.start.offset]);
@@ -180,7 +232,11 @@ impl Rewrite<'_> {
 
     fn letter(&mut self, literal: &ast::Literal) {
         let c = literal.c;
-        if self.mode.ascii() && c.is_ascii_alphabetic() {
+        if self.mode.fold && self.mode.unicode_case {
+            if let Some(members) = case::variants(c, c, true) {
+                self.class(literal.span, false, &members);
+            }
+        } else if self.mode.ascii() && c.is_ascii_alphabetic() {
             self.class(
                 literal.span,
                 false,
@@ -198,6 +254,9 @@ impl Visitor for Rewrite<'_> {
         match expr {
             Ast::Group(group) => {
                 self.stack.push(self.mode);
+                if self.assertion(group) {
+                    return Ok(());
+                }
                 if let Some(flags) = group.flags() {
                     self.apply(flags);
                 }
@@ -206,7 +265,38 @@ impl Visitor for Rewrite<'_> {
             Ast::Literal(literal) => self.letter(literal),
             Ast::ClassPerl(class) => self.shorthand(class),
             Ast::ClassUnicode(class) => self.property(class),
+            // Lookbehind has a four-byte opener. Skip the padding dot
+            // used by the three-byte non-capturing group in the mask.
+            Ast::Dot(span) if span.start.offset < self.next => {}
             Ast::Dot(span) if !self.mode.dot_all => self.class(**span, true, LINE),
+            Ast::Assertion(a)
+                if self.slots.is_some()
+                    && !self.mode.unicode_classes
+                    && matches!(
+                        a.kind,
+                        AssertionKind::WordBoundary | AssertionKind::NotWordBoundary
+                    ) =>
+            {
+                self.slots
+                    .as_mut()
+                    .unwrap()
+                    .push(Slot::Boundary(a.kind == AssertionKind::WordBoundary));
+                self.replace(a.span, "()");
+            }
+            Ast::Assertion(a)
+                if self.slots.is_some()
+                    && matches!(a.kind, AssertionKind::StartLine | AssertionKind::EndLine) =>
+            {
+                let slot = if a.kind == AssertionKind::EndLine {
+                    Slot::LineEnd(self.mode.multiline)
+                } else if self.mode.multiline {
+                    Slot::LineStart
+                } else {
+                    return Ok(());
+                };
+                self.slots.as_mut().unwrap().push(slot);
+                self.replace(a.span, "()");
+            }
             // CRLF-aware anchors also cover lone CR and LF. At the outer
             // edges of a find() we can consume Java's three other line
             // separators without moving any of the surrounding matches.
@@ -245,6 +335,11 @@ impl Visitor for Rewrite<'_> {
             ClassSetItem::Literal(literal) => self.letter(literal),
             ClassSetItem::Perl(class) => self.shorthand(class),
             ClassSetItem::Unicode(class) => self.property(class),
+            ClassSetItem::Range(range) if self.mode.fold && self.mode.unicode_case => {
+                if let Some(members) = case::variants(range.start.c, range.end.c, false) {
+                    self.class(range.span, false, &members);
+                }
+            }
             ClassSetItem::Range(range) if self.mode.ascii() => {
                 // Preserve all the nonletters in a range such as [B-q].
                 let mut value =
@@ -272,7 +367,26 @@ impl Visitor for Rewrite<'_> {
 
 /// Apply flag and class semantics to a pattern with escapes already expanded.
 pub(super) fn adapt(source: &str) -> Result<String, Box<ast::Error>> {
-    let tree = ast::parse::Parser::new().parse(source)?;
+    rewrite(source, source, None)
+}
+
+pub(super) fn positioned(source: &str) -> Result<(String, Vec<Slot>), Box<ast::Error>> {
+    let mask = source
+        .replace("(?=", "(?:")
+        .replace("(?!", "(?:")
+        .replace("(?<=", "(?:.")
+        .replace("(?<!", "(?:.");
+    let mut slots = vec![Slot::Capture];
+    let adjusted = rewrite(source, &mask, Some(&mut slots))?;
+    Ok((adjusted, slots))
+}
+
+fn rewrite(
+    source: &str,
+    mask: &str,
+    slots: Option<&mut Vec<Slot>>,
+) -> Result<String, Box<ast::Error>> {
+    let tree = ast::parse::Parser::new().parse(mask)?;
     let first = match &tree {
         Ast::Concat(seq) => seq
             .asts
@@ -282,6 +396,8 @@ pub(super) fn adapt(source: &str) -> Result<String, Box<ast::Error>> {
         _ => 0,
     };
     let writer = Rewrite {
+        last_pair: source.rfind(|c: char| c.len_utf16() == 2),
+        slots,
         first,
         last: source.trim_end_matches(')').len(),
         source,
