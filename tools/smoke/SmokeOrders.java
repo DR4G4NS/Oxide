@@ -24,7 +24,7 @@ final class SmokeOrders implements SmokeJoin1597.OrderProbe {
     private final String core;
     private final boolean cargo;
     private int loaded, unladen, dropped;
-    private int pointAims, objectAims;
+    private int pointAims, objectAims, reusedAims;
     private boolean armed;
     private int attempts, retained;
     private Unit pilot;
@@ -85,7 +85,9 @@ final class SmokeOrders implements SmokeJoin1597.OrderProbe {
                         if (block != Blocks.duo) throw new AssertionError("wrong sync site");
                         blocks++;
                     }
-                    if (followed >= 3 && (pos == ((120 << 16) | 54) || pos == ((134 << 16) | 54))) {
+                    int column = pos >> 16;
+                    if (followed >= 3 && (pos & 0xffff) == 54 &&
+                        (column == 120 || column == 134 || column == 140)) {
                         if (block != Blocks.duo) throw new AssertionError("wrong processor target");
                         // readSync intentionally keeps the local rotation. Read the
                         // exact same bytes as a full building to check the wire angle.
@@ -96,12 +98,12 @@ final class SmokeOrders implements SmokeJoin1597.OrderProbe {
                         var gun = (TurretBuild)block.newBuilding().create(block, Team.sharded);
                         gun.readAll(Reads.get(in), gun.version());
                         if (in.available() != left) throw new AssertionError("wrong gun record length");
-                        boolean point = (pos >> 16) == 120;
-                        float expected = point ? 45f : 180f;
+                        float expected = column == 120 ? 45f : column == 134 ? 180f : 270f;
                         if (!arc.math.Angles.within(gun.rotation, expected, 0.05f))
                             throw new AssertionError("processor gun " + (pos >> 16) + " angle " + gun.rotation);
-                        if (point) pointAims++;
-                        else objectAims++;
+                        if (column == 120) pointAims++;
+                        else if (column == 134) objectAims++;
+                        else reusedAims++;
                     }
                 }
                 if (in.available() != 0) throw new AssertionError("trailing building data");
@@ -268,7 +270,7 @@ final class SmokeOrders implements SmokeJoin1597.OrderProbe {
             }
         }
         until("movement", () -> moved >= 3 && elapsed >= 361 && blocks > 0
-            && pointAims > 0 && objectAims > 0);
+            && pointAims > 0 && objectAims > 0 && reusedAims > 0);
         meet("tracked");
         if (cargo) drop(client);
         if (team == 1) command(client, false, false);
@@ -277,6 +279,6 @@ final class SmokeOrders implements SmokeJoin1597.OrderProbe {
         System.out.println("SMOKE_OK orders client=" + Version.buildString() + " team=" + team +
             " target=" + target + " ticks=" + (int)elapsed + " blocks=" + blocks +
             " moved=" + moved + " cleared=1 core=" + core + " drops=" + attempts
-            + " point=" + pointAims + " object=" + objectAims);
+            + " point=" + pointAims + " object=" + objectAims + " reused=" + reusedAims);
     }
 }

@@ -20,9 +20,9 @@ def write_match(save, rival="shard"):
     template = dict(world["tiles"][0], inventory=[], power_links=[], enabled=True)
     site = (45 << 16) | 100
     tiles = [dict(template, position=site, block=349, health=250., occupied=[site])]
-    # Both guns hold fire. The second only receives an object command
+    # All three guns hold fire. The second only receives an object command
     # after the first reports the requested point in tile coordinates.
-    for x in (120, 134):
+    for x in (120, 134, 140):
         pos = (x << 16) | 54
         tiles.append(dict(template, position=pos, occupied=[pos], block=349, health=250.,
                           turret=dict(rotation=90., last_length=0., magazine=[[0, 20]])))
@@ -38,6 +38,28 @@ end"""
     processor = (128 << 16) | 54
     tiles.append(dict(template, position=processor, occupied=[processor], block=443, health=10.,
                       config=processor_config(source)))
+    # The third gun turns only after a processor observes reset, reuses
+    # the same object and edits the second shot through the first reference.
+    reuse = b"""getblock building gun 140 54
+bullet old @dagger 0 125 51 0 @sharded null 12 0 1 2 3
+setprop @bulletLifetime old 2
+wait 0.25
+sensor gone old @dead
+sensor blank old @x
+jump 1 notEqual gone 1
+jump 1 notEqual blank 0
+bullet next @dagger 0 140 50 0 @sharded null 14 0 1 2 3
+op strictEqual same old next
+jump 1 equal same 0
+setprop @health old 23
+sensor value next @health
+jump 1 notEqual value 23
+control shoot gun 140 50 0 0
+wait 0.25
+jump 14 always 0 0"""
+    probe = (130 << 16) | 54
+    tiles.append(dict(template, position=probe, occupied=[probe], block=443, health=10.,
+                      config=processor_config(reuse)))
     cores = []
     for team, x, name in [(1, 40, "shard"), (5, 75, rival)]:
         block, size, hp = CORES[name]
@@ -105,7 +127,7 @@ def main():
                     rf"SMOKE_OK orders client={re.escape(build)} team=(1|5) target=(\d+) "
                     rf"ticks=(\d+) blocks=(\d+) moved=(\d+) cleared=1 "
                     rf"core={args.rival_core} drops={0 if args.rival_core == 'shard' else 3} "
-                    rf"point=([1-9]\d*) object=([1-9]\d*)", log.read_text()
+                    rf"point=([1-9]\d*) object=([1-9]\d*) reused=([1-9]\d*)", log.read_text()
                 )
                 if not result or int(result[3]) <= 360 or int(result[4]) < 1 or int(result[5]) < 3:
                     raise RuntimeError(f"short command trace for {build}")
