@@ -85,7 +85,7 @@ SAVE_EXPORTS = {
         "input.bin": 1, "input-chat.bin": 1, "pilot-land.bin": 1, "pilot-lift-{build}.bin": 1,
     },
     "CheckLogicOrders": {
-        "logic-actions.bin": 1, "logic-flight.bin": 1, "logic-reuse.bin": 1,
+        "logic-actions.bin": 1, "logic-flight.bin": 1, "logic-reuse.bin": 1, "logic-spill.bin": 1,
         "logic-targets-{build}.bin": 1, "logic-motion-{build}.bin": 1,
         "logic-vela-{build}.bin": 1, "logic-bombers-{build}.bin": 1, "logic-pilots-{build}.bin": 1,
         "logic-harvest-{build}.bin": 1,

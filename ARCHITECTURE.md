@@ -313,6 +313,14 @@ exposed objects need this extra record. JSON keeps these records with
 the timers and validates unique slots, live flight IDs and sample bounds
 before installation. The reverse lookup is rebuilt on read.
 
+The pool accepts 5,000 free objects. A release outside that limit keeps
+a distinct identity with no reusable slot. Its final observation resets
+once on the next pooling pass. [Reference cleanup](src/network/combat/contacts/references.rs)
+keeps objects held by processor variables, weapon mounts and controllers,
+including carried units. It runs on overflow and after another 60 physics
+passes while discarded references remain. Normal play within the limit
+requires no scan.
+
 The [destruction queue](src/network/combat/checkpoint/effects.rs)
 saves the delay and insertion order for damage, liquid spills, reactor
 ignitions and team cleanup. The core removal callback waits until the

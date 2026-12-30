@@ -56,6 +56,9 @@ enum Place {
     Flight(i32),
     Retired(usize),
     Free(usize),
+    // Still referenced, but outside the reusable pool. The original
+    // handle identifies this object even if it has flown many times.
+    Discarded(i32),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -71,6 +74,8 @@ pub(crate) struct References {
     records: BTreeMap<i32, Binding>,
     #[serde(skip)]
     index: HashMap<Place, i32>,
+    #[serde(skip)]
+    sweep: Option<u8>,
 }
 
 impl<'de> Deserialize<'de> for References {
@@ -82,7 +87,15 @@ impl<'de> Deserialize<'de> for References {
                 "projectile object has two references",
             ));
         }
-        Ok(Self { records, index })
+        let sweep = index
+            .keys()
+            .any(|p| matches!(p, Place::Discarded(_)))
+            .then_some(0);
+        Ok(Self {
+            records,
+            index,
+            sweep,
+        })
     }
 }
 
@@ -136,11 +149,9 @@ impl References {
         let Some(key) = self.index.remove(&Place::Flight(id)) else {
             return;
         };
-        let Some(i) = slot else {
-            self.records.remove(&key);
-            return;
-        };
-        let place = Place::Retired(i);
+        // The last observation survives until the pooling pass, even
+        // when the release queue already fills the pool by itself.
+        let place = slot.map_or(Place::Discarded(key), Place::Retired);
         self.records.insert(
             key,
             Binding {
@@ -151,23 +162,62 @@ impl References {
         self.index.insert(place, key);
     }
 
-    pub(super) fn recycle(&mut self, free: usize, retired: usize, capacity: usize) {
+    /// Return true only when discarded objects need a reachability check.
+    pub(super) fn recycle(&mut self, free: usize, retired: usize, capacity: usize) -> bool {
         if self.records.is_empty() {
-            return;
+            return false;
+        }
+        if retired == capacity {
+            // A type distinguishes this frame's releases beyond the
+            // queue limit from earlier resets edited by a processor.
+            for b in self.records.values_mut() {
+                if matches!(b.place, Place::Discarded(_)) {
+                    let sample = b.sample.as_mut().unwrap();
+                    if sample.kind.is_some() {
+                        sample.reset();
+                        self.sweep = Some(0);
+                    }
+                }
+            }
         }
         for i in 0..retired {
             let Some(key) = self.index.remove(&Place::Retired(i)) else {
                 continue;
             };
-            if free + i >= capacity {
-                self.records.remove(&key);
-                continue;
-            }
             let b = self.records.get_mut(&key).unwrap();
             b.sample.as_mut().unwrap().reset();
-            b.place = Place::Free(free + i);
+            b.place = if free + i >= capacity {
+                self.sweep = Some(0);
+                Place::Discarded(key)
+            } else {
+                Place::Free(free + i)
+            };
             self.index.insert(b.place, key);
         }
+        match self.sweep.as_mut() {
+            None => false,
+            Some(0) => true,
+            Some(frames) => {
+                *frames -= 1;
+                false
+            }
+        }
+    }
+
+    /// Sweep on every overflow, then occasionally while any detached
+    /// references remain. Ordinary flights never scan the world for them.
+    pub(crate) fn retain_discarded(&mut self, seen: &HashSet<i32>) {
+        self.sweep = None;
+        self.records.retain(|key, b| {
+            if matches!(b.place, Place::Discarded(_)) {
+                if !seen.contains(key) {
+                    self.index.remove(&b.place);
+                    return false;
+                }
+                self.sweep = Some(59);
+            }
+            true
+        });
     }
 
     pub(super) fn reuse(&mut self, slot: usize, id: i32) {
@@ -215,6 +265,12 @@ impl References {
                     i < retired && s.kind.is_some_and(&known) && s.valid()
                 }
                 (Place::Free(i), Some(s)) => i < free && s.kind.is_none() && s.valid(),
+                (Place::Discarded(id), Some(s)) => {
+                    id == key
+                        && s.valid()
+                        && s.kind
+                            .is_none_or(|kind| retired == super::BulletTimers::LIMIT && known(kind))
+                }
                 _ => false,
             }
         })
@@ -240,6 +296,42 @@ mod tests {
             age: 70.,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn overflow_records_reset_once_stay_outside_the_free_list_and_validate() {
+        let mut pool = BulletTimers::default();
+        for i in 0..BulletTimers::LIMIT {
+            pool.retire(-(i as i32), [i as f32; 3], || unreachable!());
+        }
+        pool.references.expose(10);
+        pool.retire(10, [1.; 3], live);
+        let valid = |p: &BulletTimers| p.valid_references(12, &HashSet::new(), |kind| kind == 4);
+        assert!(valid(&pool));
+        assert_eq!(pool.references.sample(10).unwrap().x, 52.);
+        let mut broken = pool.clone();
+        broken.retired.pop();
+        assert!(!valid(&broken));
+        let mut raw = serde_json::to_value(&pool).unwrap();
+        raw["references"]["10"]["place"]["Discarded"] = json!(11);
+        assert!(!valid(&serde_json::from_value(raw).unwrap()));
+        assert!(pool.next_frame());
+        pool.references.retain_discarded(&HashSet::from([10]));
+        assert!(valid(&pool));
+        let sample = pool.references.sample_mut(10).unwrap();
+        assert_eq!((sample.kind, sample.x, sample.team), (None, 0., 2));
+        sample.damage = 75.;
+        for i in (0..BulletTimers::LIMIT).rev() {
+            assert_eq!(pool.allocate(20 + i as i32), [i as f32; 3]);
+            pool.retire(20 + i as i32, [0.; 3], || unreachable!());
+        }
+        assert_eq!(pool.allocate(25_000), [0.; 3]);
+        assert!(!pool.next_frame());
+        assert_eq!(pool.references.sample(10).unwrap().damage, 75.);
+        assert_eq!(pool.references.flight(10), None);
+        pool.references.retain_discarded(&HashSet::new());
+        assert!(pool.references.is_empty());
+        assert!(pool.references.index.is_empty());
     }
 
     #[test]

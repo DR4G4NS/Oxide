@@ -1053,7 +1053,7 @@ def test_dual_exports() -> None:
         check_mixed("CheckNameBans",
                     ("assertions", "invalid-windows", "names.tsv", "patterns", "references", "windows"), ())
         check_mixed("CheckInputs", ("input", "input-chat", "pilot-land"), ("pilot-lift",))
-        check_mixed("CheckLogicOrders", ("logic-actions", "logic-flight", "logic-reuse"),
+        check_mixed("CheckLogicOrders", ("logic-actions", "logic-flight", "logic-reuse", "logic-spill"),
                     ("logic-targets", "logic-motion", "logic-vela", "logic-bombers", "logic-pilots", "logic-harvest"))
         check_mixed("CheckMinerFlight", ("miner-flight", "miner-scans"), ("armed-miners", "miner-lift"))
 

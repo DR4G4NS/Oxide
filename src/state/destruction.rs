@@ -187,11 +187,13 @@ impl BulletTimers {
             self.retired.push(timers);
         }
     }
-    pub fn next_frame(&mut self) {
-        self.references
+    pub fn next_frame(&mut self) -> bool {
+        let sweep = self
+            .references
             .recycle(self.free.len(), self.retired.len(), Self::LIMIT);
         self.free
             .extend(self.retired.drain(..).take(Self::LIMIT - self.free.len()));
+        sweep
     }
     pub fn allocate(&mut self, id: i32) -> [f32; 3] {
         if !self.free.is_empty() {

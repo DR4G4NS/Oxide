@@ -179,6 +179,10 @@ impl EnemyUnit {
         }
     }
 
+    pub(crate) fn carried_logic_bullet(&self) -> Option<i32> {
+        self.restored_activity.as_ref()?.logic.as_ref()?.aim?.bullet
+    }
+
     pub(crate) fn carried_armament(&self) -> Option<&Armament> {
         let weapons = self.restored_activity.as_ref()?.carried.as_ref()?;
         Some(&weapons.armament)

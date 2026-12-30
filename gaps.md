@@ -66,8 +66,9 @@ a removed projectile after the pooling pass and before the next allocation.
 The object has no type in that interval. The four JARs throw
 `NullPointerException` for `@maxHealth`, `@range`, `@speed` and `@size`
 in all 384 such queries per JAR. Oxide returns null for those fields.
-The timer pool holds up to 5,000 free objects. Oxide drops the reference
-on overflow. Reads of a discarded object beyond that limit are unverified.
+The same probe checks the lifecycle and the other 12 sensors on either
+side of the 5,000-object limit. Discarded objects that remain referenced
+by scripts are kept separate from the reusable pool.
 
 ### Repeated replacements during a building update
 

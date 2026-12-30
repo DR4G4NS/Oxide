@@ -1115,7 +1115,11 @@ JSON interruptions on the Rust side. The probe checks 101,376 sensor
 values, 288 allocations through an older reference, edits through that
 reference and 1,056 controller turns. The four type-dependent queries
 on free slots are [recorded separately](gaps.md#queries-between-projectile-flights).
-Run `cargo test --locked --lib targetp_follows_projectile -- --test-threads=1`
+The overflow trace retires four referenced rounds with 4,996 through
+5,001 other releases, both in the same pass and after pre-filling the pool.
+The 24 additional cases cover 4,608 sensor values and exactly 40 aliases
+after reuse. Rust repeats them with three JSON interruptions per case.
+Run `cargo test --locked --lib targets::reuse -- --test-threads=1`
 and the `CheckLogicOrders` JAR comparison.
 
 [CheckRepairOrders](tools/inspect/CheckRepairOrders.java) compares

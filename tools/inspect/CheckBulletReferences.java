@@ -121,6 +121,58 @@ public final class CheckBulletReferences {
         shooter.remove();
     }
 
+    private void spill(int fillers, boolean earlier) throws IOException {
+        Time.clear();
+        Time.delta = 1f;
+        Groups.bullet.clear();
+        Groups.updatePooling();
+        var exec = CheckLogicOrders.executor(0);
+        Bullet[] refs = new Bullet[4];
+        for (int i = 0; i < refs.length; i++) refs[i] = spawn(exec, i, 1);
+        // Begin with an empty free list even after another scenario.
+        var pool = arc.util.pooling.Pools.get(Bullet.class, Bullet::create);
+        pool.clear();
+        for (int i = 0; i < fillers; i++) Groups.queueFree(Bullet.create());
+        if (earlier) Groups.updatePooling();
+        Groups.bullet.update();
+        if (Groups.bullet.size() != 0) throw new AssertionError("unexpired round");
+        frame = fillers;
+        sample(refs, "removed " + earlier);
+        Groups.updatePooling();
+        if (pool.getFree() != 5000) throw new AssertionError("pool size " + pool.getFree());
+        sample(refs, "reset " + earlier);
+        for (int i = 0; i < refs.length; i++) refs[i].setProp(LAccess.health, 101f + i);
+        Groups.updatePooling();
+        sample(refs, "edited " + earlier);
+        for (int i = 0; i < 4; i++) {
+            var next = spawn(exec, i + 4, 120);
+            int slot = -1;
+            for (int j = 0; j < refs.length; j++) if (refs[j] == next) slot = j;
+            check("object", in.readByte(), slot);
+            if (slot >= 0) aliases++;
+        }
+        sample(refs, "new flights " + earlier);
+        trial++;
+    }
+
+    static void limits(Path dir) throws IOException {
+        try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(dir.resolve("logic-spill.bin"))))) {
+            var t = new CheckBulletReferences(in);
+            for (int fillers = 4996; fillers <= 5001; fillers++) {
+                for (boolean earlier : new boolean[]{false, true}) {
+                    for (boolean moving : new boolean[]{false, true}) {
+                        t.moving = moving;
+                        t.spill(fillers, earlier);
+                    }
+                }
+            }
+            String summary = "bullet overflow trials=" + t.trial + " aliases=" + t.aliases + " sensors=" + t.sensors;
+            if (in.available() != 0 || t.trial != 24 || t.aliases != 40 || t.sensors != 4608 || !t.errors.isEmpty())
+                throw new AssertionError(summary + " " + t.errors);
+            System.out.println("OK " + summary);
+        }
+    }
+
     static void compare(Path dir) throws IOException {
         Vars.collisions = new mindustry.entities.EntityCollisions();
         arc.Core.audio = new arc.mock.MockAudio();
@@ -143,5 +195,6 @@ public final class CheckBulletReferences {
     public static void main(String[] args) throws IOException {
         CheckLogicOrders.init();
         compare(Path.of(args[0]));
+        limits(Path.of(args[0]));
     }
 }

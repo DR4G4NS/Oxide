@@ -709,6 +709,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "targetp_tracks_core_ships_and_keeps_object_targets_until_replaced",
             "targetp_samples_bullets_and_displacement_at_fractional_ticks",
             "targetp_follows_projectile_objects_through_expiry_pooling_and_reuse",
+            "projectile_pool_overflow_preserves_script_references",
             "logic_bombers_also_check_the_enemy_underneath_the_aircraft",
             "logic_controller_turns_combine_movement_boost_aim_and_launches",
             "mining_beams_and_clocks_at_controller_handoff",

@@ -1,6 +1,7 @@
 //! The physics pass indexes the bullet group once, before units and
 //! buildings update. Newly fired rounds move in this tick's bullet pass,
 //! but cannot be queried by another shield until the next physics pass.
+mod references;
 use super::flight_order::Group;
 use crate::{
     game::bullet_catalog::{bullet_collision, bullet_stats},
@@ -38,13 +39,16 @@ fn sample(world: &DynamicWorld) -> Arc<[nearby::Entry<i32>]> {
 
 pub(crate) fn begin(world: &DynamicWorld) {
     // Groups.updatePooling runs after Time.run tasks, before physics.
-    world
+    let sweep = world
         .game_state
         .extras
         .destruction
         .lock()
         .timers
         .next_frame();
+    if sweep {
+        references::collect(world);
+    }
     let order = sample(world);
     *world.game_state.extras.bullet_frame.lock() = Some(BulletFrame {
         order,
