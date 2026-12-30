@@ -175,7 +175,7 @@ fn advance_wreck(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32, id: 
         crate::network::units::mining::falling_work(world, &mut w.unit, dt);
     }
     if stats.build_speed > 0. {
-        crate::network::simulation::units::builder::falling_work(world, out, &mut w.unit, dt);
+        crate::network::simulation::units::builder::body_work(world, out, &mut w.unit, dt);
     }
     (w.unit.velocity_x, w.unit.velocity_y) = (w.vx, w.vy);
     if stats.bounded {

@@ -15,6 +15,17 @@ import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 
 /** Replay a player's ordered requests directly through the official unit. */
 public final class CheckPlayerQueue {
+    static java.lang.reflect.Field buildCounter(mindustry.gen.Unit body) throws NoSuchFieldException {
+        java.lang.reflect.Field field=null;
+        for(Class<?> type=body.getClass();type!=null;type=type.getSuperclass()){
+            try{field=type.getDeclaredField("buildCounter");break;}
+            catch(NoSuchFieldException e){/* Inherited by a specialized unit class. */}
+        }
+        if(field==null)throw new NoSuchFieldException("buildCounter "+body.type.name);
+        field.setAccessible(true);
+        return field;
+    }
+
     static final int[][] sites={{80,61,217},{56,60,216},{65,63,218},{59,63,-1},
         {66,57,257},{57,67,220},{71,64,216},{52,61,216}};
     static int cases,ticks,done,t;
@@ -80,13 +91,7 @@ public final class CheckPlayerQueue {
         var body=Vars.content.unit(kind).create(team);
         body.set(mode==6?384f:520f,480f);
         body.add();
-        java.lang.reflect.Field field=null;
-        for(Class<?> type=body.getClass();type!=null;type=type.getSuperclass()){
-            try{field=type.getDeclaredField("buildCounter");break;}
-            catch(NoSuchFieldException e){/* Inherited by a specialized unit class. */}
-        }
-        if(field==null)throw new NoSuchFieldException("buildCounter "+body.type.name);
-        field.setAccessible(true);
+        var field=buildCounter(body);
         var blocker=UnitTypes.dagger.create(Team.crux);
         if(mode==8){blocker.set(644f,492f);blocker.add();}
         Vars.state.teams.updateTeamStats();

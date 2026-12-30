@@ -49,6 +49,16 @@ pub(super) fn destroyed(world: &DynamicWorld, team: u8, x: i16, y: i16) -> i32 {
 }
 
 fn tick(world: &DynamicWorld, t: i32) {
+    if t == 1 {
+        // Same initial scan phase as CheckBuilderOrders and CheckAssistOrders.
+        world
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .rand
+            .set_seed(1111);
+    }
     *world.game_state.simulation_time.write() = 1000. + t as f32;
     collision::sample_motion(world, 1.);
     simulate_allied_units(world, &NOOP, 1.);

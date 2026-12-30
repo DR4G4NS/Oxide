@@ -357,6 +357,23 @@ pub(crate) fn autonomous(
     true
 }
 
+/// On a new builder command the secondary interval controls when
+/// the unit first searches for someone to help. The body's existing work
+/// credit survives the new CommandAI delegate.
+pub(crate) fn delegate(world: &DynamicWorld, unit: &EnemyUnit, command: u8, assist_scan: f32) {
+    let mode = command_mode(world, unit, command);
+    if mode == BuilderMode::Prebuild {
+        return;
+    }
+    let mut state = world.game_state.extras.builders.entry(unit.id).or_default();
+    *state = BuilderState {
+        mode,
+        assist_scan,
+        credit: state.credit,
+        ..Default::default()
+    };
+}
+
 pub(crate) fn descending_command(
     world: &DynamicWorld,
     out: &dyn FrameEmit,
@@ -399,12 +416,38 @@ fn drive(
     step(world, out, &mut snapshot.clone(), mode, dt, false)
 }
 
-/// Construction runs before the boundary correction and the fall. It
-/// spends the final tick even if impact prevents the controller update.
-pub(crate) fn falling_work(world: &DynamicWorld, out: &dyn FrameEmit, u: &mut EnemyUnit, dt: f32) {
+/// A worker accumulates up to ten ticks of credit while idle, travelling
+/// or carrying out another command. This also covers a plan retained by
+/// an MSAV read before the AI chooses a new task.
+pub(crate) fn passive_work(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    u: &mut EnemyUnit,
+    dt: f32,
+) -> bool {
+    if u.build_plans.is_empty() {
+        let mut state = world.game_state.extras.builders.entry(u.id).or_default();
+        state.credit = (state.credit + dt).clamp(0., 10.);
+        return false;
+    }
+    let built = body_work(world, out, u, dt);
+    if let Some(mut live) = world.enemies.get_mut(&u.id) {
+        live.build_plans.clone_from(&u.build_plans);
+    }
+    built
+}
+
+/// A worker can contribute without a builder controller. During
+/// descent this includes the final tick before impact.
+pub(crate) fn body_work(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    u: &mut EnemyUnit,
+    dt: f32,
+) -> bool {
     let controls = &world.game_state.extras.builders;
     let mut credit = controls.get(&u.id).map_or(0., |s| s.credit);
-    contribute(world, out, u, &mut credit, dt, work::unrestricted(world));
+    let built = contribute(world, out, u, &mut credit, dt, work::unrestricted(world));
     controls
         .entry(u.id)
         .or_insert_with(|| BuilderState {
@@ -412,6 +455,7 @@ pub(crate) fn falling_work(world: &DynamicWorld, out: &dyn FrameEmit, u: &mut En
             ..Default::default()
         })
         .credit = credit;
+    built
 }
 
 pub(crate) fn descending(world: &DynamicWorld, out: &dyn FrameEmit, u: &mut EnemyUnit, dt: f32) {

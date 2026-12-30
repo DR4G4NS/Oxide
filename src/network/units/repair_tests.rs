@@ -26,6 +26,65 @@ fn site(world: &DynamicWorld, position: i32, block: i16, damaged: bool) {
 }
 
 #[test]
+fn repair_acquisition_clock_survives_a_hundred_idle_ticks() {
+    let mut data = Vec::new();
+    for kind in [21, 22] {
+        for team in [1, 5] {
+            for (seed, first) in [
+                (1111, 106),
+                (1, 113),
+                (2, 113),
+                (3, 106),
+                (5, 106),
+                (6, 112),
+                (7, 103),
+                (21, 105),
+                (244, 113),
+            ] {
+                let mut w = authority_world();
+                w.floors.fill(33);
+                // New GameState without waves, as in CheckRepairOrders.
+                // Both teams must receive CommandAI at creation.
+                w.wave_rules.write().waves_enabled = false;
+                w.wave_rules.write().unit_cap = 1000;
+                let id = spawn_unit_world(&w, kind, team, 68., 68., 0.).unwrap();
+                w.unit_orders.insert(id, fresh_command_order(id, 1));
+                w.game_state.extras.destruction.lock().rand.set_seed(seed);
+                let position = (20 << 16) | 8;
+                for t in 1..=119 {
+                    if t == 101 {
+                        site(&w, position, 216, true);
+                        let mut b = w.tiles.get_mut(&position).unwrap();
+                        b.health = 40.;
+                        b.team = team;
+                    }
+                    *w.game_state.simulation_time.write() = t as f32;
+                    simulate_allied_units(&w, &NOOP, 1.);
+                    let shooting = w
+                        .game_state
+                        .extras
+                        .weapons
+                        .get(&id)
+                        .unwrap()
+                        .mounts
+                        .iter()
+                        .any(|m| m.command.shoot);
+                    assert_eq!(
+                        shooting,
+                        t >= first,
+                        "kind={kind} team={team} seed={seed} t={t}"
+                    );
+                    data.write_bool(shooting).unwrap();
+                }
+            }
+        }
+    }
+    if let Some(dir) = std::env::var_os("OXIDE_SUPPORT_FIXTURES") {
+        std::fs::write(std::path::PathBuf::from(dir).join("repair-clock.bin"), data).unwrap();
+    }
+}
+
+#[test]
 fn repair_orders_keep_the_same_building_until_the_next_scan_and_retreat_after_idle() {
     let mut data = Vec::new();
     let (mut triggers, mut launches) = (0, 0);
@@ -52,6 +111,14 @@ fn repair_orders_keep_the_same_building_until_the_next_scan_and_retreat_after_id
             site(&world, a, 216, matches!(mode, 1 | 2 | 4));
             site(&world, b, 217, mode < 3);
             spawn_unit_world(&world, 0, 2, 506., 487., 0.).unwrap();
+            // Same initial scan phase as CheckRepairOrders.
+            world
+                .game_state
+                .extras
+                .destruction
+                .lock()
+                .rand
+                .set_seed(1111);
             for t in 1..=600 {
                 *world.game_state.simulation_time.write() = 1000. + t as f32;
                 match t {

@@ -172,6 +172,13 @@ pub(super) fn allied_turn(
     use crate::network::units::unit_orders;
     let mut order = unit_orders::current_order(world, &snapshot);
     let controller = order.command;
+    if !matches!(controller, 2 | 3)
+        && snapshot.update_building
+        && effective_unit_build_speed(&snapshot).is_some_and(|speed| speed > 0.)
+    {
+        changed |= builder::passive_work(world, out, &mut snapshot, delta_ticks);
+    }
+    aim::command::support::work_command(world, &snapshot, controller);
     if controller == 4 && crate::game::unit_types::unit_type_allows_command(snapshot.unit_type, 4) {
         changed |= miner::update(world, out, snapshot, delta_ticks);
         return changed;

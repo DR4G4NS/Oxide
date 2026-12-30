@@ -120,13 +120,14 @@ pub(crate) use rules::{
 /// processor asks the controller whether its destination is set.
 mod orders;
 pub(crate) use orders::{
-    acquire_logic_control, block_is_logic_processor, check_logic_control,
+    acquire_logic_control, block_is_logic_processor, check_logic_control, clear_builder_plans,
     clear_on_first_logic_takeover, clear_order_active_target, clear_replaced_controller,
-    clear_transient_logic_orders, controller_phase, default_unit_authority, fresh_command_order,
-    processor_lease_valid, queue_unit_target, refresh_logic_control, release_logic_control,
-    reset_unit_authority, set_order_active_target, targets_equal, unit_bound_to_logic,
-    unit_command_ai_reachable, unit_has_active_rts_command, unit_is_logic_controllable,
-    unit_order_has_active_rts_target, LOGIC_CONTROL_TIMEOUT_TICKS, MAX_COMMAND_QUEUE_SIZE,
+    clear_transient_logic_orders, controller_intervals, default_unit_authority,
+    fresh_command_order, processor_lease_valid, queue_unit_target, refresh_logic_control,
+    release_logic_control, reset_unit_authority, set_order_active_target, targets_equal,
+    unit_bound_to_logic, unit_command_ai_reachable, unit_has_active_rts_command,
+    unit_is_logic_controllable, unit_order_has_active_rts_target, LOGIC_CONTROL_TIMEOUT_TICKS,
+    MAX_COMMAND_QUEUE_SIZE,
 };
 pub(crate) mod collision;
 mod control;

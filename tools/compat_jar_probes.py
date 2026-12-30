@@ -1423,6 +1423,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "support_unit_weapons_aim_only_at_real_targets_and_heal_on_impact",
         ], "CheckSupportSnapshots", "OK plastanium drill input and actual draw")
         fixture_probe(jar_path, tmp_path, "OXIDE_SUPPORT_FIXTURES", [
+            "repair_acquisition_clock_survives_a_hundred_idle_ticks",
             "repair_orders_keep_the_same_building_until_the_next_scan_and_retreat_after_idle",
             "oxynoe_plasma_uses_command_targets_while_a_damaged_ally_is_in_range",
         ], "CheckRepairOrders", f"OK repairs build={target.build} ticks=9000 triggers=3024 launches=177")

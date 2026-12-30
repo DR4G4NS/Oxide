@@ -2128,7 +2128,9 @@ fn support_unit_weapons_aim_only_at_real_targets_and_heal_on_impact() {
             wall.occupied = vec![position];
             wall.health = 40.0;
             world.tiles.insert(position, wall);
-            for _ in 0..4 {
+            // With seed 1111 RepairAI scans on ticks 1, 16, ..., 106.
+            // CheckRepairOrders also exercises a first hit at 105 with seed 21.
+            for _ in 0..5 {
                 step();
                 assert!(!firing());
             }

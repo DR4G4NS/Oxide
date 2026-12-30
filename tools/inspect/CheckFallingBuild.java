@@ -63,7 +63,7 @@ public final class CheckFallingBuild {
             }
         }
         if(!failures.isEmpty())throw new AssertionError(String.join("\n",failures));
-        new CheckFallingWork().run(dir);
+        CheckFallingWork.run(dir);
         System.out.println("OK falling build build="+Version.buildString()+" cases="+CheckFallingOrders.cases+
             " ticks="+CheckFallingOrders.ticks+" steps="+steps+" plans="+plans+
             " construction="+construction+" completed="+completed+" copperLeft="+copper);

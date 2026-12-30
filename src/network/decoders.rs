@@ -799,7 +799,13 @@ pub fn unit_allows_command(unit_type: i16, command: u8) -> bool {
 fn reset_command_work(world: &DynamicWorld, unit_id: i32, change_controller: bool) {
     if change_controller {
         world.game_state.extras.payload_transfers.remove(&unit_id);
-        world.game_state.extras.builders.remove(&unit_id);
+        // Clearing the queue leaves accumulated work on the body.
+        if let Some(mut state) = world.game_state.extras.builders.get_mut(&unit_id) {
+            *state = crate::state::game_state::BuilderState {
+                credit: state.credit,
+                ..Default::default()
+            };
+        }
         if let Some(mut w) = world.game_state.extras.weapons.get_mut(&unit_id) {
             w.support = Default::default();
         }
@@ -807,10 +813,7 @@ fn reset_command_work(world: &DynamicWorld, unit_id: i32, change_controller: boo
     } else if let Some(mut target) = world.mono_mining_targets.get_mut(&unit_id) {
         target.mine_tile = None;
     }
-    if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
-        unit.cancel_restored_mining();
-        unit.build_plans.clear();
-    }
+    crate::network::units::clear_builder_plans(world, unit_id);
 }
 
 pub fn command_resets_target(command: u8) -> bool {

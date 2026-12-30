@@ -313,17 +313,15 @@ pub(crate) fn clear_builder_plans(world: &DynamicWorld, unit_id: i32) {
 
 /// AIController initializes two independent intervals even for LogicAI,
 /// whose processor commands do not use the ordinary target search.
-pub(crate) fn controller_phase(world: &DynamicWorld) -> f32 {
+pub(crate) fn controller_intervals(world: &DynamicWorld) -> (f32, f32) {
     let mut state = world.game_state.extras.destruction.lock();
-    let phase = state.rand.next_float() * 40.;
-    state.rand.next_float();
-    phase
+    (state.rand.next_float() * 40., state.rand.next_float() * 60.)
 }
 
 /// A reset to a fresh controller keeps the physical mounts. Its first
 /// automatic target search depends on the time of release.
 pub(super) fn reset_logic_clock(world: &DynamicWorld, unit: &EnemyUnit) {
-    let phase = controller_phase(world);
+    let (phase, _) = controller_intervals(world);
     let now = *world.game_state.simulation_time.read();
     let mut weapons = world
         .game_state
@@ -342,7 +340,7 @@ pub(super) fn reset_logic_clock(world: &DynamicWorld, unit: &EnemyUnit) {
 /// `unit.clearBuilding()`, and a brand-new LogicAI (empty control/plan/
 /// aim). Maps to dropping kinds 6-9, `mine_progress`, and `build_plans`.
 pub(crate) fn clear_on_first_logic_takeover(world: &DynamicWorld, unit_id: i32) {
-    controller_phase(world);
+    controller_intervals(world);
     clear_controller_memory(world, unit_id);
     clear_builder_plans(world, unit_id);
 }

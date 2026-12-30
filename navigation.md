@@ -911,6 +911,15 @@ and the exact expiry tick through two successive loads. Run
 and
 `cargo test --locked --lib targetp_tracks_core_ships -- --test-threads=1`.
 
+[CheckRepairOrders](tools/inspect/CheckRepairOrders.java) compares
+9,000 steering and firing ticks for Poly, Mega and Quad. A second test
+lets Poly and Mega idle for 100 ticks before introducing a damaged wall.
+It compares 4,284 triggers across two teams and nine random seeds. The
+first repair scan is offset by the command controller's initial timer.
+For seed 1111 the unit fires on tick 106. For seed 21 it fires on 105.
+Run
+`cargo test --locked --lib repair_acquisition_clock -- --test-threads=1`.
+
 [CheckPlasmaOrders](tools/inspect/CheckPlasmaOrders.java) compares the
 movement controller and both plasma mounts of an Oxynoe. The 14 scenarios
 include a damaged friendly wall, stationary enemies on land and in the air,
@@ -1660,14 +1669,22 @@ A builder may spend its last tick on the wall even though its next
 controller update never runs. The traces also exercise the one-tile
 flight margin and velocity correction at the map edge.
 
-[CheckFallingWork](tools/inspect/CheckFallingWork.java) loads 92 more
-MSAV files with mining, repair, rebuild and assist orders. It checks
-4,600 states including motion, aim, the beam timer, deliveries, copper
-spent, the actual near or distant site, both build counters and the next
-Arc random draw. The cores receive 520 lead, 35 copper walls reach
-completion and the repair mounts shoot in 335 samples. Every trace also
-runs with three JSON restarts. In 33 of the 276 restarts an item is still
-in transit. Run
+[CheckFallingWork](tools/inspect/CheckFallingWork.java) loads 276 MSAV
+files with mining, repair, rebuild and assist orders. Its 13,800 samples
+cover movement, aim, the beam timer, deliveries, the internal build
+counter, copper spent, the near or distant site, both completion totals
+and the next Arc random draw. The switch cases repeat an order, interrupt
+it with a move and return to work. Each group has independent assertions.
+
+| Orders | Saves | Samples | Lead returned | Completed walls | Firing samples |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Descent | 92 | 4,600 | 520 | 35 | 335 |
+| Flight | 92 | 4,600 | 520 | 35 | 307 |
+| Switch in flight | 46 | 2,300 | 0 | 6 | 138 |
+| Switch in descent | 46 | 2,300 | 0 | 6 | 124 |
+
+Rust also repeats 161 traces with three JSON restarts each. In the first
+group alone, 33 restarts occur while an item is in transit. Run
 `cargo test --locked --lib descending_workers_keep_actual_ore -- --test-threads=1`.
 
 Each case starts with fresh placement timestamps. A visible placement

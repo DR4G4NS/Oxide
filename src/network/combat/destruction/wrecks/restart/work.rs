@@ -19,7 +19,25 @@ const CORE: i32 = (20 << 16) | 20;
 const SITE: i32 = (16 << 16) | 20;
 const FAR: i32 = (34 << 16) | 28;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Route {
+    Descent,
+    Flight,
+    SwitchFlight,
+    SwitchDescent,
+}
+
+impl Route {
+    fn falling(self) -> bool {
+        matches!(self, Self::Descent | Self::SwitchDescent)
+    }
+    fn switching(self) -> bool {
+        matches!(self, Self::SwitchDescent | Self::SwitchFlight)
+    }
+}
+
 struct Job {
+    route: Route,
     id: i32,
     command: u8,
     mode: u8,
@@ -31,7 +49,8 @@ fn trace(native: &[u8], job: &Job, resume: bool) -> (Vec<u8>, usize) {
     let mut pending = 0;
     let mut w = load_msav_world(native, "work orders").unwrap();
     let id = job.id;
-    assert!(w.descending_controller(id).is_some());
+    assert_eq!(w.descending_controller(id).is_some(), job.route.falling());
+    assert_ne!(w.enemies.contains_key(&id), job.route.falling());
     assert_eq!(w.unit_orders.get(&id).unwrap().command, job.command);
     w.game_state
         .extras
@@ -63,10 +82,31 @@ fn trace(native: &[u8], job: &Job, resume: bool) -> (Vec<u8>, usize) {
         }
         if t > 0 {
             mining::advance_mining_transfers(&w, 1.);
-            advance_destruction(&w, &NOOP, 1.);
+            if job.route.switching() && matches!(t, 3 | 11 | 12 | 21 | 31 | 34) {
+                let next = if matches!(t, 11 | 31) { 0 } else { job.command };
+                assert!(
+                    crate::network::decoders::apply_set_unit_command_for_team(&w, 1, &[id], next),
+                    "{} t={t}",
+                    job.name
+                );
+            }
+            if job.route.falling() {
+                advance_destruction(&w, &NOOP, 1.);
+            } else {
+                crate::network::simulation::simulate_allied_units(&w, &NOOP, 1.);
+            }
         }
-        let u = w.descending_controller(id);
-        assert_eq!(u.is_some(), t < 49, "{} t={t}", job.name);
+        let u = if job.route.falling() {
+            w.descending_controller(id)
+        } else {
+            w.enemies.get(&id).map(|u| u.clone())
+        };
+        assert_eq!(
+            u.is_some(),
+            t < 49 || !job.route.falling(),
+            "{} t={t}",
+            job.name
+        );
         if let Some(u) = u {
             let tile = w.mono_mining_targets.get(&id).and_then(|m| m.mine_tile);
             let (item, amount) = stack_record(&u);
@@ -83,6 +123,11 @@ fn trace(native: &[u8], job: &Job, resume: bool) -> (Vec<u8>, usize) {
                 u.rotation,
                 u.elevation,
                 u.mine_progress,
+                w.game_state
+                    .extras
+                    .builders
+                    .get(&id)
+                    .map_or(0., |b| b.credit),
             ] {
                 out.write_f(value).unwrap();
             }
@@ -124,13 +169,18 @@ fn trace(native: &[u8], job: &Job, resume: bool) -> (Vec<u8>, usize) {
             .map_or(0, |(_, count)| *count);
         out.write_i(copper_walls as i32).unwrap();
     }
-    assert!(w.active_unit_ids().is_empty());
-    assert!(!w.mono_mining_targets.contains_key(&id));
-    assert!(!w.game_state.extras.builders.contains_key(&id));
+    if job.route.falling() {
+        assert!(w.active_unit_ids().is_empty());
+        assert!(!w.mono_mining_targets.contains_key(&id));
+        assert!(!w.game_state.extras.builders.contains_key(&id));
+    } else {
+        assert_eq!(w.active_unit_ids(), [id]);
+    }
     (out, pending)
 }
 
 fn scenario(
+    route: Route,
     kind: i16,
     command: u8,
     mode: u8,
@@ -203,32 +253,42 @@ fn scenario(
     }
     {
         let mut u = w.enemies.get_mut(&id).unwrap();
-        u.health = -11.5;
-        u.elevation = 0.875;
+        if route.falling() {
+            u.health = -11.5;
+            u.elevation = 0.875;
+        }
         u.velocity_x = 0.53125;
         u.velocity_y = -0.125;
     }
     let job = Job {
+        route,
         id,
         command,
         mode,
-        name: format!("work-{kind}-{command}-{mode}"),
-        seed: 1024 + i64::from(mode) * 38 + i64::from(kind),
+        name: format!("work-{}-{kind}-{command}-{mode}", route as u8),
+        seed: 1024 + i64::from(mode) * 38 + i64::from(kind) + (route as i64) * 4029,
     };
     let native = save_msav_world(&w).unwrap();
     let (initial, _) = trace(&native, &job, false);
-    let (resumed, pending) = trace(&native, &job, true);
-    assert_eq!(initial.len(), resumed.len(), "{}", job.name);
-    if let Some(i) = initial.iter().zip(&resumed).position(|(a, b)| a != b) {
-        panic!(
-            "{} step {} byte {}: {} vs {}",
-            job.name,
-            i / 81,
-            i % 81,
-            initial[i],
-            resumed[i]
-        );
+    let mut pending = 0;
+    if route == Route::Descent || mode == 0 {
+        let (resumed, n) = trace(&native, &job, true);
+        if route == Route::Descent {
+            pending = n;
+        }
+        assert_eq!(initial.len(), resumed.len(), "{}", job.name);
+        if let Some(i) = initial.iter().zip(&resumed).position(|(a, b)| a != b) {
+            panic!(
+                "{} step {} byte {}: {} vs {}",
+                job.name,
+                i / 85,
+                i % 85,
+                initial[i],
+                resumed[i]
+            );
+        }
     }
+    data.write_b(route as u8).unwrap();
     data.write_s(kind).unwrap();
     data.write_b(command).unwrap();
     data.write_b(mode).unwrap();
@@ -250,7 +310,17 @@ fn descending_workers_keep_actual_ore_plans_and_repair_targets() {
         for command in 1..=4 {
             if unit_type_allows_command(kind, command) {
                 for mode in 0..4 {
-                    pending += scenario(kind, command, mode, dir.as_deref(), &mut data);
+                    for route in [
+                        Route::Descent,
+                        Route::Flight,
+                        Route::SwitchFlight,
+                        Route::SwitchDescent,
+                    ] {
+                        if route.switching() && mode >= 2 {
+                            continue;
+                        }
+                        pending += scenario(route, kind, command, mode, dir.as_deref(), &mut data);
+                    }
                 }
             }
         }

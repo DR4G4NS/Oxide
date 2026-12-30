@@ -121,6 +121,9 @@ pub(crate) fn retreat(
 pub(crate) fn work_command(world: &DynamicWorld, u: &EnemyUnit, command: u8) {
     let weapons = &world.game_state.extras.weapons;
     if !(1..=3).contains(&command) {
+        if unit_stats(u.unit_type).is_none_or(|s| s.commands & 0b1110 == 0) {
+            return;
+        }
         if let Some(mut state) = weapons.get_mut(&u.id) {
             state.work_command = None;
         }
@@ -133,7 +136,10 @@ pub(crate) fn work_command(world: &DynamicWorld, u: &EnemyUnit, command: u8) {
         return;
     }
     let now = *world.game_state.simulation_time.read();
-    let phase = crate::network::units::controller_phase(world);
+    let (phase, secondary) = crate::network::units::controller_intervals(world);
+    if matches!(command, 2 | 3) {
+        crate::network::simulation::units::builder::delegate(world, u, command, now - secondary);
+    }
     let mut w = weapons
         .entry(u.id)
         .or_insert_with(|| crate::state::weapons::Armament::new(u.unit_type));

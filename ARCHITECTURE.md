@@ -101,7 +101,10 @@ advances its own lease inside the descent turn. It shares steering with
 live units after the fall step has integrated velocity. Releasing control
 starts new search intervals. The optional `work_command` field on
 the weapon state identifies an active repair, rebuild or assist controller
-so JSON can resume its clock. [Mining](src/network/units/mining.rs)
+so JSON can resume its clock. Changing commands clears the active plan.
+The unit retains up to ten ticks of accumulated construction work, even
+during a move. The two initial search intervals belong to the new
+controller. [Mining](src/network/units/mining.rs)
 and construction run before impact. Both a player and an autonomous
 builder finishing a site update the objective and campaign counters.
 The [placement effect](src/network/buildings/construction.rs) uses a

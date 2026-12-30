@@ -77,10 +77,7 @@ fn command(
         .unwrap_or_else(|| {
             // The delegated MinerAI starts with its own two scan clocks.
             // The ore interval is measured from time zero.
-            let (scan, item) = {
-                let mut state = world.game_state.extras.destruction.lock();
-                (state.rand.next_float() * 40., state.rand.next_float() * 60.)
-            };
+            let (scan, item) = crate::network::units::controller_intervals(world);
             if stats.mounts > 0 {
                 let mut weapons = world
                     .game_state
