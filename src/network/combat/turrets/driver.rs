@@ -246,17 +246,19 @@ impl Gun<'_> {
         if crate::game::content::block_placement(self.tile.block).rotate {
             self.tile.rotation = ((self.rotation / 90.0 + 0.5).floor() as i32).rem_euclid(4) as u8;
         }
-        if !self.tile.enabled {
-            // A disabled Afflict or Malign still samples the network.
-            if let Some(heat) = incoming {
-                self.control.heat = heat;
-            }
+        if self.tile.enabled {
+            self.supply(power);
+        } else {
+            // Disabling consumption leaves the turret update active.
+            // Locks, warmup, logic control and existing beams can still
+            // change, even when the gun cannot make reload progress.
             self.efficiency = 0.0;
             self.potential = 0.0;
             self.control.optional_efficiency = 0.0;
-            return;
+            if crate::game::content::block_stats(self.tile.block).no_update_disabled {
+                return;
+            }
         }
-        self.supply(power);
         let mut target = self.control.target.and_then(|id| self.resolve(id));
         if target.is_none() {
             self.control.target = None;

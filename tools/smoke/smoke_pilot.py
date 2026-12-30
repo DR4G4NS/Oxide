@@ -193,6 +193,7 @@ setblock block @copper-wall 205 230 @blue 0
 setblock block @copper-wall 210 235 @blue 0
 setblock block @air 215 230 @derelict 0
 setblock block @air 85 110 @derelict 0
+setblock block @thorium-wall-large 164 230 @blue 0
 stop"""
         config = zlib.compress(struct.pack(">Bi", 1, len(release)) + release + bytes(4))
         control = (88 << 16) | 110
@@ -207,6 +208,17 @@ stop"""
                                    turret=dict(rotation=90., last_length=0., magazine=[[0, 20]])))
         for y in range(231, 235):
             lane = (210 << 16) | y
+            world["tiles"].append(dict(tower, position=lane, occupied=[lane], block=0, team=0, health=0.))
+
+        # A disabled Lancer starts loaded and aligned. It can finish
+        # exactly one charge when the processor creates the distant wall.
+        gun = (164 << 16) | 215
+        cells = [(x << 16) | y for x in (164, 165) for y in (215, 216)]
+        world["tiles"].append(dict(tower, position=gun, occupied=cells, block=354, health=1120.,
+                                   enabled=False, production_progress=80.,
+                                   turret=dict(rotation=90., last_length=0., magazine=[])))
+        for y in range(217, 230):
+            lane = (164 << 16) | y
             world["tiles"].append(dict(tower, position=lane, occupied=[lane], block=0, team=0, health=0.))
 
         # This loaded Duo was placed in the editor. It cannot fire until
@@ -411,6 +423,9 @@ stop"""
                         raise RuntimeError(f"incomplete {action} trace for {build}")
                     product = None
                     if args.dock:
+                        paused = re.search(r"disabledLancer=3165\.0 after=(\d+) syncs=(\d+)", text)
+                        if not paused or int(paused[1]) <= 360 or int(paused[2]) == 0:
+                            raise RuntimeError(f"missing disabled Lancer on {build}")
                         payload = re.search(r"belt=2 stack=4 ammo=(\d+) active=(\d+) snapshots=(\d+)", text)
                         if not payload or int(payload[1]) >= 20 or int(payload[2]) <= 360 or not int(payload[3]):
                             raise RuntimeError(f"missing pilot gun or transport on {build}")

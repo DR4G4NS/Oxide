@@ -959,7 +959,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "shots=2507 queued=958 hits=59")
         fixture_probe(jar_path, tmp_path, "OXIDE_TURRET_FIXTURES", [
             "autonomous_turrets_match_damage_coolant_and_power_across_live_hits",
-        ], "CheckTurretHits", f"OK turret hits build={target.build} ticks=34560 shots=5203 hits=61 bodies=186455 smallTicks=1620")
+            "disabled_turrets_track_live_targets_and_finish_beams_between_restarts",
+        ], "CheckTurretHits", f"OK turret hits build={target.build} ticks=34560 shots=5203 hits=61 "
+            "bodies=186455 smallTicks=1620 interrupted=34560 disabled=11136 locked=9584 "
+            "queued=99 shooting=9584 totalShots=8854 totalBodies=314580 disabledLancer=480")
         fixture_probe(jar_path, tmp_path, "OXIDE_TURRET_FIXTURES", [
             "scathe_live_ammunition_tracks_guidance_impact_fragments_and_reloads",
         ], "CheckScathe", f"OK Scathe build={target.build} cases=9 ticks=19800 launches=24 missiles=9438 splits=5239 bullets={8123 if target.build == '160.9' else 8334} bodies=225")

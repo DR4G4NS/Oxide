@@ -1535,7 +1535,20 @@ result of a collision. The JAR gate also runs these comparisons.
   Swarmer ammunition types for 1,620 ticks at 40×40. A target moves beyond
   the small map's team index during a burst. The airborne rounds and the next
   queued round can have different aim points. Across both maps the probe
-  compares 5,374 shots and 192,770 projectile observations.
+  compares 5,374 shots and 192,770 projectile observations. A third
+  run disables each of the 64 configurations six times on the larger map.
+  In 11,136 disabled turns a gun retains or acquires a target on 9,584
+  and has shots queued on 99. The probe checks warmup, charge, locks,
+  firing, ammunition, beams, collisions and periodic full building data.
+  The three runs total 8,854 shots and 314,580 projectile observations.
+  In a separate 480-tick timeline, a disabled, aligned Lancer with a
+  full reload acquires a new wall on tick 101 and completes one delayed
+  shot on tick 141. The wall goes from 3,200 to 3,165 HP. Both clients
+  in the [docking smoke](tools/smoke/SmokePilot.java) see the loaded
+  turret at join, the wall placement, the damage and an empty reload
+  in a normal block snapshot. They observe more than 360 ticks after
+  the shot. Run `python3 tools/smoke/smoke_pilot.py 6624 --dock` and
+  repeat with `--simulation-version 160.5`.
   The [unit comparisons](#compatibility-evidence)
   also cover missile carriers, terminal weapons and split missiles.
 

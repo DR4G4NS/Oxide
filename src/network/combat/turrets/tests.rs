@@ -207,8 +207,10 @@ fn trace(version: SimulationVersion) {
 #[test]
 fn autonomous_turrets_match_damage_coolant_and_power_across_live_hits() {
     for version in [SimulationVersion::Current, SimulationVersion::Previous] {
-        let large = hits(version, 128);
-        let small = hits(version, 40);
+        let large = hits(version, 128, false);
+        let small = hits(version, 40, false);
+        assert_eq!(large.len(), 3);
+        assert_eq!(small.len(), 3);
         for (inside, outside) in large.into_iter().zip(small) {
             assert!(
                 inside > outside,
@@ -218,7 +220,84 @@ fn autonomous_turrets_match_damage_coolant_and_power_across_live_hits() {
     }
 }
 
-fn hits(version: SimulationVersion, side: i32) -> Vec<f32> {
+#[test]
+fn disabled_turrets_track_live_targets_and_finish_beams_between_restarts() {
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        hits(version, 128, true);
+        charged_lancer(version);
+    }
+}
+
+// The --dock clients also see a charged, aligned Lancer when the wall
+// appears. Here the time and building turn are fixed to check every tick.
+fn charged_lancer(version: SimulationVersion) {
+    use crate::network::buildings::construction::{self, replacement};
+    let (mut world, _) = test_world();
+    world.game_state.simulation_version = version;
+    world.core_position = -1;
+    world.floors.fill(33);
+    construction::index_world(&mut world);
+    construction::initialize_proximity(&world);
+    let position = (16 << 16) | 10;
+    let wall = (16 << 16) | 25;
+    replacement::set_network_block(&world, position, 354, 1);
+    {
+        let mut tile = world.tiles.get_mut(&position).unwrap();
+        tile.enabled = false;
+        tile.production_progress = 80.;
+        store::ensure(&mut tile, turret(354).unwrap()).rotation = 90.;
+    }
+    let mut data = Vec::new();
+    for tick in 1..=480 {
+        *world.game_state.simulation_time.write() = (240 + tick) as f32;
+        crate::network::combat::mounts::advance_scheduled(&world, &NOOP, 1.);
+        if tick == 90 {
+            replacement::set_network_block(&world, wall, 223, 2);
+        }
+        simulate_turrets(&world, &NOOP, 1., &Default::default());
+        simulate_projectiles(&world, &NOOP, 1.);
+        let hp = world.tiles.get(&wall).map_or(0., |t| t.health);
+        let tile = world.tiles.get(&position).unwrap();
+        let gun = tile.turret.as_ref().unwrap();
+        let control = &gun.control;
+        assert!(!tile.enabled);
+        assert_eq!(control.target.is_some(), tick >= 101, "lock at {tick}");
+        assert_eq!(
+            control.pending > 0,
+            (101..141).contains(&tick),
+            "charge at {tick}"
+        );
+        assert_eq!(
+            control.shots,
+            if tick < 141 { 0 } else { 1 },
+            "shot at {tick}"
+        );
+        assert_eq!(
+            hp,
+            match tick {
+                1..90 => 0.,
+                90..141 => 3200.,
+                _ => 3165.,
+            },
+            "wall at {tick}"
+        );
+        data.write_bool(control.target.is_some()).unwrap();
+        data.write_i(control.pending as i32).unwrap();
+        data.write_i(control.shots).unwrap();
+        for value in [
+            tile.production_progress,
+            control.efficiency,
+            control.charge,
+            gun.rotation,
+            hp,
+        ] {
+            data.write_f(value).unwrap();
+        }
+    }
+    save(&format!("disabled-lancer-{}.bin", version.name()), data);
+}
+
+fn hits(version: SimulationVersion, side: i32, interrupted: bool) -> Vec<f32> {
     let (mut world, _) = test_world();
     // At tick 351 the target moves to x=772, outside the padded team
     // index on the small map but reachable by a new shot on the large one.
@@ -230,6 +309,7 @@ fn hits(version: SimulationVersion, side: i32) -> Vec<f32> {
     world.floors.resize(area, 0);
     world.overlays.resize(area, 0);
     let mut queued = Vec::new();
+    let (mut locks, mut pending, mut shooting) = (0usize, 0usize, 0usize);
     world.game_state.simulation_version = version;
     world.core_position = (3 << 16) | 3;
     let position = (16 << 16) | 16;
@@ -287,6 +367,7 @@ fn hits(version: SimulationVersion, side: i32) -> Vec<f32> {
         data.write_s(bullet).unwrap();
         data.write_s(s.fuel).unwrap();
         let mut shots = 0;
+        let mut paused = 0;
         for tick in 1..=540 {
             *world.game_state.simulation_time.write() = (240 + tick) as f32;
             crate::network::combat::mounts::advance_scheduled(&world, &NOOP, 1.0);
@@ -304,6 +385,15 @@ fn hits(version: SimulationVersion, side: i32) -> Vec<f32> {
                 store::deliver_liquid(&mut tile, s, 3, 1000.0);
             }
             tile.turret.as_mut().unwrap().control.heat = s.heat.max(0.0);
+            // Disable before the first search, with partial power, while
+            // tracking, mid-salvo and as the target moves out of range.
+            if interrupted {
+                tile.enabled = !matches!(tick, 1..=28 | 77..=101 | 188..=217 | 252..=290 | 349..=372 | 416..=443);
+                // The gun commits its own fields to the existing building.
+                // Enabled belongs to the controller issuing the change.
+                world.tiles.get_mut(&position).unwrap().enabled = tile.enabled;
+                paused += usize::from(!tile.enabled);
+            }
             let power = if tick <= 30 {
                 0.0
             } else if tick <= 110 {
@@ -335,6 +425,20 @@ fn hits(version: SimulationVersion, side: i32) -> Vec<f32> {
             let c = &state.control;
             let u = world.enemies.get(&43).unwrap();
             data.write_bool(c.target.is_some()).unwrap();
+            if interrupted {
+                if !tile.enabled {
+                    locks += usize::from(c.target.is_some());
+                    pending += usize::from(c.pending > 0);
+                    shooting += usize::from(c.shooting);
+                }
+                if tick == 77 && bullet == 113 {
+                    assert!((c.warmup - 0.8936373).abs() < 0.00001);
+                }
+                data.write_bool(c.shooting).unwrap();
+                data.write_i(c.pending as i32).unwrap();
+                data.write_f(c.charge).unwrap();
+                data.write_f(c.optional_efficiency).unwrap();
+            }
             for f in [
                 state.rotation,
                 state.last_length,
@@ -395,6 +499,7 @@ fn hits(version: SimulationVersion, side: i32) -> Vec<f32> {
             }
             shots = c.shots;
         }
+        assert_eq!(paused, if interrupted { 174 } else { 0 });
         assert!(
             shots > 0,
             "no firing for block {} ammunition {bullet}",
@@ -403,7 +508,17 @@ fn hits(version: SimulationVersion, side: i32) -> Vec<f32> {
         cases += 1;
     }
     assert_eq!(cases, if side == 128 { 64 } else { 3 });
-    assert_eq!(queued.len(), 3);
-    save(&format!("turret-hits-{side}-{}.bin", version.name()), data);
+    if interrupted {
+        assert_eq!((locks, pending, shooting), (9584, 99, 9584));
+    }
+    let scenario = if interrupted {
+        "interrupted".to_owned()
+    } else {
+        side.to_string()
+    };
+    save(
+        &format!("turret-hits-{scenario}-{}.bin", version.name()),
+        data,
+    );
     queued
 }

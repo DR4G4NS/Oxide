@@ -241,6 +241,9 @@ final class SmokePilot {
     private float activeAt=-1;
     private int multiPacket,product;
     private boolean mobileRepair,mobileDamage,lateGun;
+    private static final int DISABLED_GUN=(164<<16)|215, GUN_WALL=(164<<16)|230;
+    private float disabledHit=-1;
+    private int disabledSyncs;
     private static final int[] TIED = {(215<<16)|230, (210<<16)|225, (205<<16)|230, (210<<16)|235};
     private int siteEdits, siteHits;
     private int pressMask;
@@ -292,7 +295,7 @@ final class SmokePilot {
         if(problem!=null||!done.getAsBoolean())throw new AssertionError(me+" awaiting "+stage+
             " elapsed="+elapsed+" watch="+watch+" rosters="+verifiedRosters+" last="+last+" claimed="+claimed+" removed="+removed+" rebuilt="+rebuilt+
             " waiting="+waiting+" spawns="+spawns+" replacement="+replacement+
-            " pickup="+readyToFire+"/"+liveAmmo+"/"+lateBelts+" tie="+siteEdits+"/"+siteHits+" airborne="+mobileRepair+"/"+mobileDamage+"/"+lateGun+" exit="+releasePacket+"/"+releasedAt+"/"+latePassenger+" presses="+pressMask+" cargo="+lateScrap+"/"+lateProduct+"/"+lateBatch+
+            " pickup="+readyToFire+"/"+liveAmmo+"/"+lateBelts+" tie="+siteEdits+"/"+siteHits+" airborne="+mobileRepair+"/"+mobileDamage+"/"+lateGun+" disabled="+disabledHit+"/"+disabledSyncs+" exit="+releasePacket+"/"+releasedAt+"/"+latePassenger+" presses="+pressMask+" cargo="+lateScrap+"/"+lateProduct+"/"+lateBatch+
             " samples="+rainSamples+"/"+flameSamples+"/"+fireHits+"/"+armedMining+" last="+guardState,problem);
     }
     synchronized boolean lifecycle(Object packet) {
@@ -368,6 +371,11 @@ final class SmokePilot {
             try{
                 edit.handled();
                 if(edit.tile!=null){
+                    if(edit.tile.pos()==GUN_WALL){
+                        if(edit.block!=Blocks.thoriumWallLarge || edit.team.id!=5)
+                            throw new AssertionError("invalid target for disabled Lancer");
+                        edit.handleClient();
+                    }
                     for(int i=0;i<TIED.length;i++){
                         if(edit.tile.pos()!=TIED[i])continue;
                         boolean remove=siteEdits==4;
@@ -387,6 +395,15 @@ final class SmokePilot {
                 health.handled();
                 for(int i=0;i<health.buildings.size;i+=2){
                     int pos=health.buildings.get(i);
+                    if(pos==GUN_WALL){
+                        float hp=Float.intBitsToFloat(health.buildings.get(i+1));
+                        health.handleClient();
+                        var wall=Vars.world.build(pos);
+                        if(hp!=3165f || wall==null || wall.block!=Blocks.thoriumWallLarge ||
+                            wall.team.id!=5 || wall.health!=hp)
+                            throw new AssertionError("disabled Lancer damage "+hp);
+                        if(disabledHit<0)disabledHit=elapsed;
+                    }
                     if(pos==TIED[1] || pos==TIED[2])
                         throw new AssertionError("Duo hit the wrong wall "+pos);
                     if(pos==TIED[3]){
@@ -466,6 +483,10 @@ final class SmokePilot {
                                     throw new AssertionError("incorrect press in "+block+" lane="+lane+" at "+elapsed);
                                 pressMask|=lane;
                             }
+                        }
+                        if(dock && site==DISABLED_GUN && disabledHit>=0){
+                            checkDisabledGun(build,0f);
+                            disabledSyncs++;
                         }
                         if(dock && site==((131<<16)|120)){
                             if(block!=Blocks.duo || build.team.id!=1)throw new AssertionError("mobile repair target");
@@ -615,7 +636,14 @@ final class SmokePilot {
             throw new AssertionError("round stream barrier",problem);
         }
     }
+    private static void checkDisabledGun(mindustry.gen.Building gun,float ready){
+        if(!(gun instanceof mindustry.world.blocks.defense.turrets.Turret.TurretBuild lancer) ||
+            gun.block!=Blocks.lancer || gun.enabled || gun.team.id!=1 ||
+            lancer.rotation!=90f || lancer.reloadCounter!=ready || gun.efficiency!=0f)
+            throw new AssertionError("disabled Lancer expected reload "+ready+" got "+gun);
+    }
     synchronized void worldLoaded(){
+        if(dock)checkDisabledGun(Vars.world.build(DISABLED_GUN),80f);
         if(environment!=null)environment.world();
         if(!rounds)return;
         var plans=mindustry.game.Team.sharded.data().plans;
@@ -1100,6 +1128,7 @@ final class SmokePilot {
             until("docked across a normal sync",()->elapsed>361 && blocks>0 && post>10 &&
                 observedIdle && plasmaBlocks>0 && plasmaSamples>=10 && armedMining>=10 &&
                 lateBelts && liveAmmo<20 && blocks>priorBlocks &&
+                disabledHit>=0 && elapsed-disabledHit>361 && disabledSyncs>0 &&
                 siteHits>0 && mobileRepair && mobileDamage && lateGun && pressMask==15 && releasePacket && latePassenger && blocks>releaseBlocks &&
                 lateBatch && multiPacket>0 && lateProduct && lateScrap && lateRain && lateFire && lateDamage && rainSamples>=10 && flameSamples>=10 && fireHits>=10);
             meet("checked");
@@ -1111,7 +1140,8 @@ final class SmokePilot {
                 " rain="+rainSamples+" flames="+flameSamples+" hits="+fireHits+" copper=6 splitFrames="+multiPacket+
                 " belt=2 stack=4 ammo="+liveAmmo+" active="+(int)(elapsed-activeAt)+" snapshots="+(blocks-priorBlocks)+
                 " passenger="+PASSENGER+" visible="+(int)(elapsed-releasedAt)+
-                " lineGraphite=3 producers=4/6/3 separator=4 factory="+product+" outputs=1 mobileRepair="+mobileRepair+" mobileDamage="+mobileDamage);
+                " lineGraphite=3 producers=4/6/3 separator=4 factory="+product+" outputs=1 mobileRepair="+mobileRepair+" mobileDamage="+mobileDamage+
+                " disabledLancer="+Vars.world.build(GUN_WALL).health+" after="+(int)(elapsed-disabledHit)+" syncs="+disabledSyncs);
             return;
         }
         if(loss){

@@ -40,7 +40,9 @@ DUAL_EXPORTS = {
     "CheckScathe": ("scathe", "air-scathe"),
     "CheckSkirmish": ("skirmish",),
     "CheckTurretFire": ("firing",),
-    "CheckTurretHits": ("turret-hits-40", "turret-hits-128"),
+    "CheckTurretHits": (
+        "turret-hits-40", "turret-hits-128", "turret-hits-interrupted", "disabled-lancer",
+    ),
     "CheckVolleys": ("bullet-volleys",),
     "CheckWaveAI": ("wave-ai", "wave-diversions"),
     "CheckWaveSquad": ("formations",),
