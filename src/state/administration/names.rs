@@ -2,20 +2,48 @@
 //! connection never compiles an operator expression or runs a backtracker.
 
 use super::Administration;
-use regex::{Regex, RegexBuilder};
+use regex::{Regex, RegexBuilder, RegexSet};
 
 #[cfg(test)]
 mod comparison;
+mod look;
 mod pattern;
 
 pub(super) struct NameFilter {
     text: String,
-    matcher: Regex,
+    matcher: Matcher,
+}
+
+enum Matcher {
+    Search(Regex),
+    Conditions {
+        tests: RegexSet,
+        required: Vec<bool>,
+    },
+}
+
+impl Matcher {
+    fn search(adjusted: &str) -> Result<Self, String> {
+        RegexBuilder::new(adjusted)
+            .size_limit(FILTER_SIZE_LIMIT)
+            .build()
+            .map(Self::Search)
+            .map_err(|e| e.to_string())
+    }
 }
 
 impl NameFilter {
     pub(super) fn is_match(&self, name: &str) -> bool {
-        self.matcher.is_match(name)
+        match &self.matcher {
+            Matcher::Search(regex) => regex.is_match(name),
+            Matcher::Conditions { tests, required } => {
+                let hits = tests.matches(name);
+                required
+                    .iter()
+                    .enumerate()
+                    .all(|(i, &want)| hits.matched(i) == want)
+            }
+        }
     }
 }
 
@@ -25,11 +53,19 @@ fn compile(text: &str) -> Result<NameFilter, String> {
     if text.is_empty() {
         return Err("the pattern is empty".into());
     }
-    let adjusted = pattern::adapt(text)?;
-    let matcher = RegexBuilder::new(&adjusted)
-        .size_limit(FILTER_SIZE_LIMIT)
-        .build()
-        .map_err(|error| error.to_string())?;
+    let expanded = pattern::escapes(text);
+    let matcher = match pattern::adapt(&expanded) {
+        Ok(adjusted) => Matcher::search(&adjusted)?,
+        Err(e)
+            if matches!(
+                e.kind(),
+                regex_syntax::ast::ErrorKind::UnsupportedLookAround
+            ) =>
+        {
+            look::compile(&expanded)?
+        }
+        Err(e) => return Err(e.to_string()),
+    };
     Ok(NameFilter {
         text: text.to_owned(),
         matcher,
@@ -54,7 +90,7 @@ fn restore(text: &str) -> Result<NameFilter, String> {
         tracing::warn!("Applying legacy matching to a stored name filter");
         Ok(NameFilter {
             text: text.to_owned(),
-            matcher,
+            matcher: Matcher::Search(matcher),
         })
     })
 }

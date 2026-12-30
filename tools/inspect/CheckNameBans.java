@@ -41,7 +41,7 @@ public final class CheckNameBans {
                 }
             }
         }
-        if (patterns != 80 || checks != 9600 || matched != 1324 || differences != 0)
+        if (patterns != 108 || checks != 12960 || matched != 1923 || differences != 0)
             throw new AssertionError(patterns + " patterns, " + checks + " checks, " + matched
                 + " matches, " + differences + " pattern mismatches");
         System.out.println("OK pattern classes=" + patterns + " checks=" + checks + " matches=" + matched);

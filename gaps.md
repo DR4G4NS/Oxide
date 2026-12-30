@@ -28,9 +28,11 @@ The bleeding-edge JAR updater (`autoUpdate`) does not run in Oxide.
 The [name matcher](src/state/administration/names/pattern.rs) uses the
 finite automaton in Rust's regex crate. The
 [comparison](tools/inspect/CheckNameBans.java) covers common flags,
-classes and escapes. Java expressions with lookaround or backreferences
-are unsupported. Additional Unicode properties, inline flags and
-boundaries outside the tested set can differ between engines.
+classes, escapes, lookaheads anchored at the start of the input and
+positive lookaround at the relevant outer edge. Backreferences and
+assertions that require agreeing on a position inside the match remain
+unsupported. Additional Unicode properties, inline flags and line or
+word boundaries outside the tested set can differ between engines.
 
 ### Discovery requests on 160.5
 

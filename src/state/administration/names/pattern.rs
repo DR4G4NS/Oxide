@@ -17,7 +17,7 @@ const END: &str = r"(?:\z|(?:\r\n|[\r\x85\u2028\u2029]|(?mR:$)\n)\z)";
 
 /// Expand Java-only escapes before parsing. A quoted sequence consists
 /// of individual literals, so a following quantifier binds to the last one.
-fn escapes(text: &str) -> String {
+pub(super) fn escapes(text: &str) -> String {
     let mut chars = text.chars().peekable();
     let mut out = String::with_capacity(text.len());
     let mut quoted = false;
@@ -132,6 +132,8 @@ impl Mode {
 struct Rewrite<'a> {
     source: &'a str,
     next: usize,
+    first: usize,
+    last: usize,
     out: String,
     mode: Mode,
     stack: Vec<Mode>,
@@ -205,8 +207,26 @@ impl Visitor for Rewrite<'_> {
             Ast::ClassPerl(class) => self.shorthand(class),
             Ast::ClassUnicode(class) => self.property(class),
             Ast::Dot(span) if !self.mode.dot_all => self.class(**span, true, LINE),
-            Ast::Assertion(a) if a.kind == AssertionKind::EndLine && !self.mode.multiline => {
-                self.replace(a.span, END);
+            // CRLF-aware anchors also cover lone CR and LF. At the outer
+            // edges of a find() we can consume Java's three other line
+            // separators without moving any of the surrounding matches.
+            Ast::Assertion(a) if a.kind == AssertionKind::EndLine => {
+                let end = if !self.mode.multiline {
+                    END
+                } else if a.span.end.offset == self.last {
+                    r"(?:(?mR:$)|[\x85\u2028\u2029])"
+                } else {
+                    r"(?mR:$)"
+                };
+                self.replace(a.span, end);
+            }
+            Ast::Assertion(a) if a.kind == AssertionKind::StartLine && self.mode.multiline => {
+                let start = if a.span.start.offset == self.first {
+                    r"(?:(?mR:^)|[\x85\u2028\u2029])"
+                } else {
+                    r"(?mR:^)"
+                };
+                self.replace(a.span, start);
             }
             _ => (),
         }
@@ -250,13 +270,21 @@ impl Visitor for Rewrite<'_> {
     }
 }
 
-pub(super) fn adapt(source: &str) -> Result<String, String> {
-    let source = escapes(source);
-    let tree = ast::parse::Parser::new()
-        .parse(&source)
-        .map_err(|e| e.to_string())?;
+/// Apply flag and class semantics to a pattern with escapes already expanded.
+pub(super) fn adapt(source: &str) -> Result<String, ast::Error> {
+    let tree = ast::parse::Parser::new().parse(source)?;
+    let first = match &tree {
+        Ast::Concat(seq) => seq
+            .asts
+            .iter()
+            .find(|expr| !matches!(expr, Ast::Flags(_)))
+            .map_or(0, |expr| expr.span().start.offset),
+        _ => 0,
+    };
     let writer = Rewrite {
-        source: &source,
+        first,
+        last: source.trim_end_matches(')').len(),
+        source,
         next: 0,
         out: String::with_capacity(source.len()),
         mode: Mode {

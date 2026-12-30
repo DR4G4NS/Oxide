@@ -81,6 +81,34 @@ const PATTERNS: &[&str] = &[
     r"(?U)^\s.$",
     r"^(?U:\d)\d$",
     r"^(?:\w|\s)(?:k|á)$",
+    r"^(?!kk$)[a-z]+$",
+    r"^(?=.{2,3}$)(?!.*k$)(?=.*[a-z])",
+    r"(?i)^(?=k|b)(?!(?:kk|ks)$).+$",
+    r"(?-i)^(?!K)(?=k).+$",
+    r"(?U)\A(?=\w{2}$)(?!\d+)\S",
+    r"^(?-i)(?=K)(?!(?i:kk)).",
+    r"^(?=\Q[red]\E)(?!.*[A-Z]$)",
+    r"(?s)^(?!.*\R)(?=.{2,5}\z)",
+    r"(?m)\A(?=.*$)(?!a$).",
+    r"^(?=[()?!=ka])(?=(?:[kAa]|[!]){2}$)",
+    r"(?m)^k$",
+    r"(?m)^.$",
+    r"(?m)^b$",
+    r"(?m)^\w+$",
+    r"(?m)a$",
+    r"(?m)\A(?=k$)(?!k\z)",
+    r"(?m)\A(?!.*\r$)\w",
+    r"(?m)\r$",
+    r"(?<=k)s",
+    r"(?<=^k)s(?=k$)",
+    r"(?<=猫)(?:\w|\d)",
+    r"k(?=\s|$)",
+    r"(?-i)k(?=(?i:s))",
+    r"^a(?=\R)",
+    r"(?<=\[red\])(?=\w)",
+    r"^(?!\Q[red]\E).(?=k)",
+    r"(?<=x|雪)\bblue",
+    r"(?s)^(?!(?i:.*k.*))(?=.*\P{ASCII})(?!.*雪).+$",
 ];
 
 const NAMES: &[&str] = &[
@@ -213,7 +241,7 @@ fn write_text(out: &mut Vec<u8>, input: &str) {
 
 #[test]
 fn name_patterns_preserve_raw_spelling_and_ascii_case_in_unicode_classes() {
-    assert_eq!((PATTERNS.len(), NAMES.len()), (80, 120));
+    assert_eq!((PATTERNS.len(), NAMES.len()), (108, 120));
     let path = super::super::tests::temp_file("name-classes");
     let admin = Administration::with_file(path.clone());
     let mut output = Vec::new();
@@ -241,9 +269,37 @@ fn name_patterns_preserve_raw_spelling_and_ascii_case_in_unicode_classes() {
         assert!(admin.remove_name_pattern(pattern));
         assert!(admin.name_patterns().is_empty());
     }
-    assert_eq!(matches, 1324);
+    assert_eq!(matches, 1923);
     std::fs::remove_file(&path).unwrap();
     if let Some(dir) = std::env::var_os("OXIDE_ADMIN_FIXTURES") {
         std::fs::write(std::path::Path::new(&dir).join("patterns.bin"), output).unwrap();
+    }
+}
+
+#[test]
+fn filter_conditions_must_be_independent_of_the_search_position() {
+    let text = r"^(?!bot$)(?=.*bo)[a-z]+$";
+    let filter = compile(text).unwrap();
+    assert!(filter.is_match("Robot"));
+    assert!(!filter.is_match("BOT"));
+    assert!(!filter.is_match(" bot"));
+    assert!(!filter.is_match("rock"));
+    assert!(compile(r"(?<=\[red\])bot(?=!)")
+        .unwrap()
+        .is_match("[RED]Bot!"));
+    assert!(compile(r"^\Q(?=rx)\E$").unwrap().is_match("(?=rx)"));
+    for unsupported in [
+        r"(?m)^(?!bot).+$",
+        r"^(?!bot)|alpha",
+        r"^(?=(?!bot))b",
+        r"^(?!bot)(?<=x)bot",
+        r"b(?!ot)",
+        r"(?<!x)bot",
+        r"b(?=o)t",
+        r"(?:b(?=ot))+",
+        r"^(?=a)+$",
+        r"^(ab)\1$",
+    ] {
+        assert!(compile(unsupported).is_err(), "{unsupported}");
     }
 }

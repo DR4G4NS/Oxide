@@ -440,10 +440,15 @@ checks 63 ballots and attempted starts, including 154 commands, 30 private
 replies, 249 announcements, 12 kicks and 51 timeouts.
 
 [CheckNameBans](tools/inspect/CheckNameBans.java) submits 570 raw name
-checks and a second table of 80 patterns against 120 names. The second
-table compares all 9,600 decisions, including 1,324 matches. It separates
+checks and a second table of 108 patterns against 120 names. The second
+table compares all 12,960 decisions, including 1,923 matches. It separates
 ASCII case folding and predefined character classes from Unicode dots,
-word boundaries, line endings, quoted literals and scoped flags. Rust runs
+word boundaries, line endings, quoted literals and scoped flags.
+[Lookaround](src/state/administration/names/look.rs) at a fixed start
+can test several conditions with one compiled set. For example,
+`^(?=.*bot)(?!robot$).+$` selects names containing `bot` and exempts `robot`.
+A leading positive lookbehind or trailing positive lookahead may consume
+its match because the caller only asks whether a match exists. Rust runs
 each pattern before and after an administration file reload. The stored
 spelling is also the key for removal. A filter that exceeded the compilation
 budget only after expansion can still load with its legacy matcher.
