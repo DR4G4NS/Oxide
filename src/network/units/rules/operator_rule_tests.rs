@@ -50,7 +50,7 @@ fn explicit_map_rules_override_the_mode_and_the_server_keeps_the_raw_countdown()
         ..Default::default()
     };
     let (mut rules, diagnostics) = parse_wave_rules_with_defaults(
-        "{waves:false,unitBuildSpeedMultiplier:3,waveSpacing:8000}",
+        MapRuleSource::parse("{waves:false,unitBuildSpeedMultiplier:3,waveSpacing:8000}"),
         &preset,
     );
     assert!(diagnostics.is_empty());

@@ -686,8 +686,10 @@ frames total. It checks the wave timer, both an AI and a piloted Dagger,
 an orphan core ship, an item source, a battery, a world processor and
 the remaining life of each projectile. A parallel line has a source, a
 conveyor and a processor placed while editing. The probe checks 5,760
-readings, then loads two MSAV files with opposite editor settings and
-observes the first 32 building turns of each. Run
+readings, then loads four MSAV files with opposite editor settings in
+strict JSON and Arc's unquoted syntax. The map's editor flag controls
+building registration before the host preset. The probe leaves the editor
+and observes the first 32 building turns of each save. Run
 `cargo test --locked --lib team_tests::editor -- --test-threads=1`.
 
 [CheckEditorTerrain](tools/inspect/CheckEditorTerrain.java) runs 1,125

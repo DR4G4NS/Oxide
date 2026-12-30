@@ -221,6 +221,26 @@ fn live_editor_freezes_autonomous_entities_while_pilots_and_clock_advance() {
     assert_eq!(world.enemies.get(&72).unwrap().status_duration, 420.);
 }
 
+// Exercise Arc's unquoted field on the same native save, retaining
+// every UTF and region length so only the key syntax changes.
+fn unquoted_editor(bytes: &[u8]) -> Vec<u8> {
+    use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
+    use std::io::{Read, Write};
+    let mut save = vec![];
+    ZlibDecoder::new(bytes).read_to_end(&mut save).unwrap();
+    let meta_size = u32::from_be_bytes(save[8..12].try_into().unwrap()) as usize;
+    let tags = &mut save[12..12 + meta_size];
+    let quoted = br#""editor":"#;
+    let pos = tags
+        .windows(quoted.len())
+        .position(|s| s == quoted)
+        .unwrap();
+    tags[pos..pos + quoted.len()].copy_from_slice(b"editor:  ");
+    let mut out = ZlibEncoder::new(Vec::new(), Compression::fast());
+    out.write_all(&save).unwrap();
+    out.finish().unwrap()
+}
+
 #[test]
 fn editor_map_load_registers_buildings_under_the_saved_rules_before_the_host_preset() {
     use crate::engine::msav_roundtrip::{load_msav_world, save_msav_world};
@@ -241,28 +261,32 @@ fn editor_map_load_registers_buildings_under_the_saved_rules_before_the_host_pre
         install(&world, editor);
         world.wave_rules.write().editor = editor;
         let bytes = save_msav_world(&world).unwrap();
-        let loaded = load_msav_world(&bytes, "editor").unwrap();
-        assert_eq!(loaded.wave_rules.read().editor, editor);
-        for (position, _) in LATE {
-            assert_eq!(
-                loaded.tiles.get(&position).unwrap().modifiers.editor_placed,
-                editor
-            );
+        for (prefix, bytes) in [("arc-editor", unquoted_editor(&bytes)), ("editor", bytes)] {
+            let name = format!("{prefix}-{editor}");
+            let loaded = load_msav_world(&bytes, &name).unwrap();
+            assert_eq!(loaded.wave_rules.read().editor, editor);
+            for (position, _) in LATE {
+                assert_eq!(
+                    loaded.tiles.get(&position).unwrap().modifiers.editor_placed,
+                    editor,
+                    "{name} at {position}"
+                );
+            }
+            loaded.wave_rules.write().editor = false;
+            for _ in 0..32 {
+                let dt = loaded.game_state.simulation_time.advance(1.);
+                frame::update(&loaded, &NOOP, dt);
+            }
+            if let Some(dir) = std::env::var_os("OXIDE_CORE_FIXTURES") {
+                let path = std::path::Path::new(&dir);
+                std::fs::write(path.join(format!("{name}.msav")), bytes).unwrap();
+                let mut readings = Vec::new();
+                readings.write_i(stock(&loaded, at(10, 15))).unwrap();
+                readings.write_i(counter(&loaded, at(4, 25))).unwrap();
+                std::fs::write(path.join(format!("{name}.bin")), readings).unwrap();
+            }
+            assert_eq!(stock(&loaded, at(10, 15)) > 0, !editor);
+            assert_eq!(counter(&loaded, at(4, 25)) > 0, !editor);
         }
-        loaded.wave_rules.write().editor = false;
-        for _ in 0..32 {
-            let dt = loaded.game_state.simulation_time.advance(1.);
-            frame::update(&loaded, &NOOP, dt);
-        }
-        if let Some(dir) = std::env::var_os("OXIDE_CORE_FIXTURES") {
-            let path = std::path::Path::new(&dir);
-            std::fs::write(path.join(format!("editor-{editor}.msav")), bytes).unwrap();
-            let mut readings = Vec::new();
-            readings.write_i(stock(&loaded, at(10, 15))).unwrap();
-            readings.write_i(counter(&loaded, at(4, 25))).unwrap();
-            std::fs::write(path.join(format!("editor-{editor}.bin")), readings).unwrap();
-        }
-        assert_eq!(stock(&loaded, at(10, 15)) > 0, !editor);
-        assert_eq!(counter(&loaded, at(4, 25)) > 0, !editor);
     }
 }

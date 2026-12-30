@@ -1145,8 +1145,8 @@ fn parse_item_stack(stack: &serde_json::Value) -> Option<(i16, i32)> {
 /// document. Nested `teams` objects are merged field-by-field: a partial
 /// TeamRule never replaces the whole team object (ASTRA R01).
 pub(crate) fn serialize_live_rules_json(map_rules: &str, rules: &WaveRules) -> String {
-    let mut root = match serde_json::from_str::<serde_json::Value>(&arc_json_to_strict(map_rules)) {
-        Ok(serde_json::Value::Object(map)) => map,
+    let mut root = match MapRuleSource::parse(map_rules).0 {
+        Some(serde_json::Value::Object(map)) => map,
         _ => serde_json::Map::new(),
     };
     rules.details.write(&mut root);
@@ -1685,17 +1685,39 @@ fn content_names(value: &serde_json::Value) -> Option<&Vec<serde_json::Value>> {
 /// log a warning); strict callers reject the map with the full diagnostic
 /// list instead of silently losing waves.
 pub(crate) fn parse_wave_rules_report(rules_json: &str) -> (WaveRules, Vec<String>) {
-    parse_wave_rules_with_defaults(rules_json, &WaveRules::default())
+    parse_wave_rules_with_defaults(MapRuleSource::parse(rules_json), &WaveRules::default())
+}
+
+/// SaveVersion installs the map's own editor flag when registering
+/// buildings. A later Gamemode overlay can change the effective flag,
+/// but cannot retroactively add a building to the update group.
+pub(crate) struct MapRuleSource(Option<serde_json::Value>);
+
+impl MapRuleSource {
+    pub(crate) fn parse(raw: &str) -> Self {
+        Self(
+            serde_json::from_str(raw)
+                .or_else(|_| serde_json::from_str(&arc_json_to_strict(raw)))
+                .ok(),
+        )
+    }
+
+    pub(crate) fn loaded_in_editor(&self) -> bool {
+        self.0
+            .as_ref()
+            .and_then(|root| root.get("editor"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or_default()
+    }
 }
 
 /// Map.applyRules starts with the selected Gamemode and overlays fields
 /// explicitly present in the map, including explicit false and zero values.
 pub(crate) fn parse_wave_rules_with_defaults(
-    rules_json: &str,
+    source: MapRuleSource,
     defaults: &WaveRules,
 ) -> (WaveRules, Vec<String>) {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(&arc_json_to_strict(rules_json))
-    else {
+    let Some(value) = source.0 else {
         return (
             defaults.clone(),
             vec!["rules JSON does not parse".to_string()],

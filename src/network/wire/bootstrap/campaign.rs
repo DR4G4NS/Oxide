@@ -6,7 +6,7 @@ mod loadout;
 mod recovery;
 use super::{
     resolve_host_map, switch_match, DynamicWorld, GameMode, HostMapResult, HostMapSource,
-    PendingConnection, WaveRules, WorldStore,
+    MapRuleSource, PendingConnection, WaveRules, WorldStore,
 };
 use crate::{
     game::campaign::{playable, preset, resolve_sector},
@@ -225,8 +225,8 @@ fn select_sector(
 
 /// Fresh preset rules use the file's waves/attack flags. Applying the
 /// multiplayer survival preset here would enable waves in Onset.
-pub(super) fn rules(json: &str, id: &str) -> (WaveRules, Vec<String>) {
-    let (mut r, warnings) = crate::network::units::parse_wave_rules_report(json);
+pub(super) fn rules(source: MapRuleSource, id: &str) -> (WaveRules, Vec<String>) {
+    let (mut r, warnings) = super::parse_wave_rules_with_defaults(source, &WaveRules::default());
     let (planet, _) = playable(id).unwrap();
     if let Some(preset) = preset(id) {
         r.win_wave = preset.capture_wave;

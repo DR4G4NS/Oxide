@@ -411,7 +411,7 @@ fn campaign_rules_payments_and_content_packets_match_both_builds() {
                 "allowEditWorldProcessors":true,"worldProcessorPlayerLink":true,
                 "teams":{"2":{"buildSpeedMultiplier":1.25},"3":{"buildSpeedMultiplier":0.75}}})
             .to_string();
-            let (rules, warnings) = rules(&raw, id);
+            let (rules, warnings) = rules(MapRuleSource::parse(&raw), id);
             assert!(warnings.is_empty(), "{id} {warnings:?}");
             trace.write_utf(&raw).unwrap();
             trace
@@ -423,7 +423,7 @@ fn campaign_rules_payments_and_content_packets_match_both_builds() {
             let entry = preset(id).unwrap();
             let bytes = jar.read(entry).unwrap();
             let meta = crate::engine::world_stream::msav_metadata(&bytes).unwrap();
-            let (rules, warnings) = rules(&meta.rules, id);
+            let (rules, warnings) = rules(MapRuleSource::parse(&meta.rules), id);
             assert!(warnings.is_empty(), "{id} {warnings:?}");
             let encoded = serialize_live_rules_json(&meta.rules, &rules);
             trace.write_utf(&entry.map_path()).unwrap();

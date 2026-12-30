@@ -61,12 +61,7 @@ fn sample(field: &Value) -> Value {
 }
 
 fn hosted(raw: &str, mode: GameMode) -> WaveRules {
-    let meta = crate::engine::world_stream::NetworkMetadata {
-        rules: raw.to_string(),
-        locales: "{}".into(),
-        tags: Vec::new(),
-    };
-    let (result, errors) = hosted_map_rules(&meta, mode);
+    let (result, errors) = hosted_map_rules(MapRuleSource::parse(raw), mode);
     assert!(errors.is_empty(), "{raw} {errors:?}");
     result
 }

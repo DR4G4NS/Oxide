@@ -238,7 +238,7 @@ pub(crate) fn mode_transition_rules(
     mode: GameMode,
 ) -> std::io::Result<WaveRules> {
     let metadata = crate::engine::world_stream::inspect_metadata(&world.network_template)?;
-    Ok(hosted_map_rules(&metadata, mode).0)
+    Ok(hosted_map_rules(MapRuleSource::parse(&metadata.rules), mode).0)
 }
 
 /// The rules JSON a joining client must receive: the map's own rules with
@@ -257,14 +257,10 @@ pub(crate) fn client_visible_rules_json(
 
 /// Resolve a fresh Gamemode preset, the map and stock dedicated-server
 /// defaults. Global operator overrides are reapplied after loading saves.
-fn hosted_map_rules(
-    metadata: &crate::engine::world_stream::NetworkMetadata,
-    mode: GameMode,
-) -> (WaveRules, Vec<String>) {
+fn hosted_map_rules(source: MapRuleSource, mode: GameMode) -> (WaveRules, Vec<String>) {
     let mut preset = WaveRules::default();
     apply_game_mode_to_wave_rules(&mut preset, mode);
-    let (mut rules, warnings) =
-        crate::network::units::rules::parse_wave_rules_with_defaults(&metadata.rules, &preset);
+    let (mut rules, warnings) = parse_wave_rules_with_defaults(source, &preset);
     rules.apply_map_planet();
     rules.apply_map_spawns();
     // ServerControl applies its stock global rules on PlayEvent.
@@ -402,18 +398,20 @@ fn prepare_selected_round(
     // waveTeam are map configuration, not fixed sharded/crux IDs.
     // P0-7: unsupported spawn groups warn in normal mode but reject the map
     // in strict mode with the full diagnostic list.
+    let source = MapRuleSource::parse(&metadata.rules);
+    let loaded_in_editor = source.loaded_in_editor();
     let (mut wave_rules, spawn_diagnostics, saved) = match mode {
         Some(_) if launch.is_some() => {
-            let (rules, warnings) = campaign::rules(&metadata.rules, &map_name);
+            let (rules, warnings) = campaign::rules(source, &map_name);
             (rules, warnings, None)
         }
         Some(mode) => {
-            let (rules, warnings) = hosted_map_rules(&metadata, mode);
+            let (rules, warnings) = hosted_map_rules(source, mode);
             (rules, warnings, None)
         }
         None => {
             let (mut rules, warnings) =
-                crate::network::units::parse_wave_rules_report(&metadata.rules);
+                parse_wave_rules_with_defaults(source, &WaveRules::default());
             if warnings.iter().any(|w| w == "rules JSON does not parse") {
                 return Err(Error::new(ErrorKind::InvalidData, "invalid saved rules"));
             }
@@ -551,12 +549,6 @@ fn prepare_selected_round(
     // Map entities are live buildings too. Seed both compatibility base_buildings
     // and the authoritative tiles registry from the same decoded NetworkBuilding;
     // this is also what makes hot-host worlds retain inventories/modules.
-    // Native loads install the map's own rules before Tile.setBlock. A
-    // host preset and runtime overrides take effect after map creation.
-    let loaded_in_editor = serde_json::from_str::<serde_json::Value>(&metadata.rules)
-        .ok()
-        .and_then(|rules| rules.get("editor").and_then(serde_json::Value::as_bool))
-        .unwrap_or_default();
     let initial_tiles = DashMap::new();
     let mut unit_links = Vec::new();
     for building in &base_map.buildings {

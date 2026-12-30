@@ -71,14 +71,14 @@ public final class CheckEditorTick {
 
     static void saved(Path dir)throws Exception{
         // CheckPathfinder.init leaves its synthetic arena in generation mode.
-        // Let SaveIO rebuild proximity and send WorldLoadEvent on both loads.
+        // Let SaveIO rebuild proximity and send WorldLoadEvent on each load.
         Vars.world.setGenerating(false);
         Vars.player=Player.create();
         Vars.customMapDirectory=new arc.files.Fi(dir.toFile());
         Vars.maps=new mindustry.maps.Maps();
         Vars.waves=new Waves();
-        for(boolean editing: new boolean[]{false,true}){
-            String name="editor-"+editing;
+        for(String prefix: new String[]{"editor-", "arc-editor-"}) for(boolean editing: new boolean[]{false,true}){
+            String name=prefix+editing;
             CheckWorldSave.load(dir.resolve(name+".msav"));
             CheckCampaign.stopPathfinder();
             var source=Vars.world.build(9,15);
@@ -174,6 +174,6 @@ public final class CheckEditorTick {
                 throw new AssertionError("editor mismatch="+errors+" active="+(480-editing)+" live="+live);
         }
         saved(Path.of(args[0]));
-        System.out.println("OK editor clock build="+Version.buildString()+" ticks=480 editing="+editing+" readings=5760 live="+live+" maps=2");
+        System.out.println("OK editor clock build="+Version.buildString()+" ticks=480 editing="+editing+" readings=5760 live="+live+" maps=4");
     }
 }
