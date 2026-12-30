@@ -82,6 +82,10 @@ JSON checkpoints and secondary missiles carry this state.
 [Falling bodies](src/network/combat/destruction/wrecks/checkpoint.rs)
 retain their inventory and payloads. An ordered snapshot combines them
 with the active group before native serialization and entity sync.
+[Circle contacts](src/network/units/physics.rs) retain each aircraft's
+place in the layer through death. A pending displacement from its last
+live frame applies to the falling body before the next sample. New bodies
+enter in group order even when the two kills arrive in reverse order.
 A native load reconstructs drag and clears the transient death flag.
 During the remaining descent, enemy searches can select the aircraft
 and command orders can follow it until the next kill or impact.

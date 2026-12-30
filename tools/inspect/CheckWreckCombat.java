@@ -26,7 +26,8 @@ public final class CheckWreckCombat {
             System.err.printf("layout=%d tick=%d %s Oxide=%s JAR=%s%n",layout,tick,key,rust,jar);
         }
     }
-    static void run(DataInputStream in)throws Exception{
+    static void run(DataInputStream in,boolean contacts)throws Exception{
+        if(contacts) CheckWreckContacts.reset();
         Groups.clear();
         Vars.world.setGenerating(true);
         Time.clear();
@@ -97,14 +98,17 @@ public final class CheckWreckCombat {
         Time.setInternalTime(1000);
         Vars.state.teams.updateTeamStats();
         Mathf.rand.setSeed(in.readLong());
+        if(contacts && (layout&4)!=0) Vars.unitPhysics.begin();
         if(planes.length==2 && !delayed)planes[1].kill();
         planes[0].kill();
         for(tick=1;tick<=96;tick++){
             if(tick==6 && delayed){
+                if(contacts) CheckWreckContacts.beforeArrival();
                 if(!planes[0].isAdded())throw new AssertionError("first aircraft already gone");
                 planes[1].add();
                 planes[1].kill();
             }
+            if(contacts) Vars.unitPhysics.begin();
             arc.Events.fire(mindustry.game.EventType.Trigger.update);
             Vars.state.updateId++;
             Time.delta=1;
@@ -200,11 +204,11 @@ public final class CheckWreckCombat {
     static void zones(Path dir)throws Exception{
         var file=dir.resolve("duel-zones-"+Version.buildString()+".bin");
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))){
-            for(layout=96;layout<128;layout++)run(in);
+            for(layout=96;layout<128;layout++)run(in,false);
             if(in.read()!=-1)throw new AssertionError("trailing spawn combat");
         }
     }
-    public static void main(String[] args)throws Exception{
+    static void init()throws Exception{
         Version.init();
         mindustry.graphics.CacheLayer.init();
         CheckPathfinder.init(40,40);
@@ -216,15 +220,21 @@ public final class CheckWreckCombat {
         Core.graphics=new arc.mock.MockGraphics();
         Groups.resize(-250,-250,840,840);
         arc.Events.on(mindustry.game.EventType.UnitDestroyEvent.class,e->impacts.add(e.unit.id));
+    }
+    public static void main(String[] args)throws Exception{
+        init();
         var file=Path.of(args[0],"duel-"+Version.buildString()+".bin");
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))){
-            for(layout=0;layout<96;layout++)run(in);
+            for(layout=0;layout<96;layout++)run(in,false);
             if(in.read()!=-1)throw new AssertionError("trailing data");
         }
 
         zones(Path.of(args[0]));
+        summary("wreck combat");
+    }
+    static void summary(String label){
         if(!errors.isEmpty())throw new AssertionError(errors.size()+" divergent properties");
-        System.out.println("OK wreck combat build="+Version.buildString()+" ticks="+ticks+" falling="+falling+
+        System.out.println("OK "+label+" build="+Version.buildString()+" ticks="+ticks+" falling="+falling+
             " moving="+moving+" hurt="+hurt+" locks="+locks+" triggers="+triggers+" fired="+rounds+" projectiles="+projectiles
             +" impacts="+gone+" overlapping="+overlap+" ties="+ties+" shielded="+absorbed);
     }

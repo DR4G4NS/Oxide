@@ -1877,6 +1877,16 @@ projectile observations. The comparison includes the live group order,
 shields, targets, damage, payload detonation and removal. Rust also restores
 the projectile group, aiming data, timer pool and weapon state from
 JSON at steps 5, 18, 48 and 84 of each pursuit.
+
+[CheckWreckContacts](tools/inspect/CheckWreckContacts.java) replays the 96
+two-carrier layouts with the asynchronous body solver enabled. Half start
+with a physics frame sampled before the first kill. In layout 32 the first
+Quad moves from X = 122 to X = 112.42217 on the second tick. The JAR
+checks positions and contact effects on shields, cargo, movement, aim,
+damage and removal over 9,216 ticks with 192 impacts, 32 same-tick pairs
+and 37,635 projectile observations per edition. Run
+`cargo test --locked --lib physical_contact_during -- --test-threads=1`.
+
 `cargo test --locked --lib combat::checkpoint -- --test-threads=1`
 includes the full startup path with both an active volley and cargo in flight.
 The same suite restarts five times around wall damage, a spill and team
@@ -2106,7 +2116,7 @@ After [verifying the JAR](#compatibility-evidence), choose the scenario:
 | Test Evoke, Incite and Emanate with the same two players. An empty ship loses the attack lock. A carried wall restores targetability. Two denied drops (core protection and an occupied tile) preserve the queue. A legal drop clears the reference and queued attack | Add `--rival-core bastion`, `--rival-core citadel` or `--rival-core acropolis` to the commands above | [smoke_orders.py](tools/smoke/smoke_orders.py) |
 | Control a turret or a builder | `python3 tools/smoke/smoke_pilot.py 6620 --builder` | [SmokePilot.java](tools/smoke/SmokePilot.java) |
 | Switch from a Duo to a chosen Shard with a Nucleus still alive, check the old ID and one new Alpha | `python3 tools/smoke/smoke_pilot.py 6627 --select` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java), [CheckControlSelect.java](tools/inspect/CheckControlSelect.java) |
-| Start with `--start-paused`, check two falls before the first step, turn a descending Flare around, check the Quasar inside the Oct as a spawn pushes the carrier north, verify both impacts in order and follow a Dagger drowning in deep water through both reliable calls, then remove two core avatars by changing the environment. Check their absence for over 360 ticks and a periodic block snapshot before both new IDs appear | `python3 tools/smoke/smoke_pilot.py 6628 --environment` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java), [CheckUnitLimits.java](tools/inspect/CheckUnitLimits.java) |
+| Start with `--start-paused`, check four falls before the first step, turn a descending Flare around, check the Quasar inside the Oct as a spawn pushes the carrier north, check the separation of two overlapping Quads and the impact order in both pairs and follow a Dagger drowning in deep water through both reliable calls, then remove two core avatars by changing the environment. Check their absence for over 360 ticks and a periodic block snapshot before both new IDs appear | `python3 tools/smoke/smoke_pilot.py 6628 --environment` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java), [CheckUnitLimits.java](tools/inspect/CheckUnitLimits.java) |
 | Capture a second outpost, damage the piloted Duo via logic, lose the last friendly core, exit while piloting, rejoin without an avatar, reclaim and release the turret, then restore the core | `python3 tools/smoke/smoke_pilot.py 6622 --core-loss` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java), [CheckRespawn.java](tools/inspect/CheckRespawn.java) |
 | Release a turret and observe one new Incite at the tower for over 360 ticks and a periodic tower snapshot | `python3 tools/smoke/smoke_pilot.py 6624 --dock` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java) |
 | Change team while controlling a Duo in the editor, then disable the editor. Check both clients across the rule change, the pilot, two vaults, the conveyor and two edits to its surroundings. Rejoin to read the floor color and glyph orientation | `python3 tools/smoke/smoke_pilot.py 6626 --editor` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java) and [CheckEditorTeams.java](tools/inspect/CheckEditorTeams.java) |

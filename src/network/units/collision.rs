@@ -3,7 +3,7 @@
 use crate::{
     game::{content::unit_movement, unit_types::unit_stats},
     network::{
-        combat::{collision_position_passable, world_to_tile},
+        combat::{unit_combat::passable_at, world_to_tile},
         world::{DynamicWorld, EnemyUnit},
     },
 };
@@ -43,9 +43,39 @@ fn resolve(
     (x, y)
 }
 
+/// Everything a tile sweep needs. In particular, a contact does not
+/// need a copy of a carrier's passengers, cargo or construction plans.
+#[derive(Clone, Copy)]
+pub(super) struct Hitbox {
+    kind: i16,
+    elevation: f32,
+    point: (f32, f32),
+    size: f32,
+}
+
+impl Hitbox {
+    pub(super) fn of(unit: &EnemyUnit, elevation: f32) -> Self {
+        Self {
+            kind: unit.unit_type,
+            elevation,
+            point: (unit.x, unit.y),
+            size: unit.hit_size(),
+        }
+    }
+
+    pub(super) fn moved(self, world: &DynamicWorld, dx: f32, dy: f32) -> Option<(f32, f32)> {
+        let point = translate(world, self, dx, dy);
+        (point != self.point).then_some(point)
+    }
+}
+
 /// Sweep each axis in one-unit steps, even when the other component is
 /// zero. The displacement of the translated hitbox determines the result.
 pub(crate) fn slide(world: &DynamicWorld, unit: &EnemyUnit, dx: f32, dy: f32) -> (f32, f32) {
+    translate(world, Hitbox::of(unit, unit.elevation), dx, dy)
+}
+
+fn translate(world: &DynamicWorld, unit: Hitbox, dx: f32, dy: f32) -> (f32, f32) {
     // Repeated one-unit substeps and the sweep on the other axis
     // normally visit the same few tiles. Remember them only for this
     // move so a door or terrain change is visible on the next one.
@@ -57,31 +87,32 @@ pub(crate) fn slide(world: &DynamicWorld, unit: &EnemyUnit, dx: f32, dy: f32) ->
                 return pass;
             }
         }
-        let pass = collision_position_passable(world, unit, col as f32 * 8., row as f32 * 8.);
+        let pass = passable_at(
+            world,
+            unit.kind,
+            unit.elevation,
+            col as f32 * 8.,
+            row as f32 * 8.,
+        );
         cells[slot] = Some((col, row, pass));
         pass
     })
 }
 
-fn sweep(
-    unit: &EnemyUnit,
-    dx: f32,
-    dy: f32,
-    mut passable: impl FnMut(i32, i32) -> bool,
-) -> (f32, f32) {
-    let (mut x, mut y) = (unit.x, unit.y);
+fn sweep(unit: Hitbox, dx: f32, dy: f32, mut passable: impl FnMut(i32, i32) -> bool) -> (f32, f32) {
+    let (mut x, mut y) = unit.point;
     if !dx.is_finite() || !dy.is_finite() {
         return (x, y);
     }
-    if unit_stats(unit.unit_type).is_none_or(|s| !s.ground_solidity)
-        || (unit.elevation >= 0.09 && !unit_movement(unit.unit_type).allow_leg_step)
+    if unit_stats(unit.kind).is_none_or(|s| !s.ground_solidity)
+        || (unit.elevation >= 0.09 && !unit_movement(unit.kind).allow_leg_step)
     {
         return (x + dx, y + dy);
     }
     if dx.abs() < 0.0001 && dy.abs() < 0.0001 {
         return (x, y);
     }
-    let size = (unit.hit_size() * 0.66).min(7.8);
+    let size = (unit.size * 0.66).min(7.8);
     let half = size * 0.5;
     for (horizontal, delta) in [(true, dx), (false, dy)] {
         let mut remaining = delta.clamp(-1000., 1000.);
@@ -197,8 +228,13 @@ fn contact_samples_expire_between_moves_and_distinguish_cells_four_tiles_apart()
         }
         for dx in [0.5, 9.25, 35.5, 113., -73.] {
             for dy in [0., -81.5, 5., 123.75] {
-                let reference = sweep(&unit, dx, dy, |col, row| {
-                    collision_position_passable(&world, &unit, col as f32 * 8., row as f32 * 8.)
+                let reference = sweep(Hitbox::of(&unit, unit.elevation), dx, dy, |col, row| {
+                    crate::network::combat::collision_position_passable(
+                        &world,
+                        &unit,
+                        col as f32 * 8.,
+                        row as f32 * 8.,
+                    )
                 });
                 assert_eq!(slide(&world, &unit, dx, dy), reference);
             }

@@ -2,14 +2,14 @@
 //! positions until the following frame. That also preserves movement done
 //! by a controller after physics sampled the previous position.
 use super::{
-    collision::slide,
+    collision::Hitbox,
     nearby::{Entry, Index},
     steering::scale,
 };
 use crate::{
     game::{arc_cos, arc_sin, content::unit_movement},
     network::{
-        combat::unit_collision_layer,
+        combat::unit_combat::{collision_layer_at, unit_collision_layer},
         world::{ControlledUnit, DynamicWorld},
     },
     state::physics::{Layer, Physics},
@@ -25,33 +25,46 @@ struct Contact {
 
 type Body = Entry<Contact>;
 
-fn roster(world: &DynamicWorld) -> Vec<Body> {
-    let mut units = Vec::new();
+fn roster(world: &DynamicWorld) -> HashMap<i32, Body> {
+    let mut units = HashMap::with_capacity(world.enemies.len() + world.players.len());
     let mut add = |id, kind, x: f32, y: f32, layer| {
         let movement = unit_movement(kind);
         let size = movement.hit_size;
         if movement.physics && size > 0. && x.is_finite() && y.is_finite() {
             let mass = size * size * std::f32::consts::PI;
-            units.push(Body {
-                x,
-                y,
-                size: size * 0.6 * 2.,
-                value: Contact { id, layer, mass },
-            });
-        }
-    };
-    for id in world.active_unit_ids() {
-        if let Some(unit) = world.enemies.get(&id) {
-            add(
+            units.insert(
                 id,
-                unit.unit_type,
-                unit.x,
-                unit.y,
-                unit_collision_layer(&unit) as usize,
+                Body {
+                    x,
+                    y,
+                    size: size * 0.6 * 2.,
+                    value: Contact { id, layer, mass },
+                },
             );
         }
+    };
+    for unit in world.enemies.iter() {
+        add(
+            *unit.key(),
+            unit.unit_type,
+            unit.x,
+            unit.y,
+            unit_collision_layer(&unit) as usize,
+        );
     }
-    let mut avatars = world
+    // UnitDeath leaves the aircraft in the physics layer. Its body
+    // keeps the old slot and can still displace other ships until impact.
+    for flight in &world.game_state.extras.destruction.lock().wrecks {
+        let unit = &flight.unit;
+        add(
+            unit.id,
+            unit.unit_type,
+            unit.x,
+            unit.y,
+            collision_layer_at(unit.unit_type, flight.elevation) as usize,
+        );
+    }
+    let avatars = world
         .players
         .iter()
         .filter(|p| !p.dead)
@@ -64,7 +77,6 @@ fn roster(world: &DynamicWorld) -> Vec<Body> {
             )
         })
         .collect::<Vec<_>>();
-    avatars.sort_unstable_by_key(|p| p.0);
     for (id, kind, x, y) in avatars {
         if world
             .player_sessions
@@ -93,16 +105,23 @@ fn remove(group: &mut Vec<i32>, id: i32) {
 
 /// Each layer keeps its own insertion order. A change of elevation
 /// swaps out a member from the old layer and appends it to the new one.
-fn synchronize(frame: &mut Physics, units: &[Body]) -> HashMap<i32, Body> {
-    let mut known = frame.members.iter().map(|p| p.0).collect::<HashSet<_>>();
-    let mut live = HashMap::with_capacity(units.len());
-    for &unit in units {
-        let Contact { id, layer, .. } = unit.value;
-        if known.insert(id) {
-            frame.layers[layer].ids.push(id);
-            frame.members.push((id, layer));
-        }
-        live.insert(id, unit);
+fn synchronize(world: &DynamicWorld, frame: &mut Physics, live: &HashMap<i32, Body>) {
+    let known = frame.members.iter().map(|p| p.0).collect::<HashSet<_>>();
+    let mut arrivals: Vec<_> = live
+        .keys()
+        .copied()
+        .filter(|id| !known.contains(id))
+        .collect();
+    // Newly observed aircraft, pilots and autonomous units share one
+    // insertion order. The order of kills can be the reverse of this.
+    if arrivals.len() > 1 {
+        let order = world.unit_group_order.lock();
+        arrivals.sort_unstable_by_key(|&id| (order.slot(id).unwrap_or(usize::MAX), id));
+    }
+    for id in arrivals {
+        let layer = live[&id].value.layer;
+        frame.layers[layer].ids.push(id);
+        frame.members.push((id, layer));
     }
     let mut i = 0;
     while i < frame.members.len() {
@@ -120,7 +139,6 @@ fn synchronize(frame: &mut Physics, units: &[Body]) -> HashMap<i32, Body> {
         }
         i += 1;
     }
-    live
 }
 
 fn solve(
@@ -173,12 +191,41 @@ fn solve(
 }
 
 fn apply(world: &DynamicWorld, offsets: Vec<(i32, f32, f32)>) -> bool {
+    if offsets.is_empty() {
+        return false;
+    }
+    // Resolve the pending IDs against the current owners. Release the
+    // destruction queue before sweeping a translated hitbox through tiles.
+    let queue = &world.game_state.extras.destruction;
+    let flights: HashMap<_, _> = queue
+        .lock()
+        .wrecks
+        .iter()
+        .enumerate()
+        .map(|(index, w)| (w.unit.id, (index, Hitbox::of(&w.unit, w.elevation))))
+        .collect();
     let mut changed = false;
     for (id, dx, dy) in offsets {
-        let snapshot = world.enemies.get(&id).map(|unit| unit.clone());
-        if let Some(unit) = snapshot {
-            let point = slide(world, &unit, dx, dy);
-            if point != (unit.x, unit.y) {
+        if let Some(&(index, hitbox)) = flights.get(&id) {
+            if let Some(point) = hitbox.moved(world, dx, dy) {
+                if let Some(w) = queue
+                    .lock()
+                    .wrecks
+                    .get_mut(index)
+                    .filter(|w| w.unit.id == id)
+                {
+                    (w.unit.x, w.unit.y) = point;
+                    changed = true;
+                }
+            }
+            continue;
+        }
+        let snapshot = world
+            .enemies
+            .get(&id)
+            .map(|unit| Hitbox::of(&unit, unit.elevation));
+        if let Some(hitbox) = snapshot {
+            if let Some(point) = hitbox.moved(world, dx, dy) {
                 if let Some(mut live) = world.enemies.get_mut(&id) {
                     (live.x, live.y) = point;
                     changed = true;
@@ -203,9 +250,9 @@ pub(crate) fn begin(world: &DynamicWorld) -> bool {
     let state = &world.game_state.extras.physics;
     let prior = std::mem::take(&mut state.lock().pending);
     let changed = apply(world, prior);
-    let units = roster(world);
+    let live = roster(world);
     let mut frame = state.lock();
-    let live = synchronize(&mut frame, &units);
+    synchronize(world, &mut frame, &live);
     let Physics {
         layers, pending, ..
     } = &mut *frame;

@@ -70,7 +70,12 @@ def main():
         # descent. Check an Oct passenger whose force field is recharging.
         template = json.loads((seeds / "smoke-unit-payload-world-1597.json").read_text())["enemies"][0]
         quasar = dict(template, id=0, unit_type=7, team=2, shield=-84.25, x=820., y=800.)
-        world["enemies"] = [
+        # A second pair starts overlapped away from the drop zone. Both
+        # clients must see them separate before two same-tick impacts.
+        pair = [dict(template, id=3005198+i, unit_type=23, team=3, x=500.+12.*i,
+                     y=500., velocity_x=0., velocity_y=0., health=-11.5, elevation=.91)
+                for i in range(2)]
+        world["enemies"] = pair + [
             dict(template, id=3005208, unit_type=0, team=1, x=392., y=800., drown_progress=.4),
             dict(template, id=3005205, unit_type=15, team=1, x=670., y=800., velocity_x=.125,
                  health=-11.5, elevation=.79, items=[[3, 7]]),
@@ -78,7 +83,8 @@ def main():
                  health=-11.5, elevation=1., shield=4200., items=[[3, 7]], payloads=[quasar]),
         ]
         # The Flare resumed through MSAV, the Oct was already dead at checkpoint.
-        world["falls"] = [dict(id=3005205, drag=.01, controller_active=True),
+        world["falls"] = [dict(id=u["id"], drag=.01) for u in pair]
+        world["falls"] += [dict(id=3005205, drag=.01, controller_active=True),
                           dict(id=3005207, drag=.01)]
     if args.editor:
         world["rules_json"] = json.dumps(dict(editor=True, canGameOver=False, waveTimer=True, waves=True,
@@ -358,9 +364,10 @@ stop"""
                 if args.environment:
                     m = re.search(rf"SMOKE_OK environment client={re.escape(build)} old=(\[-?\d+, -?\d+\]) "
                                   r"new=(\[-?\d+, -?\d+\]) waiting=(\d+) ticks=(\d+) blocks=(\d+) "
-                                  r"landings=3005205,3005207 descent=(\d+),(\d+) steered=(\d+) repelled=(\d+) drowned=3005208 samples=(\d+)", text)
+                                  r"landings=3005205,3005207 descent=(\d+),(\d+) steered=(\d+) repelled=(\d+) drowned=3005208 samples=(\d+) "
+                                  r"contact=3005198,3005199 separated=(\d+)", text)
                     if (not m or m[1] == m[2] or int(m[3]) < 10 or int(m[4]) <= 360 or not int(m[5])
-                            or min(int(m[6]), int(m[7]), int(m[8]), int(m[9]), int(m[10])) < 2):
+                            or min(int(m[6]), int(m[7]), int(m[8]), int(m[9]), int(m[10]), int(m[11])) < 2):
                         raise RuntimeError(f"incomplete environment trace for {build}")
                     evidence.add((m[1], m[2]))
                     print(text.strip(), flush=True)

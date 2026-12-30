@@ -25,10 +25,14 @@ use crate::network::combat::enemy::{base_building_at, navigation_index};
 use crate::network::units::unit_orders::unit_build_speed;
 
 pub(crate) fn unit_collision_layer(unit: &EnemyUnit) -> u8 {
-    let movement = crate::game::content::unit_movement(unit.unit_type);
+    collision_layer_at(unit.unit_type, unit.elevation)
+}
+
+pub(crate) fn collision_layer_at(kind: i16, elevation: f32) -> u8 {
+    let movement = crate::game::content::unit_movement(kind);
     if movement.allow_leg_step && movement.leg_physics_layer {
         1
-    } else if !unit_is_grounded(unit.elevation) {
+    } else if !unit_is_grounded(elevation) {
         2
     } else {
         0
@@ -41,12 +45,15 @@ pub(crate) fn collision_position_passable(
     x: f32,
     y: f32,
 ) -> bool {
+    passable_at(world, unit.unit_type, unit.elevation, x, y)
+}
+
+pub(crate) fn passable_at(world: &DynamicWorld, kind: i16, elevation: f32, x: f32, y: f32) -> bool {
     use crate::game::content::{block_navigation, building_check_solid, unit_movement};
     use crate::network::combat::enemy::{tile_is_leg_solid, world_to_tile};
-    let movement = unit_movement(unit.unit_type);
-    if (unit.elevation >= 0.09 && !movement.allow_leg_step)
-        || crate::game::unit_types::unit_stats(unit.unit_type)
-            .is_some_and(|stats| !stats.ground_solidity)
+    let movement = unit_movement(kind);
+    if (elevation >= 0.09 && !movement.allow_leg_step)
+        || crate::game::unit_types::unit_stats(kind).is_some_and(|stats| !stats.ground_solidity)
     {
         return true;
     }

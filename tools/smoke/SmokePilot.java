@@ -54,7 +54,8 @@ final class SmokePilot {
         final java.util.Map<Integer,Integer> pilots=new java.util.HashMap<>();
         int changes, initial, waiting, returned;
         static final int flare=3005205, oct=3005207, dagger=3005208;
-        int drowned, submerged;
+        static final int left=3005198, right=3005199;
+        int drowned, submerged, pairImpacts, separated;
         final int[] descent={0,0};
         final float[] lowest={2f,2f};
         int landed, steered, repelled;
@@ -96,9 +97,25 @@ final class SmokePilot {
                swimmer.tileOn()==null || swimmer.tileOn().pos()!=BELT ||
                swimmer.drownFloor()==null || swimmer.drownFloor().id!=21)
                 throw new AssertionError("missing submerged Dagger");
+            checkContact(Groups.unit.getByID(left),Groups.unit.getByID(right));
             inspect(Groups.unit.getByID(flare),0);
             inspect(Groups.unit.getByID(oct),1);
             loaded=true;
+        }
+
+        void checkContact(Unit a,Unit b){
+            if(a==null || b==null || a.type.id!=23 || b.type.id!=23 ||
+               a.team.id!=3 || b.team.id!=3 || a.elevation!=b.elevation ||
+               a.y!=500f || b.y!=500f)
+                throw new AssertionError("lost pair "+a+" / "+b);
+            if(!loaded){
+                if(a.x!=500f || b.x!=512f)throw new AssertionError("pair moved before resume");
+            }else if(a.x<490f && b.x>522f){
+                float gap=b.x-a.x;
+                if(gap>43.21f || Math.abs(a.x+b.x-1012f)>.01f)
+                    throw new AssertionError("contact gap "+gap+" at "+a.x+", "+b.x);
+                separated++;
+            }
         }
 
         boolean message(Object packet){
@@ -128,6 +145,12 @@ final class SmokePilot {
                     drowned=2;
                     return true;
                 }
+                if(death.uid==left || death.uid==right){
+                    if(changes!=0 || pairImpacts>=2 || death.uid!=(pairImpacts==0?left:right))
+                        throw new AssertionError("duplicate or reversed contact removal "+death.uid);
+                    pairImpacts++;
+                    return true;
+                }
                 if(death.uid==flare || death.uid==oct){
                     if(changes!=0 || landed>=2 || death.uid!=(landed==0?flare:oct))
                         throw new AssertionError("wrong impact order or duplicate "+death.uid);
@@ -153,6 +176,12 @@ final class SmokePilot {
                     inspect(wreck,i);
                 }
             }
+            var a=frame.units.get(left);
+            var b=frame.units.get(right);
+            if(a!=null || b!=null){
+                if(changes!=0)throw new AssertionError("pair returned after impact");
+                checkContact(a,b);
+            }
             var swimmer=frame.units.get(dagger);
             if(swimmer!=null){
                 if(changes!=0 || initial>0 || swimmer.type!=mindustry.content.UnitTypes.dagger ||
@@ -160,7 +189,7 @@ final class SmokePilot {
                     throw new AssertionError("unexpected Dagger "+swimmer);
                 submerged++;
             }
-            if(drowned!=2 || swimmer!=null || landed!=2 ||
+            if(pairImpacts!=2 || a!=null || b!=null || drowned!=2 || swimmer!=null || landed!=2 ||
                frame.units.containsKey(flare) || frame.units.containsKey(oct))return;
             if(frame.players.size()!=2)return;
             if(!players.isEmpty() && !frame.players.keySet().equals(players))
@@ -954,7 +983,7 @@ final class SmokePilot {
             }else until("flight order",()->env.ordered);
             System.out.println("FALL_INITIAL");
             until("impact and two core avatars",()->env.initial>=5);
-            if(env.descent[0]<2 || env.descent[1]<2 || env.steered<2 || env.repelled<2 || env.submerged<2)
+            if(env.descent[0]<2 || env.descent[1]<2 || env.steered<2 || env.repelled<2 || env.submerged<2 || env.separated<2)
                 throw new AssertionError("missing flight updates "+java.util.Arrays.toString(env.descent)
                     +" steered="+env.steered+" repelled="+env.repelled+" minX="+env.leftmost+" elevation="+java.util.Arrays.toString(env.lowest));
             System.out.println("ENV_INITIAL "+env.before);
@@ -967,7 +996,8 @@ final class SmokePilot {
             System.out.println("SMOKE_OK environment client="+Version.buildString()+" old="+env.before+
                 " new="+env.after+" waiting="+env.waiting+" ticks="+(int)elapsed+" blocks="+blocks+
                 " landings="+Environment.flare+","+Environment.oct+" descent="+env.descent[0]+","+env.descent[1]+" steered="+env.steered+" repelled="+env.repelled+
-                " drowned="+Environment.dagger+" samples="+env.submerged);
+                " drowned="+Environment.dagger+" samples="+env.submerged+
+                " contact="+Environment.left+","+Environment.right+" separated="+env.separated);
             return;
         }
         until("first ship",()->started);

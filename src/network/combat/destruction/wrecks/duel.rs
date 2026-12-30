@@ -40,7 +40,7 @@ fn autonomous_pursuit_under_falling_cargo_retains_movement_and_weapon_targets() 
         let mut data = Vec::new();
         let mut counts = [0usize; 8];
         for layout in 0..32 {
-            scenario(&mut data, version, layout, &mut counts);
+            scenario(&mut data, version, layout, &mut counts, false);
         }
         assert_eq!(
             counts,
@@ -50,7 +50,7 @@ fn autonomous_pursuit_under_falling_cargo_retains_movement_and_weapon_targets() 
         );
         let mut paired = [0usize; 8];
         for layout in 32..96 {
-            scenario(&mut data, version, layout, &mut paired);
+            scenario(&mut data, version, layout, &mut paired, false);
         }
         assert_eq!(
             paired,
@@ -74,7 +74,7 @@ fn falling_carriers_cross_active_drop_zones_before_impact() {
         let mut data = Vec::new();
         let mut counts = [0usize; 8];
         for layout in 96..128 {
-            scenario(&mut data, version, layout, &mut counts);
+            scenario(&mut data, version, layout, &mut counts, false);
         }
         assert_eq!(
             counts,
@@ -92,11 +92,36 @@ fn falling_carriers_cross_active_drop_zones_before_impact() {
     }
 }
 
+#[test]
+fn physical_contact_during_a_shared_descent_changes_targets_and_impact_positions() {
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        let mut data = Vec::new();
+        let mut counts = [0usize; 8];
+        for layout in 32..128 {
+            scenario(&mut data, version, layout, &mut counts, true);
+        }
+        assert_eq!(
+            counts,
+            [9216, 2488, 27368, 10465, 55296, 55296, 2016, 37635],
+            "{}",
+            version.name()
+        );
+        if let Some(dir) = std::env::var_os("OXIDE_DUEL_FIXTURES") {
+            std::fs::write(
+                std::path::Path::new(&dir).join(format!("duel-contacts-{}.bin", version.name())),
+                data,
+            )
+            .unwrap();
+        }
+    }
+}
+
 fn scenario(
     data: &mut Vec<u8>,
     version: SimulationVersion,
     layout: usize,
     counts: &mut [usize; 8],
+    contacts: bool,
 ) {
     let (mut w, _) = test_world();
     w.game_state.simulation_version = version;
@@ -211,6 +236,11 @@ fn scenario(
     w.game_state.extras.destruction.lock().rand.set_seed(seed);
     data.write_l(seed).unwrap();
     let out = AircraftEvents::default();
+    if contacts && layout & 4 != 0 {
+        // Sample the contact while the initial bodies are still alive. The
+        // pending displacement must survive the transition into descent.
+        assert!(!crate::network::simulation::simulate_unit_collisions(&w));
+    }
     // Same-frame kills deliberately reverse insertion order. A late arrival
     // joins the group after the moving attackers and dies in mid-descent.
     if pair && !delayed {
@@ -229,6 +259,21 @@ fn scenario(
                 w.register_unit_group(next.id);
                 w.enemies.insert(next.id, next);
                 kill_enemy(&w, &out, planes[1]);
+            }
+        }
+        if contacts {
+            crate::network::simulation::simulate_unit_collisions(&w);
+        }
+        if contacts && layout == 32 && tick == 2 {
+            let flights = w.game_state.extras.destruction.lock();
+            assert_eq!(flights.wrecks.len(), 2);
+            for flight in &flights.wrecks {
+                let point = if flight.unit.id == planes[0] {
+                    (112.42217, 163.38522)
+                } else {
+                    (143.57784, 142.61478)
+                };
+                assert_eq!((flight.unit.x, flight.unit.y), point);
             }
         }
         sample_motion(&w, 1.);

@@ -1251,6 +1251,11 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckWreckCombat", f"OK wreck combat build={target.build} ticks=12288 falling=3128 moving=36488 "
             "hurt=16807 locks=73728 triggers=73728 fired=2688 projectiles=49416 "
             "impacts=224 overlapping=1352 ties=32 shielded=17204")
+        fixture_probe(jar_path, tmp_path, "OXIDE_DUEL_FIXTURES", [
+            "physical_contact_during_a_shared_descent_changes_targets_and_impact_positions",
+        ], "CheckWreckContacts", f"OK wreck contacts build={target.build} ticks=9216 falling=2488 moving=27368 "
+            "hurt=10465 locks=55296 triggers=55296 fired=2016 projectiles=37635 "
+            "impacts=192 overlapping=1352 ties=32 shielded=16848")
         fixture_probe(jar_path, tmp_path, "OXIDE_WRECK_FIXTURES", [
             "falling_aircraft_take_direct_and_splash_damage_until_the_wreck_limit",
         ], "CheckWrecks", f"OK wrecks build={target.build} types=21 cases=168 ticks=3702 shots=256 blasts=84 early=110")

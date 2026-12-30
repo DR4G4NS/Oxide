@@ -45,6 +45,7 @@ DUAL_EXPORTS = {
     "CheckWaveAI": ("wave-ai", "wave-diversions"),
     "CheckWaveSquad": ("formations",),
     "CheckWreckCombat": ("duel", "duel-zones"),
+    "CheckWreckContacts": ("duel-contacts",),
     "CheckWrecks": ("wrecks",),
 }
 
