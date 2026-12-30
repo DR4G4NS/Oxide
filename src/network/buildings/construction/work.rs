@@ -18,6 +18,8 @@ pub(crate) struct Worker {
 /// the same site without taking control of that player's future plans.
 pub(super) enum Turn {
     Player(f32),
+    /// A legacy site without a player update can still receive help.
+    Unattended,
     Helper(Worker, f32),
 }
 
@@ -34,6 +36,14 @@ pub(crate) fn credited(world: &DynamicWorld, position: i32, worker: BuilderRef) 
 }
 
 impl Turn {
+    pub(super) fn scheduled(rate: f32) -> Self {
+        if rate > 0. {
+            Self::Player(rate)
+        } else {
+            Self::Unattended
+        }
+    }
+
     pub(super) fn resolve(
         self,
         w: &DynamicWorld,
@@ -42,6 +52,7 @@ impl Turn {
         rules: &WaveRules,
     ) -> (BuilderRef, Option<player::Builder>, f32) {
         match self {
+            Self::Unattended => (session_builder_ref(p), None, 0.),
             Self::Player(rate) => (
                 session_builder_ref(p),
                 player::Builder::resolve(w, p, team),

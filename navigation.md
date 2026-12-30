@@ -1374,8 +1374,10 @@ and progress. Only the earlier processor sees the active demolition in
 with five helper types. An Alpha or a possessed Poly can build, pause,
 reverse direction or ask for a block to be dismantled while a unit is
 rebuilding it. The comparison includes 41 site snapshots and all 48
-finish packets. In 37 of these the packet names the pilot. Two more
-orders let a build tower do the remaining work after the pilot starts.
+finish packets. In 37 of these the packet names the pilot. Across 307
+more turns a build tower finishes six orders after the pilot starts.
+The pilot still receives credit when the first turn has zero global
+or team build speed.
 The oracle installs the game's Logic listener so completion also
 removes overlapping reconstruction plans.
 

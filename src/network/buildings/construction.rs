@@ -1644,7 +1644,7 @@ pub(crate) fn advance_sites(
                 out,
                 pending,
                 &rules,
-                work::Turn::Player(contribution),
+                work::Turn::scheduled(contribution),
                 help,
             );
         }
@@ -1667,7 +1667,7 @@ fn advance_site(
     let mut changed = false;
     let reverse = pending.activity == BuildActivity::Deconstruct;
     let instant = construction_is_instant(world);
-    let pilot = matches!(turn, work::Turn::Player(rate) if rate>0.);
+    let pilot = matches!(turn, work::Turn::Player(_));
     let (by, body, contribution) = turn.resolve(world, &pending.builder, pending.team, rules);
     let total = construction_ticks(pending.block, rules.build_cost_multiplier);
     let before = pending.remaining_ticks;
@@ -1995,7 +1995,7 @@ pub(crate) fn simulate_breaks(
             construction_is_instant(world),
             speed,
         );
-        changed |= advance_break(world, out, operation, &rules, work::Turn::Player(work));
+        changed |= advance_break(world, out, operation, &rules, work::Turn::scheduled(work));
     }
     changed
 }
@@ -2008,10 +2008,12 @@ fn advance_break(
     turn: work::Turn,
 ) -> bool {
     let key = operation.position;
-    let pilot = matches!(turn, work::Turn::Player(rate) if rate>0.);
+    let pilot = matches!(turn, work::Turn::Player(_));
     let (by, body, work) = turn.resolve(world, &operation.builder, operation.team, rules);
     if !construction_is_instant(world) {
-        if work <= 0. {
+        // An enabled builder starts the site even when a dynamic rate
+        // gives this turn zero progress. No such turn occurs while idle.
+        if !pilot && work <= 0. {
             return false;
         }
         let Some(builder) = body else {

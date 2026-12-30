@@ -229,8 +229,8 @@ tree and independently track the nearest player who can build. That
 player's active order takes precedence, including demolition. Each helper
 spends its own time against the site's material ledger in its group turn.
 The [finish packet](src/network/buildings/construction/work.rs) names
-the last player-controlled builder to work on the site. If there was
-none, it names the unit or tower that finished the job. This reference
+the last player-controlled builder to work on the site. This includes
+an active turn at zero global or team speed. If there was none, it names the unit or tower that finished the job. This reference
 expires on replacement or reload. The ledger survives both JSON and
 MSAV round trips.
 

@@ -112,6 +112,18 @@ public final class CheckAssistOrders {
     /** A pilot contributes one turn. An autonomous tower does the
      * remaining work. Read the actor from the retired ConstructBuild. */
     static void tower(Path dir)throws Exception{
+        int samples=0;
+        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(dir.resolve("tower-helper.bin"))))){
+            samples+=towerTrial(in,1f,1f);
+            samples+=towerTrial(in,0f,1f);
+            samples+=towerTrial(in,1f,0f);
+            if(in.read()!=-1)throw new AssertionError("trailing tower helper data");
+        }
+        if(samples!=307)throw new AssertionError("tower work duration "+samples);
+        System.out.println("Tower helper samples="+samples+" finishes=6");
+    }
+
+    static int towerTrial(DataInputStream in,float rate,float local)throws Exception{
         Time.clear();
         Time.time=0;
         Time.delta=1;
@@ -123,54 +135,59 @@ public final class CheckAssistOrders {
         var tower=(mindustry.world.blocks.defense.BuildTurret.BuildTurretBuild)base.build;
         var lead=UnitTypes.alpha.create(team);
         int samples=0;
-        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(dir.resolve("tower-helper.bin"))))){
-            lead.id=in.readInt();
-            lead.set(480f,445f);
-            lead.add();
-            var player=Player.create();
-            player.team(team);
-            player.unit(lead);
-            player.add();
-            for(boolean breaking:new boolean[]{false,true}){
-                label="tower helper breaking="+breaking;
-                mismatch=null;
-                lead.addBuild(breaking?new BuildPlan(tile.x,tile.y):new BuildPlan(tile.x,tile.y,0,Blocks.copperWallLarge));
-                lead.updateBuildLogic();
-                if(!(tile.build instanceof ConstructBuild site))throw new AssertionError(label+" could not start");
-                int count=in.readUnsignedShort();
-                if(count<2||count>120)throw new AssertionError(label+" duration "+count);
-                for(tick=1;tick<=count;tick++){
-                    Time.time+=1f;
-                    Vars.state.teams.updateTeamStats();
-                    tower.power.status=1f;
-                    tower.liquids.set(Liquids.nitrogen,10f);
-                    tower.updateConsumption();
-                    tower.updateTile();
-                    check(in,"block",tile.blockID());
-                    check(in,"progress",tile.build==site?site.progress:0f);
-                    check(in,"copper",core.items.get(Items.copper));
-                    samples++;
-                }
-                byte[] actual=CheckBuildTower.data(in);
-                byte[] expected=CheckBuildLeaders.finish(site,tile);
-                if(mismatch!=null){
-                    errors++;
-                    System.err.println(mismatch);
-                }
-                if(site.lastBuilder!=lead||!java.util.Arrays.equals(expected,actual)){
-                    errors++;
-                    System.err.println(label+" finish Oxide="+java.util.HexFormat.of().formatHex(actual)+
-                        " JAR="+java.util.HexFormat.of().formatHex(expected));
-                }
-                lead.clearBuilding();
+        lead.id=in.readInt();
+        lead.set(480f,445f);
+        lead.add();
+        var player=Player.create();
+        player.team(team);
+        player.unit(lead);
+        player.add();
+        for(boolean breaking:new boolean[]{false,true}){
+            label="tower helper rate="+rate+" team="+local+" breaking="+breaking;
+            mismatch=null;
+            lead.addBuild(breaking?new BuildPlan(tile.x,tile.y):new BuildPlan(tile.x,tile.y,0,Blocks.copperWallLarge));
+            team.rules().buildSpeedMultiplier=local;
+            Vars.state.rules.buildSpeedMultiplier=rate;
+            lead.updateBuildLogic();
+            Vars.state.rules.buildSpeedMultiplier=1f;
+            team.rules().buildSpeedMultiplier=1f;
+            if(!(tile.build instanceof ConstructBuild site))throw new AssertionError(label+" could not start");
+            tick=0;
+            check(in,"initial block",tile.blockID());
+            check(in,"initial progress",site.progress);
+            check(in,"initial copper",core.items.get(Items.copper));
+            if(site.lastBuilder!=lead)throw new AssertionError(label+" pilot");
+            int count=in.readUnsignedShort();
+            if(count<2||count>120)throw new AssertionError(label+" duration "+count);
+            for(tick=1;tick<=count;tick++){
+                Time.time+=1f;
+                Vars.state.teams.updateTeamStats();
+                tower.power.status=1f;
+                tower.liquids.set(Liquids.nitrogen,10f);
                 tower.updateConsumption();
                 tower.updateTile();
+                check(in,"block",tile.blockID());
+                check(in,"progress",tile.build==site?site.progress:0f);
+                check(in,"copper",core.items.get(Items.copper));
+                samples++;
             }
-            if(in.read()!=-1)throw new AssertionError("trailing tower helper data");
-            player.remove();
+            byte[] actual=CheckBuildTower.data(in);
+            byte[] expected=CheckBuildLeaders.finish(site,tile);
+            if(mismatch!=null){
+                errors++;
+                System.err.println(mismatch);
+            }
+            if(site.lastBuilder!=lead||!java.util.Arrays.equals(expected,actual)){
+                errors++;
+                System.err.println(label+" finish Oxide="+java.util.HexFormat.of().formatHex(actual)+
+                    " JAR="+java.util.HexFormat.of().formatHex(expected));
+            }
+            lead.clearBuilding();
+            tower.updateConsumption();
+            tower.updateTile();
         }
-        if(samples!=101)throw new AssertionError("tower work duration "+samples);
-        System.out.println("Tower helper samples="+samples+" finishes=2");
+        player.remove();
+        return samples;
     }
     public static void main(String[] args)throws Exception{
         CheckBuilderOrders.setup();

@@ -457,6 +457,16 @@ fn build_tower_native_save_reopens_active_construction_and_queued_configuration(
 
 #[test]
 fn build_tower_assists_a_player_at_the_site_and_preserves_the_participating_pilot() {
+    let mut data = Vec::new();
+    for (rate, local) in [(1., 1.), (0., 1.), (1., 0.)] {
+        tower_helper(rate, local, &mut data);
+    }
+    if let Some(dir) = std::env::var_os("OXIDE_BUILDER_FIXTURES") {
+        std::fs::write(std::path::Path::new(&dir).join("tower-helper.bin"), data).unwrap();
+    }
+}
+
+fn tower_helper(rate: f32, local: f32, data: &mut Vec<u8>) {
     use super::{authority_tests::session, builder_tests::builder_world};
     use crate::{
         network::{
@@ -481,7 +491,6 @@ fn build_tower_assists_a_player_at_the_site_and_preserves_the_participating_pilo
     w.player_sessions.insert(actor.unit_id, actor.clone());
     let events = Frames::default();
     let power = HashMap::from([(POS, 1.)]);
-    let mut data = Vec::new();
     data.write_i(actor.unit_id).unwrap();
     for breaking in [false, true] {
         let plan = UnitBuildPlan {
@@ -494,9 +503,29 @@ fn build_tower_assists_a_player_at_the_site_and_preserves_the_participating_pilo
         apply_build_plans(&mut actor, &[plan], &w, &events, &admin, true).unwrap();
         // Let the player materialize the site, then hold their clock still
         // while the assisting tower does all the remaining work.
+        let speeds = |world, team| {
+            let mut rules = w.wave_rules.write();
+            rules.build_speed_multiplier = world;
+            rules
+                .team_rules
+                .entry(1)
+                .or_default()
+                .build_speed_multiplier = team;
+        };
+        speeds(rate, local);
         simulate_constructions(&w, &events, 1.);
         simulate_breaks(&w, &events, 1.);
-        assert!(is_construct_block(w.tiles.get(&dest).unwrap().block));
+        speeds(1., 1.);
+        {
+            let site = w.tiles.get(&dest).unwrap();
+            assert!(is_construct_block(site.block));
+            if rate * local == 0. {
+                assert_eq!(site.production_progress, if breaking { 1. } else { 0. });
+            }
+            data.write_f(f32::from(site.block)).unwrap();
+            data.write_f(site.production_progress).unwrap();
+        }
+        data.write_f(items_for_team(&w, 1)[0] as f32).unwrap();
         let mut turns = Vec::new();
         for _ in 0..120 {
             *w.game_state.simulation_time.write() += 1.;
@@ -537,8 +566,5 @@ fn build_tower_assists_a_player_at_the_site_and_preserves_the_participating_pilo
         assert_eq!(&frames[1][8..12], &actor.unit_id.to_be_bytes()[..]);
         apply_build_plans(&mut actor, &[], &w, &events, &admin, true).unwrap();
         tower::advance(&w, &events, 1., &power);
-    }
-    if let Some(dir) = std::env::var_os("OXIDE_BUILDER_FIXTURES") {
-        std::fs::write(std::path::Path::new(&dir).join("tower-helper.bin"), data).unwrap();
     }
 }

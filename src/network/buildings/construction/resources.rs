@@ -119,7 +119,7 @@ pub(super) fn advance(
         }
         balances(&tile, reverse)
     };
-    if increment > 0. {
+    if increment > 0. || pilot.is_some() {
         if reverse {
             let amount = progress.min(increment);
             progress = (progress - increment).clamp(0., 1.);
