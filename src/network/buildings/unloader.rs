@@ -85,21 +85,34 @@ impl Port {
 
     fn observe(world: &DynamicWorld, t: &DynamicTile, pos: i32, block: i16) -> Option<Self> {
         let info = block_stats(block);
-        let tile = world.tiles.get(&pos).map(|q| q.clone());
-        let core = matches!(block, 339..=344)
-            || tile
-                .as_ref()
-                .is_some_and(|b| storage_linked_to_core(world, b));
         if matches!(block, 339..=348) && !info.unloadable {
             return None;
         }
+        // Most neighbours only need a generation and 22 item counts. A
+        // linked store or a stack conveyor can ask about another tile, so
+        // defer those queries until the guard has been released.
+        let (generation, available, special) = if let Some(b) = world.tiles.get(&pos) {
+            let special = stack::is_stack(block) || block_stats(b.block).core_merge;
+            let available = if info.unloadable && info.has_items {
+                quantities(&b)
+            } else {
+                [0; 22]
+            };
+            (b.generation, available, special.then(|| b.clone()))
+        } else {
+            (0, [0; 22], None)
+        };
+        let core = matches!(block, 339..=344)
+            || special
+                .as_ref()
+                .is_some_and(|b| storage_linked_to_core(world, b));
         // A rule edit changes availability without rebuilding proximity.
         // Preserve the service order of receivers through the pause.
         let can_give = (!core || world.wave_rules.read().allow_core_unloaders)
             && info.unloadable
             && info.has_items
             && (!stack::is_stack(block)
-                || tile
+                || special
                     .as_ref()
                     .is_some_and(|b| stack::state(world, b) != stack::LOAD));
         let mut inventory = [0; 22];
@@ -108,13 +121,13 @@ impl Port {
                 for (n, v) in inventory.iter_mut().zip(items_for_team(world, t.team)) {
                     *n = v;
                 }
-            } else if let Some(b) = tile.as_ref() {
-                inventory = std::array::from_fn(|i| count(b, i as i16));
+            } else {
+                inventory = available;
             }
         }
         let age = Age {
             position: pos,
-            generation: tile.map_or(0, |b| b.generation),
+            generation,
             wait: 0,
         };
         Some(Self {
@@ -213,6 +226,30 @@ pub(crate) fn count(t: &DynamicTile, item: i16) -> i32 {
         return t.stored_amount.max(0);
     }
     inventory_count(&t.inventory, item)
+}
+
+/// Same precedence as count(): conveyor, single-item storage, then
+/// ItemModule. Reading duplicate legacy slots in reverse keeps the first.
+fn quantities(t: &DynamicTile) -> [i32; 22] {
+    let mut amounts = [0; 22];
+    if !t.conveyor_items.is_empty() {
+        for &(item, _) in &t.conveyor_items {
+            if let Some(slot) = amounts.get_mut(item as usize) {
+                *slot += 1;
+            }
+        }
+    } else if t.inventory.is_empty() {
+        if let Some(slot) = amounts.get_mut(t.stored_item as usize) {
+            *slot = count(t, t.stored_item);
+        }
+    } else {
+        for &(item, amount) in t.inventory.iter().rev() {
+            if let Some(slot) = amounts.get_mut(item as usize) {
+                *slot = amount;
+            }
+        }
+    }
+    amounts
 }
 
 fn select(world: &DynamicWorld, t: &DynamicTile, ports: &mut [Port], last: i16) -> Option<i16> {
@@ -401,4 +438,35 @@ pub(crate) fn step(world: &DynamicWorld, mut t: DynamicTile, delta: f32) -> bool
         return true;
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unloader_quantities_match_each_item_query_across_storage_formats() {
+        for block in 0..crate::game::content::BLOCK_COUNT as i16 {
+            let mut tile = DynamicTile {
+                block,
+                stored_item: 16,
+                stored_amount: 7,
+                ..Default::default()
+            };
+            let check = |t: &DynamicTile| {
+                assert_eq!(
+                    quantities(t),
+                    std::array::from_fn(|i| count(t, i as i16)),
+                    "block {block}"
+                );
+            };
+            check(&tile);
+            tile.stored_amount = -1;
+            check(&tile);
+            tile.inventory = vec![(3, 8), (21, 7), (3, 4), (-1, 5), (22, 9)];
+            check(&tile);
+            tile.conveyor_items = vec![(16, 0.3), (0, 0.6), (16, 0.95), (-1, 0.99)];
+            check(&tile);
+        }
+    }
 }
