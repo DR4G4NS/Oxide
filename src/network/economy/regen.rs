@@ -205,11 +205,12 @@ impl Targets {
 }
 
 fn effect(w: &DynamicWorld, chance: f64, dt: f32) {
-    let mut stream = w.game_state.extras.destruction.lock();
-    if f64::from(stream.rand.next_float()) < chance * f64::from(dt) {
-        stream.rand.next_float();
-        stream.rand.next_float();
-    }
+    w.game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .effect_delta(chance, dt);
 }
 
 fn health(w: &DynamicWorld, team: u8, pos: i32, block: i16) -> Option<(f32, f32)> {

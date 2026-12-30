@@ -50,6 +50,7 @@ public final class CheckDrills {
         var b=place(block,rotation);
         var production = new TraceProduction();
         failed=false;
+        arc.math.Mathf.rand.setSeed(in.readLong());
         for(int t=1;t<=960;t++){
             label=block+" case="+cases+" tick="+t;
             Time.delta=in.readFloat();
@@ -79,6 +80,9 @@ public final class CheckDrills {
                 if(accepted>0)b.handleLiquid(b,liquid,accepted);
             }
             b.update();
+            long a0=in.readLong(),a1=in.readLong();
+            if(a0!=arc.math.Mathf.rand.getState(0) || a1!=arc.math.Mathf.rand.getState(1))
+                difference("random stream after update");
             if(output>=0){
                 int total=Vars.world.tile(output).build.items.total();
                 same("sink",in.readInt(),total);

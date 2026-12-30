@@ -1516,6 +1516,15 @@ a cold source. A switch enables the source, which reaches 1,000 heat. The
 processor mirrors the concentrator reading in a vault. The clients require
 333 units after the split and a periodic snapshot after 360 ticks.
 
+[CheckGenerators](tools/inspect/CheckGenerators.java),
+[CheckDrills](tools/inspect/CheckDrills.java) and
+[CheckPumps](tools/inspect/CheckPumps.java) start each case with one seed.
+They compare both words of the Arc random stream after each of 57,600,
+76,800 and 32,400 building turns respectively. This includes fuel
+explosions, consumption, thermal generation, drill warmup and boosted
+oil extraction. Even on the headless server, the arguments of an effect
+can advance the stream before the next producer or processor runs.
+
 [CheckGeneratorTurns](tools/inspect/CheckGeneratorTurns.java) advances
 the real power and building groups in that order. It checks six types
 of generators, both battery sizes, an illuminator and a fuel source

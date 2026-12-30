@@ -181,6 +181,9 @@ fn drill_trace_checks_mixed_ore_batches_wall_lanes_and_consumer_state() {
                 w.tiles.insert(output, sink);
             }
             let mut production = super::campaign::Production::start(&w);
+            let seed = 135_277 + i64::from(block) * 8 + n as i64;
+            w.game_state.extras.destruction.lock().rand.set_seed(seed);
+            trace.write_l(seed).unwrap();
             for tick in 1..=960 {
                 counts[1] += 1;
                 let dt = if n == 3 && tick == 150 {
@@ -245,6 +248,9 @@ fn drill_trace_checks_mixed_ore_batches_wall_lanes_and_consumer_state() {
                 trace.write_s(-1).unwrap();
                 let t = w.tiles.get(&key).unwrap().clone();
                 drilling::advance(&w, t, dt, status);
+                let (a, b) = w.game_state.extras.destruction.lock().rand.state();
+                trace.write_l(a as i64).unwrap();
+                trace.write_l(b as i64).unwrap();
                 let mut t = w.tiles.get(&key).unwrap().clone();
                 if output >= 0 {
                     let sink = w.tiles.get(&output).unwrap();

@@ -316,6 +316,17 @@ fn cycle(w: &DynamicWorld, t: &mut DynamicTile, delta: f32, status: f32, site: S
                 };
                 t.transport_progress = approach(t.transport_progress, target, warm * delta);
                 if active {
+                    // Regular drills sample the warmup effect even on a
+                    // headless world. BurstDrill gates its effects on visibility.
+                    if !burst {
+                        let effect = if t.block == 328 { 0.03f32 } else { 0.02f32 };
+                        w.game_state
+                            .extras
+                            .destruction
+                            .lock()
+                            .rand
+                            .effect_delta(f64::from(effect * t.transport_progress), delta);
+                    }
                     t.production_progress += if burst {
                         dt * speed
                     } else {

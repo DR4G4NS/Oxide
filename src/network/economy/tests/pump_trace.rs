@@ -59,6 +59,9 @@ fn pumping_tracks_fuel_terrain_power_capacity_and_item_clock_across_snapshots() 
             };
             w.tiles.insert(KEY, tile);
             let mut production = super::campaign::Production::start(&w);
+            let seed = 829_053 + i64::from(block) * 10 + pattern as i64;
+            w.game_state.extras.destruction.lock().rand.set_seed(seed);
+            data.write_l(seed).unwrap();
             for tick in 1..=540 {
                 let dt = match tick % 11 {
                     1 => 0.5,
@@ -141,6 +144,9 @@ fn pumping_tracks_fuel_terrain_power_capacity_and_item_clock_across_snapshots() 
                 for v in [enabled, boosted, cheat, deliver] {
                     data.write_bool(v).unwrap();
                 }
+                let (a, b) = w.game_state.extras.destruction.lock().rand.state();
+                data.write_l(a as i64).unwrap();
+                data.write_l(b as i64).unwrap();
                 for v in [
                     *efficiency,
                     *warmup,
