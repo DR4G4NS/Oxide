@@ -467,29 +467,31 @@ impl NetworkListener {
                         }
                         REGISTER_UDP if len == FRAMEWORK_PACKET_LEN => {
                             let wire = i32::from_be_bytes([buf[2], buf[3], buf[4], buf[5]]);
-                            let Some((id, outcome)) = registrations.with_slot(wire, |id| {
-                                (id, apply_register_udp(&connections, id, source))
-                            }) else {
-                                continue;
-                            };
-                            match outcome {
-                                RegisterUdpOutcome::Bound => {
-                                    info!(
-                                        "Registered UDP endpoint {} for connection {}",
-                                        source, id
-                                    );
+                            registrations.confirm(wire, admin.get_player_limit(), |id, full| {
+                                if full {
+                                    // The client receives RegisterUDP, then EOF. Do
+                                    // not publish this endpoint for game traffic.
+                                    let ack = framework_registration(REGISTER_UDP, 0).to_vec();
+                                    return connections.get(&id).is_some_and(|peer| {
+                                        crate::network::outbound::queue_tcp(&peer, ack, true)
+                                    });
                                 }
-                                RegisterUdpOutcome::AlreadyBound => {}
-                                RegisterUdpOutcome::QueueUnavailable => {
-                                    warn!("Could not enqueue UDP confirmation for {}", id);
+                                match apply_register_udp(&connections, id, source) {
+                                    RegisterUdpOutcome::Bound => {
+                                        info!("Registered UDP endpoint {} for connection {}", source, id);
+                                        true
+                                    }
+                                    RegisterUdpOutcome::AlreadyBound => false,
+                                    RegisterUdpOutcome::QueueUnavailable => {
+                                        warn!("Could not enqueue UDP confirmation for {}", id);
+                                        false
+                                    }
+                                    RegisterUdpOutcome::UnknownId | RegisterUdpOutcome::IpMismatch => {
+                                        warn!("Rejected invalid UDP registration {} from {}", id, source);
+                                        false
+                                    }
                                 }
-                                RegisterUdpOutcome::UnknownId | RegisterUdpOutcome::IpMismatch => {
-                                    warn!(
-                                        "Rejected invalid UDP registration {} from {}",
-                                        id, source
-                                    );
-                                }
-                            }
+                            });
                         }
                         REGISTER_UDP => {
                             warn!(
@@ -544,11 +546,6 @@ impl NetworkListener {
                     warn!("Rejected banned client {}", peer);
                     continue;
                 }
-                if connection_limit_blocks_accept(admin.get_player_limit(), connections.len()) {
-                    warn!("Rejected {} because the connection limit was reached", peer);
-                    continue;
-                }
-
                 // A map import reserves all existing leases. New ones pick
                 // slots against the published map after that same boundary.
                 let boundary = store.transition.lock();
@@ -828,13 +825,6 @@ pub fn framework_keepalive() -> [u8; 4] {
 /// `[b -2][b 2]`.
 pub fn framework_keepalive_udp() -> [u8; 2] {
     [FRAMEWORK_MESSAGE_ID as u8, KEEP_ALIVE]
-}
-
-/// ArcNet `ServerConnectFilter` / `ArcNetProvider.connected` playerLimit:
-/// reject a new TCP accept when the live ArcNet connection count is already
-/// at the configured cap (joined or still in RegisterUDP).
-pub(crate) fn connection_limit_blocks_accept(limit: u32, current_connections: usize) -> bool {
-    limit > 0 && current_connections >= limit as usize
 }
 
 /// TCP idle timeout uses only TCP reads. UDP KeepAlive / snapshots must not

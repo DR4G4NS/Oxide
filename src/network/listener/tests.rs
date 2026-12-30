@@ -20301,11 +20301,12 @@ fn p109_arcnet_keepalive_timeout_and_dos_gates() {
         Some((0x1122_3344, true))
     );
 
-    assert!(!connection_limit_blocks_accept(0, 100));
-    assert!(!connection_limit_blocks_accept(1, 0));
+    use crate::network::wire::registration::capacity_reached;
+    assert!(!capacity_reached(0, 100));
+    assert!(!capacity_reached(1, 0));
     assert!(
-        connection_limit_blocks_accept(1, 1),
-        "playerLimit=1 rejects a second ArcNet TCP accept before world stream"
+        capacity_reached(1, 1),
+        "playerLimit=1 closes a second connection at RegisterUDP before the world stream"
     );
 
     let admin = test_admin();

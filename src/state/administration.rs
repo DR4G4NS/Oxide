@@ -430,8 +430,13 @@ impl Administration {
     // --- bans ---
 
     pub fn is_banned(&self, ip: &str, uuid: &str) -> bool {
+        self.banned_uuids.contains(uuid) || self.is_address_banned(ip)
+    }
+
+    /// NetServer checks the TCP peer before an incoming ConnectPacket
+    /// has supplied a UUID. An earlier ID ban may apply to this address.
+    pub(crate) fn is_address_banned(&self, ip: &str) -> bool {
         self.banned_ips.contains(ip)
-            || self.banned_uuids.contains(uuid)
             || self.is_dos_blacklisted(ip)
             || self.is_subnet_banned(ip)
             || (!self.banned_uuids.is_empty()

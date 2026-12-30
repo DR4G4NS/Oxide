@@ -389,6 +389,18 @@ pub async fn handle_tcp(
                     connection.outbound_queued.fetch_sub(1, Ordering::Relaxed);
                 }
                 writer.write_all(&message).await?;
+                if !joined && message == framework_registration(REGISTER_UDP, 0) {
+                    if store.registrations.full(connection_id) {
+                        return Ok(());
+                    }
+                    let ip = peer.ip().to_canonical().to_string();
+                    if admin.is_address_banned(&ip) {
+                        let reason = KickReason::Banned;
+                        admin.kick_address(&ip, reason.cooldown());
+                        writer.write_all(&kick_reason_frame(&reason)?).await?;
+                        return Ok(());
+                    }
+                }
                 continue;
             }
             message = udp_inbound.recv() => {

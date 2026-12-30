@@ -16,11 +16,20 @@ struct Live {
     next: i32,
     by_wire: HashMap<i32, i32>,
     by_slot: HashMap<i32, Slot>,
+    registered: usize,
 }
 
 struct Slot {
     wire: i32,
     notice: Option<Vec<u8>>,
+    phase: Phase,
+}
+
+#[derive(PartialEq, Eq)]
+enum Phase {
+    Pending,
+    Connected,
+    Full,
 }
 
 #[derive(Clone, Default)]
@@ -65,7 +74,7 @@ impl Registrations {
             }
         };
         live.by_wire.insert(wire, slot);
-        live.by_slot.insert(slot, Slot { wire, notice: None });
+        live.by_slot.insert(slot, Slot { wire, notice: None, phase: Phase::Pending });
         Some(Lease {
             slot,
             wire,
@@ -120,17 +129,51 @@ impl Registrations {
         }
     }
 
-    /// Keep the lease valid through the single synchronous endpoint bind.
+    /// Arc promotes a TCP socket into the connection list only at
+    /// RegisterUDP. Queue the acknowledgement while the lease is held.
+    /// An unsuccessful queue reservation leaves the handshake retryable.
+    pub(crate) fn confirm(
+        &self,
+        wire: i32,
+        limit: u32,
+        enqueue: impl FnOnce(i32, bool) -> bool,
+    ) {
+        let mut live = self.0.lock();
+        let Some(&slot) = live.by_wire.get(&wire) else { return };
+        let full = capacity_reached(limit, live.registered);
+        let Some(entry) = live.by_slot.get_mut(&slot) else { return };
+        if entry.phase != Phase::Pending || !enqueue(slot, full) {
+            return;
+        }
+        if full {
+            entry.phase = Phase::Full;
+        } else {
+            entry.phase = Phase::Connected;
+            live.registered += 1;
+        }
+    }
+
+    pub(crate) fn full(&self, slot: i32) -> bool {
+        self.0.lock().by_slot.get(&slot).is_some_and(|entry| entry.phase == Phase::Full)
+    }
+
+    #[cfg(test)]
     pub(crate) fn with_slot<R>(&self, wire: i32, action: impl FnOnce(i32) -> R) -> Option<R> {
         let live = self.0.lock();
         live.by_wire.get(&wire).copied().map(action)
     }
 }
 
+pub(crate) fn capacity_reached(limit: u32, registered: usize) -> bool {
+    limit > 0 && registered >= limit as usize
+}
+
 impl Drop for Lease {
     fn drop(&mut self) {
         let mut live = self.owner.0.lock();
-        live.by_slot.remove(&self.slot);
+        if live.by_slot.remove(&self.slot).is_some_and(|entry| entry.phase == Phase::Connected) {
+            live.registered -= 1;
+        }
         live.by_wire.remove(&self.wire);
     }
 }
@@ -138,6 +181,45 @@ impl Drop for Lease {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cap_counts_udp_registrations_and_closes_only_after_a_successful_ack() {
+        let registry = Registrations::default();
+        let reserve = || registry.allocate(|_| false).unwrap();
+        let first_tcp = reserve();
+        let first_udp = reserve();
+        let retry = reserve();
+        registry.confirm(first_udp.wire, 1, |slot, full| {
+            assert_eq!(first_udp.slot, slot);
+            assert!(!full);
+            true
+        });
+        registry.confirm(first_udp.wire, 1, |_, _| panic!("duplicate confirmation"));
+        registry.confirm(first_tcp.wire, 1, |_, full| {
+            assert!(full);
+            true
+        });
+        assert!(registry.full(first_tcp.slot));
+        registry.confirm(retry.wire, 1, |_, full| {
+            assert!(full);
+            false
+        });
+        assert!(!registry.full(retry.slot));
+        drop(first_udp);
+        registry.confirm(first_tcp.wire, 0, |_, _| panic!("refusal cannot reopen"));
+        registry.confirm(retry.wire, 1, |_, full| {
+            assert!(!full);
+            true
+        });
+        let open = reserve();
+        registry.confirm(open.wire, 0, |_, full| {
+            assert!(!full);
+            true
+        });
+        assert_eq!(registry.0.lock().registered, 2);
+        drop((retry, open, first_tcp));
+        assert_eq!(registry.0.lock().registered, 0);
+    }
 
     #[test]
     fn registration_wrap_skips_imports_pending_users_and_replaced_connections() {
