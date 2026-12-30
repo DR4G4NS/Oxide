@@ -18,9 +18,7 @@ use crate::network::combat::enemy::{base_building_at, navigation_index};
 use crate::network::combat::unit_combat::{
     effective_unit_build_speed, invalidate_navigation_for_block,
 };
-use crate::network::wire::{
-    broadcast_placement_power_configs, encode_block_snapshot, nearest_opposing_unit,
-};
+use crate::network::wire::{broadcast_placement_power_configs, encode_block_snapshot};
 
 pub(crate) mod flow;
 pub(crate) mod waypoint;
@@ -184,7 +182,14 @@ pub(crate) fn drive_order(
     delta_ticks: f32,
 ) -> bool {
     let order = current_order(world, snapshot);
-    drive_current(world, out, snapshot.clone(), order, delta_ticks)
+    drive_current(
+        world,
+        out,
+        snapshot.clone(),
+        order,
+        delta_ticks,
+        &mut terrain::LandingPass::default(),
+    )
 }
 
 /// Read the whole turn under one short guard. A later queue edit must
@@ -209,6 +214,7 @@ pub(crate) fn drive_current(
     snapshot: EnemyUnit,
     mut order: UnitOrder,
     delta_ticks: f32,
+    landings: &mut terrain::LandingPass,
 ) -> bool {
     prune_invalid_queued_targets(world, &mut order);
     if order.command == 1 {
@@ -221,7 +227,14 @@ pub(crate) fn drive_current(
         );
     }
     drives_chassis(&order)
-        && crate::network::combat::aim::command::drive(world, out, snapshot, order, delta_ticks)
+        && crate::network::combat::aim::command::drive(
+            world,
+            out,
+            snapshot,
+            order,
+            delta_ticks,
+            landings,
+        )
 }
 
 /// The controller sees Groups.unit, including player avatars. Copy only
@@ -414,32 +427,6 @@ pub(crate) fn unit_has_stance(world: &DynamicWorld, unit_id: i32, stance: u8) ->
         .unit_orders
         .get(&unit_id)
         .is_some_and(|order| order.stances & (1_u32 << stance) != 0)
-}
-
-pub(crate) fn boost_should_land_near_target(world: &DynamicWorld, unit: &EnemyUnit) -> bool {
-    let order = world.unit_orders.get(&unit.id).map(|o| {
-        (
-            o.target_kind,
-            o.target_id,
-            o.stances,
-            o.target_x.zip(o.target_y),
-        )
-    });
-    if let Some((kind, id, stances, point)) = order {
-        let target = match kind {
-            1 => ordered_opposing_building(world, unit, id).map(|(_, x, y)| (x, y)),
-            2 => order_target_unit(world, id).and_then(|target| {
-                (target.valid && target.team != unit.team).then_some((target.x, target.y))
-            }),
-            _ if stances & (1_u32 << 3) != 0 => point,
-            _ => None,
-        };
-        if let Some((x, y)) = target {
-            return (x - unit.x).hypot(y - unit.y) <= unit.attack_range;
-        }
-    }
-    nearest_opposing_unit(world, unit.team, unit.x, unit.y)
-        .is_some_and(|(_, x, y)| (x - unit.x).hypot(y - unit.y) <= unit.attack_range)
 }
 
 pub(crate) const BUILDER_RANGE: f32 = 220.0;

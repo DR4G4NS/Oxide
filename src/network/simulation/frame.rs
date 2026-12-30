@@ -111,7 +111,7 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
         crate::network::combat::finish_player_combat(world, out, delta, false)
     };
 
-    dirty |= simulate_unit_elevation(world, delta);
+    dirty |= super::units::finish_elevation(world, delta);
     campaign::discoveries(world, out);
     crate::logic::roster::end(world);
     if check_outcome {

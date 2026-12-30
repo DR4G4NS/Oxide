@@ -14,21 +14,6 @@ use crate::network::economy::inventory::items_for_team_mut;
 use crate::network::wire::auth::player_team;
 use crate::network::wire::encode::{encode_initial_entity_snapshot_in, frame_generated_packet};
 
-pub(crate) fn nearest_opposing_unit(
-    world: &DynamicWorld,
-    team: u8,
-    x: f32,
-    y: f32,
-) -> Option<(i32, f32, f32)> {
-    world
-        .enemies
-        .iter()
-        .filter(|unit| unit.team != team)
-        .map(|unit| ((unit.x - x).hypot(unit.y - y), unit.id, unit.x, unit.y))
-        .min_by(|left, right| left.0.total_cmp(&right.0))
-        .map(|(_, id, x, y)| (id, x, y))
-}
-
 pub(crate) fn enemy_weapon_mount_count(unit_type: i16) -> u8 {
     crate::game::unit_types::unit_stats(unit_type).map_or(1, |stats| stats.mounts)
 }

@@ -1405,6 +1405,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "commanded_pursuit_matches_aim_and_motion_against_units_and_buildings",
             "automatic_targeting_and_patrol_resume_on_the_same_frame",
             "command_search_intervals_distinguish_unloaded_allied_and_removed_targets",
+            "boost_orders_follow_attack_and_patrol_locks_through_landing_and_firing",
         ], "CheckAttackOrders", f"OK pursuit build={target.build} routes=196 ticks=117600 rotations={167736 if args.previous else 167826}")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "bounded_orders_compare_ai_pvp_edges_and_reentry",

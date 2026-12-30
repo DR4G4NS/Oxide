@@ -1742,6 +1742,14 @@ through [CheckWaveSquad](tools/inspect/CheckWaveSquad.java) and
 `CheckWaveAI`. Run
 `cargo test --locked --lib units::wave_tests units::attack_tests -- --test-threads=1`.
 
+[CheckCommandBoost](tools/inspect/CheckCommandBoost.java) compares four
+boost-capable attackers over 80 routes, with fixed and fractional ticks.
+They follow a move order, hold fire, patrol or pursue a moving target.
+The 11,520 turns per JAR include 6,546 airborne turns, 7,260 firing
+requests and 216 scheduled shots. Range is measured to the target centre.
+Run `cargo test --locked --lib boost_orders_follow -- --test-threads=1`
+and the `CheckAttackOrders` JAR comparison.
+
 [CheckReacquire](tools/inspect/CheckReacquire.java) follows the same
 pursuit probe. Eight attackers face Evoke, Incite and Emanate over 768
 scenes. A carrier can unload, rejoin the enemy team or be replaced, with

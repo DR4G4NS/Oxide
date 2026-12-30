@@ -368,7 +368,7 @@ fn squad_orders_drive_actual_command_ai_until_engagement_or_abandonment() {
                 let snap = w.enemies.get(&id).unwrap().clone();
                 unit_orders::drive_order(&w, &NOOP, &snap, 1.);
                 if unit_stats(kind).unwrap().can_boost {
-                    crate::network::simulation::simulate_unit_elevation(&w, 1.);
+                    crate::network::simulation::units::finish_elevation(&w, 1.);
                 }
                 let u = w.enemies.get(&id).unwrap().clone();
                 let o = w.unit_orders.get(&id).unwrap().clone();

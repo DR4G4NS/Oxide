@@ -132,7 +132,7 @@ fn run(
     // A beam can destroy a unit immediately, while pickup swaps the final
     // body into its slot. A launcher appended here can still fly this tick.
     let mut cargo = crate::network::units::cargo::Turns::default();
-    let mut landings = None;
+    let mut landings = crate::network::units::terrain::LandingPass::default();
     let mut turn = |id| {
         let pilot = work.as_ref().and_then(|apply| apply(id));
         if statuses.as_mut().is_some_and(|ticks| !ticks.turn(id, true)) {

@@ -112,7 +112,7 @@ fn moving_entry_matches_flight_boost_and_direct_ground_approaches() {
 fn entry_routes(legacy: bool) -> Vec<u8> {
     use crate::network::{
         decoders::{apply_command_units, CommandUnitsRequest},
-        simulation::simulate_unit_elevation,
+        simulation::units::finish_elevation,
         units::unit_orders::drive_order,
     };
     let mut data = vec![];
@@ -174,7 +174,7 @@ fn entry_routes(legacy: bool) -> Vec<u8> {
             *world.game_state.simulation_time.write() = 1000. + tick as f32;
             let u = world.enemies.get(&id).unwrap().clone();
             assert!(drive_order(&world, &NOOP, &u, 1.));
-            simulate_unit_elevation(&world, 1.);
+            finish_elevation(&world, 1.);
             if tick == 1 {
                 crate::network::combat::checkpoint::replay::interrupt(&world);
             }

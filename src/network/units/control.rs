@@ -326,7 +326,7 @@ pub(crate) fn apply_logic_unit_movement(
         snapshot,
         delta_ticks,
         None,
-        &mut None,
+        &mut terrain::LandingPass::default(),
     )
 }
 
@@ -348,7 +348,7 @@ pub(crate) fn update_logic_controller(
     snapshot: &EnemyUnit,
     delta_ticks: f32,
     time: Option<f32>,
-    landings: &mut Option<terrain::Landings>,
+    landings: &mut terrain::LandingPass,
 ) -> bool {
     if !unit_bound_to_logic(world, snapshot.id) {
         return false;
@@ -395,7 +395,7 @@ pub(crate) fn update_logic_controller(
         shoot,
     );
     if matches!(unit.authority, UnitAuthority::Logic { .. }) {
-        unit.elevation = terrain::next_elevation(world, landings, &unit, boost, delta_ticks);
+        unit.elevation = landings.next_elevation(world, &unit, boost, delta_ticks);
     }
     let Some(mut live) = world
         .enemies

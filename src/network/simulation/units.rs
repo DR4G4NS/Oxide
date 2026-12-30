@@ -31,9 +31,8 @@ use crate::network::simulation::{
 use crate::network::units::controller::{controlling_player_for_unit, unit_is_player_controlled};
 use crate::network::units::mining::{heal_building_for_team, nearest_mineable_ore};
 use crate::network::units::unit_orders::{
-    advance_unit_order, apply_ordered_unit_movement, boost_should_land_near_target,
-    builder_unit_hit_size, ordered_opposing_building, unit_build_range, unit_has_stance,
-    unit_logic_firing, unit_mining,
+    advance_unit_order, apply_ordered_unit_movement, builder_unit_hit_size,
+    ordered_opposing_building, unit_build_range, unit_has_stance, unit_logic_firing, unit_mining,
 };
 use crate::network::units::*;
 use crate::network::wire::auth::player_team;
@@ -41,7 +40,6 @@ use crate::network::wire::client_snapshot::raw_mine_result;
 use crate::network::wire::encode::{encode_build_destroyed_frame, frame_generated_packet};
 use crate::network::wire::persistence::encode_construct_finish_for_unit;
 use crate::network::wire::tile_config::broadcast_placement_power_configs;
-use crate::network::wire::transfer::nearest_opposing_unit;
 use crate::network::world::*;
 use crate::state::game_state::GameState;
 use dashmap::DashMap;
@@ -100,7 +98,7 @@ pub fn simulate_allied_units(
     delta_ticks: f32,
 ) -> bool {
     let mut changed = false;
-    let mut landings = None;
+    let mut landings = terrain::LandingPass::default();
     let landed = crate::network::combat::update_unit_group(world, out, delta_ticks, |allied_id| {
         let piloted = unit_is_player_controlled(world, allied_id);
         changed |= allied_turn(world, out, delta_ticks, allied_id, piloted, &mut landings);
@@ -114,7 +112,7 @@ pub(super) fn allied_turn(
     delta_ticks: f32,
     allied_id: i32,
     piloted: bool,
-    landings: &mut Option<terrain::Landings>,
+    landings: &mut terrain::LandingPass,
 ) -> bool {
     let mut changed = false;
     let Some(mut snapshot) = world.enemies.get(&allied_id).map(|unit| unit.clone()) else {
@@ -190,7 +188,8 @@ pub(super) fn allied_turn(
     // Steering, target selection and mounting share a single view
     // of the unit before aiming. Integrate each chassis only once.
     if unit_orders::drives_chassis(&order) {
-        return changed | unit_orders::drive_current(world, out, snapshot, order, delta_ticks);
+        return changed
+            | unit_orders::drive_current(world, out, snapshot, order, delta_ticks, landings);
     }
     unit_orders::prune_invalid_queued_targets(world, &mut order);
     let command = order.command;
@@ -307,9 +306,20 @@ pub(super) fn controlled_turn(
     changed
 }
 
+/// Isolated elevation step for callers that have not driven CommandAI.
 pub fn simulate_unit_elevation(world: &DynamicWorld, delta_ticks: f32) -> bool {
+    elevations(world, delta_ticks, true)
+}
+
+/// Player input and work controllers are handled separately. CommandAI
+/// has already applied the boost for its turn, before its mounts fired.
+pub(crate) fn finish_elevation(world: &DynamicWorld, delta_ticks: f32) -> bool {
+    elevations(world, delta_ticks, false)
+}
+
+fn elevations(world: &DynamicWorld, delta_ticks: f32, include_commands: bool) -> bool {
     let ids = world.updating_unit_ids();
-    let mut landings = None;
+    let mut landings = terrain::LandingPass::default();
     let mut changed = false;
     for id in ids {
         let Some(snapshot) = world
@@ -339,6 +349,15 @@ pub fn simulate_unit_elevation(world: &DynamicWorld, delta_ticks: f32) -> bool {
             && !unit_uses_command_ai(Some(world), &snapshot)
         {
             continue;
+        }
+        if !include_commands && controlled_boosting.is_none() {
+            let driven = world.unit_orders.get(&id).map_or_else(
+                || matches!(default_unit_command(snapshot.unit_type), 0 | 5..=9),
+                |order| order.command != 1 && unit_orders::drives_chassis(order.value()),
+            );
+            if driven {
+                continue;
+            }
         }
         let builder_boost = world
             .game_state
@@ -371,13 +390,15 @@ pub fn simulate_unit_elevation(world: &DynamicWorld, delta_ticks: f32) -> bool {
                     .is_some_and(|order| order.command == 4)
                     && crate::game::unit_types::unit_stats(snapshot.unit_type)
                         .is_some_and(|stats| stats.boost_when_mining);
-                mining
-                    || world.unit_orders.get(&id).is_some_and(|o| o.command == 5)
-                    || (unit_has_stance(world, id, 5)
-                        && !boost_should_land_near_target(world, &snapshot))
+                let main = world
+                    .game_state
+                    .extras
+                    .weapons
+                    .get(&id)
+                    .and_then(|w| w.tracking.main);
+                mining || aim::command::wants_boost(world, &snapshot, main)
             });
-        let elevation =
-            terrain::next_elevation(world, &mut landings, &snapshot, wants_boost, delta_ticks);
+        let elevation = landings.next_elevation(world, &snapshot, wants_boost, delta_ticks);
         let Some(mut unit) = world.enemies.get_mut(&id) else {
             continue;
         };

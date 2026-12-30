@@ -166,7 +166,7 @@ pub(crate) use crate::network::wire::auth::{
 pub(crate) use crate::network::wire::transfer::{
     broadcast_player_snapshot, broadcast_respawn, encode_take_items_frame,
     encode_transfer_item_to_frame, enemy_weapon_mount_count, item_storage_target,
-    nearest_opposing_unit, respawn_session_player, unit_clear_session_player, ItemStorageTarget,
+    respawn_session_player, unit_clear_session_player, ItemStorageTarget,
 };
 #[cfg(test)]
 pub(crate) use crate::network::wire::transfer::{

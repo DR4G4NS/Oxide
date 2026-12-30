@@ -5884,11 +5884,26 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     assert!(crate::network::units::terrain::Landings::new(&world).occupied(&world, &nova_snapshot));
     assert!(!simulate_unit_elevation(&world, 13.0));
     assert_eq!(world.enemies.get(&nova.id).unwrap().elevation, 1.0);
+    // The Mace holds Nova up for the first turns. Once clear, the
+    // controller descends once per tick, including the final short step.
+    let mut height = 1.0_f32;
+    let mut descents = 0;
     for tick in 11..=32 {
         *world.game_state.simulation_time.write() = tick as f32;
         assert!(simulate_allied_units(&world, &DashMap::new(), 1.0));
+        let next = world.enemies.get(&nova.id).unwrap().elevation;
+        if tick == 11 {
+            assert_eq!(next, 1.);
+        }
+        if next < height {
+            descents += 1;
+        }
+        if next != 1. || height != 1. {
+            assert_eq!(next, (height - 0.08).max(0.));
+        }
+        height = next;
     }
-    assert!(simulate_unit_elevation(&world, 13.0));
+    assert_eq!(descents, 13);
     assert_eq!(world.enemies.get(&nova.id).unwrap().elevation, 0.0);
     *world.game_state.simulation_time.write() = 240.0;
     // A Nova field heals damaged units. Only a repair weapon can

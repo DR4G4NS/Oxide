@@ -679,7 +679,7 @@ fn run_flow(logic: bool) {
                         &u,
                         1.,
                         Some(1000. + tick as f32),
-                        &mut None
+                        &mut terrain::LandingPass::default()
                     ));
                 } else if !apply_ordered_unit_movement(&world, &u, 1.) {
                     unit_orders::waypoint::idle(&world, &mut u, 1.);
@@ -809,7 +809,7 @@ fn logic_auto_path_uses_core_fields_and_wave_exclusion_radius() {
                     &u,
                     1.,
                     Some(1000. + tick as f32),
-                    &mut None
+                    &mut terrain::LandingPass::default()
                 ));
                 if s.can_boost {
                     crate::network::simulation::simulate_unit_elevation(&world, 1.);

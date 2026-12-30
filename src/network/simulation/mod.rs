@@ -69,9 +69,8 @@ use crate::network::units::mining::{
     heal_building_for_team, nearest_mineable_ore, unit_avoidance_requests,
 };
 use crate::network::units::unit_orders::{
-    advance_unit_order, apply_ordered_unit_movement, boost_should_land_near_target,
-    builder_unit_hit_size, ordered_opposing_building, unit_build_range, unit_has_stance,
-    unit_logic_firing, unit_mining,
+    advance_unit_order, apply_ordered_unit_movement, builder_unit_hit_size,
+    ordered_opposing_building, unit_build_range, unit_has_stance, unit_logic_firing, unit_mining,
 };
 use crate::network::units::{unit_bound_to_logic, ANTUMBRA, CRAWLER, HORIZON, MONO, RETUSA};
 use crate::network::wire::auth::player_team;
@@ -85,7 +84,6 @@ use crate::network::wire::persistence::{
     checkpoint_rules_json, encode_construct_finish_for_unit, PersistJob, PersistenceWorker,
 };
 use crate::network::wire::tile_config::broadcast_placement_power_configs;
-use crate::network::wire::transfer::nearest_opposing_unit;
 use crate::network::wire::{BLOCK_SNAPSHOT_INTERVAL, SLOW_CONSUMER_DROP_LIMIT};
 use crate::network::world::{
     core_world, core_world_for_team, BaseBuildingState, CarriedBuildPayload, CarriedPayload,

@@ -15,7 +15,7 @@ use crate::{
         combat::{targeting, terrain_speed},
         outbound::FrameEmit,
         units::{
-            collision, formation, steering, unit_is_grounded,
+            collision, formation, steering, terrain, unit_is_grounded,
             unit_orders::{advance_unit_order, waypoint},
         },
         world::{DynamicWorld, EnemyUnit, ProjectileHit, UnitOrder},
@@ -383,8 +383,36 @@ pub(crate) fn drive(
     mut snapshot: EnemyUnit,
     order: UnitOrder,
     dt: f32,
+    landings: &mut terrain::LandingPass,
 ) -> bool {
-    steer(world, out, &mut snapshot, order, dt, false)
+    steer(world, out, &mut snapshot, order, dt, Some(landings))
+}
+
+/// An enemy that happens to be nearby does not cancel the boost.
+/// Only the explicit attack target or the current patrol lock can do so.
+pub(crate) fn wants_boost(world: &DynamicWorld, u: &EnemyUnit, main: Option<Lock>) -> bool {
+    let Some((command, stances, hit)) = world
+        .unit_orders
+        .get(&u.id)
+        .map(|o| (o.command, o.stances, Sight::ordered_hit(world, &o)))
+    else {
+        return false;
+    };
+    if command != 5 && stances & (1 << 5) == 0 {
+        return false;
+    }
+    let Some(stats) = unit_stats(u.unit_type) else {
+        return false;
+    };
+    let close = |t: Target| within(u.x, u.y, t.point.0, t.point.1, stats.max_range);
+    let attacking = hit
+        .and_then(|h| targeting::attack_target(world, u.team, h))
+        .is_some_and(close);
+    let patrol = stances & (1 << 3) != 0
+        && main
+            .and_then(|l| targeting::attack_lock(world, u.team, l))
+            .is_some_and(close);
+    !attacking && !patrol
 }
 
 /// Falling bodies have already moved, applied drag and updated their
@@ -413,7 +441,7 @@ pub(in crate::network::combat) fn descending(
         4 => miner::descending(world, out, unit, dt),
         _ => {
             steering::visuals(world, unit, None, dt);
-            steer(world, out, unit, order, dt, true);
+            steer(world, out, unit, order, dt, None);
         }
     }
 }
@@ -432,8 +460,9 @@ fn steer(
     u: &mut EnemyUnit,
     mut order: UnitOrder,
     dt: f32,
-    descending: bool,
+    landings: Option<&mut terrain::LandingPass>,
 ) -> bool {
+    let descending = landings.is_none();
     let Some(s) = unit_stats(u.unit_type) else {
         return false;
     };
@@ -642,7 +671,12 @@ fn steer(
             face(world, &view, u, main, dt);
         }
     }
-    if !descending {
+    let old_height = u.elevation;
+    if let Some(index) = landings {
+        if s.can_boost {
+            let request = wants_boost(world, u, tracking.main);
+            u.elevation = index.next_elevation(world, u, request, dt);
+        }
         waypoint::commit(world, u);
     }
     let fired = search.fire(out, u, scan, main, hold, &mut tracking);
@@ -655,5 +689,6 @@ fn steer(
         || destination.is_some()
         || main.is_some()
         || fired
+        || u.elevation != old_height
         || before != (u.x, u.y, u.velocity_x, u.velocity_y, u.rotation)
 }

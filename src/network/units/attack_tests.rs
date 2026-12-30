@@ -1,3 +1,4 @@
+mod boost;
 mod reacquire;
 mod targets;
 use super::{authority_tests::authority_world, *};
@@ -176,7 +177,7 @@ fn compare(version: SimulationVersion, automatic: bool) {
                     crate::network::combat::enemy::apply_enemy_support_abilities(&world, &NOOP, 1.);
                 }
                 if s.can_boost {
-                    crate::network::simulation::simulate_unit_elevation(&world, 1.);
+                    crate::network::simulation::units::finish_elevation(&world, 1.);
                 }
                 super::wave_tests::focus::finish(&world, id, kind);
                 let u = world.enemies.get(&id).unwrap().clone();
