@@ -427,6 +427,32 @@ The chat and vote handlers consult live permissions for recipients and
 targets. Run `python3 tools/smoke/smoke_reconnect.py` and repeat with
 `--simulation-version 160.5` to exercise both directions of the handoff.
 
+[CheckJoinPolicy](tools/inspect/CheckJoinPolicy.java) also submits
+108 requests with a player already connected, 54 per strictness setting.
+It checks the live name, saved history and admission separately. Strict
+mode rejects 36 duplicate names. Only that check strips colors and trims
+spaces together. [Name comparison](src/engine/arc_text.rs) maps individual
+characters without expanding one letter into two or merging combining
+marks. The fixture exports 1,416 non-identity mappings and compares the
+key of every Unicode scalar value on Java 17. UUIDs and device keys remain case-sensitive. [CheckChat](tools/inspect/CheckChat.java)
+checks 578 commands and 1,106 recipients. [CheckVotes](tools/inspect/CheckVotes.java)
+checks 63 ballots and attempted starts, including 154 commands, 30 private
+replies, 249 announcements, 12 kicks and 51 timeouts.
+
+Run `python3 tools/smoke/smoke_votes.py 6615 --official` to exercise
+each desktop client against Oxide and its dedicated JAR. Three players
+check two help pages, a duplicate name and a vote. Lowering the limit
+after RegisterUDP exposes the ConnectPacket rejection. One later
+connection receives the registration acknowledgement and EOF. Then
+`config strict false` lets three variations of one name join a fourth
+player. The console lists them before and after kicking the exact match.
+The last player takes the vacated slot and is first in line when the
+operator bans the name ignoring case. The clients check seven notices,
+two public departures and both rejections on return. A banned address
+receives the rejection before sending a UUID. Oxide also accepts a UUID,
+an IP address or a case-insensitive name when an exact kick target is
+absent. The dashboard retains its alphabetical list.
+
 [CheckMapRotation](tools/inspect/CheckMapRotation.java) loads both official
 catalogs through `Maps.load`. It checks 18 registered built-ins (the extra
 Canyon asset is absent), two custom files and 60 title lookups. An injected
@@ -483,7 +509,14 @@ installation Oxide retains its historical name, description and 50 ms
 interval. Explicit `config name default`, `config desc default` and
 `config snapshotInterval default` select Server, off and 200 ms respectively.
 
-It also compares six console defaults in both JARs. On each
+[Numeric edits](src/console/handler/tests/numbers.rs) cover 17 commands
+in each dedicated JAR, including the signed integer limits, mixed decimal
+scripts and a port change. `playerlimit off` disables the cap and zero
+leaves it unchanged. `config` accepts the signed minimum where the setting
+allows negative values. Arc treats that minimum as a parse failure for
+`/help`, vote IDs and numeric jump destinations.
+
+The hosting probe also compares six console defaults in both JARs. On each
 server JAR it submits two commands over an ephemeral loopback socket and
 compares the reply text without terminal colors. It checks ten writes, including UTF-8 byte counts, an open log exactly at
 the limit, a restart at equality and a limit change that reopens a lower
@@ -602,7 +635,13 @@ filter contexts, 5,808 inventory calls, 8,976 forwards and the raw and net
 sector counters after each request. It verifies 29,568 deliveries to the
 actor and an observer, including zero stock, a different held item,
 partial acceptance, denied actions, the editor and the 220-unit boundary.
-Run `cargo test --locked --lib player_inventory_calls -- --test-threads=1`.
+[CheckDepositRate](tools/inspect/CheckDepositRate.java) sends another
+16 requests from one player. It gives Arc's own Ratekeeper a reproducible
+elapsed time while the handler selects the interval. The server allows
+two deposits in the same window, including calls at its exact end.
+A negative interval resets the count on every call. A fraction that
+truncates to zero still groups calls within one millisecond.
+Run `cargo test --locked --lib storage_tests::transfers -- --test-threads=1`.
 
 An empty unit stack retains its last item. With zero lead, `@firstItem`
 returns null, a lead sensor reads zero and a copper sensor returns null.
@@ -715,17 +754,20 @@ cargo test --locked --lib -- --test-threads=1 rebuilt_map_drills per_item_router
 
 ### Logic source and execution
 
-[CheckTime](tools/inspect/CheckTime.java) compares the raw bits of 8,225
+[CheckTime](tools/inspect/CheckTime.java) compares the raw bits of 8,237
 [decimal inputs](src/engine/arc_number.rs) with Arc's numeric reader and
 the clock value with `StringMap.getFloat`. Cases include doubles midway
 between two floats, mantissa overflow and more than 18 digits after the
-decimal point. The MSAV reader checks both `tick` and `wavetime`.
+decimal point. Another 196,608 checks compare all 65,536 UTF-16 units
+in bases 2, 10 and 16. Each decimal digit in the basic multilingual plane
+can contribute to the first 18 decimal places. Further digits must be ASCII.
+The MSAV reader checks both `tick` and `wavetime`.
 It rejects non-finite clocks. JSON stores both clocks with double precision.
 Run `cargo test --locked --lib msav_roundtrip::resume -- --test-threads=1`.
 
-[CheckLogicSource](tools/inspect/CheckLogicSource.java) compares 1,558
-programs including 18 rejected sources. It checks types, strings, branch
-destinations and the numeric value at each of 2,745 instruction boundaries.
+[CheckLogicSource](tools/inspect/CheckLogicSource.java) compares 1,586
+programs including 21 rejected sources. It checks types, strings, branch
+destinations and the numeric value at each of 2,776 instruction boundaries.
 The numeric comparison is exact except for a single representable step
 allowed for `log10`, `tan` and `atan`. The probe reports the number of
 such differences. It also checks 114 names from the headless palette.
@@ -1855,7 +1897,7 @@ After [verifying the JAR](#compatibility-evidence), choose the scenario:
 | Change team while controlling a Duo in the editor, then disable the editor. Check both clients across the rule change, the pilot, two vaults, the conveyor and two edits to its surroundings. Rejoin to read the floor color and glyph orientation | `python3 tools/smoke/smoke_pilot.py 6626 --editor` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java) and [CheckEditorTeams.java](tools/inspect/CheckEditorTeams.java) |
 | Change maps with two pilots, enter PvP and return to survival. Check both teams, hull identities and control after each reload | `python3 tools/smoke/smoke_pilot.py 6625 --rounds` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java) and [CheckTeamCores](tools/inspect/CheckTeamCores.java) for 1,728 joins and 1,440 reassignments with seeded tie breaks |
 | Administration, live rule edits and rejoining | `python3 tools/smoke/smoke_rules.py` | [Rules test](tools/smoke/smoke_rules.py) |
-| Three-player voting | `python3 tools/smoke/smoke_votes.py 6615` | [SmokeVotes.java](tools/smoke/SmokeVotes.java) |
+| Admission, voting and operator actions | `python3 tools/smoke/smoke_votes.py 6615 --official` | [SmokeVotes.java](tools/smoke/SmokeVotes.java) |
 | Join | `bash tools/smoke/smoke_join_1597.sh 6597` | [SmokeJoin1597.java](tools/smoke/SmokeJoin1597.java) |
 | Sandbox rules and build/break events | `bash tools/smoke/smoke_sandbox_build_1597.sh 6598` | [SmokeSandboxBuild1597.java](tools/smoke/SmokeSandboxBuild1597.java) |
 | Factory/reconstructor payload and progress | `bash tools/smoke/smoke_unit_payload_1597.sh 6599` | [SmokeUnitPayload1597.java](tools/smoke/SmokeUnitPayload1597.java) |

@@ -482,7 +482,20 @@ explicit pause survives a hot switch. A paused host still owns its sockets.
 7. Player/Unit/Building references use the exact TypeIO codec, not bare IDs.
    [Registration](src/network/wire/registration.rs) leases a local slot and
    an independent signed ArcNet ID until TCP cleanup finishes. Only the
-   latter binds a UDP endpoint. Sessions share the registry across world
+   latter binds a UDP endpoint. The player cap first applies when
+   RegisterUDP promotes a socket to the ArcNet connection list. A full
+   listener acknowledges registration over TCP and closes without
+   publishing the endpoint. A peer already registered when the cap
+   changes still reaches the separate player check on ConnectPacket.
+   The TCP address is checked after the acknowledgement. A banned peer
+   receives its kick before a UUID is required. [Console lookups](src/state/administration/roster.rs)
+   track confirmation and swap removal independently of the sorted
+   dashboard. Repeat confirmations keep their slot. A replaced socket
+   can only release its own registration.
+   [Operator kicks](src/network/runtime/moderation.rs) keep the final
+   notice with the lease. The session writer sends the notice followed
+   by the kick reason even when older updates fill the outbound queue.
+   Sessions share the registry across world
    changes and skip occupied actor IDs on admission. When a native map
    arrives later, the [importer](src/engine/msav_roundtrip/import.rs)
    assigns fresh IDs only to conflicts with live reservations. It collects

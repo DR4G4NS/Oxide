@@ -139,6 +139,11 @@ Local logs in `logs/log-N.txt` rotate at the first write after the active file e
 
 `config socketInput true` enables a single local TCP console on `localhost:6859`. Set `socketInputAddress` and `socketInputPort` before enabling it. **Any local process that connects gets full operator access without a password.** Only loopback addresses are allowed. Leave it off on shared hosts.
 
+Use `playerlimit 12` to set a positive admission cap and `playerlimit off` to
+remove it. Older Oxide consoles also disabled the cap on `playerlimit 0`.
+The vanilla command leaves it unchanged on zero or overflow. Existing
+saved limits still load, including zero for unlimited admission.
+
 Use `config whitelist true` to restrict admission to listed clients.
 `config allowCustomClients true` also accepts other version labels and the
 custom build number `-1`. It defaults to off. Clients still need to speak
@@ -333,6 +338,13 @@ La rotación nativa viene desactivada. Al activarla, la primera actualización t
 Los registros locales se guardan en `logs/log-N.txt`. El servidor cambia de archivo en la primera escritura después de superar `config maxLogLength` bytes (5 MiB por defecto). Usa `config logging off` para dejar de escribir archivos y `config debug true` para ver más detalles. Los filtros explícitos de `RUST_LOG` tienen prioridad.
 
 `config socketInput true` activa una consola TCP local para un operador en `localhost:6859`. Ajusta `socketInputAddress` y `socketInputPort` antes de activarla. **Cualquier proceso local que se conecte obtiene todos los permisos de consola sin contraseña.** Solo se admiten direcciones de bucle local. Mantén esta opción desactivada en equipos compartidos.
+
+Usa `playerlimit 12` para fijar un límite positivo y `playerlimit off`
+para quitarlo. En versiones anteriores de Oxide, `playerlimit 0`
+también eliminaba el límite. Como en la consola oficial, el cero y los
+valores que desbordan un entero de 32 bits dejan el límite actual intacto.
+Los límites guardados siguen siendo válidos, incluido el cero para permitir
+la entrada sin límite de jugadores.
 
 Con `config whitelist true` solo entran los clientes de la lista blanca.
 `config allowCustomClients true` admite además otras etiquetas de versión
