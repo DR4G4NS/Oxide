@@ -3,6 +3,7 @@
 mod entry;
 mod freight;
 mod guns;
+mod pilots;
 mod properties;
 mod tasks;
 use super::*;

@@ -368,7 +368,6 @@ pub(super) fn apply_core_hit(
     drop(player);
 
     if died {
-        world.game_state.extras.weapons.remove(&unit_id);
         if let Some(session) = final_session.as_ref() {
             use crate::network::wire::visibility::{emit, Scope};
             // The final reliable body precedes UnitDeath. Normal player
@@ -381,9 +380,15 @@ pub(super) fn apply_core_hit(
         if let Some(session) = final_session.filter(|s| s.controlled_unit == ControlledUnit::Core) {
             if let Some(mut body) = super::avatar::body_for(world, &session, profile.clone()) {
                 body.health = body_health;
+                let aim = super::aim::focus(world, unit_id, Some(&session));
+                let shooting = super::aim::firing(world, &body, Some(&session));
+                body.restored_activity =
+                    crate::network::units::activity::Activity::cold(shooting, None);
+                world.weapon_aims.insert((false, unit_id), aim);
                 super::destruction::avatar_death(world, out, &body);
             }
         }
+        super::mounts::release_pilot(world, unit_id);
         profile.payloads.clear();
     }
     world.player_profiles.insert(uuid, profile);

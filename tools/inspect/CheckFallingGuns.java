@@ -22,6 +22,31 @@ final class CheckFallingGuns {
             System.err.println(kind + "/" + mode + " tick=" + tick + " " + name + " rust=" + rust + " jar=" + jar);
     }
 
+    @FunctionalInterface
+    interface Compare {
+        void check(String field, double rust, double jar);
+    }
+
+    static void launches(DataInputStream in, Compare trace) throws IOException {
+        int n = in.readInt();
+        trace.check("created", n, Groups.bullet.size());
+        for(int index = in.readInt(); index < n; index++){
+            if(index >= Groups.bullet.size()){
+                in.skipNBytes(30);
+                continue;
+            }
+            var b = Groups.bullet.index(index);
+            trace.check("bullet", in.readShort(), b.type.id);
+            trace.check("owner", in.readInt(), b.owner instanceof Unit pilot ? pilot.id : -1);
+            trace.check("damage", in.readFloat(), b.damage);
+            trace.check("lifetime", in.readFloat(), b.lifetime);
+            trace.check("startX", in.readFloat(), b.x);
+            trace.check("startY", in.readFloat(), b.y);
+            trace.check("velocityX", in.readFloat(), b.vel.x);
+            trace.check("velocityY", in.readFloat(), b.vel.y);
+        }
+    }
+
     private void scenario(DataInputStream in, Path dir) throws Exception {
         kind = in.readShort();
         mode = in.readUnsignedByte();
@@ -117,23 +142,7 @@ final class CheckFallingGuns {
                 mounts++;
                 if(tick + 1 == landing) shots += m.totalShots;
             }
-            int n = in.readInt();
-            check("created", n, Groups.bullet.size());
-            for(int index = in.readInt(); index < n; index++){
-                if(index >= Groups.bullet.size()){
-                    in.skipNBytes(30);
-                    continue;
-                }
-                var b = Groups.bullet.index(index);
-                check("bullet", in.readShort(), b.type.id);
-                check("owner", in.readInt(), b.owner instanceof Unit pilot ? pilot.id : -1);
-                check("damage", in.readFloat(), b.damage);
-                check("lifetime", in.readFloat(), b.lifetime);
-                check("startX", in.readFloat(), b.x);
-                check("startY", in.readFloat(), b.y);
-                check("velocityX", in.readFloat(), b.vel.x);
-                check("velocityY", in.readFloat(), b.vel.y);
-            }
+            launches(in, this::check);
             if(tick + 1 == landing) spawned += Groups.bullet.size();
             CheckFallingSave.context = "guns " + kind + "/" + mode + " tick " + tick;
             var rng = arc.math.Mathf.rand;

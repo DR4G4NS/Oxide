@@ -222,7 +222,7 @@ pub(crate) fn confirm_join(world: &DynamicWorld, player: &SessionPlayer) {
 
 fn await_core(world: &DynamicWorld, id: i32, owner: i32, (x, y): (f32, f32), delay: f32) {
     detach_player_plans(world, id, owner);
-    world.game_state.extras.weapons.remove(&id);
+    crate::network::combat::mounts::release_pilot(world, id);
     let Some(profile) = world
         .players
         .get_mut(&id)
@@ -332,7 +332,7 @@ fn install(
         p.rotation = rotation;
     }
     detach_player_plans(world, previous, state.player_id);
-    world.game_state.extras.weapons.remove(&previous);
+    crate::network::combat::mounts::release_pilot(world, previous);
     world.player_sessions.remove(&previous);
     world.players.remove(&previous);
     // A dead ship can still be descending in the old slot.

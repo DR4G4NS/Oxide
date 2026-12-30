@@ -1,0 +1,168 @@
+//! A dead core ship and its disconnected pilot have distinct lifetimes.
+use super::*;
+use crate::{
+    network::{
+        combat::{aim, avatar, damage_player, mounts},
+        units::{respawn, test_session},
+    },
+    state::{administration::Administration, weapons::Armament},
+};
+
+fn flight(kind: i16, mode: u8, restart: bool) -> (Vec<u8>, [usize; 4]) {
+    let (mut w, _) = test_world();
+    w.floors.fill(33);
+    {
+        let mut r = w.wave_rules.write();
+        r.unit_cap = 100;
+        r.env = 1;
+        r.waves_enabled = false;
+        r.unit_crash_damage_multiplier = 0.;
+        r.damage_explosions = false;
+    }
+    const WALL: i32 = (15 << 16) | 26;
+    crate::network::combat::tests::insert_wall_at_team(&w, WALL, 216, 1, 40.);
+    let native = save_msav_world(&w).unwrap();
+    let w = load_msav_world(&native, "detached pilot").unwrap();
+    let mut player = test_session(71);
+    let id = player.unit_id;
+    player.last_snapshot = 1;
+    player.shooting = mode != 0;
+    (player.x, player.y) = (120., 160.);
+    player.rotation = 90.;
+    (player.mouse_x, player.mouse_y) = (120., 264.);
+    player.weapon_aim = Some((120., 264.));
+    let mut state = respawn::fresh_profile(&w, 1, player.id, id, player.uuid.clone());
+    (state.x, state.y) = (player.x, player.y);
+    state.core_kind = Some(kind);
+    state.health = 100.;
+    state.dead = false;
+    w.player_sessions.insert(id, player.clone());
+    w.players.insert(id, state);
+    w.register_unit_group(id);
+    mounts::accept_input(&w, id, kind, (120., 264.), player.shooting);
+    w.game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .set_seed(8761 + i64::from(kind));
+    if mode == 3 {
+        avatar::update(&w, &NOOP, &player, 1.);
+    }
+    assert!(damage_player(&w, &NOOP, id, 100., -1, 0.));
+    assert!(w.players.get(&id).unwrap().dead);
+    assert!(avatar::body(&w, id).is_none());
+    let mut world = w;
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .set_seed(7812 + i64::from(kind));
+    let mut out = Vec::new();
+    let mut counts = [0; 4];
+    out.write_s(kind).unwrap();
+    out.write_b(mode).unwrap();
+    out.write_i(id).unwrap();
+    for tick in 0..72 {
+        if (mode == 2 && tick == 8) || (mode == 4 && tick == 0) {
+            crate::network::session::release_player(
+                &world,
+                &NOOP,
+                &Administration::with_file(PathBuf::from(format!(
+                    "target/ship-guns-{}.json",
+                    std::process::id()
+                ))),
+                player.id,
+                id,
+            );
+            assert!(!world.players.contains_key(&id));
+        }
+        if restart && matches!(tick, 11 | 22 | 47) {
+            world = std::sync::Arc::new(restarted(&world, "detached pilot", &native));
+        }
+        if tick > 0 {
+            crate::network::units::collision::sample_motion(&world, 1.);
+            mounts::advance_scheduled(&world, &NOOP, 1.);
+            advance_destruction(&world, &NOOP, 1.);
+        }
+        let units = world.synced_units();
+        assert!(units.len() <= 1);
+        out.write_bool(!units.is_empty()).unwrap();
+        if units.is_empty() {
+            assert!(!world.game_state.extras.weapons.contains_key(&id));
+            assert!(!world.weapon_aims.contains_key(&(false, id)));
+            assert_eq!(world.projectiles.len(), counts[3]);
+            out.write_i(counts[3] as i32).unwrap();
+            return (out, counts);
+        }
+        let u = &units[0];
+        assert_eq!((u.id, u.unit_type), (id, kind));
+        assert!(u.spawned_by_core);
+        out.write_bool(matches!(u.authority, UnitAuthority::Player { .. }))
+            .unwrap();
+        let firing = aim::firing(&world, u, None);
+        let aim = aim::focus(&world, id, None);
+        out.write_bool(firing).unwrap();
+        for value in [u.x, u.y, u.rotation, u.elevation, aim.0, aim.1] {
+            out.write_f(value).unwrap();
+        }
+        counts[0] += 1;
+        counts[1] += usize::from(firing);
+        let arm = world
+            .game_state
+            .extras
+            .weapons
+            .get(&id)
+            .map(|a| a.clone())
+            .unwrap_or_else(|| Armament::new(kind));
+        out.write_b(arm.mounts.len() as u8).unwrap();
+        for m in &arm.mounts {
+            out.write_bool(m.command.shoot).unwrap();
+            out.write_bool(m.command.rotate).unwrap();
+            for value in [
+                m.command.aim.0,
+                m.command.aim.1,
+                m.rotation,
+                m.reload,
+                m.warmup,
+            ] {
+                out.write_f(value).unwrap();
+            }
+            out.write_i(m.shots).unwrap();
+            counts[2] += 1;
+        }
+        counts[3] = guns::launches(&world, &mut out, counts[3]);
+        out.write_f(world.tiles.get(&WALL).unwrap().health).unwrap();
+        sync(&world, &mut out);
+    }
+    panic!("core ship did not land")
+}
+
+#[test]
+fn pilot_guns_during_descent() {
+    let mut out = Vec::new();
+    let mut totals = [0; 4];
+    for kind in [35, 36, 37, 58, 59, 60] {
+        for mode in 0..5 {
+            let (data, counts) = flight(kind, mode, false);
+            let (restored, _) = flight(kind, mode, true);
+            assert_eq!(data.len(), restored.len(), "type={kind} mode={mode}");
+            if let Some(i) = data.iter().zip(&restored).position(|(a, b)| a != b) {
+                panic!(
+                    "type={kind} mode={mode} after restart byte {i}: {} vs {}",
+                    data[i], restored[i]
+                );
+            }
+            for (v, n) in totals.iter_mut().zip(counts) {
+                *v += n;
+            }
+            out.extend(data);
+        }
+    }
+    assert_eq!(totals, [1680, 1344, 3360, 72]);
+    if let Some(dir) = std::env::var_os("OXIDE_FALL_EFFECTS") {
+        fs::write(PathBuf::from(dir).join("pilot-guns.bin"), out).unwrap();
+    }
+}

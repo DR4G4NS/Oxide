@@ -93,6 +93,11 @@ public final class CheckFallingSave {
                 check("sync hold",copy instanceof Payloadc a?a.payloads().size:0,
                                   u instanceof Payloadc b?b.payloads().size:0);
                 if(commands && u.health<=0){
+                    if(u.spawnedByCore){
+                        if(copy.isPlayer()!=u.isPlayer()) throw new AssertionError(context+" pilot");
+                        close("core aim x",copy.aimX,u.aimX);
+                        close("core aim y",copy.aimY,u.aimY);
+                    }
                     if(copy.isShooting!=u.isShooting)throw new AssertionError(context+" shooting expected "+u.isShooting);
                     check("mounts",copy.mounts.length,u.mounts.length);
                     for(int m=0;m<u.mounts.length;m++){

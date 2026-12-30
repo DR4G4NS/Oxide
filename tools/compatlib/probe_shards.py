@@ -41,7 +41,7 @@ COST = {
     "CheckCarriers": 7, "CheckCoreBuilders": 7, "CheckDefeat": 7,
     "CheckFallingGuns": 7, "CheckForce": 7, "CheckLineCargo": 7, "CheckLiquidRouting": 7,
     "CheckMinerFlight": 7, "CheckPayloadProduction": 7, "CheckPossession": 7,
-    "CheckReleasedTargets": 7,
+    "CheckPilotWrecks": 7, "CheckReleasedTargets": 7,
     "CheckSkirmish": 7, "CheckSquadOrders": 7, "CheckUnitLimits": 7,
 }
 

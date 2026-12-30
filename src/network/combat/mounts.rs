@@ -141,6 +141,22 @@ impl Round {
     }
 }
 
+/// A disconnect or a new core spawn can retire the session before
+/// its previous aircraft reaches the ground.
+pub(crate) fn release_pilot(world: &DynamicWorld, id: i32) {
+    let falling = world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .visible_falls()
+        .any(|w| w.unit.id == id);
+    if !falling {
+        remove(world, id);
+        world.weapon_aims.remove(&(false, id));
+    }
+}
+
 /// Removing a unit detaches its own continuous beams. The remaining
 /// lifetime is set even if the beam was about to expire.
 pub(crate) fn remove(world: &DynamicWorld, id: i32) {
@@ -566,6 +582,7 @@ pub(super) fn descending(world: &DynamicWorld, out: &dyn FrameEmit, unit: &Enemy
             .iter()
             .any(|w| w.point_defense || (w.no_attack && controlled(w)))
     {
+        repair::descending(world, unit, delta);
         update_with(world, out, unit, delta, Shooter::Local, |_, m| m.command);
     }
 }

@@ -203,10 +203,24 @@ pub(crate) fn update(
     input: Option<Command>,
     delta: f32,
 ) -> bool {
+    advance(world, u, delta, input.map_or(Beam::Auto, Beam::Pilot))
+}
+
+enum Beam {
+    Auto,
+    Pilot(Command),
+    Latched,
+}
+
+pub(super) fn descending(world: &DynamicWorld, u: &EnemyUnit, delta: f32) {
+    advance(world, u, delta, Beam::Latched);
+}
+
+fn advance(world: &DynamicWorld, u: &EnemyUnit, delta: f32, input: Beam) -> bool {
     let stats = weapon_mounts(u.unit_type);
     let mut beams = stats
         .iter()
-        .filter(|w| w.repair_beam && w.controllable == input.is_some())
+        .filter(|w| w.repair_beam && w.controllable != matches!(input, Beam::Auto))
         .peekable();
     if beams.peek().is_none() {
         return false;
@@ -221,7 +235,11 @@ pub(crate) fn update(
     let delta = delta.max(0.0);
     for w in beams {
         let i = usize::from(w.index);
-        let cmd = input.unwrap_or_else(|| lock(world, u, w, &mut state.mounts[i], delta));
+        let cmd = match input {
+            Beam::Auto => lock(world, u, w, &mut state.mounts[i], delta),
+            Beam::Pilot(cmd) => cmd,
+            Beam::Latched => state.mounts[i].command,
+        };
         trigger(
             world,
             &mut state.mounts,

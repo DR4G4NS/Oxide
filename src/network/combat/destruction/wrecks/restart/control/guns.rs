@@ -15,6 +15,32 @@ fn order(tick: i32) -> Option<&'static str> {
     })
 }
 
+pub(super) fn launches(w: &DynamicWorld, data: &mut Vec<u8>, seen: usize) -> usize {
+    // The bullet group is not advanced in this isolated weapons pass.
+    // Record each new round exactly once, on its creation tick.
+    let mut shots: Vec<_> = w.projectiles.iter().map(|p| *p.key()).collect();
+    shots.sort_unstable();
+    data.write_i(shots.len() as i32).unwrap();
+    data.write_i(seen as i32).unwrap();
+    for key in shots.iter().skip(seen) {
+        let p = w.projectiles.get(key).unwrap();
+        data.write_s(p.bullet_id).unwrap();
+        data.write_i(p.shooter_id).unwrap();
+        let velocity = p.motion.as_ref().map_or((0., 0.), |m| (m.vx, m.vy));
+        for v in [
+            p.damage,
+            p.total_ticks,
+            p.source_x,
+            p.source_y,
+            velocity.0,
+            velocity.1,
+        ] {
+            data.write_f(v).unwrap();
+        }
+    }
+    shots.len()
+}
+
 fn trace_arms(native: &[u8], id: i32, kind: i16, mode: u8, resume: bool) -> (Vec<u8>, [usize; 4]) {
     let mut w = load_msav_world(native, "armed fall").unwrap();
     let replacement = (mode == 4).then(|| w.enemies.get(&id).unwrap().clone());
@@ -133,30 +159,9 @@ fn trace_arms(native: &[u8], id: i32, kind: i16, mode: u8, resume: bool) -> (Vec
                 totals[2] += m.shots as usize;
             }
         }
-        // The bullet group is not advanced in this isolated weapons pass.
-        // Record each new round exactly once, on its creation tick.
-        let mut shots: Vec<_> = w.projectiles.iter().map(|p| *p.key()).collect();
-        shots.sort_unstable();
-        data.write_i(shots.len() as i32).unwrap();
-        data.write_i(seen as i32).unwrap();
-        for key in shots.iter().skip(seen) {
-            let p = w.projectiles.get(key).unwrap();
-            data.write_s(p.bullet_id).unwrap();
-            data.write_i(p.shooter_id).unwrap();
-            let velocity = p.motion.as_ref().map_or((0., 0.), |m| (m.vx, m.vy));
-            for v in [
-                p.damage,
-                p.total_ticks,
-                p.source_x,
-                p.source_y,
-                velocity.0,
-                velocity.1,
-            ] {
-                data.write_f(v).unwrap();
-            }
-            totals[3] += 1;
-        }
-        seen = shots.len();
+        let n = launches(&w, &mut data, seen);
+        totals[3] += n - seen;
+        seen = n;
         if mode == 4 && tick == 48 {
             assert!(w.game_state.extras.rounds.lock().iter().any(|shot|
                 matches!(shot, crate::state::weapons::ScheduledShot::Unit(r) if r.unit == id)),

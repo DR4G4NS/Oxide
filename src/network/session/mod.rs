@@ -138,7 +138,7 @@ pub(crate) fn release_player(
         if !profile.dead && !world.enemies.contains_key(&unit_id) {
             world.release_unit_slot(unit_id);
         }
-        world.game_state.extras.weapons.remove(&unit_id);
+        crate::network::combat::mounts::release_pilot(world, unit_id);
         world.persistence_dirty.store(true, Ordering::Relaxed);
     }
     // A living core ship leaves Groups.sync before its controller.

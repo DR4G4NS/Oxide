@@ -2014,6 +2014,16 @@ any respawn. Rust checks each unit ID for duplicates and the dead profile
 for zero health. Run `cargo test --locked --lib avatar_status_tests --
 --test-threads=1`.
 
+[CheckPilotWrecks](tools/inspect/CheckPilotWrecks.java) follows all six
+core ships through 30 kills. The pilot can keep the trigger down, fire
+before the fatal hit, stay connected or leave on turn zero or eight.
+The JAR checks 1,680 synchronized bodies, 1,344 firing turns, 3,360
+mounts and 72 launches. It compares each round's type, owner, damage,
+lifetime, origin and velocity before projectile movement. In 12 flights
+the repair beams restore health to a friendly wall. Each Rust run repeats
+from JSON at turns 11, 22 and 47 and verifies removal on impact.
+Run `cargo test --locked --lib pilot_guns_during_descent -- --test-threads=1`.
+
 [CheckFlightProperties](tools/inspect/CheckFlightProperties.java) runs
 16 processor programs on six aircraft. Each profile checks 6,816 frames
 and 96 removals. In `status false wet plane 2` only 160.9 treats `wet` as

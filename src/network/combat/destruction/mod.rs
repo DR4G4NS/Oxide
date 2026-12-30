@@ -188,6 +188,14 @@ fn new_fall(
 ) -> Wreck {
     let mut body = Box::new(unit.clone());
     body.spawned_by_core = spawned_by_core;
+    if matches!(
+        body.authority,
+        crate::network::world::UnitAuthority::Player { .. }
+    ) {
+        // Player.clearUnit relinquishes control even though the body
+        // remains in Groups.unit and Groups.sync for its fall.
+        body.authority = crate::network::units::default_unit_authority(world, &body);
+    }
     Wreck {
         controller_active: false,
         orphan: false,
