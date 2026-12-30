@@ -271,7 +271,7 @@ impl Visitor for Rewrite<'_> {
 }
 
 /// Apply flag and class semantics to a pattern with escapes already expanded.
-pub(super) fn adapt(source: &str) -> Result<String, ast::Error> {
+pub(super) fn adapt(source: &str) -> Result<String, Box<ast::Error>> {
     let tree = ast::parse::Parser::new().parse(source)?;
     let first = match &tree {
         Ast::Concat(seq) => seq
