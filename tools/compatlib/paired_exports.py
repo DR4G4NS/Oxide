@@ -46,7 +46,7 @@ DUAL_EXPORTS = {
         "turret-hits-cargo-58", "turret-hits-cargo-59", "turret-hits-cargo-60",
     ),
     "CheckVolleys": ("bullet-volleys",),
-    "CheckWaveAI": ("wave-ai", "wave-diversions"),
+    "CheckWaveAI": ("wave-ai", "wave-diversions", "wave-workers"),
     "CheckWaveSquad": ("formations",),
     "CheckWreckCombat": ("duel", "duel-zones"),
     "CheckWreckContacts": ("duel-contacts",),

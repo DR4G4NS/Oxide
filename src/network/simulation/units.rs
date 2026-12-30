@@ -106,7 +106,7 @@ pub fn simulate_allied_units(
             } else {
                 Slot::Isolated
             };
-            changed |= allied_turn(world, out, delta_ticks, snapshot, slot, &mut landings);
+            changed |= allied_turn(world, out, delta_ticks, snapshot, slot, &mut landings, None);
         }
     });
     changed || landed
@@ -126,6 +126,7 @@ pub(super) fn allied_turn(
     mut snapshot: EnemyUnit,
     slot: Slot,
     landings: &mut terrain::LandingPass,
+    lanes: Option<&mut aim::command::wave::Lanes>,
 ) -> bool {
     let mut changed = false;
     let allied_id = snapshot.id;
@@ -196,6 +197,18 @@ pub(super) fn allied_turn(
         return changed;
     }
     if matches!(controller, 2 | 3) && effective_unit_build_speed(&snapshot).is_some() {
+        if crate::network::units::controller::builder_uses_wave_ai(world, snapshot.team) {
+            builder::passive_work(world, out, &mut snapshot, delta_ticks);
+            aim::command::wave::command_worker(
+                world,
+                out,
+                lanes,
+                &mut snapshot,
+                delta_ticks,
+                false,
+            );
+            return true;
+        }
         changed |= builder::update(world, out, &snapshot, controller, delta_ticks);
         return changed;
     }

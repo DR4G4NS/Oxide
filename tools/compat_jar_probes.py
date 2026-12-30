@@ -801,6 +801,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_WAVE_FIXTURES", [
             "wave_controllers_track_chassis_mounts_flag_priorities_and_escorts",
             "strategic_wave_targets_drive_actual_routes_and_mount_locks",
+            "saved_wave_builders_keep_command_ai_while_delegating_movement_and_targeting",
         ], "CheckWaveAI", f"OK wave AI build={target.build} routes=162 ticks=77347 shots=103277 triggers=2 crawler-steps=1920 consumed-pool-samples=4975")
         fixture_probe(jar_path, tmp_path, "OXIDE_WAVE_FIXTURES", [
             "mobile_wave_attackers_launch_after_steering_and_apply_instant_damage",

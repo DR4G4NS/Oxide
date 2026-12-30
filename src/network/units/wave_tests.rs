@@ -62,18 +62,34 @@ fn target_key(hit: Option<ProjectileHit>) -> i32 {
 #[test]
 fn wave_controllers_track_chassis_mounts_flag_priorities_and_escorts() {
     for version in [SimulationVersion::Current, SimulationVersion::Previous] {
-        compare(version, false);
+        compare(version, Routes::Regular);
     }
 }
 
 #[test]
 fn strategic_wave_targets_drive_actual_routes_and_mount_locks() {
     for version in [SimulationVersion::Current, SimulationVersion::Previous] {
-        compare(version, true);
+        compare(version, Routes::Strategic);
     }
 }
 
-fn compare(version: SimulationVersion, strategic: bool) {
+#[test]
+fn saved_wave_builders_keep_command_ai_while_delegating_movement_and_targeting() {
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        compare(version, Routes::Workers);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Routes {
+    Regular,
+    Strategic,
+    Workers,
+}
+
+fn compare(version: SimulationVersion, group: Routes) {
+    let strategic = group == Routes::Strategic;
+    let workers = group == Routes::Workers;
     let mut data = Vec::new();
     let (mut routes, mut ticks, mut shots, mut triggers) = (0, 0, 0, 0);
     for kind in 0..UNIT_COUNT as i16 {
@@ -92,7 +108,9 @@ fn compare(version: SimulationVersion, strategic: bool) {
             .collect();
         // Compare both a fully repacked map and the normal incremental
         // TileChange events when a tank destroys a wall under its tracks.
-        let modes = if strategic {
+        let modes = if workers {
+            16..18
+        } else if strategic {
             if !matches!(kind, 0 | 10 | 11 | 15 | 25 | 38 | 43 | 45 | 49 | 52 | 54) {
                 continue;
             }
@@ -104,7 +122,17 @@ fn compare(version: SimulationVersion, strategic: bool) {
         };
         for scenario in modes {
             let live = scenario == 5;
-            let mode = if live { 1 } else { scenario };
+            let command = if workers { (scenario - 14) as u8 } else { 0 };
+            if workers && !crate::game::unit_types::unit_type_allows_command(kind, command) {
+                continue;
+            }
+            let mode = if workers {
+                0
+            } else if live {
+                1
+            } else {
+                scenario
+            };
             if matches!(mode, 2 | 3)
                 && !matches!(
                     s.wave_ai,
@@ -230,6 +258,20 @@ fn compare(version: SimulationVersion, strategic: bool) {
                 data.write_s(block).unwrap();
                 data.write_b(team).unwrap();
             }
+            if workers {
+                let mut body = world.enemies.get(&id).unwrap().clone();
+                assert_eq!(body.authority, UnitAuthority::DefaultAi);
+                body.authority = UnitAuthority::Command;
+                body.stored_order = Some(Box::new(fresh_command_order(id, command)));
+                let mut bytes = Vec::new();
+                write_unit_controller_sync(&mut bytes, Some(&world), &body).unwrap();
+                data.write_s(bytes.len() as i16).unwrap();
+                data.extend_from_slice(&bytes);
+                let saved = read_unit_controller(&mut std::io::Cursor::new(bytes), id).unwrap();
+                assert_eq!(saved.tag, 9);
+                apply_controller_snapshot(&world, id, saved);
+                finalize_controller_after_load(&world, id);
+            }
             data.write_i(selected.len() as i32).unwrap();
             for w in &selected {
                 data.write_b(w.index).unwrap();
@@ -270,7 +312,15 @@ fn compare(version: SimulationVersion, strategic: bool) {
                     let mut unit = world.enemies.get_mut(&id).unwrap();
                     tick_unit_statuses_with_floor(&mut unit, &world, 1.);
                 }
-                let detonate = if crawler {
+                let detonate = if workers {
+                    crate::network::simulation::simulate_allied_units(&world, &NOOP, 1.);
+                    assert_eq!(
+                        world.enemies.get(&id).unwrap().authority,
+                        UnitAuthority::Command
+                    );
+                    assert_eq!(world.unit_orders.get(&id).unwrap().command, command);
+                    false
+                } else if crawler {
                     // Include the normal support and motion passes. A pool
                     // becomes visible on the tick the chassis crosses a tile.
                     assert!(
@@ -364,7 +414,10 @@ fn compare(version: SimulationVersion, strategic: bool) {
         "wave controllers {} routes={routes} ticks={ticks} shots={shots} triggers={triggers}",
         version.name()
     );
-    let group = if strategic {
+    let group = if workers {
+        assert_eq!((routes, ticks, shots, triggers), (22, 10_560, 9_064, 0));
+        "wave-workers"
+    } else if strategic {
         assert_eq!((routes, ticks, shots, triggers), (110, 17_490, 13_600, 0));
         "wave-diversions"
     } else {

@@ -484,6 +484,9 @@ pub(in crate::network::combat) fn descending(
             steering::visuals(world, unit, None, dt);
             support::repair_work(world, out, unit, &order, dt, true);
         }
+        2 | 3 if crate::network::units::controller::builder_uses_wave_ai(world, unit.team) => {
+            wave::command_worker(world, out, None, unit, dt, true);
+        }
         2 | 3 => builder::descending_command(world, out, unit, order.command, dt),
         4 => miner::descending(world, out, unit, dt),
         _ => {

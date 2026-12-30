@@ -19,12 +19,14 @@ import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
  * high so the targets stay available for the movement and lock comparisons. */
 public final class CheckWaveAI {
     static int routes,ticks,shots,triggers,errors,crawling,drained;
-    static java.lang.reflect.Field target,fallback;
+    static java.lang.reflect.Field target,fallback,delegate;
     static int key(Teamc body){
         return body==null?-1:body instanceof Building b?b.pos():body.id();
     }
     static void trace(DataInputStream in)throws Exception{
         int kind=in.readShort(),id=in.readInt(),floor=in.readShort(),mode=in.readInt(),other=in.readInt();
+        int worker=mode>=16?mode-14:0;
+        if(worker!=0)mode=0;
         boolean live=mode==5;
         if(live)mode=1;
         Vars.world.setGenerating(true);
@@ -54,6 +56,7 @@ public final class CheckWaveAI {
             Vars.indexer.addIndex(tile);
             buildings.add(tile);
         }
+        byte[] controller=worker!=0?in.readNBytes(in.readUnsignedShort()):null;
         int[] mounts=new int[in.readInt()];
         for(int i=0;i<mounts.length;i++)mounts[i]=in.readUnsignedByte();
         int duration=in.readInt();
@@ -63,6 +66,13 @@ public final class CheckWaveAI {
         u.set(96f,207f);
         u.id=id;
         u.rotation=137f;
+        if(worker!=0){
+            if(u.isCommandable())throw new AssertionError("expected a wave controller");
+            try(var packet=new DataInputStream(new ByteArrayInputStream(controller))){
+                u.controller(mindustry.io.TypeIO.readController(arc.util.io.Reads.get(packet),u.controller()));
+                if(packet.read()!=-1)throw new AssertionError("trailing command");
+            }
+        }
         u.add();
         u.updateLastPosition();
         for(var m:u.mounts)m.reload=1_000_000f;
@@ -117,6 +127,15 @@ public final class CheckWaveAI {
                 preload.invoke(Vars.pathfinder,field);
             }
             var ai=(AIController)u.controller();
+            if(worker!=0){
+                if(!(ai instanceof CommandAI command) || command.currentCommand().id!=worker)
+                    throw new AssertionError("lost worker command "+u.type);
+                ai=(AIController)delegate.get(command);
+                if(!(ai instanceof BuilderAI))throw new AssertionError("missing BuilderAI "+u.type);
+                Object active=fallback.get(ai);
+                if(u.type.flying?!(active instanceof FlyingAI):!(active instanceof GroundAI))
+                    throw new AssertionError("unexpected fallback "+active+" for "+u.type);
+            }
             if(fallback.get(ai) instanceof AIController override)ai=override;
             ticks++;
             String diff=null;
@@ -189,6 +208,20 @@ public final class CheckWaveAI {
         fallback=AIController.class.getDeclaredField("fallback");
         target.setAccessible(true);
         fallback.setAccessible(true);
+        delegate=CommandAI.class.getDeclaredField("commandController");
+        delegate.setAccessible(true);
+    }
+
+    static void workers(String folder)throws Exception{
+        int old=routes,steps=ticks,prior=shots,bodies=CheckUnitFocus.samples;
+        var file=Path.of(folder,"wave-workers-"+Version.buildString()+".bin");
+        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))){
+            while(in.available()>0)trace(in);
+        }
+        if(errors>0 || routes-old!=22 || ticks-steps!=10560 || shots-prior!=9064 || CheckUnitFocus.samples-bodies!=396)
+            throw new AssertionError(errors+" saved worker routes differ out of "+(routes-old));
+        System.out.println("Worker routes="+(routes-old)+" ticks="+(ticks-steps)+" shots="+(shots-prior)+
+            " sync="+(CheckUnitFocus.samples-bodies));
     }
 
     static void diversions(String folder)throws Exception{
@@ -211,5 +244,6 @@ public final class CheckWaveAI {
         if(errors>0)throw new AssertionError(errors+" routes differ out of "+routes);
         System.out.println("OK wave AI build="+Version.buildString()+" routes="+routes+" ticks="+ticks+" shots="+shots+" triggers="+triggers+" crawler-steps="+crawling+" consumed-pool-samples="+drained+" weapon-sensors="+(3*ticks)+" sync="+CheckUnitFocus.samples);
         diversions(args[0]);
+        workers(args[0]);
     }
 }

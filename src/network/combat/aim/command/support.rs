@@ -144,6 +144,10 @@ pub(crate) fn work_command(world: &DynamicWorld, u: &EnemyUnit, command: u8) {
         .entry(u.id)
         .or_insert_with(|| crate::state::weapons::Armament::new(u.unit_type));
     w.work_command = Some(command);
+    // A fresh BuilderAI does not inherit the old delegate's flight target.
+    if matches!(command, 2 | 3) {
+        w.guidance = Default::default();
+    }
     w.tracking = Tracking {
         scan_time: now - phase,
         ..Default::default()

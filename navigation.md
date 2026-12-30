@@ -1964,6 +1964,12 @@ the two internal BlockUnit types have no independent record. The other
 272 cases include mount controls, command defaults and abilities.
 [CheckWaveAI](tools/inspect/CheckWaveAI.java) then follows the unit-level
 aim and firing state for 77,347 ticks, including Crawler's final trigger.
+A separate trace installs saved rebuild and assist orders on all eleven
+eligible wave-team types. The outer controller stays CommandAI. Its
+BuilderAI delegate can use FlyingAI or GroundAI according to the chassis,
+including FlyingAI for Oct. The probe compares 10,560 ticks, 9,064 mount
+fire requests and 396 complete unit records across 22 routes. The stock
+sector 20 has seven Poly units with this kind of rebuild order.
 It also sends 11 unit types along 110 routes with randomized strategic
 orders or a neutral core. The 17,490 additional ticks check movement,
 aim, 13,600 mount firing requests and 770 full sync records.

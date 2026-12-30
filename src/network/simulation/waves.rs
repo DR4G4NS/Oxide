@@ -159,6 +159,7 @@ fn run(
                     unit,
                     super::units::Slot::Live,
                     &mut landings,
+                    Some(&mut lanes),
                 );
                 was_logic
             }

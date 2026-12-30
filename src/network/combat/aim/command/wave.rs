@@ -148,7 +148,7 @@ pub(crate) fn drive(
     // The physical worker can still have a plan after LogicAI unbinds.
     // BuilderAI and falling bodies already advanced it on their own turn.
     crate::network::simulation::units::builder::passive_work(world, out, &mut u, dt);
-    update(world, out, lanes, &mut u, dt, false)
+    update(world, out, lanes, &mut u, dt, false, None)
 }
 
 /// The native save restores the provider even when the aircraft has
@@ -164,7 +164,7 @@ pub(super) fn descending(world: &DynamicWorld, out: &dyn FrameEmit, u: &mut Enem
             crate::network::simulation::units::builder::descending(world, out, u, dt);
         }
         WaveAI::Flying | WaveAI::FlyingFollow | WaveAI::Defender | WaveAI::Builder => {
-            update(world, out, &mut Lanes::new(world), u, dt, true);
+            update(world, out, &mut Lanes::new(world), u, dt, true, None);
         }
         WaveAI::Cargo => {
             steering::visuals(world, u, None, dt);
@@ -175,6 +175,33 @@ pub(super) fn descending(world: &DynamicWorld, out: &dyn FrameEmit, u: &mut Enem
     }
 }
 
+/// A saved CommandAI may still delegate to BuilderAI on the wave team.
+/// Its fallback depends on flight capability, even for an Oct whose
+/// normal wave provider is DefenderAI. Keep the outer command intact.
+pub(crate) fn command_worker(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    lanes: Option<&mut Lanes>,
+    unit: &mut EnemyUnit,
+    dt: f32,
+    descending: bool,
+) {
+    let ai = if crate::game::content::unit_movement(unit.unit_type).flying {
+        WaveAI::Flying
+    } else {
+        WaveAI::Ground
+    };
+    let mut local;
+    let lanes = match lanes {
+        Some(lanes) => lanes,
+        None => {
+            local = Lanes::new(world);
+            &mut local
+        }
+    };
+    update(world, out, lanes, unit, dt, descending, Some(ai));
+}
+
 fn update(
     world: &DynamicWorld,
     out: &dyn FrameEmit,
@@ -182,11 +209,12 @@ fn update(
     u: &mut EnemyUnit,
     dt: f32,
     descending: bool,
+    fallback: Option<WaveAI>,
 ) -> bool {
     let Some(stats) = unit_stats(u.unit_type) else {
         return false;
     };
-    let ai = match stats.wave_ai {
+    let ai = match fallback.unwrap_or(stats.wave_ai) {
         WaveAI::Cargo | WaveAI::Assembler | WaveAI::Missile | WaveAI::No => return false,
         WaveAI::FlyingFollow if lanes.pvp || lanes.wave_team != u.team => WaveAI::Flying,
         WaveAI::Builder => WaveAI::Flying,
@@ -204,7 +232,7 @@ fn update(
         tracking = Tracking {
             // A BuilderAI creates its fallback on the first update. Its
             // search interval starts there, even late in a running match.
-            scan_time: if stats.wave_ai == WaveAI::Builder {
+            scan_time: if fallback.is_some() || stats.wave_ai == WaveAI::Builder {
                 let mut effects = world.game_state.extras.destruction.lock();
                 let phase = effects.rand.next_float() * 40.;
                 effects.rand.next_float();
