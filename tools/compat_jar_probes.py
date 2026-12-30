@@ -884,6 +884,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
             f"limited={60 if target.build == '160.9' else 0}")
         fixture_probe(jar_path, tmp_path, "OXIDE_ADMIN_FIXTURES", [
             "name_filters_match_raw_packet_names_across_reload",
+            "name_patterns_preserve_raw_spelling_and_ascii_case_in_unicode_classes",
         ], "CheckNameBans", f"OK name bans build={target.build} checks=570 banned=58")
         fixture_probe(jar_path, tmp_path, "OXIDE_BELTS_FIXTURES", [
             "conveyor_push_tracks_mass_drag_lateral_offsets_clogs_and_waking",

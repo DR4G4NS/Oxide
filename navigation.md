@@ -439,6 +439,18 @@ checks 578 commands and 1,106 recipients. [CheckVotes](tools/inspect/CheckVotes.
 checks 63 ballots and attempted starts, including 154 commands, 30 private
 replies, 249 announcements, 12 kicks and 51 timeouts.
 
+[CheckNameBans](tools/inspect/CheckNameBans.java) submits 570 raw name
+checks and a second table of 80 patterns against 120 names. The second
+table compares all 9,600 decisions, including 1,324 matches. It separates
+ASCII case folding and predefined character classes from Unicode dots,
+word boundaries, line endings, quoted literals and scoped flags. Rust runs
+each pattern before and after an administration file reload. The stored
+spelling is also the key for removal. A filter that exceeded the compilation
+budget only after expansion can still load with its legacy matcher.
+Run `cargo test --locked --lib administration::names:: -- --test-threads=1`.
+The operator test in `tools/smoke/smoke_rules.py` checks a quoted ban and
+the rejection on reconnect.
+
 Run `python3 tools/smoke/smoke_votes.py 6615 --official` to exercise
 each desktop client against Oxide and its dedicated JAR. Three players
 check two help pages, a duplicate name and a vote. Lowering the limit

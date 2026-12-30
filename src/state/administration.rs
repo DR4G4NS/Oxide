@@ -152,7 +152,7 @@ pub struct Administration {
     pub banned_uuids: Arc<DashSet<String>>,
     /// Preserve literal entries written before the console accepted regexes.
     pub banned_names: Arc<DashSet<String>>,
-    name_patterns: Arc<RwLock<Vec<regex::Regex>>>,
+    name_patterns: Arc<RwLock<Vec<names::NameFilter>>>,
     pub dos_banned_ips: Arc<DashSet<String>>,
     pub subnet_bans: Arc<DashSet<String>>,
     pub whitelist: Arc<DashSet<String>>,

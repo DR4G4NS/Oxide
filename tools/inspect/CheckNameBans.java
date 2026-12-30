@@ -1,5 +1,8 @@
 import arc.Core;
 import arc.Settings;
+import java.io.DataInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import mindustry.Vars;
@@ -8,6 +11,42 @@ import mindustry.net.Administration;
 
 /** Cross-check raw connection names before any normalization by the server. */
 public final class CheckNameBans {
+    static String text(DataInputStream in) throws IOException {
+        return new String(in.readNBytes(in.readInt()), StandardCharsets.UTF_8);
+    }
+
+    static void cases(Path folder, Administration admin) throws IOException {
+        int patterns = 0, checks = 0, matched = 0, differences = 0;
+        try (var in = new DataInputStream(Files.newInputStream(folder.resolve("patterns.bin")))) {
+            String[] names = new String[in.readInt()];
+            for (int i = 0; i < names.length; i++) names[i] = text(in);
+            while (in.available() > 0) {
+                String pattern = text(in);
+                admin.bannedNames.clear();
+                admin.addNameBan(pattern);
+                patterns++;
+                for (String name : names) {
+                    boolean expected = in.readBoolean();
+                    boolean actual = admin.isNameBanned(name);
+                    if (expected != actual) {
+                        if (differences < 36) {
+                            System.err.println("pattern=" + pattern + " codepoints=" +
+                                java.util.Arrays.toString(name.codePoints().toArray()) +
+                                " JAR=" + actual);
+                        }
+                        differences++;
+                    }
+                    checks++;
+                    if (actual) matched++;
+                }
+            }
+        }
+        if (patterns != 80 || checks != 9600 || matched != 1324 || differences != 0)
+            throw new AssertionError(patterns + " patterns, " + checks + " checks, " + matched
+                + " matches, " + differences + " pattern mismatches");
+        System.out.println("OK pattern classes=" + patterns + " checks=" + checks + " matches=" + matched);
+    }
+
     public static void main(String[] args) throws Exception {
         Version.init();
         Vars.headless = true;
@@ -32,6 +71,7 @@ public final class CheckNameBans {
             if (banned) matched++;
         }
         if (errors > 0) throw new AssertionError(errors + " mismatches");
+        cases(Path.of(args[0]), admin);
         System.out.println("OK name bans build=" + Version.buildString()
             + " checks=" + checked + " banned=" + matched);
     }

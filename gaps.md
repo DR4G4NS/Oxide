@@ -23,6 +23,15 @@ A line may contain up to 65,536 bytes including its terminator. Oxide
 disconnects consumers that fall behind the bounded console output queue.
 The bleeding-edge JAR updater (`autoUpdate`) does not run in Oxide.
 
+### Console name filters
+
+The [name matcher](src/state/administration/names/pattern.rs) uses the
+finite automaton in Rust's regex crate. The
+[comparison](tools/inspect/CheckNameBans.java) covers common flags,
+classes and escapes. Java expressions with lookaround or backreferences
+are unsupported. Additional Unicode properties, inline flags and
+boundaries outside the tested set can differ between engines.
+
 ### Discovery requests on 160.5
 
 [CheckDiscovery](tools/inspect/CheckDiscovery.java) observes six replies

@@ -139,7 +139,7 @@ def check_operator_commands(binary, trial, clients, port):
         send("config desc off")
         wait_ready(server, log, "desc set to off.")
         reconnect("return", "ok reconnect=true")
-        name_pattern = r"^OXIDE-160\.[59]$"
+        name_pattern = r"^\QOXIDE-160.\E[59]$"
         send(f"name-ban add {name_pattern}")
         wait_ready(server, log, "Banned names by regex")
         reconnect("banned", "SMOKE_OK rejected client={build} reason=banned")
