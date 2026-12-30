@@ -6,6 +6,9 @@ use crate::game::campaign::{
     tree::{self, Node, Objective},
 };
 
+mod funding;
+use funding::Funding;
+
 pub(crate) struct Payment {
     pub spent: Stock,
     pub finished: bool,
@@ -77,46 +80,6 @@ impl Campaign {
         Some(name)
     }
 
-    fn contribute(&mut self, planet: &str, active: &str, item: usize, requested: i32) -> i32 {
-        if requested <= 0 {
-            return 0;
-        }
-        let mut donors: Vec<_> =
-            self.bases
-                .iter_mut()
-                .filter_map(|(key, base)| {
-                    let (p, sector) = playable(key)?;
-                    (p == planet && base.available(key == active) && base.amount(item) > 0)
-                        .then_some((key == active, sector, base))
-                })
-                .collect();
-        // Stable sector indices break a rounding tie between off-map bases.
-        donors.sort_unstable_by_key(|(current, id, _)| (*current, *id));
-        let off_map = donors
-            .iter()
-            .filter(|(active, _, _)| !*active)
-            .map(|(_, _, s)| i64::from(s.amount(item)))
-            .sum::<i64>();
-        let mut remaining = requested;
-        for (current, _, base) in donors {
-            let have = base.amount(item);
-            let share = if current || i64::from(requested) >= off_map {
-                have
-            } else {
-                (f64::from(requested) / off_map as f64 * f64::from(have)).ceil() as i32
-            };
-            let used = remaining.min(share).min(have);
-            if used > 0 {
-                base.adjust(item, -used);
-            }
-            remaining -= used;
-            if remaining == 0 {
-                break;
-            }
-        }
-        requested - remaining
-    }
-
     pub fn research(&mut self, active: &str, name: &str) -> Result<Payment> {
         let (planet, _) = playable(active).ok_or_else(|| invalid("no campaign planet"))?;
         let node = tree::find(planet, name)
@@ -134,8 +97,11 @@ impl Campaign {
         let mut paid = self.paid.remove(&key).unwrap_or_default();
         let mut spent = Stock::default();
         let mut finished = true;
+        // A JVM's sector identities never enter saves or the wire. Use
+        // stable sector indices for local purchases across restarts.
+        let mut funding = Funding::new(self, planet, active, i32::from);
         for &(item, amount) in &node.required {
-            let used = self.contribute(planet, active, item, amount - paid[item]);
+            let used = funding.contribute(item, amount - paid[item]);
             paid[item] += used;
             spent[item] += used;
             finished &= paid[item] >= amount;

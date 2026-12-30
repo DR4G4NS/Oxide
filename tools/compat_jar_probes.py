@@ -780,6 +780,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "planet_difficulties_and_rule_packets_match_official_campaign_options",
             "only_campaign_owners_discover_produced_items_and_dumped_liquids",
         ], "CheckCampaign", f"OK campaign build={target.build} presets=285 maps=95 caps=570 packets=375 payments=8 items=326 completions=6 production=1920 syncs=16 options=640")
+        fixture_probe(jar_path, tmp_path, "OXIDE_FUNDING_FIXTURES", [
+            "research_funding_replays_sector_tables_and_balances_on_both_planets",
+        ], "CheckResearchFunding", f"OK research funding build={target.build} cases=248 balances=21176",
+            readback_key="OXIDE_FUNDING_READBACK")
         fixture_probe(jar_path, tmp_path, "OXIDE_TREE_FIXTURES", [
             "campaign_research_progresses_through_both_planets_with_partial_payments",
         ], "CheckResearchTree", f"OK research tree build={target.build} visits=46 captures=46 projects=282 payments=1027 items=5238101 checks=433875")

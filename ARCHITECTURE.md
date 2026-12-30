@@ -521,6 +521,13 @@ clamps the affected slots, and a return clamps the entire balance to the
 current core capacity. A production turn also clamps zero-rate slots once
 the sector has taken a production sample. Attacked sectors skip production.
 
+[Research funding](src/state/campaign/research/funding.rs) builds one donor
+table per purchase in numeric sector order. It includes every available
+base on the planet, even empty bases. Arc's table traversal determines
+which proportional shares, rounded up, fit in the remaining bill. The
+active core pays last. Stable sector indices stand in for JVM identity
+hashes across process restarts. Existing payments keep their saved balances.
+
 [Launch payloads](src/state/launch.rs) are world entities (class 15).
 The MSAV and initial NetworkIO streams use [one codec](src/engine/msav_roundtrip/launch.rs).
 The host JSON also stores the transient smoke timer. During a live sector

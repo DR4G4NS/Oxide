@@ -111,7 +111,9 @@ match the compared rates and import cooldowns.
 congestion, the last free slot, overflow, payments and departure.
 A normal multiplayer `host` command starts a standalone match.
 
-[Research](tools/inspect/CheckCampaign.java) draws from unfrozen off-map
-bases first. When rounding changes which of several bases pays the final
-item, Java's ObjectMap uses identity hashes. Oxide uses ascending sector
-indices. The total charge and eligibility match in the compared cases.
+[Research funding](tools/inspect/CheckResearchFunding.java) draws from
+unfrozen off-map bases first. Even empty bases affect the order of rounded
+charges. With the same sector hashes, the order and all 21,176 balances
+agree in each JAR. JVM identities are absent from saves and network
+messages. Oxide uses sector indices as stable hash inputs, so which base
+pays the last items can differ between hosts.

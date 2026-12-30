@@ -2646,6 +2646,16 @@ objectives over 1,920 ticks with 16 complete block snapshots. The
 per-tick refund samples across five sets of campaign unlocks, including a
 material discovered while reversing a build. Regenerate the node table with `InspectCampaign research`.
 
+[CheckResearchFunding](tools/inspect/CheckResearchFunding.java) exercises
+248 payments on both planets with up to 272 sectors. The cases straddle
+the three table growth thresholds and mix frozen, lost, overfull and empty
+bases. The [Rust replay](src/state/campaign/research/funding/tests.rs) uses
+only the sector hashes from that JVM to compute the traversal. It checks
+18,008 keys, the total paid and all 21,176 balances per JAR. In a standalone
+game the hash input is the stable sector index. The restart test covers
+a collision at the last slot that changes which base pays a single item.
+Run `cargo test --locked --lib campaign::research::funding -- --test-threads=1`.
+
 [CheckResearchTree](tools/inspect/CheckResearchTree.java) starts with Ground
 Zero, continues on Onset and checks all 375 nodes after each action. The
 inputs are 46 visits, their captures, item and liquid discoveries and
