@@ -113,6 +113,11 @@ the death flag is clear. A restored hull that recovers above zero before
 another kill finishes its turn in the same slot and resumes live updates
 on the next frame.
 
+The core ship uses the same status pass. On a lethal hit its falling body
+keeps the resulting health, including overkill or a later heal. The profile
+waits for respawn with zero health. Only an in-progress group turn advances
+the newly killed ship immediately, with the status pass already consumed.
+
 A restored aircraft can enter a payload building during its descent.
 [Selection](src/network/economy/factories/pilot.rs) removes the aircraft
 from the falling group and checks the receiver generation again. If that

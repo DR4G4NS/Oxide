@@ -45,7 +45,13 @@ impl<'a> StatusTicks<'a> {
         } = *self;
         let Some(mut unit) = world.enemies.get_mut(&id) else {
             if live {
-                self.changed |= crate::network::combat::avatar::tick_status(world, out, id, dt);
+                let (changed, killed) =
+                    crate::network::combat::avatar::tick_status(world, out, id, dt);
+                self.changed |= changed;
+                if let Some(kind) = killed {
+                    crate::network::combat::finish_fatal_turn(world, out, id, kind, 1., dt);
+                    return false;
+                }
             }
             return true;
         };

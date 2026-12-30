@@ -282,27 +282,68 @@ pub(crate) fn damage_player(
         world.persistence_dirty.store(true, Ordering::Relaxed);
         return true;
     }
+    apply_core_hit(
+        world,
+        out,
+        player_id,
+        CoreHit::Direct {
+            damage,
+            status_effect,
+            status_duration,
+        },
+    )
+}
+
+pub(super) enum CoreHit {
+    Direct {
+        damage: f32,
+        status_effect: i16,
+        status_duration: f32,
+    },
+    /// The complete status list already ran, including possible later heals.
+    LethalStatus,
+}
+
+pub(super) fn apply_core_hit(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    player_id: i32,
+    hit: CoreHit,
+) -> bool {
     let Some(mut player) = world.players.get_mut(&player_id) else {
         return false;
     };
     if player.dead {
         return false;
     }
-    let absorbed = player.shield.max(0.).min(damage);
-    player.shield -= absorbed;
-    player.health = (player.health - (damage - absorbed)).max(0.0);
-    if status_effect >= 0 && status_duration > 0.0 {
-        // A6: players also carry the StatusEntry collection; the legacy
-        // fields mirror the first entry (apply_status).
-        crate::network::units::apply_status_in_world(
-            &mut *player,
-            world,
-            status_effect,
-            status_duration,
-        );
-    }
-    let died = player.health <= 0.0;
+    let died = if let CoreHit::Direct {
+        damage,
+        status_effect,
+        status_duration,
+    } = hit
+    {
+        let absorbed = player.shield.max(0.).min(damage);
+        player.shield -= absorbed;
+        player.health -= damage - absorbed;
+        if status_effect >= 0 && status_duration > 0.0 {
+            // A6: players also carry the StatusEntry collection; the legacy
+            // fields mirror the first entry (apply_status).
+            crate::network::units::apply_status_in_world(
+                &mut *player,
+                world,
+                status_effect,
+                status_duration,
+            );
+        }
+        player.health <= 0.0
+    } else {
+        true
+    };
+    // Only the disposable body carries overkill or post-mortem healing.
+    // The respawn profile and its final reliable snapshot remain at zero.
+    let body_health = player.health;
     let final_session = if died {
+        player.health = 0.;
         player.dead = true;
         player.respawn_timer = crate::network::units::respawn::DELAY;
         // Send the final body with an empty item stack and the intact
@@ -338,7 +379,8 @@ pub(crate) fn damage_player(
         }
         announce_death(out, unit_id);
         if let Some(session) = final_session.filter(|s| s.controlled_unit == ControlledUnit::Core) {
-            if let Some(body) = super::avatar::body_for(world, &session, profile.clone()) {
+            if let Some(mut body) = super::avatar::body_for(world, &session, profile.clone()) {
+                body.health = body_health;
                 super::destruction::avatar_death(world, out, &body);
             }
         }
@@ -1705,7 +1747,7 @@ pub(crate) fn finish_player_combat(
     let ids: Vec<_> = world.players.iter().map(|player| *player.key()).collect();
     for id in ids {
         if standalone || !world.unit_group_order.lock().contains(&id) {
-            changed |= super::avatar::tick_status(world, out, id, delta_ticks);
+            changed |= super::avatar::tick_status(world, out, id, delta_ticks).0;
         }
         if world.players.get(&id).is_some_and(|p| p.dead) {
             changed |= crate::network::units::respawn::advance(world, out, id, delta_ticks);

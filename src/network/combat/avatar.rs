@@ -134,31 +134,37 @@ pub(crate) fn update(
 
 /// A possessed unit already has its own status pass. A fatal effect on
 /// a core ship uses the normal death path after releasing the player guard.
-pub(crate) fn tick_status(world: &DynamicWorld, out: &dyn FrameEmit, id: i32, dt: f32) -> bool {
+pub(crate) fn tick_status(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    id: i32,
+    dt: f32,
+) -> (bool, Option<i16>) {
     use crate::network::units::{status_kind, StatusContainer};
     if world
         .player_sessions
         .get(&id)
         .is_some_and(|s| s.controlled_unit != ControlledUnit::Core)
     {
-        return false;
+        return (false, None);
     }
     let Some(mut current) = world
         .players
         .get_mut(&id)
         .filter(|p| !p.dead && (p.status_effect >= 0 || !p.statuses.is_empty()))
     else {
-        return false;
+        return (false, None);
     };
     let kind = status_kind(&*current, world);
     let rule = super::unit_health_rule(world, current.team);
-    let changed = current.tick_statuses_scaled(dt, kind, rule);
-    let fatal = current.health <= 0.;
+    let status = current.tick_status_damage(dt, kind, rule);
+    let fatal = status.lethal || current.health <= 0.;
     drop(current);
-    if fatal {
-        super::damage_player(world, out, id, 0., -1, 0.);
+    if fatal && super::damage::apply_core_hit(world, out, id, super::damage::CoreHit::LethalStatus)
+    {
+        return (true, Some(kind));
     }
-    changed || fatal
+    (status.changed, None)
 }
 
 pub(super) fn targetable(kind: i16, loaded: bool) -> bool {

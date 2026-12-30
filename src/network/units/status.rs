@@ -176,6 +176,7 @@ pub(crate) trait StatusContainer {
         self.tick_statuses_scaled(delta, self.unit_type_id(), 1.)
     }
 
+    #[cfg(test)]
     fn tick_statuses_scaled(&mut self, delta: f32, kind: i16, rule: f32) -> bool {
         self.tick_status_damage(delta, kind, rule).changed
     }

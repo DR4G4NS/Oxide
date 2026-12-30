@@ -1578,6 +1578,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "processor_entry_suspends_the_native_fall_until_payload_discharge",
         ], "CheckFallingFreight", f"OK falling freight build={target.build} cases=45 samples=2250")
         fixture_probe(jar_path, tmp_path, "OXIDE_FALL_EFFECTS", [
+            "status_deaths_retire_core_ships_once_even_after_a_later_heal",
             "falling_statuses_expire_damage_heal_and_preserve_order_through_restart",
         ], "CheckFallingEffects", f"OK falling effects build={target.build} cases=78")
         fixture_probe(jar_path, tmp_path, "OXIDE_FALL_LOADER", [

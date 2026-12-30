@@ -1726,6 +1726,14 @@ the Oct's field regeneration on that turn. Rust repeats all cases through
 JSON restarts before ticks 6, 23 and 41. Run `cargo test --locked --lib
 wrecks::restart::effects -- --test-threads=1`.
 
+The same probe runs [CheckCoreEffects](tools/inspect/CheckCoreEffects.java)
+with a registered pilot and the six core ships. Seven damage sequences
+per hull cover shields, effect order and direct hits. The four JARs each
+check 2,520 turns, 2,388 visible bodies, 30 deaths and 30 removals before
+any respawn. Rust checks each unit ID for duplicates and the dead profile
+for zero health. Run `cargo test --locked --lib avatar_status_tests --
+--test-threads=1`.
+
 [CheckFallingFreight](tools/inspect/CheckFallingFreight.java) compares
 45 descents across nine types. A privileged processor still has a reference
 after a kill. Normal `payTake` and `payDrop` require an active controller.

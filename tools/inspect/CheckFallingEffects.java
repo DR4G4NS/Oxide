@@ -110,6 +110,7 @@ final class CheckFallingEffects {
         Vars.collisions=new mindustry.entities.EntityCollisions();
         Vars.unitPhysics=new mindustry.async.PhysicsProcess();
         new CheckFallingEffects().run(dir);
+        CheckCoreEffects.run(dir);
         System.out.println("OK falling effects build="+Version.buildString()+" cases=78");
     }
 }

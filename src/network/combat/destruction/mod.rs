@@ -175,7 +175,7 @@ pub(super) fn unit_death(
 }
 
 pub(super) fn avatar_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUnit) {
-    if !fall(world, out, unit, true, unit.health.min(0.)) {
+    if !fall(world, out, unit, true, unit.health) {
         world.release_unit_slot(unit.id);
     }
 }
