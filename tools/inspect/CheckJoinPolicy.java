@@ -95,6 +95,30 @@ public final class CheckJoinPolicy {
         records+=record.timesJoined;
         cases++;
     }
+    // Fixtures omit identity mappings. Check every changed key and, on
+    // the reference JVM, every unchanged one. Newer JDKs add case pairs.
+    static void casePairs(Path dir)throws Exception{
+        try(var in = new DataInputStream(Files.newInputStream(dir.resolve("case-pairs.bin")))){
+            int next = in.readInt(), changes = 0;
+            for(int code = 0; code <= Character.MAX_CODE_POINT; code++){
+                if(code >= 0xd800 && code <= 0xdfff) continue;
+                int folded = code;
+                if(code == next){
+                    folded = in.readInt();
+                    if(!Character.toString(code).equalsIgnoreCase(Character.toString(folded)))
+                        throw new AssertionError("case mismatch at " + code);
+                    changes++;
+                    next = in.available() == 0 ? -1 : in.readInt();
+                }
+                if(Runtime.version().feature() == 17 &&
+                    Character.toLowerCase(Character.toUpperCase(code)) != folded)
+                    throw new AssertionError("unexpected name key at " + code);
+            }
+            CheckRoundState.eq("end of case pairs", -1, next);
+            CheckRoundState.eq("changed keys", 1416, changes);
+        }
+    }
+
     static void names(Path dir)throws Exception{
         headless = true;
         Config.whitelist.set(false);
@@ -143,6 +167,7 @@ public final class CheckJoinPolicy {
         try(var in=new DataInputStream(Files.newInputStream(folder.resolve("admission.bin")))){
             while(in.available()>0)trial(in);
         }
+        casePairs(folder);
         names(folder);
         System.out.println("OK admission build="+Version.buildString()+" cases="+cases+" streams="+welcomes+
             " notices="+notices+" custom="+custom+" joins="+records);
