@@ -263,3 +263,61 @@ fn map_objectives_and_campaign_statistics_follow_event_teams_across_sector_visit
         std::fs::write(std::path::Path::new(&path).join("game-counters.bin"), data).unwrap();
     }
 }
+
+#[test]
+fn ai_finishing_a_site_counts_once_per_map_and_planet_even_outside_visibility() {
+    use crate::network::{
+        buildings::construction::{construct_block_id, work::Site},
+        simulation::units::finish_ai_reconstruction,
+    };
+    for (sector, planet, block) in [
+        ("serpulo-170", "serpulo", 216),
+        ("erekir-10", "erekir", 235),
+    ] {
+        let w = scenario(6, 1);
+        campaign::test_base(&w, sector);
+        *w.game_state.map_name.write() = sector.to_owned();
+        let mut expected = w.game_state.extras.destruction.lock().rand.clone();
+        {
+            let mut rules = w.wave_rules.write();
+            rules.default_team = 1;
+            rules.planet = planet.to_owned();
+            rules.fog = true;
+        }
+        for (x, team) in [(35, 1), (43, 2)] {
+            let position = (x << 16) | 40;
+            place(&w, position, construct_block_id(block), team);
+            w.tiles.get_mut(&position).unwrap().stored_amount = i32::from(block);
+            let site = || Site {
+                position,
+                block,
+                rotation: 0,
+                team,
+                config: vec![0],
+                occupied: vec![position],
+            };
+            let first = finish_ai_reconstruction(&w, &NOOP, 191001, site());
+            assert!(first);
+            assert!(!finish_ai_reconstruction(&w, &NOOP, 191001, site()));
+            if team == 1 {
+                assert_eq!(
+                    w.game_state
+                        .extras
+                        .destruction
+                        .lock()
+                        .rand
+                        .clone()
+                        .next_long(),
+                    expected.next_long()
+                );
+            }
+            checkpoint(&w);
+            let stats = w.game_state.game_stats.read();
+            assert_eq!(stats.buildings_built, 1);
+            assert_eq!(stats.placed_block_count, [(block, 1)]);
+            drop(stats);
+            let campaign = w.game_state.extras.campaign.lock();
+            assert_eq!(campaign.statistics[planet].buildings_built[&block], 1);
+        }
+    }
+}

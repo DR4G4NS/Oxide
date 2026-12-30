@@ -1750,6 +1750,33 @@ fn player_plan_work(
     }
 }
 
+/// A successful ConstructFinish runs the visible placement effect
+/// before the build objective and campaign counters. Core upgrades and
+/// repairs have their own events and do not reach this effect.
+pub(crate) fn placed_block(
+    world: &DynamicWorld,
+    builder: BuilderRef,
+    team: u8,
+    position: i32,
+    block: i16,
+) {
+    if !crate::network::fog::applies(&world.wave_rules.read(), team)
+        || world.strategy.fog.read().visible(
+            team,
+            (position >> 16) as f32 * 8.,
+            position as i16 as f32 * 8.,
+        )
+    {
+        world
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .placement_pitch(Instant::now());
+    }
+    build_end(world, builder, team, block, false);
+}
+
 pub(crate) fn finish_pending_build(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
@@ -1886,7 +1913,7 @@ fn finish_pending_build_as(
         config: final_config,
     };
     let payload = encode_construct_finish(by, &plan, pending.rotation, pending.team)?;
-    build_end(world, by, pending.team, pending.block, false);
+    placed_block(world, by, pending.team, pending.position, pending.block);
     cores::register(world, pending.team, pending.position, pending.block);
     out.broadcast_critical(frame_generated_packet(
         CONSTRUCT_FINISH_PACKET_ID,

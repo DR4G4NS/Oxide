@@ -194,10 +194,26 @@ pub(crate) struct Destruction {
     pub lost_cores: Vec<CoreLoss>,
     pub core_hits: std::collections::BTreeMap<i32, CoreAttacker>,
     pub rand: ArcRand,
+    // Visible construction shares the generator even on a headless
+    // server. The audio throttle uses elapsed real time across pauses.
+    last_placement: Option<std::time::Instant>,
     pub next_lightning: i32,
 }
 
 impl Destruction {
+    pub(crate) fn placement_pitch(&mut self, now: std::time::Instant) {
+        let gap = self
+            .last_placement
+            .map(|last| now.saturating_duration_since(last).as_millis());
+        if gap.is_some_and(|ms| ms < 32) {
+            return;
+        }
+        self.last_placement = Some(now);
+        if gap.is_none_or(|ms| ms >= 480) {
+            self.rand.next_float();
+        }
+    }
+
     /// Collision code uses only `wrecks` to exclude the current body.
     pub(crate) fn visible_falls(&self) -> impl Iterator<Item = &Wreck> {
         self.wrecks.iter().chain(self.updating.iter())
@@ -232,6 +248,7 @@ impl Default for Destruction {
             lost_cores: Vec::new(),
             core_hits: Default::default(),
             rand: ArcRand::new(rand::random()),
+            last_placement: None,
             next_lightning: 0,
         }
     }
@@ -254,4 +271,37 @@ fn retired_bullets_are_reused_in_reverse_order_only_on_the_following_frame() {
         assert_eq!(pool.take(), [i as f32; 3]);
     }
     assert_eq!(pool.take(), [0.; 3]);
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::*;
+
+    #[test]
+    fn visible_construction_uses_wall_time_for_the_shared_random_stream() {
+        let mut sample = Destruction::default();
+        let mut expected = sample.rand.clone();
+        let origin = std::time::Instant::now();
+        for (at, draw) in [
+            (0, true),
+            (0, false),
+            (31, false),
+            (480, true),
+            (512, false),
+            (991, false),
+            (1022, false),
+            (1471, true),
+            (1952, true),
+        ] {
+            sample.placement_pitch(origin + std::time::Duration::from_millis(at));
+            if draw {
+                expected.next_float();
+            }
+            assert_eq!(
+                sample.rand.clone().next_long(),
+                expected.clone().next_long(),
+                "at {at}"
+            );
+        }
+    }
 }

@@ -488,6 +488,8 @@ pub(crate) fn finish_ai_reconstruction(
         .map(|tile| tile.config.clone())
         .unwrap_or(config);
     invalidate_navigation_for_block(world, block);
+    let builder_id = builder_id.into();
+    crate::network::buildings::construction::placed_block(world, builder_id, team, position, block);
     if let Ok(payload) =
         encode_construct_finish_for_unit(builder_id, position, block, rotation, team, &final_config)
     {

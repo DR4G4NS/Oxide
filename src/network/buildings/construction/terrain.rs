@@ -169,7 +169,7 @@ pub(super) fn place(
     // still be a building on top of a replaced floor or overlay.
     let placed = effective_block(world, pos);
     crate::network::buildings::plans::placed(world, team, pos, placed);
-    super::build_end(world, builder, team, placed, false);
+    super::placed_block(world, builder, team, pos, placed);
     out.broadcast_critical(begin);
     Ok(())
 }
