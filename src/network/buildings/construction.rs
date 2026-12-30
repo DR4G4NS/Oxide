@@ -1291,10 +1291,13 @@ pub(crate) fn collision_block(world: &DynamicWorld, position: i32) -> Option<(i1
     project_at(world, position, |t| (t.block, t.check_solid()))
 }
 
-pub(super) fn project_at<T>(
+/// Read a projection of the live building at a cell or footprint proxy.
+/// The callback runs under a tile guard and must only inspect its argument
+/// and copied values. Look up other cells after this function returns.
+pub(crate) fn project_at<T>(
     world: &DynamicWorld,
     position: i32,
-    project: fn(&DynamicTile) -> T,
+    project: impl Fn(&DynamicTile) -> T,
 ) -> Option<T> {
     if let Some(tile) = world.tiles.get(&position) {
         return Some(project(tile.value()));

@@ -4,7 +4,7 @@
 //! de-collided wrapper (the authoritative is_power_node lives in
 //! buildings::power).
 
-use crate::network::buildings::construction::dynamic_at;
+use crate::network::buildings::construction::{dynamic_at, project_at};
 use crate::network::buildings::power as power_nodes;
 use crate::network::buildings::snapshot::*;
 use crate::network::economy::spec::{
@@ -673,23 +673,25 @@ pub(crate) fn beam_target(
             break;
         }
         let position = (x << 16) | (y as u16 as i32);
-        let dynamic = dynamic_at(world, position);
-        let block = dynamic.as_ref().map_or_else(
+        let dynamic = project_at(world, position, |tile| {
+            (tile.position, tile.block, tile.team)
+        });
+        let block = dynamic.map_or_else(
             || world.base_blocks[(y * world.width + x) as usize],
-            |tile| tile.block,
+            |(_, block, _)| block,
         );
         if crate::network::buildings::power::is_insulated_block(block) {
             break;
         }
-        let Some(other) = dynamic else {
+        let Some((other, _, team)) = dynamic else {
             continue;
         };
-        if other.position != source.position
-            && other.team == source.team
-            && power_role(other.block).is_some()
-            && !economy_is_power_node(other.block)
+        if other != source.position
+            && team == source.team
+            && power_role(block).is_some()
+            && !economy_is_power_node(block)
         {
-            return Some(other.position);
+            return Some(other);
         }
     }
     None

@@ -1,7 +1,7 @@
 //! Routers select a neighbor before deciding whether to send. A probe must
 //! never change a downstream conveyor, gate, core inventory or flow counter.
 pub(crate) mod proximity;
-use super::{construction::dynamic_at, data::BuildingData};
+use super::{construction::project_at, data::BuildingData};
 use crate::{
     game::{arc_angle, building::transport, content::block_stats},
     network::{
@@ -91,12 +91,14 @@ pub(crate) fn route(
     depth: u8,
     send: bool,
 ) -> bool {
-    let source = dynamic_at(world, from);
-    let prior = source.as_ref().is_some_and(|s| instant(s.block));
-    let edge = source
-        .as_ref()
-        .and_then(|s| conveyor_facing_edge(s, t.position))
-        .unwrap_or(from);
+    let position = t.position;
+    let (prior, edge) = project_at(world, from, |source| {
+        (
+            instant(source.block),
+            conveyor_facing_edge(source, position).unwrap_or(from),
+        )
+    })
+    .unwrap_or((false, from));
     let Some(forward) = tile_relative_to(edge, t.position) else {
         return false;
     };
@@ -104,8 +106,8 @@ pub(crate) fn route(
     let axis = if gate { (forward + 2) % 4 } else { forward };
     let straight = offset_position(t.position, forward);
     let open = |p| {
-        if let Some(other) = dynamic_at(world, p) {
-            if prior && instant(other.block) || (gate && other.team != t.team) {
+        if let Some((block, team)) = project_at(world, p, |other| (other.block, other.team)) {
+            if prior && instant(block) || (gate && team != t.team) {
                 return false;
             }
         } else if core_team_at_position(world, p) != Some(t.team) {
@@ -114,7 +116,7 @@ pub(crate) fn route(
         can_receive(world, p, item, Some(t.position), depth)
     };
     let send_to = |p| {
-        if dynamic_at(world, p).is_some_and(|other| other.team != t.team) {
+        if project_at(world, p, |other| other.team).is_some_and(|team| team != t.team) {
             return false;
         }
         !send || accept_logistics_item_from(world, p, item, Some(t.position), depth)
@@ -180,12 +182,11 @@ fn edge_buildings(world: &DynamicWorld, t: &DynamicTile) -> Vec<(u64, i32, i16)>
             continue;
         }
         let p = (px << 16) | py;
-        if let Some(other) = dynamic_at(world, p) {
-            if other.team == t.team
-                && other.block != 0
-                && !orders.iter().any(|&(_, k, _)| k == other.position)
-            {
-                orders.push((other.generation, other.position, other.block));
+        if let Some((team, generation, position, block)) = project_at(world, p, |other| {
+            (other.team, other.generation, other.position, other.block)
+        }) {
+            if team == t.team && block != 0 && !orders.iter().any(|&(_, k, _)| k == position) {
+                orders.push((generation, position, block));
             }
         } else if core_team_at_position(world, p) == Some(t.team) {
             let origin = super::construction::base_origin(world, p);
@@ -244,9 +245,9 @@ pub(crate) fn advance(world: &DynamicWorld, t: DynamicTile, dt: f32) -> bool {
     let time = charge(&t, dt);
     let mut next = None;
     let target = if let Some(p) = manual(world, &t) {
-        p.and_then(|p| dynamic_at(world, p))
-            .filter(|other| other.team == t.team)
-            .map(|other| (other.position, other.block))
+        p.and_then(|p| project_at(world, p, |other| (other.team, other.position, other.block)))
+            .filter(|&(team, _, _)| team == t.team)
+            .map(|(_, pos, block)| (pos, block))
     } else {
         let (start, src) = match t.building_data.as_deref() {
             Some(BuildingData::Router(r)) => (usize::from(r.cycles[id as usize]), r.input),

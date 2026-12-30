@@ -3,7 +3,7 @@
 //! link, warmup and activity flags but carry liquid in their own module.
 use super::{
     buffer::{Buffer, Format},
-    construction::dynamic_at,
+    construction::{dynamic_at, project_at},
     data::BuildingData,
     distribution::invalid,
 };
@@ -184,12 +184,15 @@ impl Bridge {
         let mut i = 0;
         while i < self.incoming.len() {
             let p = self.incoming[i];
-            if dynamic_at(world, p).is_some_and(|b| {
+            let (width, height) = (world.width, world.height);
+            let linked = project_at(world, p, |b| {
                 b.team == t.team
                     && b.block == t.block
-                    && configured_link(&b, world.width, world.height) == Some(t.position)
-                    && distance(t.position, p).is_some_and(|v| v <= stats(t.block).range)
-            }) {
+                    && configured_link(b, width, height) == Some(t.position)
+            });
+            if linked == Some(true)
+                && distance(t.position, p).is_some_and(|v| v <= stats(t.block).range)
+            {
                 i += 1;
             } else {
                 self.incoming.swap_remove(i);
@@ -279,7 +282,7 @@ impl Bridge {
         let mut candidates = vec![];
         for dir in 0..4u8 {
             let pos = offset_position(t.position, dir);
-            if dynamic_at(world, pos).is_some_and(|b| b.team == t.team)
+            if project_at(world, pos, |b| b.team) == Some(t.team)
                 || crate::network::world::core_team_at_position(world, pos) == Some(t.team)
             {
                 candidates.push((dir, pos));

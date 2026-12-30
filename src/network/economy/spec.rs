@@ -11,7 +11,7 @@ use crate::network::wire::auth::player_team;
 
 use std::sync::Arc;
 
-use crate::network::buildings::construction::base_block;
+use crate::network::buildings::construction::{base_block, project_at};
 use crate::network::simulation::power::simulate_reactors_with_network;
 use crate::network::wire::raw_mine_result;
 use dashmap::DashMap;
@@ -282,13 +282,15 @@ pub(crate) fn simulate_unloaders(world: &DynamicWorld, delta_ticks: f32) -> bool
 
 pub(crate) fn valid_mass_driver_link(world: &DynamicWorld, driver: &DynamicTile) -> Option<i32> {
     let target = configured_link(driver, world.width, world.height)?;
-    let other = dynamic_at(world, target)?;
+    let (position, block, team) = project_at(world, target, |other| {
+        (other.position, other.block, other.team)
+    })?;
     let range = crate::game::building::driver(driver.block)?.range;
-    (other.position != driver.position
-        && other.block == driver.block
-        && other.team == driver.team
-        && crate::network::buildings::driver::distance(driver.position, other.position) <= range)
-        .then_some(other.position)
+    (position != driver.position
+        && block == driver.block
+        && team == driver.team
+        && crate::network::buildings::driver::distance(driver.position, position) <= range)
+        .then_some(position)
 }
 
 pub(crate) fn move_toward_angle(current: f32, target: f32, maximum: f32) -> f32 {
@@ -404,10 +406,12 @@ pub(crate) fn valid_bridge_link(
     if crate::network::buildings::bridge::distance(tile.position, target)? > range {
         return None;
     }
-    let other = dynamic_at(world, target)?;
-    (other.block == tile.block
-        && other.team == tile.team
-        && configured_link(&other, world.width, world.height) != Some(tile.position))
+    let (width, height) = (world.width, world.height);
+    project_at(world, target, |other| {
+        other.block == tile.block
+            && other.team == tile.team
+            && configured_link(other, width, height) != Some(tile.position)
+    })?
     .then_some(target)
 }
 
