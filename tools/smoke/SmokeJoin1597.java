@@ -2051,6 +2051,7 @@ public final class SmokeJoin1597 {
         Mixed peers = mixed ? new Mixed(sandbox) : null;
         RouterTrace router = mixed && !sandbox ? new RouterTrace(builder) : null;
         SmokeContest contest = role.startsWith("contest-") ? new SmokeContest(args) : null;
+        SmokeOrders orders = role.startsWith("orders-") ? new SmokeOrders(args) : null;
         SmokePilot pilot = role.startsWith("pilot-") ? new SmokePilot(args) : null;
         boolean delayed = args.length>1 && args[1].equals("handoff");
         int connectPort = contest != null ? Integer.parseInt(args[4])
@@ -2073,7 +2074,7 @@ public final class SmokeJoin1597 {
             ? new RuleTrace(args) : null;
         Version.init();
         if(campaign!=null)arc.Core.files=new arc.mock.MockFiles();
-        String name = fog != null || campaign!=null || resume != null || mixed || contest != null || pilot != null || trace != null || operator != null || blocked || returning ? "oxide-" + Version.buildString() : "smoke-join";
+        String name = fog != null || campaign!=null || resume != null || mixed || contest != null || orders != null || pilot != null || trace != null || operator != null || blocked || returning ? "oxide-" + Version.buildString() : "smoke-join";
         Vars.headless = true;
         arc.Core.app = new arc.mock.MockApplication();
         arc.Core.settings = new arc.Settings();
@@ -2192,6 +2193,7 @@ public final class SmokeJoin1597 {
                 if (router != null && Float.isNaN(router.admittedAt) && entities.units.containsKey(RouterTrace.passenger))
                     router.waiting = entities.units.get(RouterTrace.passenger);
                 firstAvatar(entities);
+                if (orders!=null) orders.entity(entities);
                 if (pilot!=null) pilot.entity(entities);
                 if (peers!=null) peers.accept(entities);
             }
@@ -2323,7 +2325,7 @@ public final class SmokeJoin1597 {
                             resume.loaded();
                             return;
                         }
-                        if ((possession != null || contest != null || pilot != null || operator != null) && mindustry.gen.Groups.player.getByID(Vars.player.id) == null) {
+                        if ((possession != null || contest != null || orders != null || pilot != null || operator != null) && mindustry.gen.Groups.player.getByID(Vars.player.id) == null) {
                             mindustry.gen.Groups.player.add(Vars.player);
                         }
                         if (pilot != null) pilot.worldLoaded();
@@ -2331,7 +2333,7 @@ public final class SmokeJoin1597 {
                             trace.check(Vars.state.rules);
                             return;
                         }
-                        if (operator != null || joinOnly || consoleMode || mixed || contest != null || pilot != null
+                        if (operator != null || joinOnly || consoleMode || mixed || contest != null || orders != null || pilot != null
                                 || possession != null || refresh != null || mining != null) {
                             return;
                         }
@@ -2371,6 +2373,8 @@ public final class SmokeJoin1597 {
                     trace.check(rpc.rules);
                 } else if (fog != null && object instanceof mindustry.gen.HiddenSnapshotCallPacket hidden) {
                     fog.observe(hidden);
+                } else if (orders != null && orders.packet(object)) {
+                    return;
                 } else if (pilot != null && pilot.lifecycle(object)) {
                     return;
                 } else if (object instanceof PlayerSpawnCallPacket spawn) {
@@ -2385,7 +2389,7 @@ public final class SmokeJoin1597 {
                     var entities = pendingEntities==null ? new Entities() : pendingEntities;
                     pendingEntities=null;
                     entities.append(packet);
-                    if(pilot!=null || peers!=null){
+                    if(pilot!=null || orders!=null || peers!=null){
                         if(packet.data.length>800)pendingEntities=entities;
                         else observe(entities);
                         return;
@@ -2735,6 +2739,10 @@ public final class SmokeJoin1597 {
                 }
                 System.out.println("SMOKE_OK rules client=" + Version.buildString() + " states=" + trace.next
                     + " maxWire=" + trace.maxWire + " maxPayload=" + trace.maxPayload);
+                return;
+            }
+            if (orders != null) {
+                orders.run(client);
                 return;
             }
             if (pilot != null) {

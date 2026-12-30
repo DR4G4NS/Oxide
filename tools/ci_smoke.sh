@@ -8,7 +8,7 @@ unset MINDUSTRY_GITHUB_TOKEN
 export MINDUSTRY_CURRENT_JAR="$current" MINDUSTRY_PREVIOUS_JAR="$previous"
 export OXIDE_SMOKE_PROFILE=debug
 
-# Compile the four Java entry points once per JAR, scoped to this invocation.
+# Compile the observation clients once per JAR, scoped to this invocation.
 classes="$(mktemp -d)"
 trap 'rm -rf -- "$classes"' EXIT
 export OXIDE_SMOKE_CLASSES="$classes"
@@ -21,6 +21,8 @@ case "${1:-}" in
         python3 tools/smoke/smoke_fog.py 6636
         python3 tools/smoke/smoke_fog.py 6637 --simulation-version 160.5
         python3 tools/smoke/smoke_votes.py 6615
+        python3 tools/smoke/smoke_orders.py 6653
+        python3 tools/smoke/smoke_orders.py 6654 --simulation-version 160.5
         python3 tools/smoke/smoke_shutdown.py
         python3 tools/smoke/smoke_rotation.py
         python3 tools/smoke/smoke_round_end.py 6645

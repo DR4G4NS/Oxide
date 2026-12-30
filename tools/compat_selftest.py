@@ -804,7 +804,7 @@ def test_smoke_cache() -> None:
         root = Path(tmp)
         sources = root / "tools/smoke"
         sources.mkdir(parents=True)
-        for file in ("SmokeJoin1597.java", "SmokeContest.java", "SmokePilot.java", "SmokeVotes.java"):
+        for file in ("SmokeJoin1597.java", "SmokeContest.java", "SmokePilot.java", "SmokeOrders.java", "SmokeVotes.java"):
             (sources / file).write_text(file)
         jar = root / "example.jar"
         jar.write_bytes(b"first")
@@ -820,10 +820,12 @@ def test_smoke_cache() -> None:
             check("cached classes include vote client", votes in javac.call_args.args[0])
             votes.write_text("updated ballot")
             ballot = client_smoke.compile_client(jar, None)
+            (sources / "SmokeOrders.java").write_text("track command targets")
+            orders = client_smoke.compile_client(jar, None)
             jar.write_bytes(b"second")
             updated = client_smoke.compile_client(jar, None)
             check("client cache keys include sources and JAR",
-                  len({initial, edited, ballot, updated}) == javac.call_count == 4)
+                  len({initial, edited, ballot, orders, updated}) == javac.call_count == 5)
 
 
 def test_transports() -> None:

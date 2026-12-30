@@ -1720,6 +1720,16 @@ It measures the original and clipped positions and the next queued destination.
 The final stop command discards the queue and preserves both velocity
 components. Run `cargo test --locked --lib formation_tests -- --test-threads=1`.
 
+[CheckOrderTargets](tools/inspect/CheckOrderTargets.java) issues 720
+direct and queued commands through the original InputHandler. The 3,600
+observations include 792 active targets and 1,002 queued entries. Each
+command carries a fallback point distinct from its target. The fixture
+moves an enemy, releases a possessed unit, changes the cargo of each
+Erekir core ship, and replaces walls with and without another order.
+The controller tracks the current body and drops the old building even
+if its replacement has the same block, team and coordinates.
+Run `cargo test --locked --lib command_targets_follow_live_pilots -- --test-threads=1`.
+
 [CheckFieldResume](tools/inspect/CheckFieldResume.java) breaks the force
 fields of a Quasar, an Oct and a phase missile. The Oct carries another
 Quasar with a negative shield. Over 560 ticks after each of two loads,
@@ -1901,6 +1911,7 @@ After [verifying the JAR](#compatibility-evidence), choose the scenario:
 | Native save recovery without reconnecting, followed by a JSON restart | `python3 tools/smoke/smoke_resume.py 6618` | [Resume test](tools/smoke/smoke_resume.py) |
 | Replace an open or unconfirmed session across patches | `python3 tools/smoke/smoke_reconnect.py` | [Reconnect test](tools/smoke/smoke_reconnect.py) |
 | Paused shutdown, restart, signals and failed writes | `python3 tools/smoke/smoke_shutdown.py` | [Shutdown test](tools/smoke/smoke_shutdown.py) |
+| Follow an opposing pilot across an attack, a repeated queued order and a direct move. Both players check the same target for over 360 ticks and a periodic Duo snapshot | `python3 tools/smoke/smoke_orders.py 6653`, repeat with `--simulation-version 160.5`. Add `--official` for each dedicated JAR | [SmokeOrders.java](tools/smoke/SmokeOrders.java) |
 | Control a turret or a builder | `python3 tools/smoke/smoke_pilot.py 6620 --builder` | [SmokePilot.java](tools/smoke/SmokePilot.java) |
 | Switch from a Duo to a chosen Shard with a Nucleus still alive, check the old ID and one new Alpha | `python3 tools/smoke/smoke_pilot.py 6627 --select` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java), [CheckControlSelect.java](tools/inspect/CheckControlSelect.java) |
 | Start with `--start-paused`, check two falls before the first step, turn a descending Flare around, check the Quasar inside the Oct as a spawn pushes the carrier north, verify both impacts in order and follow a Dagger drowning in deep water through both reliable calls, then remove two core avatars by changing the environment. Check their absence for over 360 ticks and a periodic block snapshot before both new IDs appear | `python3 tools/smoke/smoke_pilot.py 6628 --environment` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java), [CheckUnitLimits.java](tools/inspect/CheckUnitLimits.java) |
