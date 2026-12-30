@@ -282,20 +282,22 @@ fn advance_wreck(
     if !landed && !orphan {
         // A native read resets the transient death flag. Its controller
         // runs after the payload, shield and descent steps.
+        w.unit.elevation = w.elevation;
+        w.unit.velocity_x = w.vx;
+        w.unit.velocity_y = w.vy;
         if w.controller_active {
-            w.unit.elevation = w.elevation;
-            w.unit.velocity_x = w.vx;
-            w.unit.velocity_y = w.vy;
             if matches!(
                 w.unit.authority,
                 crate::network::world::UnitAuthority::Logic { .. }
             ) {
-                crate::network::units::descending_logic(world, &mut w.unit, dt);
+                crate::network::units::descending_logic(world, out, &mut w.unit, dt);
             } else {
                 super::super::aim::command::descending(world, out, &mut w.unit, dt);
             }
             w.vx = w.unit.velocity_x;
             w.vy = w.unit.velocity_y;
+        } else {
+            super::super::mounts::descending(world, out, &w.unit, dt);
         }
         if recovered {
             let restored = w.snapshot();

@@ -67,6 +67,10 @@ fn sample(w: &DynamicWorld, out: &mut Vec<u8>) {
     for u in units {
         body(out, &u);
     }
+    sync(w, out);
+}
+
+fn sync(w: &DynamicWorld, out: &mut Vec<u8>) {
     let frames = encode_enemy_entity_snapshots(w).unwrap();
     out.write_s(frames.len() as i16).unwrap();
     for frame in frames {

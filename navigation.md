@@ -1967,6 +1967,25 @@ flag, owner, timeout and the next random value. Rust also repeats
 each trace after restoring JSON at steps 12 and 31.
 Run `cargo test --locked --lib processors_bind_command -- --test-threads=1`.
 
+[CheckFallingGuns](tools/inspect/CheckFallingGuns.java) compares 74 MSAV
+scenes across 20 aircraft types. It covers a live kill, a controller
+restored by a native read, a held trigger, death after the first logic
+turn and four bursts still pending on the last full turn before impact.
+The four replacements use the same ID and type as the retired aircraft.
+After another 30 ticks, neither the bullet nor the unit population can
+increase from a retired shot. Starting with the same entity ID counter,
+the JARs and Rust compare 3,641 turns, 1,932 firing states, 8,023 mounts
+and 121 rounds requested. The isolated weapon pass creates 108 bullets.
+The comparison checks their owner, type, damage, lifetime, origin and
+velocity on the creation tick. It leaves bullet movement to the separate
+collision tests. The JAR reads 7,377 entity records through
+`EntitySnapshot`, including 7,987 mount commands on descending bodies.
+The Rust replay restores JSON at steps 4, 18, 28, 40 and 48. A fresh
+logic controller consumes one ID for its coordinate target, which affects
+the next missile ID on Disrupt even after the processor releases control.
+Run `cargo test --locked --lib logic_guns_during_descent -- --test-threads=1`
+and the `CheckFallingGuns` JAR comparison.
+
 The [worker trace](src/network/combat/destruction/wrecks/restart/control/tasks.rs)
 uses the same probe for 83 more MSAVs. It runs 588 programs and compares
 4,150 samples of construction, demolition, mining and item transfers,

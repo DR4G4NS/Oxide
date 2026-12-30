@@ -1609,6 +1609,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckFallingOrders", f"OK falling orders build={target.build} cases=126 ticks=6174 "
            "attacks=882 queued=44 missiles=10 bodies=13474 syncs=13474 mounts=12985 shooting=6238 targets=1786 leaders=96")
         fixture_probe(jar_path, tmp_path, "OXIDE_FALL_ORDER_FIXTURES", [
+            "logic_guns_during_descent",
+        ], "CheckFallingGuns", "OK descent guns cases=74 samples=3641 firing=1932")
+        fixture_probe(jar_path, tmp_path, "OXIDE_FALL_ORDER_FIXTURES", [
             "saved_plans_contribute_during_descent_and_stop_on_impact",
             "descending_workers_keep_actual_ore_plans_and_repair_targets",
         ], "CheckFallingBuild", f"OK falling build build={target.build} cases=36 ticks=1764 steps=1800 "

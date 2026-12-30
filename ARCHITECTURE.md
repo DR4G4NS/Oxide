@@ -148,9 +148,15 @@ its group slot and mount timers until it lands. The
 optional JSON `falls` entries preserve transient drag, this movement
 state and pending orphan removal. A processor may bind a visible aircraft
 but can only take over a valid controller. [LogicAI](src/network/units/control.rs)
-advances its own lease inside the descent turn. It shares steering with
-live units after the fall step has integrated velocity. Releasing control
-starts new search intervals. Work instructions need an editable body.
+advances its own lease inside the descent turn. It shares steering,
+aim and weapon updates with live units after the fall step integrates
+velocity. Physics samples the displacement of the falling hull and sync
+carries its actual elevation, including fractional altitudes on a live
+aircraft. Releasing control starts new search intervals. A reference to
+a killed aircraft can still release its old controller without enabling
+new orders. Its weapons keep the previous trigger, rotation request and
+burst timers until impact. Impact retires the mounts and cancels any
+remaining callbacks for that hull. Work instructions need an editable body.
 The read-only pose used to query an aircraft during movement cannot
 authorize a transfer. [Processor orders](src/logic/view.rs) resolve
 the worker before accessing storage and release each guard before
@@ -396,7 +402,10 @@ cursor across fires, puddles, weather and launch payloads. A removal moves
 the last member into the vacated slot. Effects added during the pass can
 act before the units move. The [group index](src/state/strategy/sync.rs)
 maps hazards to tiles only while live. JSON and MSAV restore the group
-order independently of the periodic snapshot order. The environment for
+order independently of the periodic snapshot order. JSON also carries
+the next entity ID, including IDs consumed by transient objects such as
+the coordinate target of a new logic controller. An older save starts
+from the IDs reserved by its restored entities. The environment for
 solar panels, thermal generation and fire rates uses the opacity sample
 from the start of the pass.
 

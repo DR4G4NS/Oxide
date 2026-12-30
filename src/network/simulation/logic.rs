@@ -135,13 +135,13 @@ pub fn simulate_logic_fire(
     finish_aim(world, out, snapshot, delta_ticks, LogicTurn::Updated);
 }
 
-pub(super) fn finish_aim(
+pub(crate) fn finish_aim(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
     snapshot: &EnemyUnit,
     delta_ticks: f32,
     turn: LogicTurn,
-) {
+) -> Option<f32> {
     use crate::state::game_state::LogicAim;
     let controls = &world.game_state.extras.logic_controls;
     let (aim, boost) = controls
@@ -161,13 +161,29 @@ pub(super) fn finish_aim(
             shoot: order.target_kind == 7,
         })
     }) else {
-        crate::network::combat::aim::drive(world, out, snapshot, Default::default(), delta_ticks);
-        return;
+        return crate::network::combat::aim::drive(
+            world,
+            out,
+            snapshot,
+            Default::default(),
+            delta_ticks,
+        )
+        .rotation;
     };
     use crate::network::combat::aim::{drive, Orders, Target};
     let target = if aim.unit.is_some() || aim.bullet.is_some() {
         let current = if let Some(id) = aim.unit {
-            Target::sample_unit(world, id)
+            if id == snapshot.id {
+                // A descending body's indexed copy still has the pose from
+                // the start of its turn. The controller sees its current hull.
+                let mut t = Target::unit(snapshot);
+                if let Some(step) = crate::network::units::collision::last_step(world, id) {
+                    t.velocity = step;
+                }
+                Some(t)
+            } else {
+                Target::sample_unit(world, id)
+            }
         } else {
             aim.bullet.and_then(|id| Target::sample_bullet(world, id))
         };
@@ -193,4 +209,5 @@ pub(super) fn finish_aim(
     let order = Orders::logic(world, target, aim, boost, turn);
     let result = drive(world, out, snapshot, order, delta_ticks);
     controls.entry(snapshot.id).or_default().shooting = result.shooting;
+    result.rotation
 }

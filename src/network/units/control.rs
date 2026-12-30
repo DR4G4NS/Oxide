@@ -451,47 +451,43 @@ pub(crate) fn logic_turn(
 /// A native load can restore a LogicAI, or a processor can take over a
 /// valid descending aircraft. Position, drag and builder work have
 /// already run in its group slot. Descending bodies own a separate clock.
-pub(crate) fn descending_logic(world: &DynamicWorld, unit: &mut EnemyUnit, dt: f32) {
-    let UnitAuthority::Logic {
-        processor_pos,
-        processor_generation,
-        remaining_ticks,
-    } = unit.authority
-    else {
-        return;
-    };
+pub(crate) fn descending_logic(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    unit: &mut EnemyUnit,
+    dt: f32,
+) {
+    use crate::network::simulation::{logic, units::builder};
     let unlimited = crate::network::buildings::construction::work::unrestricted(world);
     let (mining, shoot) = world
         .game_state
         .extras
         .logic_controls
-        .get_mut(&unit.id)
-        .map(|mut c| {
-            c.tick(dt);
-            (c.mine_tile, c.aim.is_some_and(|a| a.shoot))
-        })
+        .get(&unit.id)
+        .map(|c| (c.mine_tile, c.aim.is_some_and(|a| a.shoot)))
         .unwrap_or_default();
     if unit.elevation >= 0.09 {
         update_flight_wobble(unit, *world.game_state.simulation_time.read(), dt);
-        crate::network::simulation::units::builder::preferred(unit, unlimited, mining, dt);
+        builder::preferred(unit, unlimited, mining, dt);
     }
-    if remaining_ticks <= 0. || !processor_lease_valid(world, processor_pos, processor_generation) {
+    if logic::lease_expired(world, unit.id, &mut unit.authority, dt) {
+        logic::finish_aim(world, out, unit, dt, LogicTurn::LastAim);
         clear_replaced_controller(world, unit.id);
         super::orders::reset_logic_clock(world, unit);
-        unit.authority = default_unit_authority(world, unit);
+        let default = default_unit_authority(world, unit);
+        super::orders::reset_released_body(unit, default, mining);
         return;
     }
-    unit.authority = UnitAuthority::Logic {
-        processor_pos,
-        processor_generation,
-        remaining_ticks: remaining_ticks - dt,
-    };
     let order = world
         .unit_orders
         .get(&unit.id)
         .map(|o| o.clone())
         .unwrap_or_else(|| fresh_command_order(unit.id, 0));
     steer_logic(world, unit, &order, dt, unlimited, mining, shoot);
+    if let Some(angle) = logic::finish_aim(world, out, unit, dt, LogicTurn::Updated) {
+        // This controller owns the detached hull until it lands or heals.
+        unit.rotation = angle;
+    }
 }
 
 fn steer_logic(

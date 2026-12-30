@@ -147,6 +147,19 @@ pub(crate) fn remove(world: &DynamicWorld, id: i32) {
     let Some((_, armament)) = world.game_state.extras.weapons.remove(&id) else {
         return;
     };
+    // Delayed rounds are tied to this body, even if an identical unit
+    // receives the retired ID before the next scheduler pass.
+    if weapon_mounts(armament.kind)
+        .iter()
+        .any(|w| w.delay > 0. || w.shot_delay > 0.)
+    {
+        world
+            .game_state
+            .extras
+            .rounds
+            .lock()
+            .retain(|shot| !matches!(shot, ScheduledShot::Unit(r) if r.unit == id));
+    }
     for (m, stats) in armament.mounts.iter().zip(weapon_mounts(armament.kind)) {
         if !stats.continuous {
             continue;
@@ -446,7 +459,7 @@ pub(crate) fn advance_scheduled(world: &DynamicWorld, out: &dyn FrameEmit, delta
                 .get(&r.unit)
                 .map(|u| u.clone())
                 .or_else(|| super::avatar::body(world, r.unit))
-                .or_else(|| world.descending_controller(r.unit))
+                .or_else(|| world.observed_fall(r.unit).map(|(body, _)| body))
                 .filter(|u| u.unit_type == r.kind)
             else {
                 continue;
@@ -542,6 +555,18 @@ impl Shooter {
             Self::Local => return 0.,
         };
         (x * x + y * y).sqrt() / elapsed
+    }
+}
+
+/// A killed aircraft stops steering and acquiring new AI targets. The
+/// physical weapons continue to act on their last command until impact.
+pub(super) fn descending(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUnit, delta: f32) {
+    if world.game_state.extras.weapons.contains_key(&unit.id)
+        || weapon_mounts(unit.unit_type)
+            .iter()
+            .any(|w| w.point_defense || (w.no_attack && controlled(w)))
+    {
+        update_with(world, out, unit, delta, Shooter::Local, |_, m| m.command);
     }
 }
 

@@ -115,6 +115,14 @@ pub(crate) struct Armament {
 }
 
 impl Armament {
+    /// Automatic beams and point defense do not set the unit's trigger.
+    pub fn firing(&self) -> bool {
+        self.mounts
+            .iter()
+            .zip(weapon_mounts(self.kind))
+            .any(|(m, spec)| spec.controllable && m.command.shoot)
+    }
+
     pub fn new(kind: i16) -> Self {
         let mounts = weapon_mounts(kind)
             .iter()

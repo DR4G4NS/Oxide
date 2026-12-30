@@ -1228,14 +1228,20 @@ impl DynamicWorld {
     }
 
     pub(crate) fn clear_unit_runtime(&self, id: i32) {
+        self.clear_unit_controller(id);
+        crate::network::combat::mounts::remove(self, id);
+        self.weapon_aims.remove(&(false, id));
+    }
+
+    /// Killing a flying unit retires its controller before the mounts
+    /// and group slot disappear on impact.
+    pub(crate) fn clear_unit_controller(&self, id: i32) {
         self.strategy.units.remove(&id);
         self.game_state.extras.payload_transfers.remove(&id);
         self.game_state.extras.builders.remove(&id);
         self.game_state.extras.formation_slots.remove(&id);
         self.game_state.extras.entry_targets.remove(&id);
         self.game_state.extras.path_requests.remove(&id);
-        crate::network::combat::mounts::remove(self, id);
-        self.weapon_aims.remove(&(false, id));
         self.mono_mining_targets.remove(&id);
         self.game_state.extras.logic_controls.remove(&id);
         // A native descent can still have transferred items on its last

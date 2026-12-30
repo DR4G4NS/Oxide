@@ -1865,9 +1865,10 @@ pub(crate) fn finish_enemy_death(
     // The last body takes the parent's slot at removal. For an aircraft
     // this can be many ticks after kill. It is already ineligible for
     // orders and targeting while the wreck is falling.
-    world.clear_unit_runtime(target_id);
-    if !falling {
-        world.release_unit_slot(target_id);
+    if falling {
+        world.clear_unit_controller(target_id);
+    } else {
+        world.unregister_unit_group(target_id);
     }
     refresh_hostiles(world);
 }
@@ -1896,7 +1897,6 @@ pub(super) fn remove_body(world: &DynamicWorld, target_id: i32) -> Option<EnemyU
     world.game_state.extras.destruction.lock().final_positions[0]
         .insert(target_id, (removed.x, removed.y));
     super::guidance::removed(world, &removed);
-    world.weapon_aims.remove(&(false, target_id));
     world.mono_mining_targets.remove(&target_id);
     // P0-01: the order and any possession die with the unit; a session left
     // pointing at the dead unit returns to its core avatar.

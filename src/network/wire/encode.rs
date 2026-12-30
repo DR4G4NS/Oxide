@@ -1238,11 +1238,8 @@ fn write_unit_record(
         unit,
         controller.map(|p| p.id),
     )?;
-    output.write_f(if unit.entity_class == 3 && unit.health > 0. {
-        1.0
-    } else {
-        unit.elevation.clamp(0.0, 1.0)
-    })?;
+    // Native saves can contain a live aircraft at a fractional altitude.
+    output.write_f(unit.elevation.clamp(0.0, 1.0))?;
     output.write_d(unit.flag)?; // flag
     output.write_f(unit.health)?;
     let attacking = world

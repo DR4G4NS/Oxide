@@ -22,10 +22,11 @@ MAP_PROBES = {
 DEFAULT_COST = 4
 COST = {
     "CheckBattery": 31, "CheckAttackOrders": 30, "CheckWaveAI": 23,
-    "CheckFormation": 19, "CheckRecovery": 16, "CheckLogicBuilders": 14,
+    "CheckFallingOrders": 19, "CheckFormation": 19, "CheckRecovery": 16,
+    "CheckLogicBuilders": 14,
     "CheckLogicOrders": 14, "CheckMarch": 14, "CheckPlayerSites": 14,
     "CheckTurretHits": 14,
-    "CheckFallingOrders": 13, "CheckOrderFlow": 13, "CheckSectorResume": 13,
+    "CheckOrderFlow": 13, "CheckSectorResume": 13,
     "CheckAssistOrders": 12, "CheckConvoy": 12, "CheckEscort": 12,
     "CheckSurfaceTurns": 12, "CheckBaseGrowth": 11, "CheckCampaign": 11,
     "CheckMissileFlight": 11, "CheckBuildingActions": 10, "CheckCoreStorage": 10,
@@ -38,7 +39,7 @@ COST = {
     "CheckDeployment": 8, "CheckTurretFire": 8,
     "CheckWaypoints": 8, "CheckAirTurrets": 7, "CheckAssemblyFlight": 7,
     "CheckCarriers": 7, "CheckCoreBuilders": 7, "CheckDefeat": 7,
-    "CheckForce": 7, "CheckLineCargo": 7, "CheckLiquidRouting": 7,
+    "CheckFallingGuns": 7, "CheckForce": 7, "CheckLineCargo": 7, "CheckLiquidRouting": 7,
     "CheckMinerFlight": 7, "CheckPayloadProduction": 7, "CheckPossession": 7,
     "CheckReleasedTargets": 7,
     "CheckSkirmish": 7, "CheckSquadOrders": 7, "CheckUnitLimits": 7,

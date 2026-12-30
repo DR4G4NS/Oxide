@@ -2,6 +2,7 @@
 //! reload that retains the aircraft but has lost its transient death flag.
 mod entry;
 mod freight;
+mod guns;
 mod properties;
 mod tasks;
 use super::*;
@@ -167,7 +168,7 @@ fn trace(native: &[u8], id: i32, kind: i16, mode: u8, resume: bool) -> Vec<u8> {
     panic!("aircraft still present")
 }
 
-fn scenario(kind: i16, mode: u8, dir: Option<&std::path::Path>, out: &mut Vec<u8>) {
+fn departure(kind: i16, mode: u8) -> (Vec<u8>, i32) {
     let (mut w, _) = test_world();
     w.floors.fill(33);
     {
@@ -206,7 +207,11 @@ fn scenario(kind: i16, mode: u8, dir: Option<&std::path::Path>, out: &mut Vec<u8
             u.health = -11.5;
         }
     }
-    let native = save_msav_world(&w).unwrap();
+    (save_msav_world(&w).unwrap(), id)
+}
+
+fn scenario(kind: i16, mode: u8, dir: Option<&std::path::Path>, out: &mut Vec<u8>) {
+    let (native, id) = departure(kind, mode);
     let data = trace(&native, id, kind, mode, false);
     let resumed = trace(&native, id, kind, mode, true);
     assert_eq!(data.len(), resumed.len(), "type={kind}, mode={mode}");

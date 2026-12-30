@@ -351,15 +351,18 @@ pub(super) fn reset_logic_clock(world: &DynamicWorld, unit: &EnemyUnit) {
 /// aim). The accumulated mining and construction time stays on the unit.
 pub(crate) fn clear_on_first_logic_takeover(world: &DynamicWorld, unit_id: i32) {
     controller_intervals(world);
+    // A fresh LogicAI allocates a PosTeam for coordinate targets. The
+    // point is private, but its ID precedes the next visible entity.
+    world.next_entity_id();
     let credit = clear_controller_memory(world, unit_id);
     clear_builder_plans(world, unit_id);
-    world
-        .game_state
-        .extras
-        .logic_controls
-        .entry(unit_id)
-        .or_default()
-        .build_credit = credit;
+    // The previous controller's trigger remains visible until the next
+    // weapon pass, even if a processor has already supplied a new order.
+    let extras = &world.game_state.extras;
+    let shooting = extras.weapons.get(&unit_id).is_some_and(|a| a.firing());
+    let mut state = extras.logic_controls.entry(unit_id).or_default();
+    state.build_credit = credit;
+    state.shooting = shooting;
 }
 
 /// Rust port of `UnitControlI.checkLogicAI` (desktop 158.1
@@ -474,20 +477,31 @@ pub(crate) fn release_logic_control(world: &DynamicWorld, unit_id: i32) {
         .enemies
         .get(&unit_id)
         .map(|unit| unit.clone())
-        .or_else(|| world.descending_controller(unit_id))
+        .or_else(|| world.observed_fall(unit_id).map(|(body, _)| body))
     else {
         return;
     };
     let default = default_unit_authority(world, &snapshot);
     reset_logic_clock(world, &snapshot);
-    world.edit_active_body(unit_id, |live| {
-        if !matches!(live.authority, UnitAuthority::Player { .. }) {
-            live.authority = default;
-            if mine.is_some() {
-                live.restored_activity.get_or_insert_default().mine = mine;
-            }
+    if let Some(mut live) = world.enemies.get_mut(&unit_id) {
+        reset_released_body(&mut live, default, mine);
+    } else {
+        // A retained reference can still unbind an inactive LogicAI.
+        // Changing this field cannot make a killed aircraft controllable.
+        let mut falls = world.game_state.extras.destruction.lock();
+        if let Some(w) = falls.wrecks.iter_mut().find(|w| w.unit.id == unit_id) {
+            reset_released_body(&mut w.unit, default, mine);
         }
-    });
+    }
+}
+
+pub(super) fn reset_released_body(body: &mut EnemyUnit, default: UnitAuthority, mine: Option<i32>) {
+    if matches!(body.authority, UnitAuthority::Logic { .. }) {
+        body.authority = default;
+        if mine.is_some() {
+            body.restored_activity.get_or_insert_default().mine = mine;
+        }
+    }
 }
 
 /// BuilderComp keeps its time when a new controller drops the old

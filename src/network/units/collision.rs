@@ -152,6 +152,17 @@ pub(crate) fn sample_motion(world: &DynamicWorld, dt: f32) {
                 .map(|p| (p.unit_id, (p.x, p.y))),
         );
     }
+    // Falling aircraft stay in the physics group. A controller restored
+    // from MSAV can still lead a target during its descent.
+    now.extend(
+        world
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .visible_falls()
+            .map(|w| (w.unit.id, (w.unit.x, w.unit.y))),
+    );
     let mut steps = Vec::new();
     let mut samples = world.game_state.extras.unit_motion.lock();
     // Keep the allocation and update each body through one lookup.

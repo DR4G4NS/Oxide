@@ -60,14 +60,7 @@ pub(crate) fn firing(
         .weapons
         .get(&u.id)
         .filter(|w| w.kind == u.unit_type)
-        .is_some_and(|w| {
-            // Repair beams and point defense run independently of
-            // AIController. They cannot reveal the chassis in fog.
-            w.mounts
-                .iter()
-                .zip(weapon_mounts(w.kind))
-                .any(|(m, spec)| spec.controllable && m.command.shoot)
-        })
+        .is_some_and(|w| w.firing())
 }
 
 pub(crate) use crate::state::weapons::Target;
@@ -357,6 +350,7 @@ impl Orders {
 pub(crate) struct Result {
     pub changed: bool,
     pub shooting: bool,
+    pub rotation: Option<f32>,
 }
 
 pub(crate) fn drive(
@@ -507,7 +501,11 @@ pub(crate) fn drive(
     if let Some(aim) = aim {
         world.weapon_aims.insert((false, unit.id), aim);
     }
-    Result { changed, shooting }
+    Result {
+        changed,
+        shooting,
+        rotation: look.map(|_| shooter.rotation),
+    }
 }
 
 pub(crate) fn pointer(unit: &EnemyUnit, point: Point) -> Point {

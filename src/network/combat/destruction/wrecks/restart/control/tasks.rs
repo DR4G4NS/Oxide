@@ -29,7 +29,7 @@ fn order(mode: u8, tick: i32) -> Option<&'static str> {
     }
 }
 
-fn command(w: &DynamicWorld, id: i32, instruction: &str, out: &mut Vec<u8>) {
+pub(super) fn command(w: &DynamicWorld, id: i32, instruction: &str, out: &mut Vec<u8>) {
     let code = format!("ubind plane\n{instruction}");
     let program = compile_for(&code, false, false, w.game_state.simulation_version)
         .0
