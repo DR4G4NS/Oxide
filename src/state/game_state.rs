@@ -217,6 +217,10 @@ pub(crate) struct LocatedTarget {
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug)]
 pub(crate) struct LogicAim {
     pub unit: Option<i32>,
+    /// Projectiles have a separate allocator. A removed reference keeps
+    /// only the last Hitbox sample, even if a numeric ID is reused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bullet: Option<i32>,
     pub target: Option<super::weapons::Target>,
     pub shoot: bool,
 }

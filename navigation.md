@@ -1021,6 +1021,16 @@ and the exact expiry tick through two successive loads. Run
 and
 `cargo test --locked --lib targetp_tracks_core_ships -- --test-threads=1`.
 
+The [moving target trace](src/logic/tests/targets/moving.rs) runs 12
+shooters with four motion patterns. It separates displacement from
+velocity and samples projectile and unit targets over 1,536 turns with
+288 JSON interruptions. It holds weapons on cooldown to isolate the
+13,824 sensor readings from shoot effects. An additional 64 turns with
+Vela's weapon active check 63 slowed turns, 39 charging turns and 25
+with a beam attached. This run follows beam creation and skips contact
+damage. Run `cargo test --locked --lib targetp_samples -- --test-threads=1`
+or the `CheckLogicOrders` comparison with the JARs.
+
 [CheckRepairOrders](tools/inspect/CheckRepairOrders.java) compares
 9,000 steering and firing ticks for Poly, Mega and Quad. A second test
 lets Poly and Mega idle for 100 ticks before introducing a damaged wall.

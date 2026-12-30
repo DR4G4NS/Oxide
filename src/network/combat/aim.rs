@@ -119,6 +119,26 @@ impl Target {
             .or_else(|| super::avatar::body(world, id).as_ref().map(Self::unit))
             .or_else(|| world.restored_flight_target(id).as_ref().map(Self::unit))
     }
+    /// LogicAI holds the raw displacement across orders and even after
+    /// removal. Only the subsequent intercept divides by the current delta.
+    pub(crate) fn sample_unit(world: &DynamicWorld, id: i32) -> Option<Self> {
+        let mut target = Self::lookup(world, id)?;
+        if let Some(step) = crate::network::units::collision::last_step(world, id) {
+            target.velocity = step;
+        }
+        Some(target)
+    }
+    pub(crate) fn sample_bullet(world: &DynamicWorld, id: i32) -> Option<Self> {
+        let p = world.projectiles.get(&id)?;
+        let motion = p.motion?;
+        Some(Self {
+            point: (motion.x, motion.y),
+            velocity: motion.delta,
+            radius: bullet_collision(p.bullet_id).hit_size * 0.5,
+            elevation: 0.,
+        })
+    }
+
     pub fn within(self, origin: Point, range: f32) -> bool {
         crate::game::within(
             origin.0,
@@ -198,6 +218,22 @@ pub(crate) fn predict(
     target: Target,
     bullet: i16,
 ) -> Point {
+    predict_step(
+        version,
+        unit,
+        target,
+        bullet,
+        ((unit.velocity_x, unit.velocity_y), 1.),
+    )
+}
+
+fn predict_step(
+    version: SimulationVersion,
+    unit: &EnemyUnit,
+    target: Target,
+    bullet: i16,
+    (source, dt): (Point, f32),
+) -> Point {
     let Some(b) = bullet_stats(bullet) else {
         return target.point;
     };
@@ -206,10 +242,10 @@ pub(crate) fn predict(
     }
     let (mut x, mut y) = target.velocity;
     if b.keep_velocity {
-        x -= unit.velocity_x;
-        y -= unit.velocity_y;
+        x -= source.0;
+        y -= source.1;
     }
-    lead((unit.x, unit.y), target.point, (x, y), b.speed)
+    lead((unit.x, unit.y), target.point, (x / dt, y / dt), b.speed)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -233,7 +269,13 @@ impl Orders {
         }
     }
 
-    fn command(self, world: &DynamicWorld, unit: &EnemyUnit, w: &MountStats) -> Option<Command> {
+    fn command(
+        self,
+        world: &DynamicWorld,
+        unit: &EnemyUnit,
+        w: &MountStats,
+        step: (Point, f32),
+    ) -> Option<Command> {
         let target = self.target?;
         let stats = unit_stats(unit.unit_type)?;
         if !w.ai_controllable || w.no_attack {
@@ -250,7 +292,13 @@ impl Orders {
             && target.within((unit.x, unit.y), super::unit_hit_size(unit.unit_type) * 0.5);
         let rotate = self.shoot && !(self.boost && stats.can_boost) && (in_range || bombing);
         Some(Command {
-            aim: predict(world.game_state.simulation_version, unit, target, w.bullet),
+            aim: predict_step(
+                world.game_state.simulation_version,
+                unit,
+                target,
+                w.bullet,
+                step,
+            ),
             rotate,
             shoot: rotate && !self.hold,
         })
@@ -285,7 +333,18 @@ pub(crate) fn drive(
         return Result::default();
     }
     let mut shooter = unit.clone();
-    let request = order.command(world, unit, first).map(|c| c.aim);
+    // A push can move the muzzle in a different direction from the
+    // velocity inherited by a launched bullet. Keep the latter untouched.
+    let step = if order.logic && delta > 0. {
+        (
+            crate::network::units::collision::last_step(world, unit.id)
+                .unwrap_or((unit.velocity_x, unit.velocity_y)),
+            delta,
+        )
+    } else {
+        ((unit.velocity_x, unit.velocity_y), 1.)
+    };
+    let request = order.command(world, unit, first, step).map(|c| c.aim);
     let look = if order.logic {
         // targetp may clear the target while still asking the chassis to
         // turn toward the first mount. Its aim survives the target change.
@@ -327,7 +386,7 @@ pub(crate) fn drive(
         delta,
         (unit.velocity_x, unit.velocity_y),
         |w, m| {
-            if let Some(cmd) = order.command(world, unit, w) {
+            if let Some(cmd) = order.command(world, unit, w, step) {
                 m.idle = 0.0;
                 if cmd.rotate {
                     aim = Some(cmd.aim);

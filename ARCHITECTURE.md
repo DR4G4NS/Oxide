@@ -244,8 +244,11 @@ carries the tile alone, so a native load resolves the occupant again.
 
 [Logic controllers](src/network/combat/checkpoint/logic.rs) retain the active
 mine tile, boost, firing target, last build plan and fractional progress for
-the remainder of the saved lease. A removed target leaves only a position
-and velocity. Item transfer cooldowns belong to the unit and survive
+the remainder of the saved lease. `ucontrol targetp` distinguishes projectile
+IDs from unit IDs. It samples the motion of the shooter and target each
+turn, dividing their relative displacement by the current tick length for
+weapons that inherit velocity. A removed unit leaves its last position
+and displacement. Item transfer cooldowns belong to the unit and survive
 `ucontrol unbind`. Query caches use program instance IDs and start empty.
 Native MSAV loads still initialize the controller from the unit record.
 

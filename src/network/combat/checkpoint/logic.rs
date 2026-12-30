@@ -1,7 +1,7 @@
 //! A unit's logic controller outlives individual instructions and program
 //! edits. JSON carries the remaining state alongside the unit's lease.
 //! Native MSAV reinitializes the controller through its usual reader.
-use super::{point, EnemyUnit, GameState};
+use super::{flights::Flights, point, EnemyUnit, GameState};
 use crate::{
     game::block_names::block_name_from_id,
     network::{buildings::data::Object, world::UnitAuthority},
@@ -50,6 +50,36 @@ pub(super) fn capture(state: &GameState, bodies: &[EnemyUnit]) -> Vec<Control> {
         .collect()
 }
 
+/// A projectile can expire between the controller turn and a save. Retain
+/// its last sample, but never attach a saved controller to a future shot.
+pub(super) fn missing_bullets(rows: &[Control], flights: Option<&Flights>) -> HashSet<i32> {
+    let mut missing: HashSet<_> = rows
+        .iter()
+        .filter_map(|r| r.controller.as_ref()?.aim?.bullet)
+        .collect();
+    if !missing.is_empty() {
+        for id in flights.into_iter().flat_map(Flights::sampled_ids) {
+            missing.remove(&id);
+            if missing.is_empty() {
+                break;
+            }
+        }
+    }
+    missing
+}
+
+pub(super) fn retain_bullets(rows: &mut [Control], flights: &Flights) {
+    let missing = missing_bullets(rows, Some(flights));
+    if missing.is_empty() {
+        return;
+    }
+    for r in rows {
+        if let Some(aim) = r.controller.as_mut().and_then(|c| c.aim.as_mut()) {
+            aim.bullet = aim.bullet.filter(|id| !missing.contains(id));
+        }
+    }
+}
+
 pub(super) fn valid(rows: &[Control], bodies: &[EnemyUnit], within: impl Fn(i32) -> bool) -> bool {
     if rows.is_empty() {
         return true;
@@ -92,6 +122,8 @@ impl LogicControlState {
             })
             && self.aim.is_none_or(|a| {
                 a.unit.is_none_or(registered)
+                    && a.bullet
+                        .is_none_or(|id| id > 0 && a.unit.is_none() && a.target.is_some())
                     && a.target.is_none_or(|target| {
                         point(target.point)
                             && point(target.velocity)
@@ -152,6 +184,7 @@ mod tests {
             target_timer: -0.25,
             aim: Some(LogicAim {
                 unit: Some(820),
+                bullet: None,
                 target: Some(Target::position(1., 2.)),
                 shoot: true,
             }),
@@ -192,6 +225,26 @@ mod tests {
     }
 
     #[test]
+    fn firing_at_a_projectile_requires_a_live_flight_and_loads_older_aim_records() {
+        let mut row = Control {
+            id: 821,
+            controller: Some(control()),
+            last_transfer: None,
+        };
+        let old = serde_json::to_value(&row).unwrap();
+        assert!(old["controller"]["aim"].get("bullet").is_none());
+        row = serde_json::from_value(old).unwrap();
+        let aim = row.controller.as_mut().unwrap().aim.as_mut().unwrap();
+        assert_eq!(aim.unit, Some(820));
+        assert!(aim.bullet.is_none());
+        aim.unit = None;
+        aim.bullet = Some(820);
+        let rows = [row];
+        assert!(valid(&rows, &bodies(), |p| p == 4));
+        assert_eq!(missing_bullets(&rows, None), HashSet::from([820]));
+    }
+
+    #[test]
     fn malformed_or_stale_controllers_are_rejected_before_install() {
         let units = bodies();
         let row = Control {
@@ -202,7 +255,7 @@ mod tests {
         let ok = |rows: &[Control]| valid(rows, &units, |p| p == 4);
         assert!(ok(std::slice::from_ref(&row)));
         assert!(!ok(&[row.clone(), row.clone()]));
-        for case in 0..14 {
+        for case in 0..17 {
             let mut bad = row.clone();
             let c = bad.controller.as_mut().unwrap();
             match case {
@@ -219,6 +272,15 @@ mod tests {
                 10 => c.last_plan.as_mut().unwrap().position = 25,
                 11 => c.last_plan.as_mut().unwrap().block = i16::MAX,
                 12 => c.last_plan.as_mut().unwrap().config = vec![1],
+                13 => c.aim.as_mut().unwrap().bullet = Some(1),
+                14 | 15 => {
+                    let a = c.aim.as_mut().unwrap();
+                    a.unit = None;
+                    a.bullet = Some(if case == 14 { 0 } else { 1 });
+                    if case == 15 {
+                        a.target = None;
+                    }
+                }
                 _ => {
                     bad.controller = None;
                     bad.last_transfer = None;

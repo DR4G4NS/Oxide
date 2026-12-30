@@ -29,13 +29,7 @@ impl WorldView<'_> {
                 let (x, y) = building_world_center(tile.position, tile.block);
                 Some(Target::position(x, y))
             }
-            LObject::Bullet(id) => {
-                let m = self.world.projectiles.get(&id)?.motion?;
-                Some(Target {
-                    velocity: m.delta,
-                    ..Target::position(m.x, m.y)
-                })
-            }
+            LObject::Bullet(id) => Target::sample_bullet(self.world, id),
             _ => None,
         }
     }

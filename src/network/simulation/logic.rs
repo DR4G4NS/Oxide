@@ -176,6 +176,7 @@ pub fn simulate_logic_fire(
         Some(LogicAim {
             target: Some(Target::position(order.target_x?, order.target_y?)),
             unit: (order.target_id >= 0).then_some(order.target_id),
+            bullet: None,
             shoot: order.target_kind == 7,
         })
     }) else {
@@ -183,16 +184,24 @@ pub fn simulate_logic_fire(
         return;
     };
     use crate::network::combat::aim::{drive, Orders, Target};
-    let target = if let Some(id) = aim.unit {
-        // Existing object references still have a position after removal.
-        // Do not acquire a new entity when the allocator later reuses its ID.
-        let current = Target::lookup(world, id);
+    let target = if aim.unit.is_some() || aim.bullet.is_some() {
+        let current = if let Some(id) = aim.unit {
+            Target::sample_unit(world, id)
+        } else {
+            aim.bullet.and_then(|id| Target::sample_bullet(world, id))
+        };
         if let Some(mut control) = controls.get_mut(&snapshot.id) {
-            if let Some(active) = control.aim.as_mut().filter(|a| a.unit == Some(id)) {
+            if let Some(active) = control
+                .aim
+                .as_mut()
+                .filter(|a| a.unit == aim.unit && a.bullet == aim.bullet)
+            {
                 if current.is_some() {
                     active.target = current;
                 } else {
+                    // Detach the ID while keeping the last position and step.
                     active.unit = None;
+                    active.bullet = None;
                 }
             }
         }

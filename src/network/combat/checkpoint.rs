@@ -187,6 +187,7 @@ impl Saved {
     ) -> Vec<bolts::Saved> {
         let (flights, deliveries) = flights::Flights::capture(world);
         callbacks::retain_live(&mut self.rounds, world, &flights);
+        logic::retain_bullets(&mut self.logic, &flights);
         self.flights = Some(flights);
         self.effects = effects::Effects::capture(world);
         self.routes = Routes::capture(world, bodies);
@@ -246,7 +247,9 @@ impl Saved {
                 "invalid transport controller",
             ));
         }
-        if !logic::valid(&self.logic, bodies, within) {
+        if !logic::valid(&self.logic, bodies, within)
+            || !logic::missing_bullets(&self.logic, self.flights.as_ref()).is_empty()
+        {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "invalid logic controller",

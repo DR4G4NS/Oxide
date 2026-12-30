@@ -187,13 +187,17 @@ pub(crate) fn sample_motion(world: &DynamicWorld, dt: f32) {
 }
 
 pub(crate) fn displacement(world: &DynamicWorld, id: i32) -> (f32, f32) {
+    last_step(world, id).unwrap_or_default()
+}
+
+pub(crate) fn last_step(world: &DynamicWorld, id: i32) -> Option<(f32, f32)> {
     world
         .game_state
         .extras
         .unit_motion
         .lock()
         .get(&id)
-        .map_or((0., 0.), |s| s.delta)
+        .map(|s| s.delta)
 }
 
 #[test]

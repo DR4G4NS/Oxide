@@ -426,18 +426,20 @@ impl<'a> WorldView<'a> {
         let Some(unit_id) = state.bound_unit else {
             return;
         };
-        let (unit, target) = match *target {
-            LObject::Unit(id) => (Some(id), Target::lookup(self.world, id)),
+        let (unit, bullet, target) = match *target {
+            LObject::Unit(id) => (Some(id), None, Target::sample_unit(self.world, id)),
+            LObject::Bullet(id) => (None, Some(id), Target::sample_bullet(self.world, id)),
             LObject::Building(pos) => {
                 let block =
                     crate::network::buildings::construction::effective_block(self.world, pos);
                 let (x, y) = crate::network::economy::building_center(pos, block);
                 (
                     None,
+                    None,
                     (block > 0).then(|| Target::building(self.world, pos, x, y)),
                 )
             }
-            _ => (None, None),
+            _ => (None, None, None),
         };
         let mut controller = self
             .world
@@ -447,7 +449,8 @@ impl<'a> WorldView<'a> {
             .entry(unit_id)
             .or_default();
         controller.aim = Some(LogicAim {
-            unit,
+            unit: unit.filter(|_| target.is_some()),
+            bullet: bullet.filter(|_| target.is_some()),
             target,
             shoot,
         });
@@ -614,6 +617,7 @@ impl<'a> WorldView<'a> {
                     y as f32 * 8.0,
                 )),
                 unit: None,
+                bullet: None,
                 shoot,
             });
         }

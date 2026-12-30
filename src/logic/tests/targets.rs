@@ -1,3 +1,5 @@
+mod moving;
+
 use super::*;
 use crate::{
     compat_target::SimulationVersion,

@@ -149,6 +149,12 @@ impl Flights {
         )
     }
 
+    pub(super) fn sampled_ids(&self) -> impl Iterator<Item = i32> + '_ {
+        self.slots
+            .iter()
+            .filter_map(|(id, p)| p.as_ref()?.motion.as_ref().map(|_| *id))
+    }
+
     pub(super) fn live_ids(&self) -> impl Iterator<Item = (i32, i16)> + '_ {
         self.slots
             .iter()
