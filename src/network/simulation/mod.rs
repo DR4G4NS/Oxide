@@ -820,11 +820,58 @@ pub fn spawn_world_simulation(
                 }
             }
             drop(boundary);
-            // An overdue interval is immediately ready. Give socket tasks
-            // a turn even when every step on a large map exceeds the period.
-            if iteration.elapsed() >= interval.period() {
-                tokio::task::yield_now().await;
-            }
+            after_step(
+                &mut interval,
+                iteration.elapsed(),
+                tokio::time::Instant::now(),
+            );
         }
     });
+}
+
+/// An expired interval can run again before Tokio polls its I/O driver.
+/// After an overrun give sockets one timer tick with the world unlocked.
+/// A timely step keeps its original phase. The next simulation delta still
+/// measures all elapsed time, including this pause.
+fn after_step(
+    interval: &mut tokio::time::Interval,
+    spent: std::time::Duration,
+    now: tokio::time::Instant,
+) {
+    if spent >= interval.period() {
+        interval.reset_at(now + std::time::Duration::from_millis(1));
+    }
+}
+
+#[cfg(test)]
+mod pacing {
+    use super::after_step;
+    use tokio::time::{interval_at, Duration, Instant, MissedTickBehavior};
+
+    #[tokio::test]
+    async fn only_overruns_move_the_deadline_forward_to_poll_sockets() {
+        let period = crate::engine::tick::tick_period(60);
+        let pause = Duration::from_millis(1);
+        // Check scheduled instants, independently of executor speed.
+        for spent in [
+            Duration::ZERO,
+            period - Duration::from_nanos(1),
+            period,
+            period * 8,
+        ] {
+            let now = Instant::now();
+            let deadline = now - spent + period;
+            let mut ticks = interval_at(deadline, period);
+            ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
+            after_step(&mut ticks, spent, now);
+            let expected = if spent >= period {
+                now + pause
+            } else {
+                deadline
+            };
+            assert_eq!(ticks.tick().await, expected);
+            assert_eq!(ticks.period(), period);
+            assert_eq!(ticks.missed_tick_behavior(), MissedTickBehavior::Skip);
+        }
+    }
 }
