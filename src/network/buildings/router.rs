@@ -109,11 +109,20 @@ fn sorted_edges(size: i32) -> Vec<(i32, i32)> {
     offsets
 }
 
+struct Contact {
+    generation: u64,
+    position: i32,
+    block: i16,
+    // First index in the perimeter. On a one-cell bridge this is also
+    // the cardinal direction of the touching cell, even at a corner.
+    edge: u8,
+}
+
 /// Deduplicate multi-tile buildings in the same order as the block perimeter.
-fn edge_buildings(world: &DynamicWorld, t: &DynamicTile) -> Vec<(u64, i32, i16)> {
+fn edge_buildings(world: &DynamicWorld, t: &DynamicTile) -> Vec<Contact> {
     let offsets = edge_offsets(t.block);
-    let mut orders = Vec::with_capacity(offsets.len());
-    for (x, y) in offsets {
+    let mut orders: Vec<Contact> = Vec::with_capacity(offsets.len());
+    for (edge, (x, y)) in offsets.enumerate() {
         let px = (t.position >> 16) + x;
         let py = i32::from(t.position as i16) + y;
         if !(0..world.width).contains(&px) || !(0..world.height).contains(&py) {
@@ -123,13 +132,23 @@ fn edge_buildings(world: &DynamicWorld, t: &DynamicTile) -> Vec<(u64, i32, i16)>
         if let Some((team, generation, position, block)) = project_at(world, p, |other| {
             (other.team, other.generation, other.position, other.block)
         }) {
-            if team == t.team && block != 0 && !orders.iter().any(|&(_, k, _)| k == position) {
-                orders.push((generation, position, block));
+            if team == t.team && block != 0 && !orders.iter().any(|q| q.position == position) {
+                orders.push(Contact {
+                    generation,
+                    position,
+                    block,
+                    edge: edge as u8,
+                });
             }
         } else if core_team_at_position(world, p) == Some(t.team) {
             let origin = super::construction::base_origin(world, p);
-            if !orders.iter().any(|&(_, k, _)| k == origin) {
-                orders.push((0, origin, 339));
+            if !orders.iter().any(|q| q.position == origin) {
+                orders.push(Contact {
+                    generation: 0,
+                    position: origin,
+                    block: 339,
+                    edge: edge as u8,
+                });
             }
         }
     }
@@ -138,10 +157,10 @@ fn edge_buildings(world: &DynamicWorld, t: &DynamicTile) -> Vec<(u64, i32, i16)>
 
 /// Only live adjacent origins are candidates. Saved proximity can influence
 /// their order but can never authorize delivery to an unrelated tile.
-pub(crate) fn neighbors(world: &DynamicWorld, t: &DynamicTile) -> Vec<(i32, i16)> {
+fn ordered_contacts(world: &DynamicWorld, t: &DynamicTile) -> Vec<Contact> {
     let mut orders = edge_buildings(world, t);
-    let contacts =
-        crate::network::economy::crafting::handles(t.block).then(|| world.strategy.heat.lock());
+    let contacts = crate::network::economy::heat::contacts::orders_outputs(t.block)
+        .then(|| world.strategy.heat.lock());
     let proximity = match t.building_data.as_deref() {
         Some(BuildingData::Router(r)) => r.proximity.as_deref().unwrap_or_default(),
         Some(BuildingData::Unloader(u)) => u.proximity.as_deref().unwrap_or_default(),
@@ -150,13 +169,33 @@ pub(crate) fn neighbors(world: &DynamicWorld, t: &DynamicTile) -> Vec<(i32, i16)
             .and_then(|c| c.peers(t))
             .unwrap_or_default(),
     };
-    orders.sort_by_key(|&(n, p, _)| {
+    orders.sort_by_key(|site| {
         (
-            proximity.iter().position(|&q| p == q).unwrap_or(usize::MAX),
-            n,
+            proximity
+                .iter()
+                .position(|&q| site.position == q)
+                .unwrap_or(usize::MAX),
+            site.generation,
         )
     });
-    orders.into_iter().map(|(_, p, b)| (p, b)).collect()
+    orders
+}
+
+pub(crate) fn neighbors(world: &DynamicWorld, t: &DynamicTile) -> Vec<(i32, i16)> {
+    ordered_contacts(world, t)
+        .into_iter()
+        .map(|c| (c.position, c.block))
+        .collect()
+}
+
+/// A bridge rejects the *face* occupied by each incoming link. Return
+/// the touching cell for this test. Transfer code resolves its owner.
+pub(crate) fn bridge_outlets(world: &DynamicWorld, t: &DynamicTile) -> Vec<i32> {
+    debug_assert_eq!(crate::game::content::block_size(t.block), 1);
+    ordered_contacts(world, t)
+        .into_iter()
+        .map(|c| offset_position(t.position, c.edge))
+        .collect()
 }
 
 fn manual(world: &DynamicWorld, t: &DynamicTile) -> Option<Option<i32>> {

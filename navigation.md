@@ -1019,11 +1019,19 @@ before and after a native reload. Only building identities pass from
 Java to the simulation. The expected order, destinations and stock
 are used for assertions.
 
+[TraceBridgePorts](tools/inspect/TraceBridgePorts.java) runs 16 bridge
+layouts in this probe. It measures the receiver and four outlets every
+step, including the corner of a two-cell-wide building on the incoming
+face. All four bridge types must respect the ordered contacts and reopen
+that face when the link clears. The 7,680 steps include 5,440 with an
+incoming link and 64 complete receiver sync bodies. Checking those bodies
+alone would miss a delivery to the wrong neighbour.
+
 [CheckDrills](tools/inspect/CheckDrills.java) includes twelve rebuilt ore
 layouts among its 80 cases. Run the corresponding Rust checks together.
 
 ```bash
-cargo test --locked --lib -- --test-threads=1 rebuilt_map_drills per_item_router_cycles router_placement_native smelter_output drill_trace_checks_mixed
+cargo test --locked --lib -- --test-threads=1 rebuilt_map_drills per_item_router_cycles router_placement_native smelter_output bridge_outputs_follow drill_trace_checks_mixed
 ```
 
 ### Logic source and execution

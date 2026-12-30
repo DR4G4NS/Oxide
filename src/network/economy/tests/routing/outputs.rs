@@ -30,7 +30,7 @@ fn ports() -> [i32; 8] {
     .map(|(x, y)| CENTER + (x << 16) + y)
 }
 
-fn place(w: &DynamicWorld, pos: i32, block: i16, id: Option<u64>) {
+pub(super) fn place(w: &DynamicWorld, pos: i32, block: i16, id: Option<u64>) {
     let mut tile = erekir_tile(pos, block, 0);
     tile.occupied = block_footprint(w, pos, block).unwrap();
     tile.health = crate::game::content::block_health(block);

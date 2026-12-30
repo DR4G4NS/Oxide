@@ -1065,9 +1065,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_PORT_FIXTURES", [
             "router_placement_native_reload_and_reopened_ports_keep_the_proximity_order",
             "smelter_output_order_survives_native_and_json_restarts_and_port_replacement",
+            "bridge_outputs_follow_proximity_and_skip_the_incoming_face_of_large_buildings",
         ], "CheckProximity", f"OK proximity build={target.build} placements=12 reloads=12 "
             "replacements=24 rotations=48 ticks=11520 snapshots=96 blocks=447 edges=3752 "
-            "smelterTicks=5760 smelterSyncs=48 delivered=798",
+            "smelterTicks=5760 smelterSyncs=48 delivered=798 bridgeSteps=7680 bridgeSyncs=64 incoming=5440",
             readback_key="OXIDE_PORT_READBACK")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "all_duct_directions_track_filtered_blocked_and_powered_transfers_over_960_ticks",

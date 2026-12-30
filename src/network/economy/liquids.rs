@@ -474,6 +474,8 @@ pub(crate) fn advance(
         vec![link]
     } else if pressure_flow {
         vec![offset_position(snapshot.position, snapshot.rotation)]
+    } else if bridge {
+        crate::network::buildings::router::bridge_outlets(world, &snapshot)
     } else {
         // Proximity covers the complete perimeter, merging linked
         // cells that address the same neighbouring building.

@@ -9,10 +9,14 @@ use crate::{game::content::block_stats, network::world::BuildingIdentity};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+pub(crate) fn orders_outputs(block: i16) -> bool {
+    matches!(block, 262 | 263 | 293 | 294) || crate::network::economy::crafting::handles(block)
+}
+
 // A crafter which consumes or generates heat uses the same ordered
 // proximity for resource transfers and heat propagation.
 pub(crate) fn stores_order(block: i16) -> bool {
-    crate::network::economy::crafting::handles(block) || tracks(block)
+    orders_outputs(block) || tracks(block)
 }
 
 pub(crate) fn tracks(block: i16) -> bool {
@@ -135,7 +139,7 @@ impl Contacts {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Snapshot {
     sites: Vec<SavedSite>,
-    // Keep non-thermal crafters separate so older readers still accept
+    // Keep non-thermal outputs separate so older readers still accept
     // every site in the existing heat network.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     outputs: Vec<SavedSite>,

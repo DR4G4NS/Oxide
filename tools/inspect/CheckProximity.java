@@ -26,7 +26,7 @@ public final class CheckProximity {
         return data.toByteArray();
     }
 
-    static void order(DataOutputStream out, mindustry.gen.Building router, RouterBuild[] ports) throws IOException {
+    static void order(DataOutputStream out, mindustry.gen.Building router, mindustry.gen.Building[] ports) throws IOException {
         if (router.proximity.size != ports.length) throw new AssertionError("incomplete proximity");
         for (var peer : router.proximity) {
             int i = Arrays.asList(ports).indexOf(peer);
@@ -127,6 +127,7 @@ public final class CheckProximity {
         }
         System.out.println("OK proximity build=" + Version.buildString()
             + " placements=12 reloads=12 replacements=24 rotations=48 ticks=11520 snapshots=96"
-            + " blocks=" + Vars.content.blocks().size + " edges=" + edges + TraceCraftPorts.record(Path.of(args[0])));
+            + " blocks=" + Vars.content.blocks().size + " edges=" + edges + TraceCraftPorts.record(Path.of(args[0]))
+            + TraceBridgePorts.record(Path.of(args[0])));
     }
 }

@@ -14,7 +14,7 @@ use crate::{
         economy::{
             accept_logistics_item_from, aligned_direction as direction, configured_link,
             conveyor_facing_edge, inventory_add, inventory_remove, inventory_total,
-            offset_position, valid_bridge_link,
+            valid_bridge_link,
         },
         world::{DynamicTile, DynamicWorld},
     },
@@ -267,6 +267,11 @@ impl Bridge {
         }
     }
 
+    fn can_dump(&self, origin: i32, cell: i32) -> bool {
+        let face = direction(origin, cell);
+        !self.incoming.iter().any(|&p| direction(origin, p) == face)
+    }
+
     fn dump(&mut self, t: &mut DynamicTile, world: &DynamicWorld, dt: f32) {
         let tries = if t.block == 262 {
             1
@@ -279,15 +284,7 @@ impl Bridge {
         if t.inventory.is_empty() || tries == 0 {
             return;
         }
-        let mut candidates = vec![];
-        for dir in 0..4u8 {
-            let pos = offset_position(t.position, dir);
-            if project_at(world, pos, |b| b.team) == Some(t.team)
-                || crate::network::world::core_team_at_position(world, pos) == Some(t.team)
-            {
-                candidates.push((dir, pos));
-            }
-        }
+        let candidates = super::router::bridge_outlets(world, t);
         if candidates.is_empty() {
             return;
         }
@@ -296,13 +293,9 @@ impl Bridge {
             let mut done = false;
             for _ in 0..candidates.len() {
                 let i = usize::from(self.dump_index) % candidates.len();
-                let (dir, pos) = candidates[i];
+                let pos = candidates[i];
                 self.dump_index = ((i + 1) % candidates.len()) as u8;
-                if self
-                    .incoming
-                    .iter()
-                    .any(|&p| direction(t.position, p) == Some(dir))
-                {
+                if !self.can_dump(t.position, pos) {
                     continue;
                 }
                 if let Some(id) = t.inventory.iter().find_map(|&(id, n)| {
@@ -425,12 +418,7 @@ pub(crate) fn can_flow(t: &DynamicTile, to: Option<i32>) -> bool {
     if state.linked {
         return state.warmup >= 0.25;
     }
-    to.is_none_or(|p| {
-        !state
-            .incoming
-            .iter()
-            .any(|&src| direction(t.position, src) == direction(t.position, p))
-    })
+    to.is_none_or(|cell| state.can_dump(t.position, cell))
 }
 
 pub(crate) fn mark_flow(t: &mut DynamicTile, amount: f32) {

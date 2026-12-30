@@ -493,9 +493,12 @@ transfer of an item from storage. They share the world's ordered
 simulation. The first scan orders existing buildings by identity, then
 new neighbours append in placement order. A replacement triggers a fresh
 scan before it joins. Every transfer still checks the live footprint and
-team. Non-thermal crafters use the optional `terrain.heat.outputs` array,
-so older readers can continue to validate the original `sites` array.
-Loading an older checkpoint rebuilds missing lists.
+team. An unlinked bridge also follows this order. Its incoming links
+exclude a face by the touching cell, even when the neighbour's center
+lies on a different row and column. Bridges and non-thermal crafters
+use the optional `terrain.heat.outputs` array, so older readers can
+continue to validate the original `sites` array. Loading an older
+checkpoint rebuilds missing lists.
 
 A [JSON checkpoint](src/network/buildings/activity/checkpoint.rs) stores
 the resulting order, sleeping positions and partial idle timers when

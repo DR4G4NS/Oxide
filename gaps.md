@@ -91,7 +91,8 @@ identities. [Oxide](src/network/buildings/router/proximity.rs) uses the local
 building generation or origin instead. The first outlet among pre-existing
 neighbours can therefore differ between two processes, including two JVMs.
 Oxide JSON checkpoints retain the actual ordered list and per-item cursors
-of routers. [Smelter transfers](tools/inspect/TraceCraftPorts.java) use
+of routers. Item and liquid bridges can also prefer different neighbours
+when several outlets are already present. [Smelter transfers](tools/inspect/TraceCraftPorts.java) use
 the same ordering for new production and stored items. JSON preserves
 the order and cursor. Independent native loads can still supply different
 factories first, including the silicon smelters in Geothermal Stronghold.

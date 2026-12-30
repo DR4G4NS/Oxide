@@ -38,11 +38,12 @@ pub(crate) fn ordered_with(
     let mut occupied = 0u64;
     let mut peers = edge_buildings(world, tile)
         .into_iter()
-        .filter(|(_, p, _)| Some(*p) != removing)
-        .map(|(generation, position, _)| {
+        .filter(|peer| Some(peer.position) != removing)
+        .map(|peer| {
+            let position = peer.position;
             let hash = identity(BuildingIdentity {
                 position,
-                generation,
+                generation: peer.generation,
             });
             let mut slot = (hash as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 58;
             while occupied & (1 << slot) != 0 {
