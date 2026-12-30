@@ -53,6 +53,15 @@ then interpolates on its last packet interval before weapon targeting. Possessio
 respawn reset that interval. A same-body `/sync` preserves it. A disconnect
 discards it, so JSON and MSAV never contain a socket clock.
 
+[Processor control](src/logic/control/shoot.rs) converts `shoot` from tiles to
+world units. For `shootp` it samples the object once using the same ammo
+selection and interception as the gun. `@shootX` and `@shootY` observe
+that point immediately in tiles. The turret processes the firing request
+on its own turn. Player possession takes priority while the processor
+timer continues to run. Old checkpoints can still refer to a unit by ID.
+The optional `hold_fraction` retains the normalized warmup clock across
+JSON saves. When absent the gun derives it from the old tick count.
+
 The physics pass records unit positions and displacements. Turrets use that displacement to predict interception. Projectile contact queries traverse the team trees in the order set by the positions at the start of the tick. The narrow phase uses both moving hitboxes. A beam performs its own line query. See [sweep.rs](src/network/combat/sweep.rs) and [projectiles.rs](src/network/combat/projectiles.rs).
 
 Equal-cost shots use the traversal order of the team's spatial index.
@@ -783,7 +792,7 @@ Until subclass-typed state exists:
 | Door 228/229 / AutoDoor 239 | `door_open` | `Building.checkSolid() == !open`; tap-toggle (228/229) and AutoDoor proximity (239) |
 | AutoDoor 239 | `production_progress` | Time of the last scan on the simulation clock. A disabled door keeps this timestamp. The constructor consumes a random draw before the building replaces the timer. |
 | ShieldWall 244 | `shield` / `production_progress` / `transport_progress` | remaining shield, cooldown ticks and current power efficiency. Only shield is part of the subclass sync tail. |
-| Turret (logic control, H18) | `logic_control` | `Some((aim_x, aim_y, shooting, unit_id))`: `control shoot/shootp` aim state; `None` = automatic targeting |
+| Turret (logic control, H18) | `logic_control` | World aim, firing request and optional legacy unit ID. The timer in `turret.control.logic_time` determines expiry. |
 | Drills 325–328 and 337–338, crushers 333–334 | `production_progress` / `transport_progress` / `building_data` | Progress then warmup. `Drill` stores consumer state, dump cursor and timers. Single floor-ore stacks use `stored_item` and `stored_amount`, mixed stacks use `inventory`. Crushers have no extra native tail. |
 | BeamDrill 335–336 | `transport_progress` / `production_progress` / `liquid_inventory` | Elapsed time then warmup. Separate tanks hold required and optional liquids. `stored_liquid` mirrors the current tank. |
 | Duct 272–276 and router 266/267 | `stored_item` / `stored_amount` | One item from the base ItemModule. Ducts accept `transport_progress` down to −1 on the input tick. |

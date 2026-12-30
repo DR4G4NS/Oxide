@@ -34,21 +34,13 @@ impl Gun<'_> {
     }
 
     pub(super) fn loaded(&mut self) -> Option<Ammo> {
-        let s = self.stats;
-        if s.item_turret() {
-            let ready = store::select(&mut self.tile, s);
-            if (ready || self.cheat) && self.potential > 0.0 {
-                store::item_ammo(s.block, self.tile.stored_item)
-            } else {
-                None
-            }
-        } else if s.liquid_turret() {
-            store::ready_liquid(&self.tile, s, self.control.active)
-        } else if !s.continuous || self.potential > 0.0 {
-            ammunition(s.block).first()
-        } else {
-            None
-        }
+        store::ready_ammo(
+            &mut self.tile,
+            self.stats,
+            self.control.active,
+            self.potential,
+            self.cheat,
+        )
     }
 
     pub(super) fn pay(&mut self, a: Ammo) {

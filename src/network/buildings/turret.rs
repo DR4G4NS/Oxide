@@ -40,7 +40,11 @@ pub(crate) struct FireControl {
     pub phase: usize,
     pub shots: i32,
     pub warmup: f32,
+    /// Ticks for existing checkpoints. The fractional clock retains
+    /// the rounding at the final active turn across a save.
     pub hold: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold_fraction: Option<f32>,
     pub charge: f32,
     pub shooting: bool,
     pub fired: bool,
@@ -82,11 +86,33 @@ fn skip_target(t: &Option<TurretTarget>) -> bool {
 }
 
 impl FireControl {
+    pub(crate) fn maintain_warmup(&mut self, duration: f32, reset: bool, delta: f32) -> bool {
+        if duration <= 0. {
+            self.hold = 0.;
+            self.hold_fraction = None;
+            return false;
+        }
+        let remaining = if reset {
+            1.
+        } else {
+            self.hold_fraction
+                .unwrap_or_else(|| (self.hold / duration).clamp(0., 1.))
+        };
+        let next = (remaining - delta / duration).max(0.);
+        self.hold_fraction = (next > 0.).then_some(next);
+        self.hold = next * duration;
+        remaining > 0.
+    }
+
     fn valid(&self, block: i16) -> bool {
         let stats = turret(block);
         self.phase < stats.map_or(1, |s| s.phases)
             && (0.0..=1.0).contains(&self.warmup)
             && (0.0..=1.0).contains(&self.charge)
+            && self.hold_fraction.is_none_or(|f| {
+                (0.0..=1.0).contains(&f)
+                    && stats.is_some_and(|s| s.warmup_hold > 0. && self.hold == f * s.warmup_hold)
+            })
             && [
                 self.aim.0,
                 self.aim.1,
@@ -120,6 +146,31 @@ pub(crate) fn item_ammo(block: i16, item: i16) -> Option<&'static OrdnanceStats>
     ammunition(block)
         .iter()
         .find(|a| a.item >= 0 && a.item == item)
+}
+
+/// Resolve the top usable ammunition for a weapon update or an
+/// immediate logic aim. Both paths may select a new magazine entry.
+pub(crate) fn ready_ammo(
+    tile: &mut DynamicTile,
+    s: &TurretStats,
+    active: bool,
+    potential: f32,
+    cheat: bool,
+) -> Option<&'static OrdnanceStats> {
+    if s.item_turret() {
+        let ready = select(tile, s);
+        if (ready || cheat) && potential > 0.0 {
+            item_ammo(s.block, tile.stored_item)
+        } else {
+            None
+        }
+    } else if s.liquid_turret() {
+        ready_liquid(tile, s, active)
+    } else if !s.continuous || potential > 0.0 {
+        ammunition(s.block).first()
+    } else {
+        None
+    }
 }
 
 pub(crate) fn ready_liquid(
@@ -531,6 +582,38 @@ mod tests {
     fn frame(out: &mut Vec<u8>, payload: &[u8]) {
         out.write_i(payload.len() as i32).unwrap();
         out.extend_from_slice(payload);
+    }
+
+    #[test]
+    fn warmup_fraction_survives_the_last_turn_and_older_tick_only_saves_still_load() {
+        let block = 370;
+        let duration = turret(block).unwrap().warmup_hold;
+        assert_eq!(duration, 120.);
+        let mut c = FireControl::default();
+        for step in 1..=120 {
+            assert!(c.maintain_warmup(duration, step == 1, 1.));
+        }
+        assert!(c.hold > 0. && c.hold < 0.001);
+        let raw = serde_json::to_vec(&c).unwrap();
+        let mut restored: FireControl = serde_json::from_slice(&raw).unwrap();
+        assert!(restored.valid(block));
+        assert!(restored.maintain_warmup(duration, false, 1.));
+        assert!(!restored.maintain_warmup(duration, false, 1.));
+        let mut legacy = serde_json::to_value(&restored).unwrap();
+        assert!(legacy.get("hold_fraction").is_none());
+        legacy["hold"] = 60.into();
+        let mut old: FireControl = serde_json::from_value(legacy).unwrap();
+        assert!(old.valid(block));
+        assert!(old.maintain_warmup(duration, false, 1.));
+        assert_eq!(old.hold_fraction, Some(0.5 - 1. / duration));
+        assert!(old.valid(block));
+        for f in [f32::NAN, -0.1, 0.25, 1.01] {
+            old.hold_fraction = Some(f);
+            assert!(!old.valid(block));
+        }
+        assert!(!c.maintain_warmup(0., true, 1.));
+        assert_eq!(c.hold, 0.);
+        assert!(c.hold_fraction.is_none());
     }
 
     #[test]

@@ -1,3 +1,4 @@
+mod control;
 mod flight;
 mod march;
 mod scathe;

@@ -1,5 +1,6 @@
 //! Logic ControlI dispatch. An object operand calls the configured content
 //! handler. Numeric input is a separate overload used by payload routers.
+mod shoot;
 use super::{lvar_bool, LObject, LVar, LookupKind, WorldView};
 use crate::{
     game::content::{block_stats, valid_content_id},

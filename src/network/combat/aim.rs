@@ -130,6 +130,40 @@ impl Target {
     }
 }
 
+/// Predict once from the displacement sampled at the start of the
+/// current turn. A processor can ask for this point between gun updates.
+pub(crate) fn turret_position(
+    origin: Point,
+    target: Target,
+    s: &crate::game::turrets::TurretStats,
+    bullet: i16,
+    delta: f32,
+) -> Option<Point> {
+    let speed = bullet_stats(bullet)?.speed;
+    let mut point = target.point;
+    if s.predict && speed >= 0.01 && delta > 0. {
+        let shift = if s.accurate_delay && !s.turn_charging {
+            s.charge / delta
+        } else {
+            0.0
+        };
+        let offset = (
+            point.0 + target.velocity.0 * shift,
+            point.1 + target.velocity.1 * shift,
+        );
+        point = lead(
+            origin,
+            offset,
+            (target.velocity.0 / delta, target.velocity.1 / delta),
+            speed,
+        );
+        if point == (0.0, 0.0) {
+            point = target.point;
+        }
+    }
+    Some(point)
+}
+
 /// Earliest strictly positive intersection with the projectile's expanding circle.
 pub(crate) fn lead(source: Point, target: Point, velocity: Point, speed: f32) -> Point {
     let (dx, dy) = (target.0 - source.0, target.1 - source.1);

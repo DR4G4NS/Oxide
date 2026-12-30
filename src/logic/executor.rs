@@ -1265,20 +1265,28 @@ pub fn run_instruction(
                 let target = state.eval(target);
                 let xv = state.eval(x).num() as f32;
                 let yv = state.eval(y).num() as f32;
-                let shooting = lvar_bool(&state.eval(shoot));
-                w.set_logic_shoot(&target, Some((xv, yv)), shooting, -1, state.privileged);
+                let shooting = state.eval(shoot).num().abs() > f64::from(0.000001_f32);
+                w.set_logic_shoot(
+                    &target,
+                    Some((xv * 8., yv * 8.)),
+                    shooting,
+                    -1,
+                    state.privileged,
+                );
             }
         }
         Instr::ControlShootp(target, unit_expr, shoot) => {
             if let Some(w) = world {
                 let target = state.eval(target);
                 let unit_value = state.eval(unit_expr);
-                let unit_id = match unit_value.objval {
-                    LObject::Unit(id) => id,
-                    _ => -1,
-                };
-                let shooting = lvar_bool(&state.eval(shoot)) && unit_id >= 0;
-                w.set_logic_shoot(&target, None, shooting, unit_id, state.privileged);
+                let shooting = state.eval(shoot).num().abs() > f64::from(0.000001_f32);
+                w.shoot_object(
+                    &target,
+                    &unit_value,
+                    shooting,
+                    state.privileged,
+                    state.tick_delta,
+                );
             }
         }
         Instr::Sync(index) => {

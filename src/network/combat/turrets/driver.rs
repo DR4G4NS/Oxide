@@ -9,7 +9,7 @@ use crate::game::{
     arc_angle,
     bullet_catalog::{bullet_collision, bullet_stats},
     content::liquid_stats,
-    turrets::{ammunition, turret, OrdnanceStats, TurretStats},
+    turrets::{turret, OrdnanceStats, TurretStats},
 };
 use crate::network::{
     buildings::{
@@ -218,11 +218,9 @@ impl Gun<'_> {
         let charging = s.charge > 0.0 && c.pending > 0;
         let heat =
             (c.shooting && self.potential > 0.0 && (s.heat <= 0.0 || c.heat > 0.0)) || charging;
-        if heat && !manual.is_some_and(|m| m.player) {
-            c.hold = s.warmup_hold;
-        }
-        let active = heat || c.hold > 0.0;
-        c.hold = (c.hold - self.delta).max(0.0);
+        let renew = heat && !manual.is_some_and(|m| m.player);
+        let held = c.maintain_warmup(s.warmup_hold, renew, self.delta);
+        let active = heat || held;
         let goal = f32::from(active);
         let rate = self.delta * s.warmup_speed * if active { self.efficiency } else { 1.0 };
         if s.linear_warmup {
@@ -259,11 +257,13 @@ impl Gun<'_> {
                 return;
             }
         }
+        // Direct control suspends automatic target validation. The gun
+        // can still run its periodic search in the background.
+        let manual = self.manual();
         let mut target = self.control.target.and_then(|id| self.resolve(id));
-        if target.is_none() {
+        if target.is_none() && manual.is_none() {
             self.control.target = None;
         }
-        let manual = self.manual();
         self.warm_up(manual);
         if self.control.logic_time > 0.0 {
             self.control.logic_time -= self.delta;
@@ -291,7 +291,20 @@ impl Gun<'_> {
                 self.control.target = self.acquire(a);
                 target = self.control.target.and_then(|id| self.resolve(id));
             }
+            // Warmup sees the control mode at the beginning of this
+            // turn. A timer expiring above returns the aim to AI now.
+            let manual = manual.filter(|m| m.player || self.control.logic_time > 0.);
+            if manual.is_none() && target.is_none() {
+                self.control.target = None;
+            }
             if let Some((point, shoot)) = self.intent(manual, target, a) {
+                if manual.is_some_and(|m| m.player) {
+                    // Player and processor share one aim point. Releasing
+                    // the gun can leave a logic firing request in effect.
+                    if let Some((_, _, request, _)) = self.tile.logic_control {
+                        self.tile.logic_control = Some((point.0, point.1, request, -1));
+                    }
+                }
                 guidance::aim(self.world, &self.tile, self.control.aim, point);
                 self.control.aim = point;
                 let angle = arc_angle(point.0 - self.origin.0, point.1 - self.origin.1);

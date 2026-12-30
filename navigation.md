@@ -2033,6 +2033,16 @@ configurations for 840 ticks each. The producer restores the first delayed
 volley and sustained beam when available and reloads every 97 ticks.
 Run `cargo test --locked --lib native_falls_resume_position -- --test-threads=1`.
 
+[CheckGunControl](tools/inspect/CheckGunControl.java) follows 64 turret
+and ammunition combinations through three controller sequences each.
+Over 44,544 turns it executes 1,280 processor instructions and compares
+the sensors before and after the gun updates. It covers position and
+object commands, missing ammunition, permissions, player possession,
+expiry and 4,047 shots. The Rust producer restores the tile from JSON
+128 times, including the turn before control returns to the processor.
+Run `cargo test --locked --lib processor_turret_control -- --test-threads=1`
+or select `CheckTurretFire` for the paired JAR probe.
+
 [CheckFormation](tools/inspect/CheckFormation.java) assigns multi-packet
 waypoints to 4,938 members, including 169 aircraft with a restored controller.
 After a JSON interruption it measures the original and clipped positions and

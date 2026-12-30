@@ -237,40 +237,6 @@ impl<'a> WorldView<'a> {
             .extend_from_slice(&commands[..commands.len().min(room)]);
     }
 
-    /// Official `ControlI.run` gate (desktop 158.1 offsets 20-42): the
-    /// executor must be privileged OR the target must be a valid link of the
-    /// processor (`LogicBuild.validLink`: same team, inside
-    /// `range + target.size*8/2`, target block not privileged). The old
-    /// hardcoded `team == 1` gate allowed cross-team spoofing in PvP.
-    /// Official ControlI with LAccess.shoot / LAccess.shootp: store the
-    /// logic aim state on the building; the turret simulation consumes it
-    /// instead of its automatic targeting. Same team/link/privilege gate as
-    /// `set_enabled` (audit H18).
-    pub fn set_logic_shoot(
-        &self,
-        target: &LVar,
-        aim: Option<(f32, f32)>,
-        shooting: bool,
-        unit_id: i32,
-        privileged: bool,
-    ) {
-        let LObject::Building(pos) = target.objval else {
-            return;
-        };
-        if !privileged && !self.valid_target(pos) {
-            return;
-        }
-        let (x, y) = aim.unwrap_or((0.0, 0.0));
-        if let Some(mut tile) = self.world.tiles.get_mut(&pos) {
-            if let Some(stats) = crate::game::turrets::turret(tile.block) {
-                crate::network::buildings::turret::ensure(&mut tile, stats)
-                    .control
-                    .logic_time = 120.0;
-            }
-            tile.logic_control = Some((x, y, if shooting { 1.0 } else { 0.0 }, unit_id));
-        }
-    }
-
     pub(super) fn valid_target(&self, pos: i32) -> bool {
         let Some((block, team)) = self
             .world

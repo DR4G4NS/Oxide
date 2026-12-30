@@ -849,6 +849,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckMissileFlight", f"OK missile flights build={target.build} routes=28 frames=6130 locks=6048 impacts=61")
         fixture_probe(jar_path, tmp_path, "OXIDE_TURRET_FIXTURES", [
             "all_initialized_turrets_track_live_reload_barrels_consumption_and_launches",
+            "processor_turret_control_samples_point_prediction_possession_and_expiration",
         ], "CheckTurretFire", f"OK turret firing build={target.build} ticks=56280")
         fixture_probe(jar_path, tmp_path, "OXIDE_ADMIN_FIXTURES", [
             "membership_changes_bind_to_the_admitted_client_after_reload",

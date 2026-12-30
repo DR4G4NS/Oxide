@@ -239,8 +239,8 @@ pub struct DynamicTile {
     pub duct_rec_dir: u8,
     /// Logic turret control (`control shoot x y shoot` / `shootp`):
     /// `(aim_x, aim_y, shooting, target_unit_id)` in world units;
-    /// `target_unit_id` is -1 for point aims. `None` = automatic targeting
-    /// (official ControlI state on TurretBuild; audit H18).
+    /// A new command stores the sampled point with target_unit_id -1.
+    /// Older saves may still name a live unit. None returns control to AI.
     #[serde(default)]
     pub logic_control: Option<(f32, f32, f32, i32)>,
     #[serde(default)]

@@ -39,7 +39,7 @@ DUAL_EXPORTS = {
     "CheckRedirects": ("redirect",),
     "CheckScathe": ("scathe", "air-scathe"),
     "CheckSkirmish": ("skirmish",),
-    "CheckTurretFire": ("firing",),
+    "CheckTurretFire": ("firing", "turret-control"),
     "CheckTurretHits": (
         "turret-hits-40", "turret-hits-128", "turret-hits-interrupted", "disabled-lancer",
         "turret-hits-cargo-58", "turret-hits-cargo-59", "turret-hits-cargo-60",
