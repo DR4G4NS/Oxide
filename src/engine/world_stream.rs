@@ -41,7 +41,7 @@ pub struct EmbeddedPlayer {
     pub color: i32,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct NetworkMap {
     pub width: u16,
     pub height: u16,
@@ -662,7 +662,7 @@ pub fn replace_map_from_msav(
     let encoded_metadata = encode_network_metadata(&metadata)?;
 
     let mut map_cursor = Cursor::new(map.as_slice());
-    let _ = read_network_map(&mut map_cursor)?;
+    scan_network_map(&mut map_cursor, None, None)?;
     if map_cursor.position() != map.len() as u64 {
         return Err(Error::new(
             ErrorKind::InvalidData,
@@ -834,7 +834,7 @@ fn locate_network_map_range(world: &[u8]) -> std::io::Result<(usize, usize)> {
     advance(&mut cursor, 2 + 4 + 1 + 1 + 1 + 5 + 8, world.len())?;
     skip_content_header(&mut cursor)?;
     let start = cursor.position() as usize;
-    let _ = read_network_map(&mut cursor)?;
+    scan_network_map(&mut cursor, None, None)?;
     Ok((start, cursor.position() as usize))
 }
 
@@ -1810,6 +1810,7 @@ fn read_module_count(cursor: &mut Cursor<&[u8]>, legacy: bool) -> std::io::Resul
     Ok(count)
 }
 
+#[cfg(test)]
 pub(crate) fn read_network_map(cursor: &mut Cursor<&[u8]>) -> std::io::Result<NetworkMap> {
     read_network_map_remapped(cursor, None)
 }
@@ -1818,6 +1819,19 @@ fn read_network_map_remapped(
     cursor: &mut Cursor<&[u8]>,
     block_remap: Option<&[i16]>,
 ) -> std::io::Result<NetworkMap> {
+    let mut map = NetworkMap::default();
+    scan_network_map(cursor, block_remap, Some(&mut map))?;
+    Ok(map)
+}
+
+/// Offset checks run for every personalized stream, including large maps.
+/// Walk exactly the same runs, revisions and module boundaries as a load.
+/// Only retain the decoded layers and buildings when a caller needs them.
+fn scan_network_map(
+    cursor: &mut Cursor<&[u8]>,
+    block_remap: Option<&[i16]>,
+    mut output: Option<&mut NetworkMap>,
+) -> std::io::Result<()> {
     let remap = |id: i16| -> std::io::Result<i16> {
         if id < 0 {
             return Err(Error::new(ErrorKind::InvalidData, "negative block ID"));
@@ -1840,8 +1854,18 @@ fn read_network_map_remapped(
     let height = cursor.read_u16::<BigEndian>()?;
     let total = super::save_io::checked_map_area(width.into(), height.into())?;
 
-    let mut floors = vec![0i16; total];
-    let mut overlays = vec![0i16; total];
+    if let Some(map) = output.as_deref_mut() {
+        *map = NetworkMap {
+            width,
+            height,
+            floors: vec![0; total],
+            overlays: vec![0; total],
+            blocks: vec![0; total],
+            block_centers: vec![true; total],
+            tile_data: vec![0; total],
+            ..Default::default()
+        };
+    }
     let mut index = 0usize;
     while index < total {
         let floor = remap(cursor.read_i16::<BigEndian>()?)?;
@@ -1851,16 +1875,13 @@ fn read_network_map_remapped(
             .checked_add(run)
             .filter(|end| *end <= total)
             .ok_or_else(|| Error::new(ErrorKind::InvalidData, "floor run exceeds map"))?;
-        floors[index..end].fill(floor);
-        overlays[index..end].fill(overlay);
+        if let Some(map) = output.as_deref_mut() {
+            map.floors[index..end].fill(floor);
+            map.overlays[index..end].fill(overlay);
+        }
         index = end;
     }
 
-    let mut blocks = vec![0i16; total];
-    let mut block_centers = vec![true; total];
-    let mut tile_data = vec![0u8; total];
-    let mut tile_extras = Vec::new();
-    let mut buildings = Vec::new();
     index = 0;
     while index < total {
         let block = remap(cursor.read_i16::<BigEndian>()?)?;
@@ -1872,17 +1893,24 @@ fn read_network_map_remapped(
             // SaveVersion.writeMap writes Tile.data, floorData, overlayData and
             // extraData. Leg pathfinding consumes the first byte through
             // Tile.staticDarkness()/legSolid().
-            tile_data[index] = cursor.read_u8()?;
+            let data = cursor.read_u8()?;
             let mut extra = [0; 6];
             cursor.read_exact(&mut extra)?;
-            if extra != [0; 6] {
-                tile_extras.push((index, extra));
+            if let Some(map) = output.as_deref_mut() {
+                map.tile_data[index] = data;
+                if extra != [0; 6] {
+                    map.tile_extras.push((index, extra));
+                }
             }
         }
-        blocks[index] = block;
+        if let Some(map) = output.as_deref_mut() {
+            map.blocks[index] = block;
+        }
         if has_entity {
             let center = cursor.read_u8()? != 0;
-            block_centers[index] = center;
+            if let Some(map) = output.as_deref_mut() {
+                map.block_centers[index] = center;
+            }
             if center {
                 let length = cursor.read_i32::<BigEndian>()?;
                 let length = usize::try_from(length)
@@ -1959,7 +1987,7 @@ fn read_network_map_remapped(
                                 cursor.read_i16::<BigEndian>()?
                             };
                             let amount = cursor.read_i32::<BigEndian>()?;
-                            if item >= 0 && amount > 0 {
+                            if output.is_some() && item >= 0 && amount > 0 {
                                 inventory.push((item, amount));
                             }
                         }
@@ -1967,7 +1995,10 @@ fn read_network_map_remapped(
                     if module_bits & 2 != 0 {
                         let count = read_module_count(cursor, false)?;
                         for _ in 0..count {
-                            power_links.push(cursor.read_i32::<BigEndian>()?);
+                            let link = cursor.read_i32::<BigEndian>()?;
+                            if output.is_some() {
+                                power_links.push(link);
+                            }
                         }
                         power_status = cursor.read_f32::<BigEndian>()?;
                         if !power_status.is_finite() {
@@ -1983,7 +2014,8 @@ fn read_network_map_remapped(
                                 cursor.read_i16::<BigEndian>()?
                             };
                             let amount = cursor.read_f32::<BigEndian>()?;
-                            if liquid >= 0 && amount.is_finite() && amount > 0.0 {
+                            if output.is_some() && liquid >= 0 && amount.is_finite() && amount > 0.0
+                            {
                                 liquids.push((liquid, amount));
                             }
                         }
@@ -2019,49 +2051,46 @@ fn read_network_map_remapped(
                         "building modules exceed chunk",
                     ));
                 }
-                let x = (index % usize::from(width)) as i32;
-                let y = (index / usize::from(width)) as i32;
-                buildings.push(NetworkBuilding {
-                    modifiers,
-                    revision,
-                    position: (x << 16) | y,
-                    block,
-                    health,
-                    rotation,
-                    team,
-                    inventory,
-                    power_links,
-                    power_status,
-                    liquids,
-                    enabled,
-                    extra_data: cursor.get_ref()[extra_start..chunk_end].to_vec(),
-                });
+                if let Some(map) = output.as_deref_mut() {
+                    let x = (index % usize::from(width)) as i32;
+                    let y = (index / usize::from(width)) as i32;
+                    map.buildings.push(NetworkBuilding {
+                        modifiers,
+                        revision,
+                        position: (x << 16) | y,
+                        block,
+                        health,
+                        rotation,
+                        team,
+                        inventory,
+                        power_links,
+                        power_status,
+                        liquids,
+                        enabled,
+                        extra_data: cursor.get_ref()[extra_start..chunk_end].to_vec(),
+                    });
+                }
                 cursor.set_position(chunk_end as u64);
             }
         } else if has_old_data {
-            tile_data[index] = cursor.read_u8()?;
+            let data = cursor.read_u8()?;
+            if let Some(map) = output.as_deref_mut() {
+                map.tile_data[index] = data;
+            }
         } else if !has_new_data {
             let run = usize::from(cursor.read_u8()?);
             let end = index
                 .checked_add(run + 1)
                 .filter(|end| *end <= total)
                 .ok_or_else(|| Error::new(ErrorKind::InvalidData, "block run exceeds map"))?;
-            blocks[index..end].fill(block);
+            if let Some(map) = output.as_deref_mut() {
+                map.blocks[index..end].fill(block);
+            }
             index += run;
         }
         index += 1;
     }
-    Ok(NetworkMap {
-        width,
-        height,
-        blocks,
-        block_centers,
-        floors,
-        overlays,
-        tile_data,
-        tile_extras,
-        buildings,
-    })
+    Ok(())
 }
 
 fn locate_player(world: &[u8]) -> std::io::Result<PlayerOffsets> {
@@ -2487,11 +2516,57 @@ mod tests {
         assert_eq!(copy.modifiers.time_scale, 1.);
         assert_eq!(copy.modifiers.remaining_ticks, 0.);
 
+        let mut scan = Cursor::new(map.as_slice());
+        scan_network_map(&mut scan, None, None).unwrap();
+        assert_eq!(scan.position() as usize, map.len());
+        for end in 0..map.len() {
+            assert!(
+                scan_network_map(&mut Cursor::new(&map[..end]), None, None).is_err(),
+                "end={end}"
+            );
+        }
         for len in 7..chunk.len() - 8 {
             map[start..start + 4].copy_from_slice(&(len as i32).to_be_bytes());
             assert!(
+                scan_network_map(&mut Cursor::new(&map), None, None).is_err(),
+                "short base during scan {len}"
+            );
+            assert!(
                 read_network_map(&mut Cursor::new(&map)).is_err(),
                 "short base {len}"
+            );
+        }
+    }
+
+    #[test]
+    fn map_scan_preserves_all_run_and_tile_boundaries() {
+        // One floor run, an old and a new data record, a multiblock
+        // follower and a final air run. Keep the sentinel outside the map.
+        let map = [
+            0, 3, 0, 2, 0, 33, 0, 0, 5, 0, 9, 2, 81, 0, 5, 4, 42, 6, 5, 4, 3, 2, 1, 0, 70, 1, 0, 0,
+            0, 0, 2, 0xab,
+        ];
+        let mut cursor = Cursor::new(map.as_slice());
+        let restored = read_network_map(&mut cursor).unwrap();
+        assert_eq!(restored.tile_data, [81, 42, 0, 0, 0, 0]);
+        assert_eq!(restored.tile_extras, [(1, [6, 5, 4, 3, 2, 1])]);
+        assert!(!restored.block_centers[2]);
+        assert_eq!(restored.blocks, [9, 5, 70, 0, 0, 0]);
+        let end = cursor.position();
+        cursor.set_position(0);
+        scan_network_map(&mut cursor, None, None).unwrap();
+        assert_eq!(cursor.position(), end);
+        assert_eq!(cursor.read_u8().unwrap(), 0xab);
+        for pos in [8, map.len() - 2] {
+            let mut invalid = map;
+            invalid[pos] += 1;
+            assert_eq!(
+                read_network_map(&mut Cursor::new(&invalid))
+                    .unwrap_err()
+                    .kind(),
+                scan_network_map(&mut Cursor::new(&invalid), None, None)
+                    .unwrap_err()
+                    .kind()
             );
         }
     }
