@@ -64,33 +64,49 @@ impl Pulse {
         })
     }
 
+    fn mended_health(
+        &self,
+        world: &DynamicWorld,
+        pos: i32,
+        team: u8,
+        block: i16,
+        hp: f32,
+    ) -> Option<f32> {
+        let max = block_health(block);
+        if team != self.team
+            || is_core_block(block)
+            || hp >= max - 0.001
+            || !self.covers(pos, block)
+            || building_heal_suppressed(world, pos, block)
+        {
+            return None;
+        }
+        Some((hp + self.heal(max)).min(max))
+    }
+
     fn mend(&self, world: &DynamicWorld) {
         let mut any = false;
-        let mut repair = |pos, team, block, hp: f32| {
-            let max = block_health(block);
-            if team != self.team
-                || is_core_block(block)
-                || hp >= max - 0.001
-                || !self.covers(pos, block)
-                || building_heal_suppressed(world, pos, block)
-            {
-                return hp;
-            }
-            any = true;
-            world.strategy.health.mark_building(pos);
-            (hp + self.heal(max)).min(max)
-        };
         for pos in self.positions(world, true) {
             // The dynamic copy takes precedence over the base registry.
             if let Some(mut tile) = world.tiles.get_mut(&pos) {
                 let hp = dynamic_tile_health(&tile);
-                let next = repair(pos, tile.team, tile.block, hp);
+                let Some(next) = self.mended_health(world, pos, tile.team, tile.block, hp) else {
+                    continue;
+                };
                 if next != hp {
                     tile.health = next;
                 }
             } else if let Some(mut tile) = world.base_buildings.get_mut(&pos) {
-                tile.health = repair(pos, tile.team, tile.block, tile.health);
+                let Some(next) = self.mended_health(world, pos, tile.team, tile.block, tile.health)
+                else {
+                    continue;
+                };
+                tile.health = next;
+            } else {
+                continue;
             }
+            any = true;
+            world.strategy.health.mark_building(pos);
         }
         let cores = team_core_snapshot(world, self.team);
         let mut heal_core = |pos, block, max| {
