@@ -1724,6 +1724,17 @@ of loaded aircraft, including the transfer clock and ground occupation.
 Rust replays the same routes with JSON restarts at steps 1, 3, 9 and 39.
 Run `cargo test --locked --lib wrecks::restart::control::freight -- --test-threads=1`.
 
+[CheckFallingEntry](tools/inspect/CheckFallingEntry.java) adds 52 trips
+through two sizes of conveyor. Of 39 accepted selections, 13 reload an MSAV
+with the aircraft inside the building. The 13 live kills block selection.
+Each JAR compares 1,194 samples aboard and 1,755 after release, including
+position, velocity, elevation, identity and the control selection bytes.
+The test reserves matching IDs for live transfers. A saved passenger has no
+ID, so the two allocators start with the same flight phase (ID modulo ten)
+and each new ID must stay stable. Rust repeats the traces with five JSON
+restarts. Run `cargo test --locked --lib wrecks::restart::control::entry
+-- --test-threads=1` and the filter `stale_receivers_restore_the_descent_slot`.
+
 [CheckFallingBuild](tools/inspect/CheckFallingBuild.java) follows 36 more
 descents with small and large walls, insufficient copper, a nearby
 attacker, a team blueprint and prebuilding. Across 1,764 ticks and 1,800

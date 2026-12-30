@@ -20,7 +20,7 @@ fn op(mode: u8, tick: i32) -> Option<&'static str> {
     }
 }
 
-fn act(w: &DynamicWorld, id: i32, code: &str, data: &mut Vec<u8>) -> usize {
+pub(super) fn act(w: &DynamicWorld, id: i32, code: &str, data: &mut Vec<u8>) -> usize {
     let elevated = code.starts_with("setprop");
     let compiled = compile_for(code, elevated, false, w.game_state.simulation_version)
         .0

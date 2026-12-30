@@ -952,7 +952,7 @@ pub(crate) fn drop_passenger(
         world.unit_orders.insert(unit.id, order);
     }
     let id = unit.id;
-    world.enemies.insert(id, unit);
+    world.publish_passenger(unit);
     // Keep the next passenger's offset in sync with the headless drop sound.
     world.game_state.extras.destruction.lock().rand.next_float();
     Some(id)

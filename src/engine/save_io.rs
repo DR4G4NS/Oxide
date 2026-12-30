@@ -1837,7 +1837,8 @@ pub(crate) fn read_saved_payload<R: crate::network::codec::Reads + std::io::Seek
     match input.read_b()? {
         0 => {
             let class_id = input.read_b()?;
-            let (unit, _) = read_saved_unit(input, class_id, 0, depth + 1, ids)?;
+            let (mut unit, _) = read_saved_unit(input, class_id, 0, depth + 1, ids)?;
+            unit.restore_passenger_descent();
             Ok(Some(CarriedPayload::Unit(unit)))
         }
         1 => Ok(Some(CarriedPayload::Build(nested::read(

@@ -25,6 +25,8 @@ pub(crate) struct Activity {
     /// a reference to the same body. The reference travels with the cargo.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     live_output: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    descent_drag: Option<f32>,
 }
 
 /// Pickup removes the passenger from Groups.unit without rebuilding its
@@ -90,6 +92,57 @@ impl CarriedPayload {
 }
 
 impl EnemyUnit {
+    fn valid_logic_lease(&self) -> bool {
+        matches!(self.authority, UnitAuthority::Logic { remaining_ticks, .. }
+            if remaining_ticks.is_finite() && remaining_ticks <= super::LOGIC_CONTROL_TIMEOUT_TICKS)
+    }
+
+    fn suspended_drag(&self) -> Option<f32> {
+        if !self.health.is_finite()
+            || self.health > 0.
+            || self.spawned_by_core
+            || !self.valid_logic_lease()
+            || !crate::game::content::unit_movement(self.unit_type).flying
+        {
+            return None;
+        }
+        crate::game::unit_types::unit_stats(self.unit_type)
+            .filter(|s| s.create_wreck)
+            .map(|s| s.drag)
+    }
+
+    /// Native payloads carry health and controller type, without the
+    /// transient drag from the flight before boarding.
+    pub(crate) fn restore_passenger_descent(&mut self) {
+        if let Some(drag) = self.suspended_drag() {
+            self.store_descent(drag);
+        }
+    }
+
+    pub(crate) fn store_descent(&mut self, drag: f32) {
+        self.restored_activity.get_or_insert_default().descent_drag = Some(drag);
+    }
+
+    pub(crate) fn take_descent(&mut self) -> Option<f32> {
+        let a = self.restored_activity.as_mut()?;
+        let drag = a.descent_drag.take();
+        if !a.shooting
+            && a.mine.is_none()
+            && a.logic.is_none()
+            && a.carried.is_none()
+            && !a.live_output
+        {
+            self.restored_activity = None;
+        }
+        drag
+    }
+
+    pub(crate) fn has_saved_descent(&self) -> bool {
+        self.restored_activity
+            .as_ref()
+            .is_some_and(|a| a.descent_drag.is_some())
+    }
+
     pub(crate) fn mark_live_output(&mut self) {
         self.restored_activity.get_or_insert_default().live_output = true;
     }
@@ -120,7 +173,7 @@ impl EnemyUnit {
     pub(crate) fn cancel_restored_mining(&mut self) {
         if let Some(a) = &mut self.restored_activity {
             a.mine = None;
-            if !a.shooting && a.carried.is_none() && a.logic.is_none() {
+            if !a.shooting && a.carried.is_none() && a.logic.is_none() && a.descent_drag.is_none() {
                 self.restored_activity = None;
             }
         }
@@ -132,6 +185,15 @@ impl EnemyUnit {
     }
 
     pub(crate) fn valid_activity(&self, passenger: bool) -> bool {
+        if let Some(drag) = self.restored_activity.as_ref().and_then(|a| a.descent_drag) {
+            if !passenger
+                || self.live_output()
+                || self.suspended_drag().is_none()
+                || !(0.0..=1000.).contains(&drag)
+            {
+                return false;
+            }
+        }
         if self.live_output() && (!passenger || self.id <= 0) {
             return false;
         }
@@ -140,15 +202,8 @@ impl EnemyUnit {
             .as_ref()
             .and_then(|a| a.logic.as_ref())
         {
-            let UnitAuthority::Logic {
-                remaining_ticks, ..
-            } = self.authority
-            else {
-                return false;
-            };
             if !passenger
-                || !remaining_ticks.is_finite()
-                || remaining_ticks > super::LOGIC_CONTROL_TIMEOUT_TICKS
+                || !self.valid_logic_lease()
                 || !ai.valid_for(|p| p >= 0 && p as i16 >= 0, |_| true)
                 || self.stored_order.as_ref().is_some_and(|order| {
                     order.logic_control > logic_control::AUTO_PATHFIND
@@ -232,6 +287,7 @@ impl EnemyUnit {
                     carried,
                     logic,
                     live_output: false,
+                    descent_drag: None,
                 })
             });
     }
@@ -254,7 +310,7 @@ impl EnemyUnit {
             world.weapon_aims.insert((false, self.id), w.focus);
             world.game_state.extras.weapons.insert(self.id, w.armament);
         }
-        if !a.shooting && a.mine.is_none() {
+        if !a.shooting && a.mine.is_none() && a.descent_drag.is_none() {
             self.restored_activity = None;
         }
     }

@@ -3,7 +3,7 @@
 use super::{DynamicWorld, Wreck};
 use crate::{
     game::{content::unit_movement, unit_types::unit_stats},
-    network::{outbound::NOOP, world::EnemyUnit},
+    network::world::EnemyUnit,
     state::{destruction::Fall, game_state::GameState},
 };
 use dashmap::DashMap;
@@ -129,6 +129,23 @@ impl DynamicWorld {
             .map(Wreck::snapshot)
     }
 
+    /// A payload can carry a unit read from a native save part way
+    /// through its descent. Reuse the existing group slot and the orders
+    /// installed at discharge. Register only one owner of the new ID.
+    pub(crate) fn publish_passenger(&self, mut unit: EnemyUnit) {
+        if falling_body(&unit) {
+            let stats = unit_stats(unit.unit_type).unwrap();
+            let drag = unit.take_descent().unwrap_or(stats.drag);
+            let mut wreck = super::super::new_fall(self, &unit, unit.spawned_by_core, stats);
+            wreck.drag = drag;
+            wreck.controller_active = true;
+            wreck.orphan = unit.spawned_by_core;
+            self.game_state.extras.destruction.lock().wrecks.push(wreck);
+        } else {
+            self.enemies.insert(unit.id, unit);
+        }
+    }
+
     pub(crate) fn synced_units(&self) -> Vec<EnemyUnit> {
         self.synced_with_avatars(Vec::new())
     }
@@ -204,12 +221,11 @@ pub(crate) fn restore_falls(w: &DynamicWorld, checkpoint: Option<Vec<Fall>>) {
             arms.tracking.scan_time = *w.game_state.simulation_time.read();
             w.game_state.extras.weapons.insert(id, arms);
         }
-        super::super::fall(w, &NOOP, &unit, unit.spawned_by_core);
-        if let Some(wreck) = w.game_state.extras.destruction.lock().wrecks.last_mut() {
-            debug_assert_eq!(wreck.unit.id, id);
-            wreck.drag = flight.drag;
-            wreck.orphan = flight.orphan;
-            wreck.controller_active = flight.controller_active;
-        }
+        let stats = unit_stats(unit.unit_type).expect("validated aircraft");
+        let mut wreck = super::super::new_fall(w, &unit, unit.spawned_by_core, stats);
+        wreck.drag = flight.drag;
+        wreck.orphan = flight.orphan;
+        wreck.controller_active = flight.controller_active;
+        w.game_state.extras.destruction.lock().wrecks.push(wreck);
     }
 }

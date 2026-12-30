@@ -124,6 +124,7 @@ final class CheckFallingFreight {
         Vars.logicVars=new GlobalVars();
         Vars.logicVars.init();
         new CheckFallingFreight().run(dir);
+        new CheckFallingEntry(new CheckFallingFreight()).checkAll(dir);
         System.out.println("OK falling freight build="+Version.buildString()+" cases=45 samples=2250");
     }
 }

@@ -104,6 +104,16 @@ The read-only pose used to query an aircraft during movement cannot
 authorize a transfer. [Processor orders](src/logic/view.rs) resolve
 the worker before accessing storage and release each guard before
 accessing the next entity. The transfer clock retires with the ID.
+
+A restored aircraft can enter a payload building during its descent.
+[Selection](src/network/economy/factories/pilot.rs) removes the aircraft
+from the falling group and checks the receiver generation again. If that
+check fails, the aircraft returns to its original slot. During transit only
+the passenger owns the body. Discharge registers a single falling aircraft
+under the passenger ID. JSON preserves its drag, and an MSAV read restores
+the unit type's initial drag. The exception for negative passenger health
+requires a saved descent, a compatible aircraft and a processor controller.
+
 The optional `work_command` field on
 the weapon state identifies an active repair, rebuild or assist controller
 so JSON can resume its clock. Changing commands clears the active plan.

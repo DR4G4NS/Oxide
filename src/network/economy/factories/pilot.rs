@@ -27,7 +27,11 @@ pub(crate) fn embark(world: &DynamicWorld, p: &mut SessionPlayer, t: &DynamicTil
 /// A processor issues the same control selection as a pilot. Its LogicAI
 /// stays attached to the passenger. The call refers to the outgoing ID.
 pub(crate) fn logic_enter(world: &DynamicWorld, id: i32) -> Option<Vec<u8>> {
-    let unit = world.enemies.get(&id)?.clone();
+    let unit = world
+        .enemies
+        .get(&id)
+        .map(|u| u.clone())
+        .or_else(|| world.descending_controller(id))?;
     if !matches!(unit.authority, UnitAuthority::Logic { .. }) {
         return None;
     }
@@ -46,7 +50,10 @@ fn select(
 ) -> bool {
     let id = body.id;
     let driver = body.authority;
-    if body.health <= 0. || !can_enter(world, t, &body) {
+    let falling = body.health <= 0.;
+    if (falling && (pilot.is_some() || !matches!(driver, UnitAuthority::Logic { .. })))
+        || !can_enter(world, t, &body)
+    {
         return false;
     }
     let authority = if pilot.is_some() {
@@ -60,20 +67,40 @@ fn select(
     }
     // Keep the old ID for the call being broadcast. The payload has its
     // own identity before it can be dumped back into the entity group.
-    let Some((_, mut original)) = world.enemies.remove_if(&id, |_, u| {
-        u.authority == driver
-            && u.health > 0.
+    let same_body = |u: &EnemyUnit| {
+        u.id == id
+            && u.authority == driver
             && u.team == team
             && u.unit_type == kind
             && u.x == x
             && u.y == y
-            && u.elevation == elevation
             && !u.spawned_by_core
-    }) else {
-        return false;
+    };
+    let mut suspended = None;
+    let mut original = if falling {
+        let mut queue = world.game_state.extras.destruction.lock();
+        let Some(index) = queue.wrecks.iter().position(|f| {
+            f.controller_active && !f.orphan && f.elevation == elevation && same_body(&f.unit)
+        }) else {
+            return false;
+        };
+        let flight = queue.wrecks.remove(index);
+        let body = flight.snapshot();
+        suspended = Some((index, flight));
+        body
+    } else {
+        let Some((_, active)) = world.enemies.remove_if(&id, |_, u| {
+            same_body(u) && u.health > 0. && u.elevation == elevation
+        }) else {
+            return false;
+        };
+        active
     };
     let previous = original.restored_activity.clone();
     original.pack_activity(world, pilot);
+    if let Some((_, flight)) = &suspended {
+        original.store_descent(flight.drag);
+    }
     let movement = if matches!(driver, UnitAuthority::Logic { .. }) {
         world.unit_orders.get(&id).map(|o| o.clone())
     } else {
@@ -85,8 +112,14 @@ fn select(
             && v.block == t.block
             && v.payload.is_none()
     }) else {
-        original.restored_activity = previous;
-        world.enemies.insert(id, original);
+        if let Some((index, flight)) = suspended {
+            let mut queue = world.game_state.extras.destruction.lock();
+            let slot = index.min(queue.wrecks.len());
+            queue.wrecks.insert(slot, flight);
+        } else {
+            original.restored_activity = previous;
+            world.enemies.insert(id, original);
+        }
         return false;
     };
     // Use the live body so a concurrent damage or inventory update
@@ -133,4 +166,60 @@ fn select(
     world.unregister_unit_group(id);
     detach_unit_control(world, id);
     true
+}
+
+#[test]
+fn stale_receivers_restore_the_descent_slot_before_a_retry() {
+    use crate::network::economy::tests::{erekir_test_world, erekir_tile};
+    let mut w = erekir_test_world();
+    w.floors.fill(33);
+    let pos = (15 << 16) | 20;
+    let mut lane = erekir_tile(pos, 400, 0);
+    lane.generation = 41;
+    w.tiles.insert(pos, lane.clone());
+    let mut ids = vec![];
+    for kind in [15, 20, 21] {
+        let id = spawn_unit_world(&w, kind, 1, 120., 160., 90.).unwrap();
+        let mut u = w.enemies.get_mut(&id).unwrap();
+        u.elevation = 0.875;
+        u.health = -11.5;
+        u.authority = UnitAuthority::Logic {
+            processor_pos: 0,
+            processor_generation: 0,
+            remaining_ticks: 412.,
+        };
+        ids.push(id);
+    }
+    crate::network::combat::restore_falls(&w, None);
+    let order = || {
+        w.game_state
+            .extras
+            .destruction
+            .lock()
+            .wrecks
+            .iter()
+            .map(|f| f.unit.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(order(), ids);
+    let id = ids[1];
+    let body = w.descending_controller(id).unwrap();
+    let mut retired = lane.clone();
+    retired.generation -= 1;
+    assert!(can_enter(&w, &retired, &body));
+    assert!(!select(&w, &retired, body.clone(), None));
+    assert_eq!(order(), ids);
+    assert_eq!(w.synced_units().len(), 3);
+    assert!(w.tiles.get(&pos).unwrap().payload.is_none());
+    assert!(select(&w, &lane, body, None));
+    assert_eq!(order(), [ids[0], ids[2]]);
+    assert!(!w.enemies.contains_key(&id));
+    assert!(w.descending_controller(id).is_none());
+    let live = w.tiles.get(&pos).unwrap();
+    let Some(CarriedPayload::Unit(held)) = live.payload.as_deref() else {
+        panic!()
+    };
+    assert_ne!(held.id, id);
+    assert!(held.has_saved_descent());
+    assert!(held.valid_activity(true));
 }

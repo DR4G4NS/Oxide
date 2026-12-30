@@ -1,5 +1,6 @@
 //! Compare processor ownership on the normal death path and on a native
 //! reload that retains the aircraft but has lost its transient death flag.
+mod entry;
 mod freight;
 mod tasks;
 use super::*;

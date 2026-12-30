@@ -1186,7 +1186,7 @@ fn validate_cargo(payload: &mut CarriedPayload, team: u8, block: Option<i16>) ->
                 || !ids.insert(unit.id)
                 || unit.team != team
                 || !unit.health.is_finite()
-                || !(0.0..=max_health).contains(&unit.health)
+                || (!(0.0..=max_health).contains(&unit.health) && !unit.has_saved_descent())
                 || !sanitize_unit_payloads(unit, &mut ids, 1)
             {
                 return false;
@@ -1269,7 +1269,7 @@ pub(crate) fn sanitize_unit_payloads(
             || !payload.y.is_finite()
             || !payload.rotation.is_finite()
             || !payload.health.is_finite()
-            || !(0.0..=spec.health).contains(&payload.health)
+            || (!(0.0..=spec.health).contains(&payload.health) && !payload.has_saved_descent())
             || !valid_unit_shield(payload)
             || !payload.elevation.is_finite()
             || !(0.0..=1.0).contains(&payload.elevation)

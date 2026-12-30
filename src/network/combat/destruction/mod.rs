@@ -168,6 +168,38 @@ pub(super) fn avatar_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &Ene
     }
 }
 
+fn new_fall(
+    world: &DynamicWorld,
+    unit: &EnemyUnit,
+    spawned_by_core: bool,
+    stats: &crate::game::unit_types::UnitStats,
+) -> Wreck {
+    let mut body = Box::new(unit.clone());
+    body.spawned_by_core = spawned_by_core;
+    Wreck {
+        controller_active: false,
+        orphan: false,
+        field_active: unit.ability_runtime.as_deref().is_some_and(|a| a.active),
+        field_scale: unit
+            .ability_runtime
+            .as_deref()
+            .map_or(0., |a| a.radius_scale),
+        tether: (unit.unit_type == 62)
+            .then(|| crate::network::units::tether::falling_home(world, &mut body)),
+        unit: body,
+        previous: (unit.x, unit.y),
+        health: unit.health.min(0.),
+        shield: unit.shield,
+        armor: super::damage::unit_effective_armor(unit),
+        health_multiplier: crate::network::units::StatusContainer::status_aggregate(unit).health,
+        hittable: stats.hittable || (stats.vulnerable_with_payloads && !unit.payloads.is_empty()),
+        elevation: unit.elevation,
+        vx: unit.velocity_x,
+        vy: unit.velocity_y,
+        drag: stats.drag * terrain_drag(world, unit),
+    }
+}
+
 /// Core aircraft still fall and destroy their cargo, but cause neither
 /// inventory explosions nor impact damage of their own.
 fn fall(
@@ -181,32 +213,7 @@ fn fall(
     };
     let movement = unit_movement(unit.unit_type);
     if movement.flying && stats.create_wreck {
-        let mut body = Box::new(unit.clone());
-        body.spawned_by_core = spawned_by_core;
-        let wreck = Wreck {
-            controller_active: false,
-            orphan: false,
-            field_active: unit.ability_runtime.as_deref().is_some_and(|a| a.active),
-            field_scale: unit
-                .ability_runtime
-                .as_deref()
-                .map_or(0., |a| a.radius_scale),
-            tether: (unit.unit_type == 62)
-                .then(|| crate::network::units::tether::falling_home(world, &mut body)),
-            unit: body,
-            previous: (unit.x, unit.y),
-            health: unit.health.min(0.),
-            shield: unit.shield,
-            armor: super::damage::unit_effective_armor(unit),
-            health_multiplier: crate::network::units::StatusContainer::status_aggregate(unit)
-                .health,
-            hittable: stats.hittable
-                || (stats.vulnerable_with_payloads && !unit.payloads.is_empty()),
-            elevation: unit.elevation,
-            vx: unit.velocity_x,
-            vy: unit.velocity_y,
-            drag: stats.drag * terrain_drag(world, unit),
-        };
+        let wreck = new_fall(world, unit, spawned_by_core, stats);
         world
             .game_state
             .extras
