@@ -199,6 +199,26 @@ The deployment check runs before combat outcomes can obscure a missing
 spawn. Survivor counts and exact trajectories still require targeted
 comparisons.
 
+For a per-building comparison, add `OXIDE_PRODUCTION_REPORT=target/production`
+to the active command. The optional
+[production trace](tools/inspect/TraceCatalogProduction.java) records
+two TSVs under each `<build>-<edition>` directory. `production.tsv` pairs
+the running JAR and the JAR's read of the Oxide MSAV by map and origin.
+The summary counts progress differences above 0.002 ticks and different
+passenger types separately from missing or replaced buildings. Keep the
+raw values for diagnosing update order and rounding. Inventory columns use
+content IDs and amounts. Native efficiency is quantized and an unbuffered
+power module does not retain its live fraction. `survivors.tsv` groups
+units by team, type and controller. A missing group has count zero.
+
+For a second comparison, use a new report directory and add
+`OXIDE_MATCH_PROJECTORS=1`. The native map omits the initial random
+charge of mend and overdrive projectors. Both fixtures draw that charge
+from a separate Arc generator per map and origin, and compare every
+coordinate and initial value before tick one. Leave this variable unset
+for an unmodified load. These reports are observations. Their differences
+are separate from the deployment and clock assertions above.
+
 [CheckChains](tools/inspect/CheckChains.java) and
 [CheckSleeping](tools/inspect/CheckSleeping.java) compare 311,040 and
 56,160 building turns with each JAR. Rust serializes and restores the

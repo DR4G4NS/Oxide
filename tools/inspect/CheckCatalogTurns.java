@@ -90,9 +90,10 @@ public final class CheckCatalogTurns {
         if (paths.size() != 114 || !Files.readString(root.resolve("catalog.profile")).equals(Version.buildString()))
             throw new AssertionError("catalog profile");
         setup(root);
+        var production = args.length > 1 ? new TraceCatalogProduction() : null;
         var spawns = new ArrayList<Short>();
         Events.on(UnitSpawnEvent.class, event -> spawns.add(event.unit.type.id));
-        int checked = 0, deployed = 0, ships = 0;
+        int checked = 0, deployed = 0, ships = 0, projectors = 0;
         for (int i = 0; i < paths.size(); i++) {
             if (!selection.equals("all") && !selection.equals(paths.get(i))) continue;
             try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(root.resolve(i + ".turns"))))) {
@@ -103,6 +104,8 @@ public final class CheckCatalogTurns {
                 Vars.player = Player.create();
                 CheckWorldSave.load(root.resolve(i + ".msav"));
                 Vars.player = null;
+                if ("1".equals(System.getenv("OXIDE_MATCH_PROJECTORS")))
+                    projectors += TraceCatalogProduction.matchCharges(root.resolve(i + ".charges"), (i + 1L) * 5);
                 Vars.state.set(GameState.State.playing);
                 Mathf.rand.setSeed((i + 1L) * 5);
                 for (int step = 1; step <= 420; step++) {
@@ -114,13 +117,16 @@ public final class CheckCatalogTurns {
                     deployed += spawns.size();
                 }
                 ships += compareShips(in);
+                if (production != null) production.observe(i);
                 checked++;
             } catch (Exception | AssertionError failure) {
                 throw new AssertionError("turns " + paths.get(i), failure);
             }
         }
         if (checked != (selection.equals("all") ? 114 : 1)) throw new AssertionError("selection " + selection);
+        if (production != null) production.write(Path.of(args[1]), root, paths);
         System.out.println("OK catalog turns build=" + Version.buildString() + " maps=" + checked
-            + " ticks=" + (checked * 420) + " deployments=" + deployed + " coreShips=" + ships);
+            + " ticks=" + (checked * 420) + " deployments=" + deployed + " coreShips=" + ships
+            + " matchedProjectors=" + projectors);
     }
 }

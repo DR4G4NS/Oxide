@@ -154,10 +154,10 @@ def check_fixture(jar: Path, directory: Path, env_key: str, tests: list[str],
         if probe == "CheckCatalog" and "OXIDE_ACTIVE_CHECKPOINTS" in env:
             # Keep the independent Logic.update replay out of the loader
             # process. World events and AI timers must start in a fresh JVM.
-            turns = subprocess.run(
-                jvm.command(artifact, options, "CheckCatalogTurns", directory),
-                capture_output=True, text=True,
-            )
+            command = jvm.command(artifact, options, "CheckCatalogTurns", directory)
+            if report := env.get("OXIDE_PRODUCTION_REPORT"):
+                command.append(str(Path(report).resolve() / f"{build}-{edition}"))
+            turns = subprocess.run(command, capture_output=True, text=True)
             expected = f"OK catalog turns build={build} maps={count} ticks={count * 420} "
             if turns.returncode or expected not in turns.stdout:
                 fail(f"{edition} CheckCatalogTurns failed:\n{turns.stdout}\n{turns.stderr}")

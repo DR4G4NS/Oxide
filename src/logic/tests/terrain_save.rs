@@ -257,6 +257,39 @@ fn bundled_maps_stream_with_current_ids_and_one_body_per_center() {
     }
 }
 
+/// Native saves contain the heat but not the random charge of a pulse
+/// projector. This optional replay gives both hosts the same initial draw
+/// at each origin without changing the normal unmodified map comparison.
+fn match_projector_charges(world: &DynamicWorld, seed: i64) -> Vec<u8> {
+    use crate::network::{
+        buildings::{data::BuildingData, projector::Projector},
+        codec::Writes,
+    };
+    let mut charges = Vec::new();
+    for mut t in world.tiles.iter_mut() {
+        let Some(spec) = crate::game::building::projector(t.block) else {
+            continue;
+        };
+        let mut pulse = Projector::of(&t);
+        let mut rng =
+            crate::engine::arc_rand::ArcRand::new((seed << 32) | i64::from(t.position as u32));
+        let charge = rng.next_float() * spec.reload;
+        pulse.charge = Some(charge);
+        t.building_data = Some(Box::new(BuildingData::Projector(pulse)));
+        charges.push((t.position, charge));
+    }
+    charges.sort_unstable_by_key(|v| v.0);
+    let mut bytes = Vec::new();
+    bytes
+        .write_i(i32::try_from(charges.len()).unwrap())
+        .unwrap();
+    for (pos, charge) in charges {
+        bytes.write_i(pos).unwrap();
+        bytes.write_f(charge).unwrap();
+    }
+    bytes
+}
+
 /// Exercise the production simulation and startup path on a live map.
 /// Keep both native projections for an independent SaveIO comparison.
 fn save_running_map(
@@ -283,6 +316,9 @@ fn save_running_map(
     // bodies. Use independent, reproducible streams for each map and
     // collision layer in this fixture only, shared by the two profiles.
     let seed = (index as i64 + 1) * 5;
+    if std::env::var("OXIDE_MATCH_PROJECTORS").as_deref() == Ok("1") {
+        write("charges", match_projector_charges(world, seed));
+    }
     let state = &world.game_state.extras;
     state.destruction.lock().rand = crate::engine::arc_rand::ArcRand::new(seed);
     for (layer, bodies) in state.physics.lock().layers.iter_mut().enumerate() {
