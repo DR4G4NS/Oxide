@@ -49,6 +49,47 @@ DUAL_EXPORTS = {
 }
 
 
+# These tests create native saves and their expected traces without any
+# JAR input. Both editions open the same saves. Only the properties series
+# depends on the simulation profile. Thirteen of the 65 airlift saves are
+# mid-ride checkpoints. Check both counts before publishing either copy.
+SAVE_EXPORTS = {
+    "CheckFallingOrders": {
+        "orders-*.bin": 126, "orders-*.msav": 126,
+        "flight-targets.bin": 1, "flight-*.msav": 160,
+        "control.bin": 1, "control-*.msav": 80,
+        "tasks.bin": 1, "tasks-*.msav": 83,
+    },
+    "CheckFallingBuild": {
+        "orders-*.bin": 36, "orders-*.msav": 36,
+        "work.bin": 1, "work-*.msav": 276,
+    },
+    "CheckFallingFreight": {
+        "freight.bin": 1, "freight-*.msav": 45,
+        "airlift.bin": 1, "airlift-*.msav": 65, "airlift-*.ride.msav": 13,
+    },
+    "CheckFallingEffects": {
+        "effects.bin": 1, "core-effects.bin": 1, "effects-*.msav": 78,
+        "properties-{build}.bin": 1, "properties-{build}-*.msav": 96,
+    },
+}
+
+PAIRED_EXPORTS = DUAL_EXPORTS.keys() | SAVE_EXPORTS.keys()
+
+
+def export_names(files: Path, probe: str, build: str) -> set[str]:
+    if probe in DUAL_EXPORTS:
+        return {f"{stem}-{build}.bin" for stem in DUAL_EXPORTS[probe]}
+    names = set()
+    for template, count in SAVE_EXPORTS[probe].items():
+        pattern = template.format(build=build)
+        found = {p.name for p in files.glob(pattern)}
+        if len(found) != count:
+            raise ValueError(f"{probe} exported {len(found)} files for {pattern}, expected {count}")
+        names.update(found)
+    return names
+
+
 def share_export(pool: Path, probe: str, build: str, destination: Path,
                  generate: Callable[[Path], None]) -> None:
     """Publish only a successful, complete export. Give each gate a private copy."""
@@ -58,7 +99,6 @@ def share_export(pool: Path, probe: str, build: str, destination: Path,
     builds = {target_from_file(manifest, key).build for key in ("target", "previous")}
     if len(builds) != 2 or build not in builds:
         raise ValueError(f"unexpected simulation profile {build}")
-    names = {f"{stem}-{profile}.bin" for stem in DUAL_EXPORTS[probe] for profile in builds}
     ready = pool / probe
     with (pool / f"{probe}.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -67,12 +107,12 @@ def share_export(pool: Path, probe: str, build: str, destination: Path,
                 files = Path(tmp) / "output"
                 files.mkdir()
                 generate(files)
+                names = set().union(*(export_names(files, probe, version) for version in builds))
                 entries = list(files.iterdir())
                 if ({p.name for p in entries} != names or
                         any(p.is_symlink() or not p.is_file() or not p.stat().st_size for p in entries)):
                     raise ValueError(f"{probe} must export non-empty files for both profiles: {sorted(names)}")
                 files.rename(ready)
                 print(f"OK paired Rust export {probe} files={len(names)}")
-    for stem in DUAL_EXPORTS[probe]:
-        name = f"{stem}-{build}.bin"
+    for name in export_names(ready, probe, build):
         shutil.copyfile(ready / name, destination / name)

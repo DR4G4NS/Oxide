@@ -15,7 +15,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 
-from compatlib.paired_exports import DUAL_EXPORTS, share_export
+from compatlib.paired_exports import PAIRED_EXPORTS, share_export
 from compatlib.probe_shards import CI_SHARDS, SECTOR_PARTS, fixture_shards, includes
 from compatlib.rpc import call_transports
 from compatlib.release_jar import ReleaseResolutionError, target_from_file, verify_current_jar
@@ -99,7 +99,7 @@ def check_fixture(jar: Path, directory: Path, env_key: str, tests: list[str],
             run_test(test, output)
 
     pool = os.environ.get("OXIDE_PAIRED_EXPORTS")
-    if pool and probe in DUAL_EXPORTS and not readback_key:
+    if pool and probe in PAIRED_EXPORTS and not readback_key:
         share_export(Path(pool), probe, build, directory, generate)
     else:
         generate(directory)

@@ -918,6 +918,7 @@ def test_dual_exports() -> None:
     import subprocess
     from concurrent.futures import ThreadPoolExecutor
     import compat_jar_probes as probes
+    from compatlib.paired_exports import SAVE_EXPORTS
 
     if not sys.platform.startswith("linux"):
         return
@@ -980,6 +981,35 @@ def test_dual_exports() -> None:
                 rejected = True
             check(f"reject {case} dual output", rejected and not (pool / "CheckEscort").exists())
 
+        def saves(output):
+            (output / "shared.msav").write_bytes(b"common")
+            for release in builds:
+                (output / f"trace-{release}-1.bin").write_text(release)
+
+        def incomplete(output):
+            saves(output)
+            (output / f"trace-{builds[1]}-1.bin").unlink()
+
+        probe = "CheckFallingEffects"
+        schema = {"shared.msav": 1, "trace-{build}-*.bin": 1}
+        with patch.dict(SAVE_EXPORTS, {probe: schema}):
+            rejected = False
+            try:
+                probes.share_export(pool, probe, builds[0], pool, incomplete)
+            except ValueError:
+                rejected = True
+            check("a missing trace blocks both releases", rejected and not (pool / probe).exists())
+            for release in builds:
+                target = pool / release / "saves"
+                target.mkdir()
+                probes.share_export(pool, probe, release, target, saves)
+                check(f"only {release} and common inputs delivered",
+                      {p.name for p in target.iterdir()} == {"shared.msav", f"trace-{release}-1.bin"} and
+                      (target / f"trace-{release}-1.bin").read_text() == release)
+                local = target / "shared.msav"
+                check(f"private native save for {release}", local.read_bytes() == b"common")
+                local.write_bytes(b"changed")
+
 
 def test_jar_shards() -> None:
     """Replay only the registry. The JAR gate still runs every actual export."""
@@ -1022,7 +1052,7 @@ def test_jar_shards() -> None:
             check(f"{profile} shard hints refer to registered comparisons",
                   set(COST).union(MAP_PROBES).issubset(names))
             check(f"{profile} paired exports exclude readbacks",
-                  probes.DUAL_EXPORTS.keys() <= {row[0] for row in expected if not row[-1]})
+                  probes.PAIRED_EXPORTS <= {row[0] for row in expected if not row[-1]})
             check(f"{profile} shard placement ignores registration order",
                   fixture_shards(names) == fixture_shards(reversed(names)))
 

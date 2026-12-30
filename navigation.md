@@ -47,10 +47,11 @@ bash tools/compat_jar_gate.sh --previous --server-jar "$previous"
 Ten Linux jobs each run both releases in separate working directories.
 They share a file lock for serial Rust exports and readbacks. Java comparisons
 can overlap. A failure in either release fails the job after both have finished.
-The [paired exports](tools/compatlib/paired_exports.py) generate separate
-files for both versions in one Rust run. Each gate receives a private copy
-for its release after the job verifies that both sets are complete. The
-job discards them when it exits. Exports that read a JAR or require a Rust
+The [paired exports](tools/compatlib/paired_exports.py) generate both
+versions in one Rust run. Four aircraft probes also produce common native
+saves and traces. The job checks file counts, rejects unexpected or empty
+files, and gives each release a private copy of its own files and the
+common inputs. It discards them when it exits. Exports that read a JAR or require a Rust
 readback run separately for each release.
 The groups cover manifests and tables, the complete map catalog, fresh terrain
 generation, sector generation and six sets of fixtures.
