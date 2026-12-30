@@ -1697,8 +1697,11 @@ pub struct EnemyUnit {
     /// ClientSnapshot overwrites it for possessed units; disconnect clears it.
     #[serde(default = "default_update_building")]
     pub update_building: bool,
-    /// TimedKillUnit self-destruct countdown (`TimedKillUnit.time`, seconds).
-    /// Only aged for `entity_class == 39`; the wire mirrors `lifetime`.
+    /// Native elapsed age and lifetime. Fractional age loses precision
+    /// when reconstructed from the countdown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) missile_clock: Option<crate::network::units::timed::MissileClock>,
+    /// Remaining ticks for legacy JSON readers.
     #[serde(default)]
     pub missile_time: f32,
     #[serde(default)]

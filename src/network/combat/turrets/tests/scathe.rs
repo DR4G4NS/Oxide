@@ -153,9 +153,7 @@ fn scathe(moving: bool) {
                     missiles.sort_by_key(|u| u.id);
                     trace.write_s(missiles.len() as i16).unwrap();
                     for m in missiles {
-                        let age = crate::game::unit_types::unit_missile_lifetime(m.unit_type)
-                            .unwrap()
-                            - m.missile_time;
+                        let age = m.timed_kill().age;
                         trace.write_i(m.id).unwrap();
                         trace.write_s(m.unit_type).unwrap();
                         for v in [

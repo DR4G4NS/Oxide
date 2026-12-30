@@ -60,6 +60,7 @@ pub(super) fn ubind_probe_unit(id: i32, team: u8, flag: f64) -> crate::network::
         missile_source_position: None,
         missile_source_generation: None,
         spawned_by_core: false,
+        missile_clock: None,
         missile_time: 0.0,
         status_agg: Default::default(),
         mech_base_rotation: None,

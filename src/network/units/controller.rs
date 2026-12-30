@@ -477,16 +477,6 @@ pub(crate) fn unit_save_revision(entity_class: u8) -> i16 {
     }
 }
 
-/// Rust stores ticks remaining. Java TimedKillComp stores elapsed time.
-/// An unset timer in an old checkpoint represents a freshly spawned unit.
-pub(crate) fn missile_age(unit: &EnemyUnit, lifetime: f32) -> f32 {
-    if unit.missile_time > 0.0 {
-        (lifetime - unit.missile_time).clamp(0.0, lifetime)
-    } else {
-        0.0
-    }
-}
-
 /// UnitPayload embeds the same Unit.write body as a world entity. It has
 /// no world entity ID, and no reference to a live controlling player.
 pub(crate) fn write_unit_payload(output: &mut Vec<u8>, unit: &EnemyUnit) -> std::io::Result<()> {

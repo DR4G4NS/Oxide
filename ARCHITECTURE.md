@@ -93,6 +93,12 @@ launcher. On removal, each outstanding missile keeps the last aim point
 and whether its source was alive. A dead source can still identify a belt.
 A live passenger retains control after its release under a new unit ID.
 JSON checkpoints and secondary missiles carry this state.
+[Timed missiles](src/network/units/timed.rs) steer using the age at
+the start of the turn. They advance their elapsed time after movement,
+using the same single-precision sum for expiration, native saves and
+unit sync. A native reload retains the instance's lifetime and age.
+JSON retains both fields alongside the remaining ticks used by older
+readers. Checkpoints with just a countdown derive the elapsed age once.
 
 [Falling bodies](src/network/combat/destruction/wrecks/checkpoint.rs)
 retain their inventory and payloads. An ordered snapshot combines them

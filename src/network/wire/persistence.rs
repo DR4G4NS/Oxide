@@ -1260,7 +1260,8 @@ pub(crate) fn sanitize_unit_payloads(
             || unit.missile_shooter.is_some() == unit.missile_source_position.is_some()
             || !intent.aim.0.is_finite()
             || !intent.aim.1.is_finite()
-    }) || !unit.valid_activity(depth > 0)
+    }) || !unit.valid_missile_clock()
+        || !unit.valid_activity(depth > 0)
     {
         return false;
     }

@@ -1222,12 +1222,7 @@ fn write_unit_record(
     let (aim_x, aim_y) = world.map_or(offline_aim, |w| {
         crate::network::combat::aim::focus(w, unit.id, controller)
     });
-    let timed_kill_lifetime = if unit.entity_class == 39 {
-        // Network and save codecs carry lifetime and elapsed time.
-        crate::game::unit_types::unit_missile_lifetime(unit.unit_type).unwrap_or(102.0)
-    } else {
-        0.0
-    };
+    let clock = (unit.entity_class == 39).then(|| unit.timed_kill());
     crate::network::units::unit_fields::write_abilities(output, unit)?;
     output.write_f(aim_x)?;
     output.write_f(aim_y)?;
@@ -1261,8 +1256,8 @@ fn write_unit_record(
                 && (unit.x - aim_x).hypot(unit.y - aim_y) <= unit.attack_range
         });
     output.write_bool(attacking)?;
-    if unit.entity_class == 39 {
-        output.write_f(timed_kill_lifetime)?; // TimedKillUnit.lifetime
+    if let Some(clock) = clock {
+        output.write_f(clock.lifetime)?;
     }
     let mine = if world.is_none() {
         mining_position.or_else(|| {
@@ -1315,11 +1310,8 @@ fn write_unit_record(
         unit.status_duration,
     )?;
     output.write_b(unit.team)?;
-    if unit.entity_class == 39 {
-        output.write_f(crate::network::units::controller::missile_age(
-            unit,
-            timed_kill_lifetime,
-        ))?;
+    if let Some(clock) = clock {
+        output.write_f(clock.age)?;
     }
     output.write_s(unit.unit_type)?;
     // BuilderComp syncs the update toggle even when the queue is empty.

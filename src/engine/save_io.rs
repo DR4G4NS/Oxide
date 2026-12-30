@@ -1167,9 +1167,9 @@ pub(crate) fn write_unit_entity_body(
         |w| crate::network::wire::visibility::firing(w, unit, controller.as_ref()),
     );
     out.write_bool(shooting)?;
-    let lifetime = crate::game::unit_types::unit_missile_lifetime(unit.unit_type).unwrap_or(102.0);
-    if class_id == 39 {
-        out.write_f(lifetime)?;
+    let clock = (class_id == 39).then(|| unit.timed_kill());
+    if let Some(clock) = clock {
+        out.write_f(clock.lifetime)?;
     }
     let mine = runtime.map_or_else(
         || {
@@ -1223,10 +1223,8 @@ pub(crate) fn write_unit_entity_body(
         unit.status_duration,
     )?;
     out.push(unit.team);
-    if class_id == 39 {
-        out.write_f(crate::network::units::controller::missile_age(
-            unit, lifetime,
-        ))?;
+    if let Some(clock) = clock {
+        out.write_f(clock.age)?;
     }
     out.extend_from_slice(&unit.unit_type.to_be_bytes());
     out.push(u8::from(unit.update_building)); // updateBuilding
@@ -2151,14 +2149,17 @@ pub(crate) fn read_saved_unit<R: crate::network::codec::Reads + std::io::Seek>(
     let statuses =
         crate::network::units::unit_fields::read_mapped_statuses(input, |id| ids.status(id))?;
     let team = input.read_b()?;
-    let missile_time = if class_id == 39 {
+    let missile_clock = if class_id == 39 {
         let age = input.read_f()?;
         if !lifetime.is_finite() || lifetime < 0.0 || !age.is_finite() {
             return Err(Error::new(ErrorKind::InvalidData, "invalid timed unit age"));
         }
-        (lifetime - age).clamp(0.0, lifetime)
+        Some(crate::network::units::timed::MissileClock {
+            lifetime,
+            age: age.clamp(0.0, lifetime),
+        })
     } else {
-        0.0
+        None
     };
     let unit_type = ids.unit(input.read_s()?)?;
     if statuses.iter().any(|s| {
@@ -2240,7 +2241,8 @@ pub(crate) fn read_saved_unit<R: crate::network::codec::Reads + std::io::Seek>(
         missile_source_position: None,
         missile_source_generation: None,
         spawned_by_core,
-        missile_time,
+        missile_clock,
+        missile_time: missile_clock.map_or(0.0, |c| c.remaining()),
         status_agg: None,
         mech_base_rotation,
         tether: crate::network::units::tether::Binding::read(owner, item),

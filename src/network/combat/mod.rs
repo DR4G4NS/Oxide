@@ -247,6 +247,7 @@ mod tests {
             missile_source_position: None,
             missile_source_generation: None,
             spawned_by_core: false,
+            missile_clock: None,
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
@@ -1762,8 +1763,8 @@ mod tests {
     }
     #[test]
     fn timed_kill_missiles_self_expire_like_timedkillunit() {
-        // The simulation counts down to zero. TimedKillComp on the client
-        // receives the corresponding elapsed time up to lifetime.
+        // A countdown from an older checkpoint seeds the elapsed clock.
+        // The legacy field still decreases until the missile expires.
         let (world, connections) = test_world();
         let mut missile = enemy_unit(1);
         missile.unit_type = 46; // anthicus-missile

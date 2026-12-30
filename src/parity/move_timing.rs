@@ -206,6 +206,7 @@ fn compare_logic_move_timing_fixture(fixture: &Value) -> Result<(), String> {
             missile_source_position: None,
             missile_source_generation: None,
             spawned_by_core: false,
+            missile_clock: None,
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,

@@ -345,7 +345,8 @@ pub(crate) fn missile_turn(
     // MissileAI inherits the flight visuals step. Wobble changes the
     // actual impact position, and prefRotation follows the dragged velocity.
     crate::network::units::steering::visuals(world, &mut missile, None, delta);
-    let elapsed = (spec.lifetime - missile.missile_time).max(0.0);
+    let clock = missile.timed_kill();
+    let elapsed = clock.age;
     if elapsed >= spec.homing_delay {
         if let Some(MissileIntent {
             aim: (x, y),
@@ -411,8 +412,7 @@ pub(crate) fn missile_turn(
         });
     // TimedKill runs last. Include the final displacement in the
     // explosion and expose the pre-update age to homing and acceleration.
-    missile.missile_time -= delta.max(0.);
-    let expired = missile.missile_time <= 0.;
+    let expired = clock.advance(&mut missile, delta);
     let id = missile.id;
     world.enemies.insert(id, missile);
     if expired || contact || proximity {

@@ -837,6 +837,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckSquadOrders", f"OK squad orders build={target.build} routes=54 ticks=35640 moving=26964 rejected=15")
         fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
             "launched_missiles_follow_moving_aim_until_expiry_or_shooter_loss",
+            "fractional_missile_flights_resume_native_and_json_clocks",
             "missiles_keep_intent_after_owner_removal_and_track_live_passengers",
             "missiles_cross_a_moving_target_in_live_group_order",
             "missile_locks_use_building_centers_discovery_and_shooter_intent",

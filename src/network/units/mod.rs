@@ -15,6 +15,7 @@ use std::sync::atomic::Ordering;
 pub(crate) mod activity;
 pub(crate) mod cargo;
 pub(crate) mod tether;
+pub(crate) mod timed;
 pub(crate) mod unit_orders;
 pub(crate) use unit_orders::{
     advance_unit_order, apply_ordered_unit_movement, boost_should_land_near_target,
@@ -196,6 +197,7 @@ mod status_tests {
             missile_source_position: None,
             missile_source_generation: None,
             spawned_by_core: false,
+            missile_clock: None,
             missile_time: 0.0,
             status_agg: Default::default(),
             mech_base_rotation: None,
@@ -503,6 +505,7 @@ mod authority_tests {
             missile_source_position: None,
             missile_source_generation: None,
             spawned_by_core: false,
+            missile_clock: None,
             missile_time: 0.0,
             status_agg: Default::default(),
             mech_base_rotation: None,
@@ -2569,6 +2572,7 @@ mod p2b1_unit_ai_breadth_tests {
             missile_source_position: None,
             missile_source_generation: None,
             spawned_by_core: false,
+            missile_clock: None,
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,

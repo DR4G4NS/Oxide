@@ -292,6 +292,7 @@ fn body(
         missile_source_position: None,
         missile_source_generation: None,
         spawned_by_core: false,
+        missile_clock: None,
         missile_time: if spec.entity_class == 39 {
             crate::game::unit_types::unit_missile_lifetime(spec.unit_type).unwrap_or(102.0)
         } else {

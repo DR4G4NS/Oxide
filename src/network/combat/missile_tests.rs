@@ -1,5 +1,6 @@
 //! Exercise the complete TimedKillUnit update, including movement on the
 //! creation tick and the tick at which a missile expires.
+mod clocks;
 mod shooters;
 mod turns;
 
@@ -132,7 +133,7 @@ fn launched_missiles_follow_moving_aim_until_expiry_or_shooter_loss() {
                         m.velocity_x,
                         m.velocity_y,
                         m.rotation,
-                        spec.lifetime - m.missile_time,
+                        m.timed_kill().age,
                     ] {
                         assert!(field.is_finite());
                         bytes.write_f(field).unwrap();
