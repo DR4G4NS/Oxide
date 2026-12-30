@@ -103,7 +103,8 @@ fn layout(out: &mut Vec<u8>, block: i16, owner: u8) {
                     &mut actor,
                     requested,
                     action,
-                    &mut ChatRateLimiter::new(),
+                    &ChatRateLimiter::new(),
+                    std::time::Instant::now(),
                     |_, context| {
                         filter = Some(context);
                         Ok(allow)
@@ -174,5 +175,81 @@ fn player_inventory_calls_preserve_request_filter_and_campaign_quantities() {
     }
     if let Some(dir) = std::env::var_os("OXIDE_TRANSFER_FIXTURES") {
         std::fs::write(std::path::Path::new(&dir).join("transfers.bin"), out).unwrap();
+    }
+}
+
+#[test]
+fn deposit_cooldowns_share_one_window_across_live_rule_edits() {
+    use crate::network::units::rules::{parse_wave_rules, serialize_live_rules_json};
+    use std::time::{Duration, Instant};
+
+    let w = builder_world();
+    core(&w, CORE, 339, 1);
+    items_for_team_mut(&w, 1)[0] = 0;
+    let mut actor = session(17);
+    (actor.x, actor.y) = building_center(CORE, 339);
+    let mut pilot = combat(&actor, 1);
+    pilot.core_kind = Some(35);
+    w.players.insert(actor.unit_id, pilot);
+    let start = Instant::now();
+    let limiter = ChatRateLimiter::new();
+    let schedule = [
+        (0, 0.5_f32, true),
+        (0, 0.5, true),
+        (1000, 0.5, false),
+        (1001, 0.5, true),
+        (1001, 0., true),
+        (1001, 0., false),
+        (1002, -0.0004, true),
+        (1002, -0.0004, true),
+        (1002, -0.0004, false),
+        (1002, -0.0005, true),
+        (1002, -0.0005, true),
+        (1002, -0.0005, true),
+        (1002, 0.25, true),
+        (1002, 0.25, false),
+        (1502, 0.25, false),
+        (1503, 0.25, true),
+    ];
+    let mut stock = 0;
+    let mut out = Vec::new();
+    for (millis, seconds, expected) in schedule {
+        let mut rules = w.wave_rules.write();
+        rules
+            .set_global_rule("itemDepositCooldown", &serde_json::json!(seconds))
+            .unwrap();
+        let json = serialize_live_rules_json("{}", &rules);
+        *rules = parse_wave_rules(&json);
+        assert_eq!(rules.item_deposit_cooldown, seconds);
+        drop(rules);
+        actor.carried_item = 0;
+        actor.carried_amount = 1;
+        let mut filtered = false;
+        let result = process(
+            &w,
+            &mut actor,
+            CORE,
+            Action::Deposit,
+            &limiter,
+            start + Duration::from_millis(millis),
+            |_, _| {
+                filtered = true;
+                Ok(true)
+            },
+        )
+        .unwrap();
+        assert_eq!(filtered, expected, "at {millis} cooldown={seconds}");
+        assert_eq!(matches!(result, Reply::Forward { moved: 1, .. }), expected);
+        assert_eq!(actor.carried_amount, i32::from(!expected));
+        stock += i32::from(expected);
+        assert_eq!(items_for_team(&w, 1)[0], stock);
+        out.write_i(millis as i32).unwrap();
+        out.write_f(seconds).unwrap();
+        out.write_bool(filtered).unwrap();
+        out.write_i(stock).unwrap();
+    }
+    assert_eq!(stock, 11);
+    if let Some(dir) = std::env::var_os("OXIDE_TRANSFER_FIXTURES") {
+        std::fs::write(std::path::Path::new(&dir).join("cooldowns.bin"), out).unwrap();
     }
 }

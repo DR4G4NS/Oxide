@@ -126,6 +126,7 @@ public final class CheckItemActions {
         var dir=Path.of(args[0]);
         CheckRoundState.init(dir);
         network=CheckForwarding.server(List.of(actor,new CheckForwarding.Peer(2)));
+        CheckDepositRate.verify(dir);
         Vars.netServer.admins.addActionFilter(a->{
             if(filterItem!=-1||a.tile.pos()!=origin||a.type!=(op<10?
                 Administration.ActionType.depositItem:Administration.ActionType.withdrawItem))

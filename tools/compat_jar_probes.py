@@ -1524,6 +1524,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckBuildingActions", f"OK building actions build={target.build} cases=1297 filters=1065 undos=712 forwarded=545")
         fixture_probe(jar_path, tmp_path, "OXIDE_TRANSFER_FIXTURES", [
             "player_inventory_calls_preserve_request_filter_and_campaign_quantities",
+            "deposit_cooldowns_share_one_window_across_live_rule_edits",
         ], "CheckItemActions", f"OK inventory actions build={target.build} cases=10560 "
            "filters=6336 deliveries=5808 forwards=8976 recipients=29568")
         fixture_probe(jar_path, tmp_path, "OXIDE_ROTATION", [

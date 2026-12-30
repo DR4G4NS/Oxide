@@ -71,7 +71,8 @@ pub(crate) fn process(
     p: &mut SessionPlayer,
     position: i32,
     action: Action,
-    limiter: &mut ChatRateLimiter,
+    limiter: &ChatRateLimiter,
+    now: std::time::Instant,
     authorize: impl FnOnce(&SessionPlayer, PlayerAction) -> Result<bool, Vec<u8>>,
 ) -> io::Result<Reply> {
     let target = resolve(w, position);
@@ -107,10 +108,14 @@ pub(crate) fn process(
                 return forward(None, 0);
             }
             let rules = w.wave_rules.read();
+            // The signed millisecond interval resets the counter even
+            // within this millisecond if it is negative. Zero still has
+            // a two-call budget, including tiny negatives rounded to zero.
+            let interval = (rules.item_deposit_cooldown * 2000.) as i64;
             if p.carried_amount <= 0
                 || !(0..22).contains(&p.carried_item)
                 || (!interactable && !rules.editor)
-                || !ChatRateLimiter::allow(limiter, (rules.item_deposit_cooldown * 2000.) as u64, 2)
+                || !limiter.allow_at(now, i128::from(interval), 2)
             {
                 return Ok(Reply::Denied);
             }

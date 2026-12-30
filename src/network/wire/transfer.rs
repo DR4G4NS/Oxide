@@ -151,6 +151,7 @@ pub(crate) fn deposit_player_inventory(
         requested,
         actions::Action::Deposit,
         limiter,
+        std::time::Instant::now(),
         |_, _| Ok(true),
     )
     .ok()?
@@ -173,7 +174,8 @@ pub(crate) fn withdraw_items_to_player(
         player,
         requested,
         actions::Action::Withdraw(item, amount),
-        &mut super::ChatRateLimiter::new(),
+        &super::ChatRateLimiter::new(),
+        std::time::Instant::now(),
         |_, _| Ok(true),
     )
     .ok()?

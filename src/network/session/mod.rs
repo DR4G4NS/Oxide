@@ -272,7 +272,7 @@ pub async fn handle_tcp(
     let mut last_tcp_read = std::time::Instant::now();
     let mut last_udp_comm = std::time::Instant::now();
     let mut packet_rate = crate::network::listener::ChatRateLimiter::new();
-    let mut deposit_rate = crate::network::listener::ChatRateLimiter::new();
+    let deposit_rate = crate::network::listener::ChatRateLimiter::new();
     let connection_state = connections
         .get(&connection_id)
         .map(|connection| connection.value().clone())
@@ -1250,7 +1250,8 @@ pub async fn handle_tcp(
                     player,
                     position,
                     action,
-                    &mut deposit_rate,
+                    &deposit_rate,
+                    std::time::Instant::now(),
                     |actor, context| {
                         if admin.allow_action(&context) {
                             Ok(true)
