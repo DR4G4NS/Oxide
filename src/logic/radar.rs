@@ -1,12 +1,13 @@
 //! RadarI reads a team quadtree in traversal order. Equal scores keep
 //! the first body. Each instruction retains its own building scan clock,
 //! while unit results live and expire on the unit's LogicAI.
+use super::sensing::BodyState;
 use super::{ExecutorState, LObject, LVar, RadarSort, RadarSpec, RadarTarget, WorldView};
 use crate::{
     game::{building::FORCE, content::block_stats, status::STATUS_BOSS, unit_types::unit_stats},
     network::{
         buildings::{construction::building_world_center, turret},
-        combat::{avatar, force, unit_can_shoot, unit_hit_size},
+        combat::{force, unit_can_shoot, unit_hit_size},
         units::{
             self,
             nearby::{self, Entry},
@@ -15,7 +16,6 @@ use crate::{
         world::{DynamicTile, EnemyUnit, UnitAuthority},
     },
 };
-use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Origin {
@@ -214,42 +214,33 @@ impl WorldView<'_> {
         sort: RadarSort,
         forward: bool,
     ) -> Option<i32> {
-        let mut teams = BTreeMap::<u8, Vec<Entry<Candidate>>>::new();
         let enemies = filters.contains(&RadarTarget::Enemy);
         let allies = filters.contains(&RadarTarget::Ally);
-        let mut add = |u: &EnemyUnit, player: bool| {
-            if u.health <= 0.
-                || (enemies && u.team == source.team)
-                || (allies && u.team != source.team)
-            {
+        let mut best = None;
+        super::roster::each_team(self.world, |team, members| {
+            if (enemies && team == source.team) || (allies && team != source.team) {
                 return;
             }
-            // Include even out-of-range bodies in the index. They can force
-            // a node to split and change the order of tied candidates.
-            teams.entry(u.team).or_default().push(Entry {
-                x: u.x,
-                y: u.y,
-                size: unit_hit_size(u.unit_type),
-                value: Candidate {
-                    id: u.id,
-                    score: source.candidate(u, player, filters, sort),
-                },
-            });
-        };
-        for id in self.world.active_unit_ids() {
-            if let Some(u) = self.world.enemies.get(&id) {
-                add(&u, matches!(u.authority, UnitAuthority::Player { .. }));
+            let mut entries = Vec::with_capacity(members.len());
+            for member in members {
+                self.with_body(member.id, |u, body| {
+                    if body == BodyState::Standard && u.health <= 0. {
+                        return;
+                    }
+                    // Include even out-of-range bodies in the index. They can force
+                    // a node to split and change the order of tied candidates.
+                    let player = matches!(u.authority, UnitAuthority::Player { .. });
+                    entries.push(Entry {
+                        x: u.x,
+                        y: u.y,
+                        size: unit_hit_size(u.unit_type),
+                        value: Candidate {
+                            id: u.id,
+                            score: source.candidate(u, player, filters, sort),
+                        },
+                    });
+                });
             }
-        }
-        let mut players: Vec<_> = self.world.players.iter().map(|p| p.unit_id).collect();
-        players.sort_unstable();
-        for id in players {
-            if let Some(body) = avatar::body(self.world, id) {
-                add(&body, true);
-            }
-        }
-        let mut best = None;
-        for entries in teams.into_values() {
             for entry in nearby::order(self.world, entries) {
                 if let Some(score) = entry.value.score {
                     let value = if forward { score } else { -score };
@@ -258,7 +249,7 @@ impl WorldView<'_> {
                     }
                 }
             }
-        }
+        });
         best.map(|(id, _)| id)
     }
 }

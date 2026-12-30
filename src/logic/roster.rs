@@ -159,6 +159,20 @@ pub(super) fn units<T>(
     })
 }
 
+/// Each radar builds its team trees in entity group order. Read the
+/// membership snapshot used by fetch, retaining the order of equal scores.
+pub(super) fn each_team(world: &DynamicWorld, mut visit: impl FnMut(u8, &[Member])) {
+    read(world, |roster| {
+        let mut teams: Vec<_> = roster.0.iter().collect();
+        teams.sort_unstable_by_key(|&(&id, _)| id);
+        for (&id, team) in teams {
+            if !team.units.is_empty() {
+                visit(id, &team.units);
+            }
+        }
+    });
+}
+
 pub(super) fn players(
     world: &DynamicWorld,
     team: u8,

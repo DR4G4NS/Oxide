@@ -1629,6 +1629,12 @@ with JSON restarts before steps 13 and 34 and requires identical bytes.
 received after a kill or reload and saved attack references with the
 attacker on either side of the target in the entity list. The 800 samples
 include 2,400 enemy searches with air, ground and combined filters.
+[CheckFallingLogic](tools/inspect/CheckFallingLogic.java) runs a fresh
+world processor at each sample. The 31,200 typed results include
+480 successful fetches, 1,224 hits with six radar filters and 32 sensors
+per sample. Of the 480 bodies fetched, 120 report `@dead`. Unlike a
+combat search, radar can still find a targetable body after its death
+flag is set. A new radar instance avoids a cached 30-tick result.
 The Rust fixture repeats each case with a JSON restart before the target
 moves, then removes the target and compares two more turns.
 Run `cargo test --locked --lib aircraft_identity_survives_native_read -- --test-threads=1`.

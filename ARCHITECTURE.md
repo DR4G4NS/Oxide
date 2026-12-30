@@ -63,7 +63,7 @@ of groups of exactly five. Restore checks team membership and derives
 bounds from the loaded buildings. Native saves start a fresh index.
 Eligibility, health and fog always come from the live world.
 
-Falling aircraft leave target selection on death but retain a slot in the unit group until impact. [The unit pass](src/network/combat/destruction/wrecks.rs) visits wrecks alongside command and logic controllers. When a body lands, the last member takes its slot and acts immediately. [CheckWreckCombat](tools/inspect/CheckWreckCombat.java) checks the resulting damage, shields, projectile order and random state through overlapping descents.
+Falling aircraft leave ordinary weapon searches on death but retain a slot in the unit group until impact. [The unit pass](src/network/combat/destruction/wrecks.rs) visits wrecks alongside command and logic controllers. When a body lands, the last member takes its slot and acts immediately. [CheckWreckCombat](tools/inspect/CheckWreckCombat.java) checks the resulting damage, shields, projectile order and random state through overlapping descents.
 
 [The unit group](src/state/physics/unit_group.rs) holds an ordered set
 of IDs. The [scheduler](src/network/simulation/waves.rs) follows the
@@ -84,7 +84,12 @@ retain their inventory and payloads. An ordered snapshot combines them
 with the active group before native serialization and entity sync.
 A native load reconstructs drag and clears the transient death flag.
 During the remaining descent, enemy searches can select the aircraft
-and command orders can follow it until the next kill or impact. A former
+and command orders can follow it until the next kill or impact.
+[Processor radar](src/logic/radar.rs) uses the team lists in group
+order and still considers a targetable aircraft after a kill. Its
+[sensors](src/logic/sensing.rs) read the current motion, shield and
+inventory until removal. The transient death flag determines `@dead`
+and controller validity even when health remains negative. A former
 core avatar without an owner retires on its first update. A restored
 CommandAI can receive orders and run its weapons after the descent step. It uses the same
 steering code without integrating velocity twice. The aircraft keeps

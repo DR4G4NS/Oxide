@@ -10,7 +10,7 @@ use dashmap::DashMap;
 use std::collections::{HashMap, HashSet};
 
 impl Wreck {
-    fn snapshot(&self) -> EnemyUnit {
+    pub(crate) fn snapshot(&self) -> EnemyUnit {
         let mut body = self.unit.as_ref().clone();
         body.elevation = self.elevation;
         body.velocity_x = self.vx;

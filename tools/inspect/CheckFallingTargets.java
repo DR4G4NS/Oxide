@@ -17,6 +17,7 @@ final class CheckFallingTargets {
     private final int[] reports = new int[8];
     private int mode, cases, samples, active, queued, found, differences;
     private String context;
+    private CheckFallingLogic logic;
     private java.lang.reflect.Method finish;
 
     private void compare(String field, double actual, double expected) {
@@ -75,6 +76,8 @@ final class CheckFallingTargets {
             context = name + " tick=" + tick;
             if (tick == 2) {
                 foe.x += 8;
+                foe.vel.set(-0.5f, 0.75f);
+                foe.shield = 4.25f;
                 if (queue) finish.invoke(ai);
             }
             if (tick == 3) foe.remove();
@@ -84,6 +87,7 @@ final class CheckFallingTargets {
             Vars.state.teams.updateTeamStats();
             if (tick > 0) unit.update();
             check(in, ai);
+            logic.sample(in, context);
         }
         cases++;
     }
@@ -93,7 +97,9 @@ final class CheckFallingTargets {
         finish.setAccessible(true);
         try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(
                 dir.resolve("flight-targets.bin"))))) {
+            logic = new CheckFallingLogic(in.readUTF());
             while (in.available() > 0) scenario(in, dir);
+            logic.finish();
         }
         System.out.println("Descending targets cases=" + cases + " samples=" + samples
             + " active=" + active + " queued=" + queued + " scans=" + found + " differences=" + differences);

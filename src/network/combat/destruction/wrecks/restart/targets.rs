@@ -8,6 +8,8 @@ use crate::network::{
     world::ProjectileHit,
 };
 
+mod sensors;
+
 const TYPES: [i16; 20] = [
     15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 35, 36, 37, 50, 51, 52, 54, 58, 59, 60,
 ];
@@ -93,7 +95,9 @@ fn flight(native: &[u8], actor: i32, foe: &Aircraft, resume: bool) -> Vec<u8> {
         issue(&w, actor, target, !mode.is_multiple_of(2));
     }
     let mut data = Vec::new();
+    let probe = sensors::Probe::new(&w);
     observe(&w, actor, foe, 0, &mut data);
+    probe.sample(&w, foe, 0, &mut data);
     for tick in 1..=4 {
         if resume && tick == 2 {
             w = std::sync::Arc::new(restarted(&w, "flight target", native));
@@ -107,6 +111,9 @@ fn flight(native: &[u8], actor: i32, foe: &Aircraft, resume: bool) -> Vec<u8> {
                     .find(|u| u.unit.id == target)
                     .unwrap();
                 plane.unit.x += 8.;
+                plane.vx = -0.5;
+                plane.vy = 0.75;
+                plane.shield = 4.25;
             }
             if !mode.is_multiple_of(2) {
                 advance_unit_order(&w, actor);
@@ -125,6 +132,7 @@ fn flight(native: &[u8], actor: i32, foe: &Aircraft, resume: bool) -> Vec<u8> {
         let unit = w.enemies.get(&actor).unwrap().clone();
         unit_orders::drive_order(&w, &NOOP, &unit, 1.);
         observe(&w, actor, foe, tick, &mut data);
+        probe.sample(&w, foe, tick, &mut data);
     }
     data
 }
@@ -140,6 +148,7 @@ fn scenario(kind: i16, mode: u8, dir: Option<&std::path::Path>, out: &mut Vec<u8
         rules.damage_explosions = false;
         rules.env = 1;
     }
+    sensors::setup(&w);
     // Queue references are read in entity order, while active attack
     // references also participate in the post-load controller callback.
     let add_target = || spawn_unit_world(&w, kind, 2, 184., 160., 0.).unwrap();
@@ -159,6 +168,11 @@ fn scenario(kind: i16, mode: u8, dir: Option<&std::path::Path>, out: &mut Vec<u8
     {
         let mut u = w.enemies.get_mut(&target).unwrap();
         u.elevation = 0.875;
+        u.shield = 17.5;
+        u.flag = f64::from(kind) + 0.25;
+        u.items = vec![(1, 3)];
+        u.velocity_x = 0.25;
+        u.velocity_y = -0.125;
         if !matches!(mode, 2 | 3) {
             u.health = -11.5;
         }
@@ -186,6 +200,7 @@ fn scenario(kind: i16, mode: u8, dir: Option<&std::path::Path>, out: &mut Vec<u8
 fn aircraft_identity_survives_native_read_until_kill_or_impact() {
     let dir = std::env::var_os("OXIDE_FALL_ORDER_FIXTURES").map(PathBuf::from);
     let mut out = Vec::new();
+    out.write_utf(&sensors::source()).unwrap();
     for kind in TYPES {
         for mode in 0..8 {
             scenario(kind, mode, dir.as_deref(), &mut out);

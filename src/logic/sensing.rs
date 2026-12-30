@@ -12,7 +12,7 @@ use crate::network::{
     },
     core_inventory, economy,
     units::{self, StatusContainer},
-    world::{CarriedPayload, DynamicTile, UnitAuthority},
+    world::{CarriedPayload, DynamicTile, EnemyUnit, UnitAuthority},
 };
 
 const NULL: SensorValue = SensorValue::Obj(LObject::Null);
@@ -46,27 +46,59 @@ fn payload_type(payload: &CarriedPayload) -> LObject {
     }
 }
 
+/// Sensor validity and radar membership are separate. A wreck is still
+/// indexed until impact. A native load can clear its transient death flag
+/// while leaving a non-positive health value intact.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum BodyState {
+    Standard,
+    Core,
+    Falling { active: bool },
+}
+
 impl WorldView<'_> {
+    pub(super) fn with_body<T>(
+        &self,
+        id: i32,
+        read: impl FnOnce(&EnemyUnit, BodyState) -> T,
+    ) -> Option<T> {
+        if let Some(u) = self.world.enemies.get(&id) {
+            return Some(read(&u, BodyState::Standard));
+        }
+        if let Some(body) = crate::network::combat::avatar::body(self.world, id) {
+            return Some(read(&body, BodyState::Core));
+        }
+        // The reader may consult other units or the weapon simulator.
+        // Never retain the destruction lock during those queries.
+        let (body, active) = self
+            .world
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .visible_falls()
+            .find(|w| w.unit.id == id)
+            .map(|w| (w.snapshot(), w.controller_active))?;
+        Some(read(&body, BodyState::Falling { active }))
+    }
+
     pub fn unit_sensor(&self, id: i32, item: LAccess) -> SensorValue {
+        self.with_body(id, |unit, body| self.read_unit(unit, body, item))
+            .unwrap_or_else(|| absent(item))
+    }
+
+    fn read_unit(&self, unit: &EnemyUnit, body: BodyState, item: LAccess) -> SensorValue {
         use LAccess::*;
-        // Core ships have a persistent player ID and a separate combat table.
-        // A radar can return either that body or the currently piloted unit.
-        let standard = self.world.enemies.get(&id);
-        let core;
-        let unit = if let Some(u) = standard.as_deref() {
-            u
-        } else {
-            let Some(body) = crate::network::combat::avatar::body(self.world, id) else {
-                return absent(item);
-            };
-            core = body;
-            &core
-        };
+        let id = unit.id;
         let Some(stats) = unit_stats(unit.unit_type) else {
             return NULL;
         };
         // An unlinked BlockUnit has no backing building and is never added.
-        let valid = unit.health > 0.0 && stats.entity_class != 2;
+        let valid = stats.entity_class != 2
+            && match body {
+                BodyState::Falling { active } => active,
+                _ => unit.health > 0.0,
+            };
         match item {
             X => num(unit.x / 8.0),
             Y => num(unit.y / 8.0),
@@ -94,7 +126,7 @@ impl WorldView<'_> {
             VelocityY => num(unit.velocity_y * 60.0 / 8.0),
             CameraX | CameraY | CameraWidth | CameraHeight | ShootX | ShootY | Shooting | Name
             | Mining | MineX | MineY | SelectedBlock | SelectedRotation => {
-                let player = if standard.is_none() {
+                let player = if body == BodyState::Core {
                     self.world.player_sessions.get(&id).map(|s| s.clone())
                 } else if matches!(unit.authority, UnitAuthority::Player { .. }) {
                     units::controlling_session_for_unit(self.world, id)
@@ -139,7 +171,7 @@ impl WorldView<'_> {
             }
             BuildX | BuildY | Building | Breaking => {
                 // A paused queue is still visible until cleared or completed.
-                let plan = if standard.is_some() {
+                let plan = if body != BodyState::Core {
                     unit.build_plans.first().map(|p| (p.position, p.breaking))
                 } else {
                     self.world
@@ -246,19 +278,8 @@ impl WorldView<'_> {
     pub fn content_sensor(&self, target: &LObject, content: &LObject) -> SensorValue {
         match *target {
             LObject::Bullet(_) => num(0.),
-            LObject::Unit(id) => {
-                let standard = self.world.enemies.get(&id);
-                let core;
-                let unit = if let Some(u) = standard.as_deref() {
-                    u
-                } else {
-                    let Some(body) = crate::network::combat::avatar::body(self.world, id) else {
-                        return NULL;
-                    };
-                    core = body;
-                    &core
-                };
-                match content {
+            LObject::Unit(id) => self
+                .with_body(id, |unit, _| match content {
                     LObject::Status(id) => {
                         let ticks = if unit.statuses.is_empty() && unit.status_effect == *id {
                             unit.status_duration
@@ -285,8 +306,8 @@ impl WorldView<'_> {
                         .count()
                         as f64),
                     _ => NULL,
-                }
-            }
+                })
+                .unwrap_or(NULL),
             LObject::Building(pos) => {
                 let Some(tile) = self.sensed_building(pos) else {
                     return NULL;
