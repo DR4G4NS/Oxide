@@ -396,7 +396,7 @@ pub(crate) fn missile_turn(
     }
     let target = missile
         .missile_target
-        .and_then(|lock| super::targeting::command_lock(world, missile.team, lock));
+        .and_then(|lock| super::targeting::attack_lock(world, missile.team, lock));
     if target.is_none()
         && missile
             .missile_target

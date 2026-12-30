@@ -1802,6 +1802,22 @@ pub struct CarriedBuildPayload {
     pub sync: Vec<u8>,
 }
 
+#[cfg(test)]
+impl CarriedPayload {
+    pub(crate) fn test_wall(team: u8) -> CarriedPayload {
+        CarriedPayload::Build(CarriedBuildPayload {
+            tile: DynamicTile {
+                block: 216,
+                health: 80.,
+                team,
+                ..Default::default()
+            },
+            sync: Vec::new(),
+            version: 0,
+        })
+    }
+}
+
 pub(crate) fn enemy_team() -> u8 {
     2
 }

@@ -1578,6 +1578,11 @@ result of a collision. The JAR gate also runs these comparisons.
   and has shots queued on 99. The probe checks warmup, charge, locks,
   firing, ammunition, beams, collisions and periodic full building data.
   The three runs total 8,854 shots and 314,580 projectile observations.
+  A further 192 cases switch Evoke, Incite and Emanate between loaded
+  and empty in front of every gun and ammunition pair. These cover
+  another 34,560 turns, 1,620 launches and 39,632 projectile observations.
+  The guns hold a target on 7,362 turns, all while the carrier has cargo.
+  Delayed shots continue independently of the lock.
   In a separate 480-tick timeline, a disabled, aligned Lancer with a
   full reload acquires a new wall on tick 101 and completes one delayed
   shot on tick 141. The wall goes from 3,200 to 3,165 HP. Both clients
@@ -2018,7 +2023,11 @@ cleanup. It rejects 12 malformed task queues. [CheckDeath](tools/inspect/CheckDe
 [CheckDefeat](tools/inspect/CheckDefeat.java) interrupt the Rust combat
 state across scheduled tasks while the JAR advances continuously.
 [CheckPlasma](tools/inspect/CheckPlasma.java) compares Navanax's four
-independent mounts over 1,680 ticks, with JSON reloads every 19 ticks.
+independent mounts over 2,940 ticks, with JSON reloads every 19 ticks.
+During the 1,260 carrier turns, individual weapons track a loaded builder
+1,656 times and the alternate ground unit 660 times. A weapon drops an
+unloaded carrier immediately and keeps its scheduled search time.
+Run `cargo test --locked --lib turret_locks_follow navanax_plasma_tracks -- --test-threads=1`.
 [CheckTurretFire](tools/inspect/CheckTurretFire.java) compares 67 ammo
 configurations for 840 ticks each. The producer restores the first delayed
 volley and sustained beam when available and reloads every 97 ticks.

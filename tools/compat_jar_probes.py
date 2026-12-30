@@ -966,6 +966,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_TURRET_FIXTURES", [
             "autonomous_turrets_match_damage_coolant_and_power_across_live_hits",
             "disabled_turrets_track_live_targets_and_finish_beams_between_restarts",
+            "turret_locks_follow_the_payload_of_each_erekir_core_unit",
         ], "CheckTurretHits", f"OK turret hits build={target.build} ticks=34560 shots=5203 hits=61 "
             "bodies=186455 smallTicks=1620 interrupted=34560 disabled=11136 locked=9584 "
             "queued=99 shooting=9584 totalShots=8854 totalBodies=314580 disabledLancer=480")
@@ -1126,7 +1127,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckRepairBeams", f"OK Repair beams build={target.build} updates=3240")
         fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
             "navanax_plasma_tracks_live_targets_and_updates_beam_position_and_pulses",
-        ], "CheckPlasma", f"OK Navanax plasma build={target.build} ticks=1680")
+        ], "CheckPlasma", f"OK Navanax plasma build={target.build} ticks=2940")
         fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
             "point_defense_follows_moving_targets_and_tracks_each_initialized_mount",
         ], "CheckDefense", f"OK point defense build={target.build} updates=8064")

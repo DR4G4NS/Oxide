@@ -135,14 +135,19 @@ pub(super) fn registered_target(world: &DynamicWorld, hit: ProjectileHit) -> Opt
     locked_if(world, None, hit, |_| true)
 }
 
-/// The attacker's air/ground mask is checked when accepting the command.
-/// Targetability depends on current cargo and can change every update.
-/// Apply this condition equally to a possessed fighter and a core ship.
-pub(super) fn command_lock(world: &DynamicWorld, team: u8, lock: Lock) -> Option<Target> {
+/// Command, missile and autonomous weapon locks retain a building
+/// instance. A later occupier of its tile is a different target.
+pub(super) fn attack_lock(world: &DynamicWorld, team: u8, lock: Lock) -> Option<Target> {
     if lock_on(world, lock.hit).generation != lock.generation {
         return None;
     }
-    locked_if(world, Some(team), lock.hit, |u| {
+    attack_target(world, team, lock.hit)
+}
+
+/// Check cargo on every weapon update. A carrier can pick up or release
+/// its payload between scans. This also applies to player-controlled ships.
+pub(super) fn attack_target(world: &DynamicWorld, team: u8, hit: ProjectileHit) -> Option<Target> {
+    locked_if(world, Some(team), hit, |u| {
         super::avatar::targetable(u.unit_type, !u.payloads.is_empty())
     })
 }

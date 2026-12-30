@@ -824,7 +824,13 @@ fn trace_plasma(version: crate::compat_target::SimulationVersion) {
     world.game_state.simulation_version = version;
     let mut data = Vec::new();
     let mut shots = 0;
-    for mode in 0..4 {
+    let cargo = crate::network::world::CarriedPayload::test_wall(2);
+    let mut cargo_counts = [0usize; 5];
+    for mode in 0..7 {
+        let carrier = mode >= 4;
+        if mode == 4 {
+            assert_eq!(shots, 32);
+        }
         world.enemies.clear();
         world.projectiles.clear();
         world.game_state.extras.weapons.clear();
@@ -837,6 +843,11 @@ fn trace_plasma(version: crate::compat_target::SimulationVersion) {
         world.enemies.insert(42, u);
         for id in [43, 44] {
             let mut victim = tests::enemy_unit(id);
+            if carrier && id == 43 {
+                victim.unit_type = 58 + (mode - 4);
+                victim.elevation = 1.;
+                crate::network::units::StatusContainer::refresh_status_aggregate(&mut victim);
+            }
             victim.health = 100_000.0;
             world.enemies.insert(id, victim);
         }
@@ -852,7 +863,7 @@ fn trace_plasma(version: crate::compat_target::SimulationVersion) {
             let t = tick as f32;
             let phase = ((tick % 120) as f32 - 60.0).abs();
             let (x, y, rotation) = match mode {
-                0 => (160.0, 160.0, 90.0),
+                0 | 4..=6 => (160.0, 160.0, 90.0),
                 1 => (160.0 + phase * 0.06, 160.0, 90.0),
                 2 => (150.0, 140.0 + phase * 0.5, t * 0.76),
                 _ => (160.0, 160.0, 0.0),
@@ -866,10 +877,27 @@ fn trace_plasma(version: crate::compat_target::SimulationVersion) {
             }
             let pos = match mode {
                 0 => [(160.0, 210.0), (302.0, 300.0)],
+                _ if carrier => {
+                    let alternate = if (98..=180).contains(&tick) {
+                        (185., 220.)
+                    } else {
+                        (302., 300.)
+                    };
+                    [(160., 210.), alternate]
+                }
                 1 => [(85.0 + phase, 195.0), (225.0 - phase * 0.4, 210.0)],
                 2 => [(84.0 + phase, 210.0), (200.0 + phase, 145.0)],
                 _ => [(158.0 + phase * 2.1, 200.0), (260.0, 140.0 - phase * 1.9)],
             };
+            let loaded = !matches!(tick, 2|11..=27|39|65..=79|115..=143|187..=205|292..=339|360|370|381..=395);
+            if carrier {
+                data.write_bool(loaded).unwrap();
+                let mut victim = world.enemies.get_mut(&43).unwrap();
+                victim.payloads.clear();
+                if loaded {
+                    victim.payloads.push(cargo.clone());
+                }
+            }
             for (id, (x, y)) in [43, 44].into_iter().zip(pos) {
                 let mut victim = world.enemies.get_mut(&id).unwrap();
                 victim.velocity_x = x - victim.x;
@@ -891,6 +919,13 @@ fn trace_plasma(version: crate::compat_target::SimulationVersion) {
                     Some(ProjectileHit::Unit(id)) => id,
                     _ => panic!("unexpected lock"),
                 };
+                if carrier {
+                    cargo_counts[0] += 1;
+                    cargo_counts[1] += usize::from(target == 43);
+                    cargo_counts[2] += usize::from(target == 43 && !loaded);
+                    cargo_counts[3] += usize::from(target == 44);
+                    cargo_counts[4] += usize::from(m.command.shoot);
+                }
                 data.write_i(target).unwrap();
                 data.write_bool(m.command.shoot).unwrap();
                 data.write_bool(m.command.rotate).unwrap();
@@ -938,6 +973,8 @@ fn trace_plasma(version: crate::compat_target::SimulationVersion) {
         data.write_l(world.game_state.extras.destruction.lock().rand.next_long())
             .unwrap();
     }
-    assert_eq!(shots, 32);
+    assert_eq!(shots, 56);
+    // Mount turns, carrier locks, empty carrier locks, fallback locks and firing.
+    assert_eq!(cargo_counts, [5040, 1656, 0, 660, 2316], "{version:?}");
     save(&format!("bullet-plasma-{}.bin", version.name()), data);
 }

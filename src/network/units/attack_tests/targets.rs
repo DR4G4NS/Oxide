@@ -4,7 +4,7 @@ use super::*;
 use crate::network::{
     buildings::placement::remove_building_from_world,
     decoders::{apply_player_commands, CommandUnitsRequest},
-    world::{CarriedBuildPayload, CarriedPayload},
+    world::CarriedPayload,
 };
 
 const OWNER: i32 = 1_000_052;
@@ -29,19 +29,6 @@ fn wall(world: &DynamicWorld, team: u8, block: i16, generation: u64) {
         },
     );
     crate::network::buildings::placement::after_placement(world, WALL, &[]);
-}
-
-pub(super) fn cargo(team: u8) -> CarriedPayload {
-    CarriedPayload::Build(CarriedBuildPayload {
-        tile: DynamicTile {
-            block: 216,
-            health: 80.,
-            team,
-            ..Default::default()
-        },
-        sync: Vec::new(),
-        version: 0,
-    })
 }
 
 fn issue(w: &DynamicWorld, unit: i32, target: i32, queued: bool, x: f32, y: f32) {
@@ -138,7 +125,7 @@ fn trace(out: &mut Vec<u8>, kind: i16, target: i16, mode: u8, sequence: Sequence
         ship.core_kind = Some(target);
         (ship.x, ship.y, ship.health, ship.dead) = (p.x, p.y, 400., false);
         if matches!(mode, 3 | 5) {
-            ship.payloads.push(cargo(2));
+            ship.payloads.push(CarriedPayload::test_wall(2));
         }
         w.player_sessions.insert(SHIP, p);
         w.players.insert(SHIP, ship);
@@ -216,7 +203,7 @@ fn trace(out: &mut Vec<u8>, kind: i16, target: i16, mode: u8, sequence: Sequence
                 match mode {
                     2 => ship.dead = true,
                     3 => ship.payloads.clear(),
-                    4 => ship.payloads.push(cargo(2)),
+                    4 => ship.payloads.push(CarriedPayload::test_wall(2)),
                     _ => (),
                 }
             }

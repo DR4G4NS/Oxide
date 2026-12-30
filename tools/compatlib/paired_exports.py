@@ -42,6 +42,7 @@ DUAL_EXPORTS = {
     "CheckTurretFire": ("firing",),
     "CheckTurretHits": (
         "turret-hits-40", "turret-hits-128", "turret-hits-interrupted", "disabled-lancer",
+        "turret-hits-cargo-58", "turret-hits-cargo-59", "turret-hits-cargo-60",
     ),
     "CheckVolleys": ("bullet-volleys",),
     "CheckWaveAI": ("wave-ai", "wave-diversions"),

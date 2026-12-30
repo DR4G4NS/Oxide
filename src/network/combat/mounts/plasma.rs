@@ -70,7 +70,7 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> b
             }
             let aim = lock
                 .target
-                .and_then(|l| targeting::resolve_lock(world, u.team, l))
+                .and_then(|l| targeting::attack_lock(world, u.team, l))
                 .filter(|t| t.within(at, w.range + w.shoot_y.abs()));
             if aim.is_none() {
                 lock.target = None;

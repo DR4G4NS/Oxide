@@ -56,16 +56,18 @@ public final class CheckPlasma {
         Version.init();
         CheckTerrain.init();
         Vars.world.resize(40,40).fill();
-        int shots=0;
+        int shots=0, carrierLocks=0, emptyLocks=0, alternate=0, carrierFire=0;
         var path=Path.of(args[0],"bullet-plasma-"+Version.buildString()+".bin");
         try(var stream=new DataInputStream(new BufferedInputStream(Files.newInputStream(path)))){
             in=stream;
-            for(mode=0;mode<4;mode++){
+            for(mode=0;mode<7;mode++){
+                var cargo = mode < 4 ? null : new mindustry.world.blocks.payloads.BuildPayload(Vars.content.block(216), Team.crux);
                 var u=UnitTypes.navanax.create(Team.sharded);
                 u.set(160,160);u.rotation=90;u.id=42;u.add();
                 Unit[] targets=new Unit[2];
                 for(int i=0;i<2;i++){
-                    var victim=UnitTypes.dagger.create(Team.crux);
+                    var victim = (mode >= 4 && i == 0 ? Vars.content.unit(58 + mode - 4)
+                        : UnitTypes.dagger).create(Team.crux);
                     victim.id=43+i;victim.health=100000;victim.add();
                     targets[i]=victim;
                 }
@@ -75,6 +77,12 @@ public final class CheckPlasma {
                     Time.update();
                     Groups.updatePooling();
                     u.set(in.readFloat(),in.readFloat());u.rotation=in.readFloat();
+                    boolean loaded = mode >= 4 && in.readBoolean();
+                    if (mode >= 4) {
+                        var payloads = (mindustry.gen.Payloadc)targets[0];
+                        payloads.payloads().clear();
+                        if (loaded) payloads.addPayload(cargo);
+                    }
                     for(var victim:targets)victim.set(in.readFloat(),in.readFloat());
                     Vars.state.teams.updateTeamStats();
                     Groups.unit.updatePhysics();
@@ -88,6 +96,14 @@ public final class CheckPlasma {
                     for(mount=2;mount<6;mount++){
                         var m=u.mounts[mount];
                         int expected=in.readInt(),actual=m.target==null ? 0 : m.target.id();
+                        if (mode >= 4) {
+                            if (actual == 43) {
+                                carrierLocks++;
+                                if (!loaded) emptyLocks++;
+                            }
+                            if (actual == 44) alternate++;
+                            if (m.shoot) carrierFire++;
+                        }
                         if(expected!=actual)diff("lock",expected,actual);
                         check("shoot",m.shoot);check("rotate",m.rotate);
                         check("aimX",m.aimX);check("aimY",m.aimY);
@@ -124,8 +140,11 @@ public final class CheckPlasma {
             if(in.read()!=-1)throw new AssertionError("Trailing plasma records");
         }
         opening();
-        System.out.println("Launched="+shots);
-        if(failed!=0)throw new AssertionError("Plasma differences="+failed);
-        System.out.println("OK Navanax plasma build="+Version.buildString()+" ticks=1680");
+        System.out.println("Launched=" + shots + " carriers=" + carrierLocks + " empty=" + emptyLocks
+            + " alternate=" + alternate + " shooting=" + carrierFire);
+        if (failed != 0 || shots != 56 || carrierLocks != 1656 || emptyLocks != 0
+                || alternate != 660 || carrierFire != 2316)
+            throw new AssertionError("Plasma differences=" + failed);
+        System.out.println("OK Navanax plasma build="+Version.buildString()+" ticks=2940");
     }
 }

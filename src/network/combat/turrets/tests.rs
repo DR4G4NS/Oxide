@@ -207,8 +207,8 @@ fn trace(version: SimulationVersion) {
 #[test]
 fn autonomous_turrets_match_damage_coolant_and_power_across_live_hits() {
     for version in [SimulationVersion::Current, SimulationVersion::Previous] {
-        let large = hits(version, 128, false);
-        let small = hits(version, 40, false);
+        let large = hits(version, 128, false, None);
+        let small = hits(version, 40, false, None);
         assert_eq!(large.len(), 3);
         assert_eq!(small.len(), 3);
         for (inside, outside) in large.into_iter().zip(small) {
@@ -223,7 +223,7 @@ fn autonomous_turrets_match_damage_coolant_and_power_across_live_hits() {
 #[test]
 fn disabled_turrets_track_live_targets_and_finish_beams_between_restarts() {
     for version in [SimulationVersion::Current, SimulationVersion::Previous] {
-        hits(version, 128, true);
+        hits(version, 128, true, None);
         charged_lancer(version);
     }
 }
@@ -297,7 +297,23 @@ fn charged_lancer(version: SimulationVersion) {
     save(&format!("disabled-lancer-{}.bin", version.name()), data);
 }
 
-fn hits(version: SimulationVersion, side: i32, interrupted: bool) -> Vec<f32> {
+#[test]
+fn turret_locks_follow_the_payload_of_each_erekir_core_unit() {
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        for kind in 58..=60 {
+            hits(version, 128, false, Some(kind));
+        }
+    }
+}
+
+fn hits(
+    version: SimulationVersion,
+    side: i32,
+    interrupted: bool,
+    carrier: Option<i16>,
+) -> Vec<f32> {
+    let mut cargo_counts = [0usize; 6];
+    let payload = crate::network::world::CarriedPayload::test_wall(2);
     let (mut world, _) = test_world();
     // At tick 351 the target moves to x=772, outside the padded team
     // index on the small map but reachable by a new shot on the large one.
@@ -350,7 +366,10 @@ fn hits(version: SimulationVersion, side: i32, interrupted: bool) -> Vec<f32> {
         store::ensure(&mut tile, s);
         world.tiles.insert(position, tile);
         let mut victim = crate::network::combat::tests::enemy_unit(43);
-        if !s.ground {
+        if let Some(kind) = carrier {
+            victim.unit_type = kind;
+            victim.elevation = 1.;
+        } else if !s.ground {
             victim.unit_type = 15;
             victim.elevation = 1.0;
         }
@@ -368,7 +387,7 @@ fn hits(version: SimulationVersion, side: i32, interrupted: bool) -> Vec<f32> {
         data.write_s(s.fuel).unwrap();
         let mut shots = 0;
         let mut paused = 0;
-        for tick in 1..=540 {
+        for tick in 1..=if carrier.is_some() { 180 } else { 540 } {
             *world.game_state.simulation_time.write() = (240 + tick) as f32;
             crate::network::combat::mounts::advance_scheduled(&world, &NOOP, 1.0);
             let mut tile = world.tiles.get(&position).unwrap().clone();
@@ -408,8 +427,16 @@ fn hits(version: SimulationVersion, side: i32, interrupted: bool) -> Vec<f32> {
             } else {
                 0.0
             };
+            let loaded = !matches!(tick, 2|13..=22|31|46..=51|68..=85|112|128..=131|158..=163);
             {
                 let mut u = world.enemies.get_mut(&43).unwrap();
+                if carrier.is_some() {
+                    u.payloads.clear();
+                    if loaded {
+                        u.payloads.push(payload.clone());
+                    }
+                    data.write_bool(loaded).unwrap();
+                }
                 u.x = tx;
                 u.y = ty;
                 u.velocity_x = 0.0;
@@ -425,13 +452,21 @@ fn hits(version: SimulationVersion, side: i32, interrupted: bool) -> Vec<f32> {
             let c = &state.control;
             let u = world.enemies.get(&43).unwrap();
             data.write_bool(c.target.is_some()).unwrap();
-            if interrupted {
+            if carrier.is_some() {
+                cargo_counts[0] += 1;
+                cargo_counts[1] += usize::from(loaded);
+                cargo_counts[2] += usize::from(c.target.is_some());
+                cargo_counts[3] += usize::from(c.target.is_some() && !loaded);
+                cargo_counts[4] += usize::from(c.shooting);
+                cargo_counts[5] += usize::from(c.shots > shots);
+            }
+            if interrupted || carrier.is_some() {
                 if !tile.enabled {
                     locks += usize::from(c.target.is_some());
                     pending += usize::from(c.pending > 0);
                     shooting += usize::from(c.shooting);
                 }
-                if tick == 77 && bullet == 113 {
+                if interrupted && tick == 77 && bullet == 113 {
                     assert!((c.warmup - 0.8936373).abs() < 0.00001);
                 }
                 data.write_bool(c.shooting).unwrap();
@@ -500,18 +535,32 @@ fn hits(version: SimulationVersion, side: i32, interrupted: bool) -> Vec<f32> {
             shots = c.shots;
         }
         assert_eq!(paused, if interrupted { 174 } else { 0 });
-        assert!(
-            shots > 0,
-            "no firing for block {} ammunition {bullet}",
-            s.block
-        );
+        // A ground-only turret cannot acquire the airborne carriers.
+        if carrier.is_none() {
+            assert!(
+                shots > 0,
+                "no firing for block {} ammunition {bullet}",
+                s.block
+            );
+        } else if !s.air {
+            assert_eq!(shots, 0, "ground only {}", s.block);
+        }
         cases += 1;
     }
     assert_eq!(cases, if side == 128 { 64 } else { 3 });
     if interrupted {
         assert_eq!((locks, pending, shooting), (9584, 99, 9584));
     }
-    let scenario = if interrupted {
+    let scenario = if let Some(kind) = carrier {
+        // All turns, loaded turns, locks, empty locks, shooting and
+        // turns in which at least one shot actually left the barrel.
+        assert_eq!(
+            cargo_counts,
+            [11520, 8512, 2454, 0, 2162, 315],
+            "{version:?} carrier {kind}"
+        );
+        format!("cargo-{kind}")
+    } else if interrupted {
         "interrupted".to_owned()
     } else {
         side.to_string()

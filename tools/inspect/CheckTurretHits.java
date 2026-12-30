@@ -9,6 +9,7 @@ import mindustry.core.Version;
 import mindustry.game.Team;
 import mindustry.gen.*;
 import mindustry.content.Blocks;
+import mindustry.world.blocks.payloads.BuildPayload;
 import mindustry.content.UnitTypes;
 import mindustry.world.blocks.defense.turrets.*;
 import mindustry.world.blocks.defense.turrets.Turret.TurretBuild;
@@ -33,7 +34,8 @@ public final class CheckTurretHits {
         float amount=t.block.liquidCapacity-t.liquids.get(l);
         if(amount>0)t.liquids.add(l,amount);
     }
-    static void run(boolean interrupted) throws Exception{
+    static int carrierTurns, loadedTurns, carrierLocks, emptyLocks, carrierFire, carrierBursts;
+    static void run(boolean interrupted, int builder) throws Exception{
         block=in.readShort();
         int item=in.readShort(),liquid=in.readShort();
         ammo=in.readShort();
@@ -46,7 +48,9 @@ public final class CheckTurretHits {
         var t=(TurretBuild)tile.build;
         t.placed();
         t.health=320;
-        var u=(b.targetGround?UnitTypes.dagger:UnitTypes.flare).create(Team.crux);
+        var targetType = builder < 0 ? (b.targetGround ? UnitTypes.dagger : UnitTypes.flare) : Vars.content.unit(builder);
+        var u = targetType.create(Team.crux);
+        var cargo = builder < 0 ? null : new BuildPayload(Vars.content.block(216), Team.crux);
         u.set(t.x+40,t.y);u.id=43;u.add();u.updateLastPosition();
         u.health=100000;u.shield=9;
         Time.clear();Time.time=240;Time.setInternalTime(240);
@@ -54,8 +58,15 @@ public final class CheckTurretHits {
         var bolt = mindustry.entities.Lightning.class.getDeclaredField("lastSeed");
         bolt.setAccessible(true);
         bolt.setInt(null,0);
-        for(tick=1;tick<=540;tick++){
+        int previous = 0;
+        for(tick=1;tick<=(builder < 0 ? 540 : 180);tick++){
             Time.update();
+            boolean loaded = builder >= 0 && in.readBoolean();
+            if (builder >= 0) {
+                var payloads = (Payloadc)u;
+                payloads.payloads().clear();
+                if (loaded) payloads.addPayload(cargo);
+            }
             float power=in.readFloat();
             float x=in.readFloat(),y=in.readFloat();
             u.set(x,y);u.vel.setZero();u.updateLastPosition();u.deltaX=u.deltaY=0;
@@ -76,7 +87,19 @@ public final class CheckTurretHits {
             t.updateTile();
             Groups.bullet.updatePhysics();Groups.bullet.update();Groups.bullet.collide();
             same("lock",in.readBoolean()?1:0,t.target==null?0:1);
-            if (interrupted) {
+            if (builder >= 0) {
+                carrierTurns++;
+                if (loaded) loadedTurns++;
+                if (t.target != null) {
+                    if (t.target != u) throw new AssertionError("foreign turret target");
+                    carrierLocks++;
+                    if (!loaded) emptyLocks++;
+                }
+                if (t.isShooting) carrierFire++;
+                if (t.totalShots > previous) carrierBursts++;
+                previous = t.totalShots;
+            }
+            if (interrupted || builder >= 0) {
                 same("shooting", in.readBoolean() ? 1 : 0, t.isShooting ? 1 : 0);
                 same("queued", in.readInt(), t.queuedBullets);
                 check("charge", t.charge);
@@ -182,6 +205,29 @@ public final class CheckTurretHits {
         }
     }
 
+    static void carriers(Path directory) throws Exception {
+        int oldShots = shots, oldHits = hits, oldBodies = bodies;
+        for (int kind = 58; kind <= 60; kind++) {
+            Vars.state = new mindustry.core.GameState();
+            Vars.state.rules.unitCap = 1000;
+            Vars.world.resize(128, 128).fill();
+            var path = directory.resolve("turret-hits-cargo-" + kind + "-" + Version.buildString() + ".bin");
+            try (var stream = new DataInputStream(new BufferedInputStream(Files.newInputStream(path)))) {
+                in = stream;
+                for (int i = 0; i < 64; i++) run(false, kind);
+                if (in.read() != -1) throw new AssertionError("trailing carrier data");
+            }
+        }
+        String summary = " ticks=" + carrierTurns + " loaded=" + loadedTurns + " locks=" + carrierLocks
+            + " empty=" + emptyLocks + " shooting=" + carrierFire + " bursts=" + carrierBursts
+            + " shots=" + (shots - oldShots) + " hits=" + (hits - oldHits) + " bodies=" + (bodies - oldBodies);
+        if (failed != 0 || carrierTurns != 34560 || loadedTurns != 25536 || carrierLocks != 7362
+                || emptyLocks != 0 || carrierFire != 6486 || carrierBursts != 945
+                || shots - oldShots != 1620 || hits - oldHits != 102 || bodies - oldBodies != 39632)
+            throw new AssertionError("cargo turret differences " + failed + summary);
+        System.out.println("OK turret cargo" + summary);
+    }
+
     public static void main(String[] args) throws Exception{
         Version.init();CheckTerrain.init();
         String full = null;
@@ -197,7 +243,7 @@ public final class CheckTurretHits {
             try(var stream=new DataInputStream(new BufferedInputStream(Files.newInputStream(path)))){
                 in=stream;
                 for(int i=0;i<(side==128?64:3);i++){
-                    run(interrupted);
+                    run(interrupted, -1);
                     if (side==40 && block!=357) throw new AssertionError("missing Swarmer");
                 }
                 if(in.read()!=-1)throw new AssertionError("trailing hit data");
@@ -210,5 +256,6 @@ public final class CheckTurretHits {
         if (disabled != 64 * 174 || failed != 0)
             throw new AssertionError("turret hits differences " + failed + pause);
         System.out.println("OK turret hits build="+Version.buildString()+" "+full+" smallTicks="+(3*540)+pause+" totalShots="+shots+" totalBodies="+bodies+" disabledLancer=480");
+        carriers(Path.of(args[0]));
     }
 }

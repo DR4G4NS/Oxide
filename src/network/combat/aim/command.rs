@@ -39,7 +39,7 @@ fn velocity(world: &DynamicWorld, id: i32, dt: f32) -> Point {
 
 impl Sight {
     fn get(world: &DynamicWorld, team: u8, lock: Lock, dt: f32) -> Option<Self> {
-        let mut target = targeting::command_lock(world, team, lock)?;
+        let mut target = targeting::attack_lock(world, team, lock)?;
         if let ProjectileHit::Unit(id) | ProjectileHit::Player(id) = lock.hit {
             target.velocity = velocity(world, id, dt);
         }

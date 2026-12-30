@@ -28,7 +28,7 @@ impl Gun<'_> {
     pub(super) fn resolve(&self, id: TurretTarget) -> Option<Target> {
         match id {
             TurretTarget::Body(hit) => {
-                let target = targeting::locked(self.world, self.tile.team, hit)?;
+                let target = targeting::attack_target(self.world, self.tile.team, hit)?;
                 Some(match hit {
                     ProjectileHit::Unit(id) | ProjectileHit::Player(id) => {
                         self.moving_target(target, id)

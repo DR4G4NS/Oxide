@@ -121,7 +121,8 @@ fn command_search_intervals_distinguish_unloaded_allied_and_removed_targets() {
                             ship.payloads.clear();
                             if loaded {
                                 let team = ship.team;
-                                ship.payloads.push(targets::cargo(team));
+                                ship.payloads
+                                    .push(crate::network::world::CarriedPayload::test_wall(team));
                             }
                         }
                         if matches!(step, 2 | 11 | 24) {
