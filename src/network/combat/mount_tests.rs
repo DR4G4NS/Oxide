@@ -1,3 +1,5 @@
+mod speed;
+
 use super::*;
 use crate::network::outbound::NOOP;
 
@@ -526,12 +528,16 @@ fn mount_lead_and_range_under_logic_control_match_moving_and_point_targets() {
                     }
                     data.write_bool(body).unwrap();
                     data.write_bool(shoot).unwrap();
-                    if body {
+                    // CheckAim supplies a reference to a detached Dagger.
+                    // Only units added to the world can trigger auto drops.
+                    let sight = if body {
                         let mut target = tests::enemy_unit(313);
                         (target.x, target.y) = point;
                         (target.velocity_x, target.velocity_y) = velocity;
-                        world.enemies.insert(target.id, target);
-                    }
+                        super::aim::Target::unit(&target)
+                    } else {
+                        super::aim::Target::position(point.0, point.1)
+                    };
                     let boost = boosted && i % 4 < 3;
                     data.write_bool(boost).unwrap();
                     {
@@ -543,8 +549,8 @@ fn mount_lead_and_range_under_logic_control_match_moving_and_point_targets() {
                             .or_default();
                         c.boost = boost;
                         c.aim = Some(LogicAim {
-                            target: Some(super::aim::Target::position(point.0, point.1)),
-                            unit: body.then_some(313),
+                            target: Some(sight),
+                            unit: None,
                             bullet: None,
                             shoot,
                         });

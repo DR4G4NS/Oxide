@@ -2,7 +2,7 @@
 //! weapon update. A native MSAV starts fresh mounts on read instead.
 use crate::{
     engine::arc_rand::ArcRand,
-    game::mounts::weapon_mounts,
+    game::{mounts::weapon_mounts, unit_types::unit_stats},
     network::{
         combat::bolts,
         units::{physics::checkpoint::Contacts, unit_orders::flow::checkpoint::Routes},
@@ -91,6 +91,9 @@ pub(crate) fn valid_armament(a: &Armament) -> bool {
         && a.work_command.is_none_or(|c| (1..=3).contains(&c))
         && a.mounts.iter().all(valid_mount)
         && a.tracking.main.as_ref().is_none_or(durable)
+        && a.tracking.bomber.as_ref().is_none_or(|lock| {
+            durable(lock) && unit_stats(a.kind).is_some_and(|s| s.auto_drop_bombs)
+        })
         && a.tracking.ordered.as_ref().is_none_or(|(lock, t)| {
             durable(lock)
                 && point(t.point)
@@ -121,6 +124,7 @@ pub(crate) fn valid_armament(a: &Armament) -> bool {
 /// A session ID can be reused by a different player after restart.
 pub(crate) fn detach_session_targets(a: &mut Armament) {
     a.tracking.main = a.tracking.main.filter(durable);
+    a.tracking.bomber = a.tracking.bomber.filter(durable);
     a.tracking.ordered = a.tracking.ordered.filter(|(lock, _)| durable(lock));
     for m in &mut a.mounts {
         m.lock = m.lock.filter(durable);
@@ -336,6 +340,7 @@ mod tests {
         let mut a = Armament::new(15);
         let legacy = serde_json::to_value(a.tracking).unwrap();
         assert!(legacy.get("ordered").is_none());
+        assert!(legacy.get("bomber").is_none());
         assert!(serde_json::from_value::<Tracking>(legacy)
             .unwrap()
             .ordered
@@ -379,6 +384,17 @@ mod tests {
         assert!(!valid_armament(&a));
         detach_session_targets(&mut a);
         assert!(a.tracking.ordered.is_none());
+        assert!(valid_armament(&a));
+        a.tracking.bomber = Some(Lock {
+            hit: ProjectileHit::Unit(3),
+            generation: 0,
+        });
+        assert!(!valid_armament(&a));
+        let mut a = Armament::new(16);
+        a.tracking.bomber = Some(lock);
+        assert!(!valid_armament(&a));
+        detach_session_targets(&mut a);
+        assert!(a.tracking.bomber.is_none());
         assert!(valid_armament(&a));
     }
 

@@ -288,10 +288,7 @@ impl Orders {
         }
         let at = mounts::axis(unit, w);
         let in_range = target.within(at, w.range);
-        let bombing = stats.auto_drop_bombs
-            && !target.flying()
-            && target.within((unit.x, unit.y), super::unit_hit_size(unit.unit_type) * 0.5);
-        let rotate = self.shoot && !(self.boost && stats.can_boost) && (in_range || bombing);
+        let rotate = self.shoot && !(self.boost && stats.can_boost) && in_range;
         Some(Command {
             aim: predict_step(
                 world.game_state.simulation_version,
@@ -380,14 +377,30 @@ pub(crate) fn drive(
     }
     let mut shooting = false;
     let mut aim = None;
+    let states = &world.game_state.extras.weapons;
+    let mut bomber = if stats.auto_drop_bombs {
+        states
+            .get(&unit.id)
+            .filter(|a| a.kind == unit.unit_type)
+            .and_then(|a| a.tracking.bomber)
+    } else {
+        None
+    };
     let changed = mounts::update_with(
         world,
         out,
         &shooter,
         delta,
-        (unit.velocity_x, unit.velocity_y),
+        mounts::Shooter::Local,
         |w, m| {
-            if let Some(cmd) = order.command(world, unit, w, step) {
+            if let Some(mut cmd) = order.command(world, unit, w, step) {
+                if stats.auto_drop_bombs
+                    && !cmd.rotate
+                    && super::targeting::bomber_target(world, unit, &mut bomber)
+                {
+                    cmd.rotate = true;
+                    cmd.shoot = !order.hold;
+                }
                 m.idle = 0.0;
                 if cmd.rotate {
                     aim = Some(cmd.aim);
@@ -413,6 +426,11 @@ pub(crate) fn drive(
             }
         },
     );
+    if stats.auto_drop_bombs {
+        if let Some(mut arm) = states.get_mut(&unit.id) {
+            arm.tracking.bomber = bomber;
+        }
+    }
     // The controller points each mount toward the predicted target. The
     // unit-level aim stays at the last in-range request while fire is off.
     if let Some(aim) = aim {

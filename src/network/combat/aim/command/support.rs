@@ -230,7 +230,7 @@ pub(super) fn repair_work(
     if !descending {
         waypoint::commit(world, u);
     }
-    let fired = mounts::update_with(world, out, u, dt, velocity(world, u.id, dt), |w, m| {
+    let fired = mounts::update_with(world, out, u, dt, mounts::Shooter::Local, |w, m| {
         let point = if let Some(p) = aim {
             p
         } else if state.goal.is_none()
@@ -338,7 +338,7 @@ impl Defense {
     }
 
     pub(crate) fn fire(
-        self,
+        mut self,
         world: &DynamicWorld,
         out: &dyn FrameEmit,
         u: &EnemyUnit,
@@ -352,7 +352,7 @@ impl Defense {
             building: !self.can_fire,
             dt: self.dt,
         };
-        let changed = search.fire(out, u, self.scan, self.main, hold, self.tracking.idle);
+        let changed = search.fire(out, u, self.scan, self.main, hold, &mut self.tracking);
         if let Some(mut w) = world.game_state.extras.weapons.get_mut(&u.id) {
             w.tracking = self.tracking;
         }

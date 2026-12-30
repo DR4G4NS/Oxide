@@ -517,17 +517,32 @@ pub(crate) fn update(
     delta: f32,
 ) -> bool {
     let heal = repair::update(world, unit, Some(command), delta);
-    heal | update_with(
-        world,
-        out,
-        unit,
-        delta,
-        (unit.velocity_x, unit.velocity_y),
-        |_, m| {
-            m.idle = 0.0;
-            command
-        },
-    )
+    heal | update_with(world, out, unit, delta, Shooter::Player, |_, m| {
+        m.idle = 0.0;
+        command
+    })
+}
+
+/// A remote player supplies a velocity. A controller on this server
+/// uses the length of its last physics step, including slides and pushes.
+#[derive(Clone, Copy)]
+pub(super) enum Shooter {
+    Player,
+    Local,
+}
+
+impl Shooter {
+    fn speed(self, world: &DynamicWorld, unit: &EnemyUnit, delta: f32) -> f32 {
+        let ((x, y), elapsed) = match self {
+            Self::Player => ((unit.velocity_x, unit.velocity_y), 1.),
+            Self::Local if delta > 0. => (
+                crate::network::units::collision::displacement(world, unit.id),
+                delta,
+            ),
+            Self::Local => return 0.,
+        };
+        (x * x + y * y).sqrt() / elapsed
+    }
 }
 
 pub(super) fn update_with(
@@ -535,7 +550,7 @@ pub(super) fn update_with(
     out: &dyn FrameEmit,
     unit: &EnemyUnit,
     delta: f32,
-    velocity: (f32, f32),
+    shooter: Shooter,
     mut command_for: impl FnMut(&MountStats, &mut Mount) -> Command,
 ) -> bool {
     use crate::network::units::apply_status_in_world;
@@ -551,6 +566,7 @@ pub(super) fn update_with(
         .map(|s| s.clone())
         .unwrap_or_else(|| Armament::new(unit.unit_type));
     let mut changed = false;
+    let mut measured = None;
     for w in weapons {
         if w.point_defense {
             if let Some(frame) = world.game_state.extras.bullet_frame.lock().as_mut() {
@@ -565,7 +581,11 @@ pub(super) fn update_with(
         let i = usize::from(w.index);
         let m = &mut state.mounts[i];
         let command = command_for(w, m);
-        let speed = (velocity.0 * velocity.0 + velocity.1 * velocity.1).sqrt();
+        let speed = if w.min_shoot_velocity > 0. || w.max_shoot_velocity >= 0. {
+            *measured.get_or_insert_with(|| shooter.speed(world, unit, delta))
+        } else {
+            0.
+        };
         let ready = trigger(
             world,
             &mut state.mounts,

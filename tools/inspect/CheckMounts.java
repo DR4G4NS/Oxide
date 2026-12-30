@@ -147,6 +147,7 @@ public final class CheckMounts {
         System.out.println("Units="+cases+" mounts="+mounts+" ticks="+(mounts*540)+" shots="+rounds+" missiles="+missiles);
         if(failed!=0)throw new AssertionError("Mount differences="+failed);
         if (calls.size() != 0) throw new AssertionError("ordinary weapon emitted a free network shot");
+        CheckShootSpeed.compare(Path.of(args[0]));
         for (int i = 0; i < 32; i++) {
             Mathf.rand.setSeed(711 + i);
             float angle = Mathf.random(360f);

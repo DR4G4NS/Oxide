@@ -177,24 +177,6 @@ impl Search<'_> {
         (scan, main)
     }
 
-    fn over_bomber_target(&self) -> bool {
-        let u = self.unit;
-        let at = (u.x, u.y);
-        let size = u.hit_size();
-        // Bombers can release over a different ground target. Ignore the
-        // assigned attack target's preference and use the ordinary search.
-        Search {
-            world: self.world,
-            unit: u,
-            attack: None,
-            flying_ai: false,
-            building: false,
-            dt: self.dt,
-        }
-        .choose(at, size, false, true)
-        .is_some()
-    }
-
     fn fire(
         &self,
         out: &dyn FrameEmit,
@@ -202,8 +184,9 @@ impl Search<'_> {
         scan: bool,
         main: Option<Sight>,
         hold: bool,
-        idle: f32,
+        tracking: &mut Tracking,
     ) -> bool {
+        let idle = tracking.idle;
         let view = self.unit;
         let Some(s) = unit_stats(view.unit_type) else {
             return false;
@@ -215,7 +198,7 @@ impl Search<'_> {
             out,
             body,
             self.dt,
-            (view.velocity_x, view.velocity_y),
+            mounts::Shooter::Local,
             |w, m| {
                 if !w.ai_controllable || w.no_attack {
                     return Command {
@@ -246,7 +229,8 @@ impl Search<'_> {
                     let point =
                         predict(self.world.game_state.simulation_version, view, t, w.bullet);
                     let rotate = (!self.building && t.within(axis, w.range))
-                        || (s.auto_drop_bombs && self.over_bomber_target());
+                        || (s.auto_drop_bombs
+                            && targeting::bomber_target(self.world, view, &mut tracking.bomber));
                     if rotate {
                         aim = Some(point);
                     }
@@ -661,7 +645,7 @@ fn steer(
     if !descending {
         waypoint::commit(world, u);
     }
-    let fired = search.fire(out, u, scan, main, hold, tracking.idle);
+    let fired = search.fire(out, u, scan, main, hold, &mut tracking);
     if let Some(mut w) = weapons.get_mut(&u.id) {
         w.tracking = tracking;
         w.turning_away = away;

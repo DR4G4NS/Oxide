@@ -36,6 +36,9 @@ pub(crate) struct Tracking {
     /// targets. Only used for the search immediately following its loss.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ordered: Option<(Lock, Target)>,
+    /// Secondary target shared by all bomb racks, independent of aim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bomber: Option<Lock>,
     pub scan_time: f32,
     pub idle: f32,
 }

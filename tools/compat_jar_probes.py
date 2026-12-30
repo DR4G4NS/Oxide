@@ -709,6 +709,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "targetp_tracks_core_ships_and_keeps_object_targets_until_replaced",
             "targetp_samples_bullets_and_displacement_at_fractional_ticks",
             "targetp_follows_projectile_objects_through_expiry_pooling_and_reuse",
+            "logic_bombers_also_check_the_enemy_underneath_the_aircraft",
         ], "CheckLogicOrders", "OK LogicAI flight+mining ticks=480")
         fixture_probe(jar_path, tmp_path, "OXIDE_TERRAIN_FIXTURES", [
             "terrain_movement_matches_all_entities_and_elevation_thresholds",
@@ -1149,6 +1150,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
             "initialized_unit_mounts_track_turns_alternation_charging_and_delayed_rounds",
             "explicit_fireball_calls_use_arguments_before_local_randomization",
+            "minimum_shoot_speed_uses_displacement_for_ai_and_velocity_for_players",
         ], "CheckMounts", f"OK Weapon clocks and launches build={target.build} predicted=0 fireballs=32 bytes=896")
         fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
             "death_weapons_use_the_actual_muzzle_and_wait_for_projectile_update",

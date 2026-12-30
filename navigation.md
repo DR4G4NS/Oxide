@@ -1001,12 +1001,31 @@ Run `cargo test --locked --lib logic::tests::roster -- --test-threads=1`.
 ### Logic weapon control
 
 [CheckAim](tools/inspect/CheckAim.java) compares 7,056 decisions and
-16,992 mount commands. The 49 armed types track points and moving bodies
-at nine distances, with and without boost. Each mount aims at its own
-intercept. The unit only reports a new aim when a mount tracks a target
-in firing range. A boosting Nova can still turn to face that target while
+16,992 mount commands. The 49 armed types track points and detached
+moving bodies at nine distances, with and without boost. Each mount
+aims at its own intercept. The unit reports a new aim when a mount
+turns to shoot. A boosting Nova can still turn to face that target while
 its weapons are disabled. Run
 `cargo test --locked --lib mount_lead_and_range -- --test-threads=1`.
+
+[CheckBombDrops](tools/inspect/CheckBombDrops.java) puts live units
+and buildings under Horizon and Quad. A second target can trigger the
+weapons while the pilot keeps aiming at a distant point. The comparison
+uses both `target` and `targetp`, including changes of team, elevation
+and the replacement of a router. It covers 4,608 turns, 2,220 unit locks,
+564 building locks, 1,992 mount triggers with the instruction's fire flag
+off, 180 launches and 432 Rust JSON interruptions per profile.
+Run `cargo test --locked --lib logic_bombers -- --test-threads=1`
+and the `CheckLogicOrders` JAR comparison.
+
+[CheckShootSpeed](tools/inspect/CheckShootSpeed.java) compares Flare,
+Horizon and Quad on either side of each weapon's speed threshold. It
+crosses 64 displacement and velocity pairs with six time steps under
+remote player and AI control. In 2,304 turns the mounts schedule 1,920
+shots, including Flare's delayed rounds. The controllers disagree on
+whether to shoot in 576 of the 1,152 pairs. Run
+`cargo test --locked --lib minimum_shoot_speed -- --test-threads=1`
+and the `CheckMounts` JAR comparison.
 
 [CheckLogicTargets](tools/inspect/CheckLogicTargets.java) sends
 `ucontrol targetp` for six piloted ship types, a second unit, a processor

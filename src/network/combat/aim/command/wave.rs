@@ -285,7 +285,7 @@ fn update(
         flight::drop_passenger(world, out, &view, stats, unload);
     }
     if !matches!(ai, WaveAI::Suicide | WaveAI::Defender) {
-        search.fire(out, u, scan, main, false, tracking.idle);
+        search.fire(out, u, scan, main, false, &mut tracking);
     }
     if !descending && !world.enemies.contains_key(&u.id) {
         return false;

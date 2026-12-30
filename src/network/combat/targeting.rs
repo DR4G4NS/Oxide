@@ -257,7 +257,39 @@ pub(super) fn closest_unit(
     air: bool,
     ground: bool,
 ) -> Option<ProjectileHit> {
-    enemy_unit(world, team, air, ground, |_, _, t| {
+    nearby_unit(world, team, at, range, air, |t| t.matches(air, ground))
+}
+
+/// Flight and team decide acquisition. Once a target is underneath the
+/// bomber, a change of allegiance or elevation alone does not release it.
+pub(super) fn bomber_target(
+    world: &DynamicWorld,
+    unit: &EnemyUnit,
+    cached: &mut Option<Lock>,
+) -> bool {
+    let at = (unit.x, unit.y);
+    let size = unit.hit_size();
+    if cached.is_some_and(|lock| {
+        lock_on(world, lock.hit).generation == lock.generation
+            && registered_target(world, lock.hit).is_some_and(|t| t.within(at, size * 0.5))
+    }) {
+        return true;
+    }
+    *cached = nearby_unit(world, unit.team, at, size, false, |t| !t.flying())
+        .or_else(|| find_building(world, unit.team, at, size, false, true).map(Structure::id))
+        .map(|hit| lock_on(world, hit));
+    cached.is_some()
+}
+
+fn nearby_unit(
+    world: &DynamicWorld,
+    team: u8,
+    at: Point,
+    range: f32,
+    air: bool,
+    accepts: impl Fn(Target) -> bool,
+) -> Option<ProjectileHit> {
+    best_unit(world, team, air, accepts, |_, _, t| {
         let (dx, dy) = (t.point.0 - at.0, t.point.1 - at.1);
         let d = dx * dx + dy * dy - (t.radius * 2.).powi(2);
         (d < range * range && dx.abs() < range + t.radius && dy.abs() < range + t.radius)
