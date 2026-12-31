@@ -1141,6 +1141,8 @@ public final class SmokeJoin1597 {
         final CountDownLatch done = new CountDownLatch(1);
         float first = Float.NaN, elapsed;
         int prior = -1, samples, north, south, rate, sent, delivered, sources, disposal;
+        int splitPairs;
+        boolean upper, lower;
         static final int conduit = 104 << 16 | 122, sink = 105 << 16 | 122, beam = 124 << 16 | 122;
         static final int unloader = 112 << 16 | 122, outlet = 110 << 16 | 122;
         static final int direct = 36 << 16 | 100, linked = 46 << 16 | 101;
@@ -1465,7 +1467,7 @@ public final class SmokeJoin1597 {
             try {
                 packet.handled();
                 var in = new java.io.DataInputStream(new java.io.ByteArrayInputStream(packet.data));
-                boolean upper = false, lower = false;
+                boolean pending = upper || lower;
                 for (int i = 0; i < packet.amount; i++) {
                     int pos = in.readInt();
                     var block = Vars.content.block(in.readShort());
@@ -1730,12 +1732,29 @@ public final class SmokeJoin1597 {
                     int count = build.items.get(mindustry.content.Items.copper);
                     if (block != mindustry.content.Blocks.vault || count != build.items.total())
                         throw new AssertionError("unexpected vault content");
-                    if ((pos & 65535) == 102) { north = count; upper = true; }
-                    else { south = count; lower = true; }
+                    if ((pos & 65535) == 102) {
+                        if (upper) throw new AssertionError("duplicate north vault");
+                        north = count;
+                        upper = true;
+                    } else {
+                        if (lower) throw new AssertionError("duplicate south vault");
+                        south = count;
+                        lower = true;
+                    }
                 }
                 if (in.available() != 0) throw new AssertionError("trailing BlockSnapshot bytes");
                 if (upper || lower) {
-                    if (!upper || !lower || Math.abs(north - south) > 1)
+                    // NetServer flushes after the entry that takes a packet
+                    // over 800 bytes. These two vaults can straddle that cut.
+                    // Require the missing vault in the very next packet.
+                    if (!upper || !lower) {
+                        if (!pending && packet.data.length > 800) return;
+                        throw new AssertionError("incomplete vault pair north=" + upper + " south=" + lower
+                            + " pending=" + pending + " bytes=" + packet.data.length);
+                    }
+                    upper = lower = false;
+                    if (pending) splitPairs++;
+                    if (Math.abs(north - south) > 1)
                         throw new AssertionError("uneven distribution " + north + "/" + south);
                     // ConnectConfirm replays one snapshot. It can coincide
                     // with the global six-second broadcast on the same tick.
@@ -1822,7 +1841,8 @@ public final class SmokeJoin1597 {
             System.out.println("SMOKE_OK logic belt client=" + Version.buildString()
                 + " lead=" + lastReading + " copper=" + copper + " samples=" + logicSamples + " ticks=" + elapsed);
             System.out.println("SMOKE_OK router client=" + Version.buildString()
-                + " snapshots=" + samples + " tps=" + rate + " ticks=" + elapsed + " copper=" + north + "/" + south);
+                + " snapshots=" + samples + " tps=" + rate + " ticks=" + elapsed + " copper=" + north + "/" + south
+                + " splitPairs=" + splitPairs);
         }
     }
 

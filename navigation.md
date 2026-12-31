@@ -322,6 +322,12 @@ Team IDs sort the groups and registration orders the entries. A batch of
 exactly 800 bytes stays open until a complete entry pushes it over 800.
 Run `cargo test --locked --lib block_batches_follow -- --test-threads=1`
 for the Rust regression or use the JAR gates for the independent replay.
+The [mixed survival test](tools/smoke/smoke_mixed_clients.py) follows
+two vaults on opposite sides of a router. If the first packet crosses
+the limit with just one vault, the [client](tools/smoke/SmokeJoin1597.java)
+requires the other vault in the next packet. Its `splitPairs` counter
+records how often this happened. Each complete sample must stay within
+one item of an even split, including a sample after 360 ticks.
 
 [CheckSupportTurns](tools/inspect/CheckSupportTurns.java) puts two regen
 projectors, a shield wall, a radar and a world processor in different
@@ -1762,7 +1768,7 @@ supply later outlets below that threshold. The JAR reads 288 complete
 bodies from BlockSnapshot packets. The tests cover reversed construction,
 hostile neighbours, disabled junctions and chains of 19 junctions. JSON
 restores the outlet order. Native loads share the
-[router identity limitation](gaps.md#router-identity-across-processes).
+[router identity limitation](gaps.md#building-identity-across-processes).
 
 Half the layouts replay in a campaign with slag, oil, cryofluid,
 arkycite or gallium. [CheckBridges](tools/inspect/CheckBridges.java) compares
