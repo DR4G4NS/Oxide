@@ -287,10 +287,15 @@ public final class SmokeVotes implements AutoCloseable {
             a.expect("60 minutes", null);
             c.expect("60 minutes", null);
             b.expect(null, KickReason.vote);
+            // At capacity, receiving the kick can precede release of the
+            // ArcNet slot. Both peers must see the departure before the
+            // reconnect can exercise the typed cooldown rejection.
+            a.expect(target + "[accent] has disconnected.", null);
+            c.expect(target + "[accent] has disconnected.", null);
             try (var reconnect = new SmokeVotes(2, target)) {
                 reconnect.expect(null, KickReason.recentKick);
             }
-            System.out.println("OK votes client=" + Version.buildString() + " players=3 vote=true recentKick=true");
+            System.out.println("OK votes client=" + Version.buildString() + " players=3 vote=true recentKick=true departures=2");
         }
     }
 }

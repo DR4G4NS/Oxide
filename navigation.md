@@ -748,7 +748,9 @@ Run `python3 tools/smoke/smoke_votes.py 6615 --official` to exercise
 each desktop client against Oxide and its dedicated JAR. Three players
 check two help pages, a duplicate name and a vote. Lowering the limit
 after RegisterUDP exposes the ConnectPacket rejection. One later
-connection receives the registration acknowledgement and EOF. Then
+connection receives the registration acknowledgement and EOF. After a
+successful vote, both remaining peers must observe the public departure
+before the removed player reconnects and receives `recentKick`. Then
 `config strict false` lets three variations of one name join a fourth
 player. The console lists them before and after kicking the exact match.
 The last player takes the vacated slot and is first in line when the

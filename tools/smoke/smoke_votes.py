@@ -27,7 +27,7 @@ def match(binary, trial, port, java, build, reference=None):
                 # ConnectPacket handler can return the typed rejection.
                 server.stdin.write("playerlimit ３\nplayerlimit 0\nsay limit-applied\n".encode())
                 server.stdin.flush()
-                passed = f"OK votes client={build} players=3 vote=true recentKick=true"
+                passed = f"OK votes client={build} players=3 vote=true recentKick=true departures=2"
                 if (client.wait(timeout=35) or passed not in log.read_text() or
                         "OK limits nameInUse=true playerLimit=true pages=2 registeredEOF=true" not in log.read_text()):
                     raise RuntimeError("missing admission verdict, vote or rejoin cooldown")
