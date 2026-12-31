@@ -15,6 +15,40 @@ Keep the remaining case if a test covers only part of a divergence.
 
 ## Remaining vanilla behaviour and validation gaps
 
+### Whole-map production and combat
+
+[CheckCatalogTurns](tools/inspect/CheckCatalogTurns.java) compares the
+clock, waves, round state, deployments and core ships on active maps.
+The per-building and survivor reports are diagnostic. Start with the
+[active catalog replay](navigation.md#fresh-map-generation) and set
+`OXIDE_ACTIVE_CHECKPOINTS=all`. Record building identities, then replay
+in a separate directory with matching identities and projector charges.
+Use the desktop and server JAR of each profile.
+
+Pair the production rows by map and tile. Check progress above the
+0.002-tick tolerance, payloads, item counts, liquid amounts and time
+scales separately. A successful deployment comparison can still leave
+different stock in a factory or a different number of survivors.
+
+[CheckMapFlights](tools/inspect/CheckMapFlights.java) follows all six
+aircraft that spawn together at the origin on sector 254 for 420 ticks.
+Other Flares enter combat away from the origin. Their shield loss, death
+tick and time of impact still need a comparison under the same entity
+IDs, random streams and building identities. A falling aircraft can still
+appear in `positions.tsv` with nonpositive health. Compare controller,
+health and elevation before counting it as a second living unit.
+
+### Unit controllers across a whole match
+
+`FULL` in the [unit inventory](src/game/unit_inventory.tsv) covers the
+[listed paths](navigation.md#unit-inventory-evidence). The individual
+movement, weapon, payload and controller tests leave combinations open.
+For example, compare a processor taking over a carrier during a wave,
+a player taking over after the processor and a restart with live cargo.
+For guided weapons, track the original shooter, target, impact and
+children across controller changes. A matching count of spawned units
+alone cannot establish those outcomes.
+
 ### Dedicated server configuration
 
 The [operator socket](src/console/socket.rs) accepts only loopback addresses.
@@ -145,6 +179,18 @@ in this mode. With waves enabled, the seed is the wave number.
 
 ### Campaign transitions
 
+Compare longer sequences of loss, relaunch and off-map production on
+both planets. [CheckRecovery](tools/inspect/CheckRecovery.java) exercises
+ruins and rebuild plans on Ground Zero and Maze. It does not establish
+the result of every relaunch on generated terrain. A useful comparison
+combines an inactive supplier running short, a destination near its
+storage limit and a restart just before a universe turn. Compare the
+next delivery and the surviving buildings, plans and stock after
+returning. Test both a cold restart, which reconstructs production
+history from saved rates, and a named slot, which retains samples.
+A single MSAV cannot restore the host's other sectors or research.
+Keep the [campaign archives and checkpoint](README.md#managed-campaigns) together.
+
 [Managed sectors](src/network/wire/bootstrap/campaign.rs) generate the
 194 non-preset Serpulo regions with designs from the operator’s local
 JAR. [Launch routes](tools/inspect/CheckRoutes.java) require a captured
@@ -172,3 +218,14 @@ charges. With the same sector hashes, the order and all 21,176 balances
 agree in each JAR. JVM identities are absent from saves and network
 messages. Oxide uses sector indices as stable hash inputs, so which base
 pays the last items can differ between hosts.
+
+### Longer multiplayer sessions
+
+The [benchmark](benchmark.md) measures a pinned development binary
+against both official servers. The 30-minute trials cover 32 clients
+on Archipelago. The 100-player trials are shorter. Compare the current
+build on large occupied maps with waves, construction and a mid-round
+reconnect. Record server CPU, memory, TPS, ping latency, traffic and
+gaps between snapshots. Compare the restored factory queues and unit
+state as well. Existing loopback measurements cannot establish a player
+limit or the behaviour of a long match under network delay.
