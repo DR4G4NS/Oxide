@@ -1,8 +1,12 @@
 use crate::engine::arc_rand::ArcRand;
+mod building_group;
+mod unit_group;
+pub(crate) use building_group::BuildingOrder;
+pub(crate) use unit_group::UnitGroup;
 
-/// The physics frame and its random streams are transient. Keep one
-/// independent draw sequence in each layer for perfectly stacked bodies.
-#[derive(Debug)]
+/// Stacked bodies draw from an independent stream per layer. A native
+/// save starts new streams, while a JSON checkpoint continues each one.
+#[derive(Clone, Debug)]
 pub(crate) struct Layer {
     pub ids: Vec<i32>,
     pub rng: ArcRand,
@@ -17,11 +21,33 @@ impl Default for Layer {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Physics {
     pub layers: [Layer; 4],
     pub members: Vec<(i32, usize)>,
+    /// Bodies added since the last contact pass, before group removals.
+    pub arrivals: Vec<(i32, usize)>,
     pub pending: Vec<(i32, f32, f32)>,
+}
+
+impl Physics {
+    /// Dropping a still active payload changes its ID, preserving the body.
+    pub(crate) fn rekey(&mut self, old: i32, new: i32) {
+        let rename = |id: &mut i32| {
+            if *id == old {
+                *id = new;
+            }
+        };
+        for (id, _) in self.arrivals.iter_mut().chain(&mut self.members) {
+            rename(id);
+        }
+        for layer in &mut self.layers {
+            layer.ids.iter_mut().for_each(rename);
+        }
+        for (id, ..) in &mut self.pending {
+            rename(id);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -58,9 +84,12 @@ pub(crate) struct BulletFrame {
 
 /// Active building instances in Groups.build order. On removal the final
 /// member takes the retiring building's slot, even across block families.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct BuildingGroup {
     entries: Vec<(i32, u64)>,
+    // The next slot to visit. Removals can occur in callbacks, after
+    // the mutex has been released.
+    cursor: usize,
     slots: std::collections::HashMap<i32, usize>,
     initialized: bool,
     idle: std::collections::HashMap<i32, f32>,
@@ -78,6 +107,9 @@ impl BuildingGroup {
         self.idle.remove(&pos);
         self.slots.remove(&pos);
         self.entries.swap_remove(index);
+        if index < self.cursor {
+            self.cursor -= 1;
+        }
         if let Some(&(moved, _)) = self.entries.get(index) {
             self.slots.insert(moved, index);
         }
@@ -127,6 +159,7 @@ impl BuildingGroup {
         live: &std::collections::HashMap<i32, (u64, i16)>,
         idle: &std::collections::HashMap<i32, bool>,
     ) {
+        self.cursor = 0;
         self.reconcile(live);
         if !self.sleeping.is_empty() {
             let mut ready: Vec<_> = self
@@ -142,13 +175,25 @@ impl BuildingGroup {
         }
     }
 
-    pub fn at(&self, index: usize) -> Option<(i32, u64)> {
-        self.entries.get(index).copied()
+    pub fn next_update(&mut self) -> Option<(usize, i32, u64)> {
+        let index = self.cursor;
+        let &(position, age) = self.entries.get(index)?;
+        self.cursor += 1;
+        Some((index, position, age))
     }
 
-    /// Return true when the next member has taken this slot. Visiting a
-    /// receiver before its sender can start a sleep even if the receiver
-    /// rejoins the group later in the very same update.
+    /// Leave the update group without removing the building from its tile.
+    /// Only transports can wake through an incoming transfer. An empty
+    /// construction site remains out of the group until replacement.
+    pub fn suspend(&mut self, pos: i32, generation: u64) {
+        if self.slot(pos, generation).is_some() {
+            self.retire(pos, generation);
+            self.sleeping.insert(pos, generation);
+        }
+    }
+
+    /// Visiting a receiver before its sender can start a sleep even
+    /// when the receiver rejoins the group during the same update.
     pub fn observe(
         &mut self,
         index: usize,
@@ -157,17 +202,15 @@ impl BuildingGroup {
         inactive: Option<bool>,
         delta: f32,
     ) -> bool {
-        if self.at(index) != Some((pos, generation)) {
-            return true;
+        if self.entries.get(index) != Some(&(pos, generation)) {
+            return false;
         }
         match inactive {
             Some(true) => {
                 let clock = self.idle.entry(pos).or_default();
                 *clock += delta;
                 if *clock >= 60. {
-                    self.retire(pos, generation);
-                    self.sleeping.insert(pos, generation);
-                    return true;
+                    self.suspend(pos, generation);
                 }
             }
             Some(false) => {
@@ -175,7 +218,7 @@ impl BuildingGroup {
             }
             None => {}
         }
-        false
+        true
     }
 
     /// Cover bulk loads and changes made outside normal placement, such

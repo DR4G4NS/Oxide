@@ -76,8 +76,14 @@ fn controlled_snapshots_limit_velocity_slide_against_walls_and_keep_mech_heading
                 data.write_f(v).unwrap();
             }
             world.enemies.insert(id, u);
-            let corrected =
-                apply_controlled_client_snapshot(&mut session, &snapshot, &world, strict, 3000);
+            let corrected = apply_controlled_client_snapshot(
+                &mut session,
+                &snapshot,
+                &world,
+                strict,
+                3000,
+                None,
+            );
             let (_, u) = world.enemies.remove(&id).unwrap();
             let expected = strict && !within(snapshot.x, snapshot.y, u.x, u.y, 112.);
             assert_eq!(corrected, expected.then_some((u.x, u.y)));

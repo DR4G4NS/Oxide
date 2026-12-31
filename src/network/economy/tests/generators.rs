@@ -52,6 +52,10 @@ fn generator_trace_compares_burn_filters_inputs_solar_and_thermal_state() {
             w.tiles.insert(key, t);
             let power = HashMap::new();
             let mut total = 0.;
+            let mut production = super::campaign::Production::start(&w);
+            let seed = 704_503 + i64::from(block) * 6 + n as i64;
+            w.game_state.extras.destruction.lock().rand.set_seed(seed);
+            trace.write_l(seed).unwrap();
             for tick in 1..=960 {
                 counts[1] += 1;
                 let dt = if n == 2 && tick == 405 && matches!(block, 308 | 310) {
@@ -148,10 +152,10 @@ fn generator_trace_compares_burn_filters_inputs_solar_and_thermal_state() {
                     trace.write_s(-1).unwrap();
                 }
                 *w.game_state.simulation_time.write() += dt;
-                trace
-                    .write_l(crate::network::economy::generators::spark_seed(&w, key))
-                    .unwrap();
                 simulate_generators(&w, dt);
+                let (a, b) = w.game_state.extras.destruction.lock().rand.state();
+                trace.write_l(a as i64).unwrap();
+                trace.write_l(b as i64).unwrap();
                 let mut current = w.tiles.get(&key).unwrap().clone();
                 let run = Run::get(&current).unwrap();
                 let output = if enabled {
@@ -166,6 +170,9 @@ fn generator_trace_compares_burn_filters_inputs_solar_and_thermal_state() {
                 );
                 trace.write_f(output).unwrap();
                 trace.write_f(run.warmup).unwrap();
+                trace
+                    .write_bool(super::super::strategic::active(&w, &current))
+                    .unwrap();
                 write_production_sensors(&w, key, false, &mut trace);
                 let mut body = vec![];
                 encode_dynamic_tile_sync(&mut body, &current, &power, Some(&w)).unwrap();
@@ -200,6 +207,7 @@ fn generator_trace_compares_burn_filters_inputs_solar_and_thermal_state() {
                     }
                     w.tiles.insert(key, current);
                 }
+                production.record(&w, &mut trace);
             }
             let t = w.tiles.get(&key).unwrap();
             if n == 2 && matches!(block, 308 | 310) {

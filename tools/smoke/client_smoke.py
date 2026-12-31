@@ -17,10 +17,11 @@ from compatlib.release_jar import target_from_file, verify_current_jar
 
 
 @contextmanager
-def running(command, log, *, console=False):
+def running(command, log, *, console=False, env=None):
     with log.open("w") as output, subprocess.Popen(
         command,
         cwd=log.parent,
+        env=env,
         stdin=subprocess.PIPE if console else subprocess.DEVNULL,
         stdout=output,
         stderr=subprocess.STDOUT,
@@ -37,10 +38,10 @@ def running(command, log, *, console=False):
                     process.wait()
 
 
-def wait_ready(process, log, marker):
-    deadline = time.monotonic() + 25
+def wait_ready(process, log, marker, *, timeout=25, occurrence=1):
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if marker in log.read_text():
+        if log.read_text().count(marker) >= occurrence:
             return
         if process.poll() is not None:
             break
@@ -49,19 +50,33 @@ def wait_ready(process, log, marker):
 
 
 def compile_client(jar, classes):
-    # Each CI group owns an empty temporary directory. Never mix patched clients.
+    # A local run can reuse the same directory across edits. Both the
+    # official API and the client observations determine the class files.
+    sources = [ROOT / "tools/smoke" / name for name in
+               ("SmokeJoin1597.java", "SmokeContest.java", "SmokePilot.java", "SmokeOrders.java", "SmokeLift.java", "SmokeAssist.java", "SmokeVotes.java")]
     if root := os.environ.get("OXIDE_SMOKE_CLASSES"):
         with jar.open("rb") as stream:
-            classes = Path(root) / hashlib.file_digest(stream, "sha256").hexdigest()
+            digest = hashlib.file_digest(stream, "sha256")
+        for source in sources:
+            digest.update(hashlib.sha256(source.read_bytes()).digest())
+        classes = Path(root) / digest.hexdigest()
         if (classes / ".compiled").is_file():
             return classes
     classes.mkdir(parents=True, exist_ok=True)
     print(f"Compiling client for {jar.name}", file=sys.stderr, flush=True)
-    subprocess.run(["javac", "-cp", jar, "-d", classes,
-                    "tools/smoke/SmokeJoin1597.java", "tools/smoke/SmokeContest.java",
-                    "tools/smoke/SmokePilot.java"], cwd=ROOT, check=True)
+    subprocess.run(["javac", "-cp", jar, "-d", classes, *sources], cwd=ROOT, check=True)
     (classes / ".compiled").touch()
     return classes
+
+
+def simulation_profile(clients, version):
+    """Choose the map and headless JAR by release, including an explicit current build."""
+    if version is None:
+        return "target"
+    for section, (_, _, build) in clients.items():
+        if version == build:
+            return section
+    raise ValueError(f"unsupported simulation version {version}")
 
 
 def prepare_clients(prefix, port):
@@ -86,15 +101,19 @@ def prepare_clients(prefix, port):
     return ROOT / "target" / profile / "oxide", trial, clients
 
 
+def processor_config(code):
+    payload = zlib.compress(struct.pack(">Bi", 1, len(code)) + code + bytes(4))
+    return list(struct.pack(">Bi", 14, len(payload)) + payload)
+
+
 def write_dagger_world(output):
     """Load a Dagger with cargo and a processor that reclaims idle units."""
     world = json.loads((ROOT / "tools/smoke/smoke-unit-payload-world-1597.json").read_text())
     processor = world["tiles"][0]
     pos = (45 << 16) | 100
     source = b"ubind @dagger\nucontrol flag 37 0 0 0 0\nucontrol idle 0 0 0 0 0\nend"
-    code = zlib.compress(struct.pack(">Bi", 1, len(source)) + source + bytes(4))
     processor.update(block=432, position=pos, occupied=[pos], enabled=True, inventory=[],
-                     config=list(struct.pack(">Bi", 14, len(code)) + code), health=40.0, power_links=[])
+                     config=processor_config(source), health=40.0, power_links=[])
     world.update(version=15, tiles=[processor], core_health=6000, wave_time=10000)
     # Simulate an interrupted session that had been driving this unit.
     world["enemies"][0].update(items=[[1, 3]], flag=0.0, authority={"Player": {"player_id": 777}})

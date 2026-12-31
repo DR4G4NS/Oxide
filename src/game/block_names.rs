@@ -1,5 +1,4 @@
-/// Official v158.1 block content id by name (dumped from the jar's
-/// ContentLoader via createBaseContent).
+/// Build 160 block content ID by name. See block_names.tsv.
 pub fn block_id_from_name(name: &str) -> Option<i16> {
     Some(match name {
         "air" => 0,
@@ -453,7 +452,7 @@ pub fn block_id_from_name(name: &str) -> Option<i16> {
     })
 }
 
-/// Official v158.1 block content name by id (jar dump).
+/// Build 160 block content name by ID.
 pub fn block_name_from_id(id: i16) -> Option<&'static str> {
     Some(match id {
         0 => "air",

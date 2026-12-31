@@ -1,3 +1,5 @@
+mod returning;
+
 use super::{ducts::record, erekir_test_world, erekir_tile, sorter_config};
 use crate::network::{
     buildings::block_footprint,
@@ -34,15 +36,23 @@ fn put(world: &DynamicWorld, p: i32, block: i16, generation: u64) {
 
 fn run(data: &mut Vec<u8>, kind: i32) {
     let world = erekir_test_world();
+    let direct = matches!(kind, 3 | 4);
+    let linked = kind == 5;
+    if kind >= 4 {
+        crate::network::simulation::campaign::test_base(&world, "serpulo-170");
+    }
     put(&world, A, 270, 1);
     let pair = match kind {
         0 => [345, 345],
         1 => [181, 181],
-        2 => [345, 181],
+        2 | 5 => [345, 181],
         _ => [345, 339],
     };
-    let east = if kind == 3 { E + (1 << 16) } else { E };
+    let east = if direct { E + (1 << 16) } else { E };
     let neighbors = [W, east];
+    if linked {
+        put(&world, (12 << 16) | 16, 339, 6);
+    }
     for (i, (&p, &b)) in neighbors.iter().zip(pair.iter()).enumerate() {
         put(&world, p, b, i as u64 + 2);
         let mut t = world.tiles.get_mut(&p).unwrap();
@@ -57,7 +67,7 @@ fn run(data: &mut Vec<u8>, kind: i32) {
                 200
             };
             data.write_i(n).unwrap();
-            if b == 339 {
+            if b == 339 || (linked && p == W) {
                 world.game_state.core_items.write()[item as usize] = n;
             } else if n > 0 {
                 t.inventory.push((item, n));
@@ -129,12 +139,17 @@ fn run(data: &mut Vec<u8>, kind: i32) {
         }
         for (&p, &b) in neighbors.iter().zip(pair.iter()) {
             for item in MATERIALS {
-                let n = if b == 339 {
+                let n = if b == 339 || (linked && p == W) {
                     world.game_state.core_items.read()[item as usize]
                 } else {
                     inventory_count(&world.tiles.get(&p).unwrap().inventory, item)
                 };
                 data.write_i(n).unwrap();
+            }
+        }
+        if kind >= 4 {
+            for item in MATERIALS {
+                crate::network::simulation::campaign::record_deltas(&world, data, item);
             }
         }
         record(data, &world, A, tick);
@@ -150,7 +165,7 @@ fn run(data: &mut Vec<u8>, kind: i32) {
 #[test]
 fn unloader_balances_four_neighbors_and_core_access_over_960_ticks() {
     let mut data = vec![];
-    for kind in 0..4 {
+    for kind in 0..6 {
         run(&mut data, kind);
     }
     if let Some(dir) = std::env::var_os("OXIDE_BUILDING_FIXTURES") {
@@ -187,5 +202,91 @@ fn unloader_never_takes_loaded_ammo_or_bypasses_merged_storage_permissions() {
         simulate_unloaders(&world, 6.);
         simulate_erekir_ducts(&world, 6., &Default::default());
         assert_eq!(world.tiles.get(&E).unwrap().stored_amount, 0);
+    }
+}
+
+/// A permission edit can stop a current supplier immediately. Re-enabling
+/// it cannot add a supplier excluded at the last proximity update.
+#[test]
+fn changed_core_access_waits_for_the_next_proximity_update() {
+    use crate::network::{
+        buildings::{
+            construction::rebuild_footprints,
+            placement::{after_placement, remove_building_from_world},
+        },
+        simulation::campaign,
+    };
+    let mut data = vec![];
+    for block in [270, 278] {
+        for linked in [false, true] {
+            let world = erekir_test_world();
+            campaign::test_base(&world, "serpulo-170");
+            world.wave_rules.write().allow_core_unloaders = false;
+            let attach = |pos, block, generation| {
+                put(&world, pos, block, generation);
+                after_placement(&world, pos, &[0]);
+            };
+            attach(A, block, 1);
+            if linked {
+                attach(W, 345, 2);
+                attach((12 << 16) | 16, 339, 3);
+            } else {
+                attach(W, 339, 2);
+            }
+            attach(E, 266, 4);
+            world.tiles.get_mut(&A).unwrap().config = sorter_config(0);
+            world.game_state.core_items.write()[0] = 300;
+            for tick in 1..=480 {
+                let enabled = matches!(tick, 30..=185 | 230..=308 | 350..=480);
+                world.wave_rules.write().allow_core_unloaders = enabled;
+                data.write_bool(enabled).unwrap();
+                match tick {
+                    100 | 270 | 390 => attach(N, 216, tick as u64),
+                    200 | 320 => {
+                        remove_building_from_world(&world, N).unwrap();
+                    }
+                    62 | 188 | 245 | 366 => {
+                        let json =
+                            serde_json::to_vec(world.tiles.get(&A).unwrap().value()).unwrap();
+                        world
+                            .tiles
+                            .insert(A, serde_json::from_slice(&json).unwrap());
+                        rebuild_footprints(&world);
+                    }
+                    _ => {}
+                }
+                {
+                    let mut t = world.tiles.get_mut(&E).unwrap();
+                    t.stored_amount = 0;
+                    t.stored_item = -1;
+                }
+                if block == 270 {
+                    simulate_unloaders(&world, 1.);
+                } else {
+                    simulate_erekir_ducts(&world, 1., &Default::default());
+                }
+                data.write_f(world.tiles.get(&A).unwrap().transport_progress)
+                    .unwrap();
+                let received = world.tiles.get(&E).unwrap().stored_amount;
+                if block == 278 || !enabled || matches!(tick, 1..=99 | 200..=269 | 320..=389) {
+                    assert_eq!(received, 0, "blocked at tick {tick}");
+                } else if matches!(tick, 100 | 270 | 390) {
+                    assert_eq!(received, 1, "activated at tick {tick}");
+                }
+                data.write_i(received).unwrap();
+                data.write_i(world.game_state.core_items.read()[0]).unwrap();
+                campaign::record_deltas(&world, &mut data, 0);
+                record(&mut data, &world, A, tick);
+            }
+            let taken = 300 - world.game_state.core_items.read()[0];
+            assert_eq!(taken, if block == 270 { 83 } else { 0 });
+        }
+    }
+    if let Some(dir) = std::env::var_os("OXIDE_BUILDING_FIXTURES") {
+        std::fs::write(
+            std::path::PathBuf::from(dir).join("unloader-rules.bin"),
+            data,
+        )
+        .unwrap();
     }
 }

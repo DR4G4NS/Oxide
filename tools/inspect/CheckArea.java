@@ -115,6 +115,9 @@ public final class CheckArea {
             energy(in);
             if(in.read()!=-1)throw new AssertionError("trailing area field data");
         }
+        CheckFieldTurns.run(args[0]);
+        CheckPilotFields.run(args[0]);
+        CheckPilotGuns.run(args[0]);
         System.out.println("OK area fields build="+Version.buildString()+" suppressed="+suppressed+" pulses="+pulses+" targets="+targets+" buildings="+builds);
     }
 }

@@ -2,12 +2,15 @@
 //! The ordinary and team chat filter follows a UUID across reconnects.
 use super::Administration;
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Limits {
     pub anti_spam: bool,
+    pub uuid_change_limit: u32,
+    pub uuid_change_time_period: u32,
     pub log_commands: bool,
     pub packet_spam_limit: u32,
     pub chat_spam_limit: u32,
@@ -22,6 +25,8 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             anti_spam: true,
+            uuid_change_limit: 10,
+            uuid_change_time_period: 3,
             log_commands: true,
             packet_spam_limit: 300,
             chat_spam_limit: 20,
@@ -49,9 +54,14 @@ pub(crate) enum ChatDecision {
 }
 
 impl Limits {
-    pub(crate) fn entries(self) -> [(&'static str, String); 9] {
+    pub(crate) fn entries(self) -> [(&'static str, String); 11] {
         [
             ("antiSpam", self.anti_spam.to_string()),
+            ("uuidChangeLimit", self.uuid_change_limit.to_string()),
+            (
+                "uuidChangeTimePeriod",
+                self.uuid_change_time_period.to_string(),
+            ),
             ("logCommands", self.log_commands.to_string()),
             ("packetSpamLimit", self.packet_spam_limit.to_string()),
             ("chatSpamLimit", self.chat_spam_limit.to_string()),
@@ -64,18 +74,63 @@ impl Limits {
     }
 }
 
+/// The address history is local to a process. Only a resulting ban persists.
+#[derive(Default)]
+pub(super) struct AddressWindows {
+    clients: HashMap<String, (Instant, HashSet<String>)>,
+    last_sweep: Option<Instant>,
+}
+
 impl Administration {
+    pub(crate) fn check_uuid_changes(&self, ip: &str, uuid: &str, now: Instant) -> bool {
+        let policy = self.limits();
+        if policy.uuid_change_limit <= 1 {
+            return false;
+        }
+        let period = Duration::from_secs(u64::from(policy.uuid_change_time_period) * 3600);
+        let mut windows = self.address_windows.lock();
+        if windows
+            .last_sweep
+            .is_none_or(|last| now.saturating_duration_since(last) >= Duration::from_secs(60))
+        {
+            windows
+                .clients
+                .retain(|_, (first, _)| now.saturating_duration_since(*first) <= period);
+            windows.last_sweep = Some(now);
+        }
+        let (start, ids) = windows
+            .clients
+            .entry(ip.into())
+            .or_insert_with(|| (now, HashSet::new()));
+        if now.saturating_duration_since(*start) > period {
+            *start = now;
+            ids.clear();
+        }
+        ids.insert(uuid.to_owned());
+        let banned = ids.len() > policy.uuid_change_limit as usize;
+        drop(windows);
+        if banned {
+            self.ban_ip(ip);
+        }
+        banned
+    }
+
     pub(crate) fn limits(&self) -> Limits {
         *self.limits.read()
+    }
+
+    pub(crate) fn limits_default(key: &str) -> Option<String> {
+        Limits::default()
+            .entries()
+            .into_iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(key))
+            .map(|(_, value)| value)
     }
 
     pub(crate) fn set_limit(&self, key: &str, value: &str) -> Result<(), &'static str> {
         let mut limits = self.limits.write();
         let number = || {
-            value
-                .parse::<u32>()
-                .ok()
-                .filter(|n| *n <= i32::MAX as u32)
+            crate::engine::arc_number::nonnegative(value)
                 .ok_or("expected a nonnegative 32-bit integer")
         };
         let boolean = || match value.to_ascii_lowercase().as_str() {
@@ -85,6 +140,8 @@ impl Administration {
         };
         match key.to_ascii_lowercase().as_str() {
             "antispam" => limits.anti_spam = boolean()?,
+            "uuidchangelimit" => limits.uuid_change_limit = number()?,
+            "uuidchangetimeperiod" => limits.uuid_change_time_period = number()?,
             "logcommands" => limits.log_commands = boolean()?,
             "packetspamlimit" => limits.packet_spam_limit = number()?,
             "chatspamlimit" => limits.chat_spam_limit = number()?,
@@ -215,4 +272,34 @@ fn messages_reset_at_the_cooldown_boundary_and_duplicate_detection_lasts_ten_sec
         ChatDecision::Allow
     );
     let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn distinct_client_limit_counts_reconnects_once_and_expires_after_the_configured_hour() {
+    let path = super::tests::temp_file("address-ids");
+    let admin = Administration::with_file(path.clone());
+    let now = Instant::now();
+    let ip = "203.0.113.5";
+    admin.set_limit("uuidChangeLimit", "2").unwrap();
+    admin.set_limit("uuidChangeTimePeriod", "1").unwrap();
+    for uuid in ["a", "b", "a", "b"] {
+        assert!(!admin.check_uuid_changes(ip, uuid, now));
+    }
+    assert!(!admin.check_uuid_changes("203.0.113.6", "c", now));
+    let after = now + Duration::from_secs(3601);
+    assert!(!admin.check_uuid_changes(ip, "c", after));
+    assert!(!admin.check_uuid_changes(ip, "d", after));
+    assert!(admin.check_uuid_changes(ip, "e", after + Duration::from_secs(3600)));
+    let restored = Administration::with_file(path.clone());
+    assert!(restored.is_banned(ip, "other"));
+    assert_eq!(restored.limits(), admin.limits());
+    assert!(restored.pardon_ip(ip));
+    assert!(!restored.check_uuid_changes(ip, "z", now));
+    for limit in ["0", "1"] {
+        restored.set_limit("uuidChangeLimit", limit).unwrap();
+        for uuid in ["a", "b", "c"] {
+            assert!(!restored.check_uuid_changes(ip, uuid, now));
+        }
+    }
+    std::fs::remove_file(path).unwrap();
 }

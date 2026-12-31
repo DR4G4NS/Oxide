@@ -48,10 +48,13 @@ public final class CheckDrills {
         int output=in.readInt();
         if(output>=0)Vars.world.tile(output).setBlock(Vars.content.block(345),Team.sharded,0);
         var b=place(block,rotation);
+        var production = new TraceProduction();
         failed=false;
+        arc.math.Mathf.rand.setSeed(in.readLong());
         for(int t=1;t<=960;t++){
             label=block+" case="+cases+" tick="+t;
             Time.delta=in.readFloat();
+            TraceTargets.advance(t);
             Time.time+=Time.delta;
             Time.setInternalTime(Time.time);
             Vars.state.updateId++;
@@ -77,6 +80,9 @@ public final class CheckDrills {
                 if(accepted>0)b.handleLiquid(b,liquid,accepted);
             }
             b.update();
+            long a0=in.readLong(),a1=in.readLong();
+            if(a0!=arc.math.Mathf.rand.getState(0) || a1!=arc.math.Mathf.rand.getState(1))
+                difference("random stream after update");
             if(output>=0){
                 int total=Vars.world.tile(output).build.items.total();
                 same("sink",in.readInt(),total);
@@ -92,6 +98,7 @@ public final class CheckDrills {
                 same("time",in.readFloat(),drill.time);
                 same("warmup",in.readFloat(),drill.warmup);
             }else throw new AssertionError(block);
+            TraceTargets.sample(in,b,label);
             same("efficiency",in.readFloat(),(float)b.sense(LAccess.efficiency));
             same("liquids",in.readFloat(),(float)b.sense(LAccess.totalLiquids));
             same("firstItem",in.readShort(),b.senseObject(LAccess.firstItem) instanceof Item item?item.id:-1);
@@ -113,6 +120,7 @@ public final class CheckDrills {
                 if(body.available()!=0)throw new AssertionError(label+" trailing data");
                 snapshots++;
             }
+            production.compare(in, label);
             ticks++;
         }
         cases++;
@@ -125,6 +133,8 @@ public final class CheckDrills {
             while(in.available()>0)test(in);
         }
         if(errors!=0)throw new AssertionError("drill mismatches in "+errors+" cases");
+        TraceProduction.report();
+        TraceTargets.report(76800,75506);
         System.out.printf("OK drills build=%s cases=%d ticks=%d snapshots=%d reloads=%d delivered=%d%n",Version.buildString(),cases,ticks,snapshots,reloads,delivered);
     }
 }

@@ -1,6 +1,6 @@
 use super::*;
 use crate::game::mounts::weapon_mounts;
-use crate::network::{buildings::construction::block_footprint, outbound::NOOP};
+use crate::network::buildings::construction::block_footprint;
 use crate::state::weapons::Command;
 
 #[test]
@@ -88,7 +88,6 @@ fn initialized_repair_beams_retarget_and_snap_across_all_nine_mounts() {
             data.write_f(aim.1).unwrap();
             mounts::repair::update(
                 &world,
-                &NOOP,
                 &u,
                 manual.then_some(Command {
                     aim,

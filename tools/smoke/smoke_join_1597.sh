@@ -35,8 +35,27 @@ PYTHON
     server_args+=(--mode sandbox --map-file "$run_dir/onset.msav")
 elif [[ "${OXIDE_SMOKE_SCENARIO:-}" == sync || "${OXIDE_SMOKE_SCENARIO:-}" == mining ]]; then
     client_args+=("$OXIDE_SMOKE_SCENARIO")
-    server_args+=(--mode sandbox)
-    cp "$project_dir/tools/smoke/smoke-sandbox-build-world-1597.json" "$save_file"
+    if [[ "$OXIDE_SMOKE_SCENARIO" == sync ]]; then
+        printf '%s\n' '{"hosting":{"motd":"Piloto Ω\nListo 🌋"}}' >"$run_dir/admin-data.json"
+        server_args+=(--mode sandbox)
+        cp "$project_dir/tools/smoke/smoke-sandbox-build-world-1597.json" "$save_file"
+    else
+        server_args+=(--mode survival)
+        # An isolated vault supplies normal BlockSnapshot traffic during the flight.
+        python3 - "$save_file" <<'PYTHON'
+import json
+from pathlib import Path
+from sys import argv
+seed = Path("tools/smoke")
+world = json.loads((seed / "smoke-sandbox-build-world-1597.json").read_text())
+tile = json.loads((seed / "smoke-unit-payload-world-1597.json").read_text())["tiles"][0]
+world["rules_json"] = json.dumps(dict(waves=True, waveTimer=True))
+cells = [(x << 16) | y for x in range(70, 73) for y in range(101, 104)]
+world["tiles"].append(dict(tile, position=(71 << 16) | 102, block=346, occupied=cells,
+                           inventory=[], power_links=[], enabled=True, health=10.0, config=[0]))
+Path(argv[1]).write_text(json.dumps(world))
+PYTHON
+    fi
 elif [[ "${OXIDE_SMOKE_SCENARIO:-}" == possession || "${OXIDE_SMOKE_SCENARIO:-}" == handoff ]]; then
     client_args+=("$OXIDE_SMOKE_SCENARIO")
     PYTHONPATH=tools/smoke python3 - "$save_file" <<'PYTHON'
@@ -49,24 +68,8 @@ elif [[ -n "${OXIDE_SMOKE_MAP_FILE:-}" ]]; then
     server_args+=(--map-file "$(realpath "$OXIDE_SMOKE_MAP_FILE")" --mode "${OXIDE_SMOKE_MODE:-survival}")
     client_args+=(join-only)
 else
-    cp "$project_dir/tools/smoke/smoke-world-158.json" "$save_file"
-    # The lifecycle probe needs a living respawn core. The historical fixture's
-    # 240 HP core can lose the game before the Zenith reaches the test player.
-    python3 - "$save_file" <<'PY'
-import json, sys
-from pathlib import Path
-path = Path(sys.argv[1])
-world = json.loads(path.read_text())
-world["core_health"] = 6000
-# Keep the original ground attacker and bomber. A Zenith can also
-# hit the flying core ship, which the Horizon's bombs cannot target.
-world["enemies"].append(dict(
-    world["enemies"][1], id=3000002, unit_type=17, x=1280.0, y=800.0,
-    rotation=180.0, health=700.0, move_speed=1.7, attack_damage=14.0,
-    attack_reload_time=40.0, attack_range=140.0,
-))
-path.write_text(json.dumps(world))
-PY
+    python3 tools/smoke/lifecycle_seed.py "$save_file"
+    printf '%s\n' '{"hosting":{"autoPause":true}}' >"$run_dir/admin-data.json"
 fi
 
 (cd "$run_dir" && exec "$project_dir/$oxide_binary" \
@@ -87,7 +90,7 @@ trap cleanup EXIT
 # Binding the sockets precedes map and checkpoint restoration. Start the
 # discovery timer only after the listener has installed the live world.
 for ((attempt=0; attempt<450; ++attempt)); do
-    if grep -q 'Headless Console Ready' "$server_log"; then break; fi
+    if [[ -f "$server_log" ]] && grep -q 'Headless Console Ready' "$server_log"; then break; fi
     if ! kill -0 "$server_pid" 2>/dev/null; then break; fi
     sleep 0.1
 done

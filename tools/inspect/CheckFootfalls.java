@@ -25,7 +25,7 @@ public final class CheckFootfalls {
     }
     static void run(DataInputStream in)throws Exception{
         int kind=in.readShort(),id=in.readInt();
-        boolean disarmed=in.readBoolean(),charged=in.readBoolean();
+        boolean disarmed=in.readBoolean(),charged=in.readBoolean(),unloaded=in.readBoolean();
         Vars.state=new GameState();
         Vars.indexer=new BlockIndexer();
         Vars.state.rules.unitCap=1000;
@@ -43,6 +43,7 @@ public final class CheckFootfalls {
         u.rotation=0;
         arc.math.Mathf.rand.setSeed(id);
         u.add();
+        if(unloaded){u.unloaded();key+=" unloaded";}
         // Compare footfalls twice on Tecta, with and without repulsion.
         for(var ability:u.abilities)if(!charged && ability instanceof mindustry.entities.abilities.ShieldArcAbility)
             ability.data=-10000f;
@@ -118,9 +119,9 @@ public final class CheckFootfalls {
         Core.graphics=new arc.mock.MockGraphics();
         Groups.resize(-250,-250,1100,1100);
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"footfalls.bin"))))){
-            for(int i=0;i<9;i++)run(in);
+            for(int i=0;i<13;i++)run(in);
             if(in.read()!=-1)throw new AssertionError("trailing footfall data");
         }
-        System.out.println("OK footfalls build="+Version.buildString()+" ticks=5400 contacts="+contacts+" cleared="+cleared+" max-error="+error);
+        System.out.println("OK footfalls build="+Version.buildString()+" ticks=7800 contacts="+contacts+" cleared="+cleared+" max-error="+error);
     }
 }

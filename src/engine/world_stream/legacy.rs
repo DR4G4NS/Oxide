@@ -1,9 +1,7 @@
 //! Convert the Save1–Save3 map layer to the network layout. IDs stay in
 //! the file's content namespace. A client installs that table before it
 //! reads the map, and inspect_map resolves it when creating a Rust world.
-use super::{
-    advance, canonical_block_names, content_id_remap, read_content_names, MAX_WORLD_STREAM_SIZE,
-};
+use super::{advance, entity_content::EntityContent, MAX_WORLD_STREAM_SIZE};
 use crate::game::content::{block_size, block_stats};
 use byteorder::{BigEndian, ReadBytesExt, WriteBytesExt};
 use std::io::{Cursor, Error, ErrorKind, Result};
@@ -14,11 +12,11 @@ fn invalid(detail: &'static str) -> Error {
 
 pub(in crate::engine) fn block_remap(header: &[u8]) -> Result<Vec<i16>> {
     let mut reader = Cursor::new(header);
-    let names = read_content_names(&mut reader)?;
-    if names[1].is_empty() || reader.position() != header.len() as u64 {
+    let ids = EntityContent::read_from(&mut reader)?;
+    if ids.blocks().is_empty() || reader.position() != header.len() as u64 {
         return Err(invalid("invalid legacy block table"));
     }
-    content_id_remap(&names[1], &canonical_block_names()?)
+    Ok(ids.blocks().to_vec())
 }
 
 pub(in crate::engine) fn resolve(ids: &[i16], block: i16) -> Result<i16> {
@@ -223,23 +221,37 @@ fn legacy_canyon_reconstructs_an_entire_nucleus_and_survives_a_current_save() {
         msav_roundtrip::{load_msav_world, save_msav_world},
         save_io::SaveIO,
     };
-    let Some(dir) = std::env::var_os("OXIDE_CANYON_FIXTURES").map(std::path::PathBuf::from) else {
-        return;
+    let dir = std::env::var_os("OXIDE_CANYON_FIXTURES").map(std::path::PathBuf::from);
+    let (raw, side, x, y, id) = if let Some(root) = dir.as_ref() {
+        (
+            std::fs::read(root.join("canyon.msav")).unwrap(),
+            250,
+            124,
+            35,
+            241,
+        )
+    } else {
+        (
+            crate::engine::save_io::tests::legacy_nucleus(),
+            7,
+            3,
+            3,
+            341,
+        )
     };
-    let raw = std::fs::read(dir.join("canyon.msav")).unwrap();
     let inspection = SaveIO::read_legacy_save(&raw[..]).unwrap();
     let (_, tiles) = SaveIO::read_map(&raw[..]).unwrap();
     assert_eq!(inspection.tiles, tiles);
     assert_eq!(inspection.version, 2);
-    assert_eq!(tiles[8874].block_id, 241);
+    assert_eq!(tiles[(y * i32::from(side) + x) as usize].block_id, id);
     assert_eq!(tiles.iter().filter(|t| t.has_entity).count(), 1);
     let stream = super::replace_map_from_msav(super::embedded_template(), &raw).unwrap();
     let map = super::inspect_map(&stream).unwrap();
-    assert_eq!((map.width, map.height), (250, 250));
+    assert_eq!((map.width, map.height), (side, side));
     assert_eq!(map.blocks.iter().filter(|&&b| b == 341).count(), 25);
     assert_eq!(map.buildings.len(), 1);
     let core = &map.buildings[0];
-    assert_eq!(core.position, (124 << 16) | 35);
+    assert_eq!(core.position, (x << 16) | y);
     assert_eq!((core.team, core.block, core.health), (1, 341, 4000.));
     assert_eq!(core.inventory.len(), 10);
     let mut trace = Vec::new();
@@ -264,8 +276,10 @@ fn legacy_canyon_reconstructs_an_entire_nucleus_and_survives_a_current_save() {
             assert_eq!(items[id], 2000);
         }
     }
-    std::fs::write(dir.join("canyon-tiles.bin"), trace).unwrap();
-    std::fs::write(dir.join("canyon-current.msav"), checkpoint).unwrap();
+    if let Some(root) = dir {
+        std::fs::write(root.join("canyon-tiles.bin"), trace).unwrap();
+        std::fs::write(root.join("canyon-current.msav"), checkpoint).unwrap();
+    }
 }
 
 #[cfg(test)]

@@ -42,6 +42,7 @@ jobs:
           "$RUNNER_TEMP/actionlint"
       - run: cargo fmt --all -- --check
       - run: python3 tools/compat_selftest.py
+      - run: python3 -m unittest discover -s tools/bench
       - run: python3 tools/mindustry_manifest.py
       - run: cargo test --locked --quiet --manifest-path tools/dashmap_guard/Cargo.toml -- --test-threads=1
       # Includes the architecture self-tests and the strict DashMap scan.
@@ -102,14 +103,13 @@ jobs:
           retention-days: 1
 
   current-jar-checks:
-    name: JAR ${{ matrix.profile }} / ${{ matrix.shard }}
+    name: JAR current and previous / ${{ matrix.shard }}
     needs: fixtures
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        profile: [current, previous]
         shard: ${{ fromJSON(needs.fixtures.outputs.shards) }}
     steps:
       - uses: actions/checkout@v7
@@ -125,26 +125,16 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: .cache/mindustry
-          key: jars-${{ matrix.profile }}-${{ hashFiles('compat/current.toml') }}
-      - name: Compare the same fixtures with the desktop and server JARs
-        shell: bash
+          key: jars-both-${{ hashFiles('compat/current.toml') }}
+      - name: Compare desktop and server JARs for both profiles
         env:
-          # Each short probe starts a fresh JVM. The full catalog benefits from the JIT.
-          JAVA_TOOL_OPTIONS: ${{ matrix.shard != 'maps' && '-XX:TieredStopAtLevel=1' || '' }}
-          PYTHONUNBUFFERED: '1'
+          JAVA_TOOL_OPTIONS: "-XX:ActiveProcessorCount=2 -Xmx2304m"
           OXIDE_FIXTURE_RUNNER: ./target/oxide-tests
           MINDUSTRY_GITHUB_TOKEN: ${{ github.token }}
-          PROFILE: ${{ matrix.profile }}
           SHARD: ${{ matrix.shard }}
         run: |
           chmod +x "$OXIDE_FIXTURE_RUNNER"
-          flags=()
-          if [[ "$PROFILE" == previous ]]; then flags+=(--previous); fi
-          desktop="$(python3 tools/fetch_current_mindustry.py "${flags[@]}" --quiet)"
-          server="$(python3 tools/fetch_current_mindustry.py "${flags[@]}" --quiet --server)"
-          unset MINDUSTRY_GITHUB_TOKEN
-          export "MINDUSTRY_${PROFILE^^}_JAR=$desktop"
-          bash tools/compat_jar_gate.sh "${flags[@]}" --server-jar "$server" --shard "$SHARD"
+          bash tools/ci_jar_pair.sh "$SHARD"
 
   smoke:
     name: Live clients / ${{ matrix.group }}
@@ -182,6 +172,7 @@ jobs:
             compatibility:
               - 'compat/**'
               - 'tools/compat*'
+              - 'tools/ci_jar_pair.sh'
               - 'tools/compatlib/**'
               - 'tools/fetch_current_mindustry.py'
               - 'tools/mindustry_manifest.py'

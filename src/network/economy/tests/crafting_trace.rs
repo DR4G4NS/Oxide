@@ -9,8 +9,7 @@ use crate::{
         codec::{read_tcp_packet, Writes},
         economy::{
             accept_liquid, accept_logistics_item, crafting, inventory_count, inventory_remove,
-            items_for_team, items_for_team_mut, simulate_base_factories, simulate_factories,
-            stored_liquid_amount,
+            items_for_team, items_for_team_mut, simulate_factories, stored_liquid_amount,
         },
         wire::encode_block_snapshot,
         world::{BaseBuildingState, DynamicTile},
@@ -36,6 +35,7 @@ fn loaded_factory_never_debits_the_core_or_ticks_twice() {
         },
     );
     w.tiles.insert(KEY, tile);
+    crate::network::buildings::construction::replacement::reconcile_map_origins(&w, false);
     items_for_team_mut(&w, 1)[5] = 18;
     let before = items_for_team(&w, 1);
     for tick in 0..480 {
@@ -44,7 +44,6 @@ fn loaded_factory_never_debits_the_core_or_ticks_twice() {
                 assert!(accept_logistics_item(&w, KEY, 5));
             }
         }
-        assert!(!simulate_base_factories(&w, 1.));
         simulate_factories(&w, 1., &HashMap::new());
         assert_eq!(before, items_for_team(&w, 1));
         if tick == 212 {
@@ -55,7 +54,6 @@ fn loaded_factory_never_debits_the_core_or_ticks_twice() {
     assert_eq!(inventory_count(&result.inventory, 3), 2);
     assert_eq!(inventory_count(&result.inventory, 5), 2);
     assert_eq!(w.base_buildings.get(&KEY).unwrap().inventory, vec![(5, 8)]);
-    assert!(!w.base_factory_progress.contains_key(&KEY));
 }
 
 fn floor(block: i16, pattern: usize, i: usize) -> i16 {
@@ -86,6 +84,7 @@ fn crafters_match_item_stacks_liquid_rates_attribute_output_and_mid_cycle_snapsh
                 trace.write_s(f).unwrap();
             }
             w.tiles.insert(KEY, tile);
+            let mut production = super::campaign::Production::start(&w);
             for tick in 1..=720 {
                 counts[1] += 1;
                 let dt = if pattern == 0 {
@@ -97,6 +96,7 @@ fn crafters_match_item_stacks_liquid_rates_attribute_output_and_mid_cycle_snapsh
                         _ => 1.,
                     }
                 };
+                *w.game_state.simulation_time.write() += dt;
                 let power = if pattern == 0 {
                     1.
                 } else {
@@ -202,6 +202,9 @@ fn crafters_match_item_stacks_liquid_rates_attribute_output_and_mid_cycle_snapsh
                 let mut t = w.tiles.get(&KEY).unwrap().clone();
                 let mut body = vec![];
                 encode_dynamic_tile_sync(&mut body, &t, &power, Some(&w)).unwrap();
+                trace
+                    .write_bool(super::super::strategic::active(&w, &t))
+                    .unwrap();
                 super::write_production_sensors(&w, KEY, true, &mut trace);
                 if crate::network::economy::heat::handles(block) {
                     super::write_heat_sensor(&w, KEY, &mut trace);
@@ -237,6 +240,7 @@ fn crafters_match_item_stacks_liquid_rates_attribute_output_and_mid_cycle_snapsh
                     w.tiles.insert(KEY, t);
                     counts[2] += 1;
                 }
+                production.record(&w, &mut trace);
             }
         }
     }

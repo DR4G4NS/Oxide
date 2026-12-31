@@ -27,6 +27,61 @@ import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 public final class CheckDeployment {
     static int cases, units, errors, spills;
     static String error;
+    record Start(short kind, int team, float x, float y, float angle, float scan) {}
+    static final Map<Integer, List<Start>> attacks = new TreeMap<>();
+
+    static void savedAttacks(Path dir) throws Exception {
+        // CheckPathfinder.init keeps map generation open for its synthetic
+        // tiles. Native loads need their own begin/end cycle for proximity,
+        // core registration and marker discovery.
+        Vars.world.setGenerating(false);
+        Vars.customMapDirectory = new arc.files.Fi(dir.toFile());
+        Vars.maps = new mindustry.maps.Maps();
+        Vars.waves = new Waves();
+        var timer = AIController.class.getDeclaredField("timer");
+        timer.setAccessible(true);
+        for (var test : attacks.entrySet()) {
+            int mode = test.getKey();
+            Time.setInternalTime(0);
+            CheckWorldSave.load(dir.resolve("attack-" + mode + ".msav"));
+            CheckCampaign.stopPathfinder();
+            if (Vars.state.tick != 240.25 || Time.time != 0f)
+                throw new AssertionError("MSAV attack clocks " + Vars.state.tick + "/" + Time.time);
+            if (Vars.spawner.countSpawns() != 2 || Vars.state.wave != 18 || Vars.state.rules.unitCap != 5000
+                || Team.sharded.cores().size != 1 || Team.crux.cores().size != 1
+                || !Vars.state.rules.attackMode || Vars.state.rules.wavesSpawnAtCores != (mode != 4))
+                throw new AssertionError("MSAV attack rules " + mode);
+            var core = (CoreBuild)Vars.world.build(92, 83);
+            if (!Objects.equals(core.commandPos, mode == 3 ? new Vec2(498.25f, 411.5f) : null))
+                throw new AssertionError("lost core target " + mode);
+            Mathf.rand.setSeed(4910 + mode + Vars.state.wave);
+            Vars.logic.runWave();
+            var expected = test.getValue();
+            if (Groups.unit.size() != expected.size()) {
+                var r=Vars.state.rules;
+                var counts=new TreeMap<String,Integer>();
+                for (var unit: Groups.unit) counts.merge(unit.type.name,1,Integer::sum);
+                throw new AssertionError("MSAV " + mode + " spawned " + Groups.unit.size() + " expected " + expected.size()
+                    + " kinds=" + counts + " groups=" + r.spawns.size + " waves=" + r.waves
+                    + " teams=" + r.defaultTeam + "/" + r.waveTeam + " active=" + Vars.state.teams.isActive(r.waveTeam)
+                    + " cores=" + r.defaultTeam.cores().size + "/" + r.waveTeam.cores().size
+                    + " spawns=" + Vars.spawner.countGroundSpawns() + "/" + Vars.spawner.countFlyerSpawns());
+            }
+            for (int i = 0; i < expected.size(); i++) {
+                var u = Groups.unit.index(i);
+                var point = expected.get(i);
+                error = null;
+                check("type", point.kind(), u.type.id);
+                check("team", point.team(), u.team.id);
+                check("x", point.x(), u.x);
+                check("y", point.y(), u.y);
+                check("angle", point.angle(), u.rotation);
+                if (point.scan() != -1)
+                    check("scan", point.scan(), ((Interval)timer.get(u.controller())).getTimes()[0]);
+                if (error != null) throw new AssertionError("MSAV " + mode + " unit " + i + " " + error);
+            }
+        }
+    }
 
     static void check(String field, float rust, float original) {
         if(!(Math.abs(rust-original) <= 0.0005f) && error == null)
@@ -45,8 +100,11 @@ public final class CheckDeployment {
     static void setup(int mode, int wave) {
         Groups.clear();
         Time.clear();
-        Time.time = 240.25f;
+        // The three attack fixtures start in a new process after loading
+        // an MSAV. Other scenarios advance both clocks together.
+        Time.setInternalTime(mode >= 2 && mode <= 4 ? 0 : 240.25);
         Vars.state = new GameState();
+        Vars.state.tick = 240.25;
         Vars.indexer = new BlockIndexer();
         var rules = Vars.state.rules;
         rules.waves = mode != 7;
@@ -80,15 +138,23 @@ public final class CheckDeployment {
                 if((rules.attackMode && id==1) || (mode==5 && id==9))g.spawn = Point2.pack(8,11);
                 if(mode==5 && (id==1 || id==15))g.spawn = Point2.pack(42,51);
                 g.unitScaling = 1000;
-                g.unitAmount = mode < 2 ? 1 : 2;
+                g.unitAmount = mode>=8 ? id%4+1 : mode < 2 ? 1 : 2;
                 g.shields = 17;
                 g.shieldScaling = 1.5f;
-                if(id%3==0)g.effect = Vars.content.statusEffects().get(13);
+                if(mode>=8 && id%2==0)g.effect=mindustry.content.StatusEffects.boss;
+                else if(id%3==0)g.effect = Vars.content.statusEffects().get(13);
                 if(id==1)g.team = Team.get(4);
                 g.items = new ItemStack(Vars.content.item(3),9999);
                 if(id==22 || id==23 || id==1)g.payloads = Seq.with(Vars.content.unit(0),Vars.content.unit(11));
                 rules.spawns.add(g);
             }
+        }
+        if(mode>=8){
+            var planet=mode<13 ? mindustry.content.Planets.serpulo:mindustry.content.Planets.erekir;
+            rules.sector=planet.sectors.get(planet.startSector);
+            rules.planet=planet;
+            planet.campaignRules.difficulty=Difficulty.all[(mode-8)%5];
+            planet.campaignRules.apply(planet,rules);
         }
         Mathf.rand.setSeed(4910 + mode + wave);
         if(mode == 5) {
@@ -103,7 +169,7 @@ public final class CheckDeployment {
         } else {
             Vars.logic.runWave();
         }
-        if(Vars.state.wave != wave + (mode==5?0:1) || Vars.state.wavetime != (mode==5?345f:602.5f))
+        if(Vars.state.wave != wave + (mode==5?0:1))
             throw new AssertionError("wave clock");
     }
 
@@ -121,8 +187,11 @@ public final class CheckDeployment {
     }
 
     static void run(DataInputStream data) throws Exception {
-        int mode=data.readUnsignedByte(), wave=data.readInt(), n=data.readInt();
+        int mode=data.readUnsignedByte(), wave=data.readInt();
+        float remaining=data.readFloat();
+        int n=data.readInt();
         setup(mode, wave);
+        if(Vars.state.wavetime!=remaining)throw new AssertionError("mode="+mode+" countdown "+remaining+" vs "+Vars.state.wavetime);
         String name="mode="+mode+" wave="+wave;
         if(Groups.unit.size()!=n)
             throw new AssertionError(name+" count Oxide="+n+" JAR="+Groups.unit.size());
@@ -154,6 +223,8 @@ public final class CheckDeployment {
                 check(e.name,data.readFloat(),u.getDuration(e));
             }
             float scan=data.readFloat(),stride=data.readFloat();
+            if (mode >= 2 && mode <= 4) attacks.computeIfAbsent(mode, unused -> new ArrayList<>())
+                .add(new Start(u.type.id, u.team.id, u.x, u.y, u.rotation, scan));
             if(scan!=-1)check("scan",scan,((Interval)timer.get(u.controller())).getTimes()[0]);
             if(stride!=-1)check("stride",stride,((Legsc)u).totalLength());
             if(error!=null){
@@ -269,6 +340,9 @@ public final class CheckDeployment {
             spawned=children(data);
         }
         if(errors>0)throw new AssertionError(errors+" wave deployment errors");
-        System.out.println("OK wave deployment build="+Version.buildString()+" cases="+cases+" units="+units+" children="+spawned+" puddles="+spills+" cleared="+checkShockwaves(Path.of(args[0])));
+        int cleared = checkShockwaves(Path.of(args[0]));
+        savedAttacks(Path.of(args[0]));
+        CheckSpawnPush.run(args[0]);
+        System.out.println("OK wave deployment build="+Version.buildString()+" cases="+cases+" units="+units+" children="+spawned+" puddles="+spills+" cleared="+cleared+" maps="+attacks.size());
     }
 }

@@ -13,8 +13,8 @@ use crate::{
         combat::{world_to_tile, AreaDamage},
         outbound::FrameEmit,
         units::{
-            carried_body, initial_official_wave_groups, map_wave_spawns, new_body, StatusContainer,
-            WaveSpawn,
+            apply_status_in_world, carried_body, initial_official_wave_groups, map_wave_spawns,
+            new_body, WaveSpawn,
         },
         wire::encode::encode_spawn_effect,
         world::{team_core_snapshot, CarriedPayload, DynamicWorld, EnemyUnit, TeamCore},
@@ -173,7 +173,12 @@ pub(crate) fn spawn_wave(world: &DynamicWorld, out: &dyn FrameEmit) {
         .store((now + 121.).to_bits(), Ordering::Relaxed);
     let (ground, flyers) = origins(world, Some(out));
     let mut spawned = 0;
-    for group in groups(world) {
+    let difficulty = world.game_state.extras.campaign.lock().difficulty();
+    for mut group in groups(world) {
+        group.amount = difficulty.count(
+            group.amount,
+            group.status_effect == crate::game::status::STATUS_BOSS,
+        );
         let air = unit_movement(group.spec.unit_type).flying;
         let sites = if air { &flyers } else { &ground };
         for origin in sites {
@@ -184,8 +189,14 @@ pub(crate) fn spawn_wave(world: &DynamicWorld, out: &dyn FrameEmit) {
         }
     }
     let wave = world.game_state.wave.fetch_add(1, Ordering::Relaxed);
-    world.game_state.game_stats.write().waves_lasted += 1;
-    *world.game_state.wave_time.write() = world.wave_rules.read().wave_spacing;
+    if let Some(p) = world.game_state.extras.campaign.lock().statistics_mut() {
+        p.waves_lasted = p.waves_lasted.saturating_add(1);
+    }
+    // Headless Logic.runWave advances the round, leaving the saved
+    // GameStats.wavesLasted unchanged. A paused server still needs a save.
+    world.persistence_dirty.store(true, Ordering::Relaxed);
+    *world.game_state.wave_time.write() =
+        world.wave_rules.read().wave_spacing * difficulty.multipliers().2;
     refresh_count(world);
     tracing::info!("Spawned wave {wave} with {spawned} units");
 }
@@ -203,10 +214,7 @@ pub(crate) fn spawn_wave_at(world: &DynamicWorld, out: &dyn FrameEmit, x: f32, y
 }
 
 fn refresh_count(world: &DynamicWorld) {
-    world
-        .game_state
-        .enemies_count
-        .store(super::hostile_unit_count(world), Ordering::Relaxed);
+    super::refresh_hostiles(world);
     world.persistence_dirty.store(true, Ordering::Relaxed);
 }
 
@@ -217,6 +225,8 @@ fn spawn_at(world: &DynamicWorld, out: &dyn FrameEmit, group: &WaveSpawn, at: Po
     let Some(stats) = unit_stats(group.spec.unit_type) else {
         return;
     };
+    let mut additions =
+        crate::network::combat::limits::Additions::new(world, team, group.spec.unit_type);
     for _ in 0..group.amount {
         let point = {
             let mut effects = world.game_state.extras.destruction.lock();
@@ -234,9 +244,10 @@ fn spawn_at(world: &DynamicWorld, out: &dyn FrameEmit, group: &WaveSpawn, at: Po
             world.height as f32 * 4. - point.1,
         );
         let mut unit = new_body(world, group.spec, team, point, rotation, true);
-        spawn_effect(out, &mut unit);
+        additions.added(world, out, unit.id);
+        spawn_effect(world, out, &mut unit);
         if group.status_effect > 0 {
-            unit.apply_status(group.status_effect, 999_999.);
+            apply_status_in_world(&mut unit, world, group.status_effect, 999_999.);
         }
         if let Some(&(item, amount)) = group.items.first() {
             let amount = amount.min(stats.item_capacity);
@@ -253,22 +264,14 @@ fn spawn_at(world: &DynamicWorld, out: &dyn FrameEmit, group: &WaveSpawn, at: Po
                 .map(CarriedPayload::Unit)
                 .collect();
         }
-        world.register_unit_group(unit.id);
+        world.register_body(&unit);
         world.enemies.insert(unit.id, unit);
     }
 }
 
-pub(crate) fn spawn_effect(out: &dyn FrameEmit, unit: &mut EnemyUnit) {
-    crate::network::units::StatusContainer::apply_status(
-        unit,
-        crate::game::status::STATUS_UNMOVING,
-        30.,
-    );
-    crate::network::units::StatusContainer::apply_status(
-        unit,
-        crate::game::status::STATUS_INVINCIBLE,
-        60.,
-    );
+pub(crate) fn spawn_effect(world: &DynamicWorld, out: &dyn FrameEmit, unit: &mut EnemyUnit) {
+    apply_status_in_world(unit, world, crate::game::status::STATUS_UNMOVING, 30.);
+    apply_status_in_world(unit, world, crate::game::status::STATUS_INVINCIBLE, 60.);
     if let Ok(frame) = encode_spawn_effect(unit) {
         out.broadcast(frame);
     }

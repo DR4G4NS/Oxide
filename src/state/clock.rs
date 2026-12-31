@@ -5,6 +5,8 @@ use parking_lot::{
     MappedRwLockReadGuard, MappedRwLockWriteGuard, RwLock, RwLockReadGuard, RwLockWriteGuard,
 };
 
+pub(crate) const MAX_SERVER_DELTA: f32 = 4.;
+
 #[derive(Default, Debug)]
 pub struct SimulationClock(RwLock<Frame>);
 
@@ -40,13 +42,23 @@ impl SimulationClock {
         RwLockReadGuard::map(self.0.read(), |t| &t.visible)
     }
 
-    /// Reset both clocks when starting a world or reading MSAV metadata.
-    /// SaveVersion.readMeta uses getFloat for the persisted tick.
+    /// Set both clocks together at process startup or in a test fixture.
     pub fn write(&self) -> MappedRwLockWriteGuard<'_, f32> {
         RwLockWriteGuard::map(self.0.write(), |t| {
             t.accumulated = None;
             &mut t.visible
         })
+    }
+
+    /// An MSAV records GameState.tick as a float. Loading it or starting
+    /// a new round leaves Arc's process-wide interval timers running.
+    pub(crate) fn set_round_tick(&self, tick: f32) {
+        let mut frame = self.0.write();
+        let timers = frame.snapshot().timers;
+        frame.restore(ClockValue {
+            tick: f64::from(tick),
+            timers,
+        });
     }
 
     pub fn tick(&self) -> f64 {
@@ -64,7 +76,6 @@ impl SimulationClock {
     /// Both deltas are floats. Accumulate each in double precision to
     /// avoid freezing short-tick timers after several days of uptime.
     pub(crate) fn advance(&self, elapsed: f32) -> f32 {
-        const MAX_SERVER_DELTA: f32 = 4.;
         let dt = elapsed.min(MAX_SERVER_DELTA);
         let mut frame = self.0.write();
         let mut time = frame.snapshot();
@@ -72,6 +83,28 @@ impl SimulationClock {
         time.timers += f64::from(dt);
         frame.restore(time);
         dt
+    }
+}
+
+/// Arc headless graphics reports a count over a completed time window.
+/// Pausing game time does not pause the headless application.
+#[derive(Default)]
+pub(crate) struct FrameRate {
+    start: Option<std::time::Instant>,
+    frames: u8,
+    last: u8,
+}
+
+impl FrameRate {
+    pub(crate) fn sample(&mut self, now: std::time::Instant) -> u8 {
+        let start = self.start.get_or_insert(now);
+        if now.duration_since(*start) >= std::time::Duration::from_secs(1) {
+            self.last = self.frames;
+            self.frames = 0;
+            *start = now;
+        }
+        self.frames = self.frames.saturating_add(1);
+        self.last
     }
 }
 
@@ -103,5 +136,20 @@ mod tests {
             assert_eq!(clock.tick(), 0.);
             assert_eq!(clock.snapshot().timers, 0.);
         }
+    }
+
+    #[test]
+    fn network_rate_samples_actual_frames_before_counting_the_current_one() {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let mut rate = FrameRate::default();
+        for i in 0..20 {
+            assert_eq!(rate.sample(start + Duration::from_millis(i * 50)), 0);
+        }
+        for i in 0..500 {
+            assert_eq!(rate.sample(start + Duration::from_millis(1000 + i * 2)), 20);
+        }
+        assert_eq!(rate.sample(start + Duration::from_secs(2)), 255);
+        assert_eq!(rate.sample(start + Duration::from_secs(4)), 1);
     }
 }

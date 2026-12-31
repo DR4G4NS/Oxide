@@ -14,7 +14,7 @@ pub const SAVE_HEADER: &[u8; 4] = b"MSAV";
 /// Highest MSAV SaveVersion the current target accepts (Save1..Save13).
 pub const MAX_BASELINE_SAVE_VERSION: i32 = crate::compat_target::CURRENT_SAVE_VERSION;
 const MAX_REGION_SIZE: usize = 64 * 1024 * 1024;
-const MAX_MAP_TILES: usize = 4_000_000;
+pub(super) const MAX_MAP_TILES: usize = 4_000_000;
 
 /// SaveVersion bounds each side, including the legacy readers. Retain the
 /// server's independent allocation budget for dense maps.
@@ -158,6 +158,10 @@ impl SaveIO {
 
     fn skip_region<R: Read>(reader: &mut R) -> std::io::Result<()> {
         let len = Self::checked_length(reader.read_i32::<BigEndian>()?, "region")?;
+        Self::skip_bytes(reader, len)
+    }
+
+    fn skip_bytes<R: Read>(reader: &mut R, len: usize) -> Result<(), Error> {
         let mut limited = reader.take(len as u64);
         let copied = std::io::copy(&mut limited, &mut std::io::sink())?;
         if copied != len as u64 {
@@ -181,7 +185,7 @@ impl SaveIO {
         Ok(len)
     }
 
-    pub fn read_meta<R: Read>(reader: R) -> Result<SaveMeta, Error> {
+    fn header_tags<R: Read>(reader: R) -> Result<(i32, HashMap<String, String>), Error> {
         let mut zlib = ZlibDecoder::new(reader);
 
         let mut magic = [0u8; 4];
@@ -201,8 +205,18 @@ impl SaveIO {
         }
 
         let _meta_len = zlib.read_i32::<BigEndian>()?;
-        let map = Self::read_string_map(&mut zlib)?;
+        Ok((version, Self::read_string_map(&mut zlib)?))
+    }
 
+    /// MapIO identifies a map by its editor title. A saved game instead
+    /// records the map played in `mapname` (often "Editor Playtesting").
+    pub(crate) fn map_title<R: Read>(reader: R) -> Result<String, Error> {
+        let (_, mut tags) = Self::header_tags(reader)?;
+        Ok(tags.remove("name").unwrap_or_default())
+    }
+
+    pub fn read_meta<R: Read>(reader: R) -> Result<SaveMeta, Error> {
+        let (version, map) = Self::header_tags(reader)?;
         Ok(SaveMeta {
             version,
             map_name: map.get("mapname").cloned().unwrap_or_default(),
@@ -515,10 +529,9 @@ pub struct LegacyPlan {
     pub config: i32,
 }
 
-/// Result of parsing a v1-v3 MSAV save.  The map region is fully decoded;
-/// legacy building chunks and world entities are preserved as opaque bytes
-/// (their subclass payloads are not modeled by the port), and every
-/// preserved-but-unsupported payload is listed in `warnings`.
+/// A v1-v3 MSAV map retains raw building chunks and the optional v3 plans.
+/// Both vanilla profiles skip the obsolete world entities in these versions.
+/// The result records their count and warns when the file contains groups.
 #[derive(Debug, Clone)]
 pub struct LegacySaveInfo {
     pub version: i32,
@@ -535,10 +548,8 @@ pub struct LegacySaveInfo {
 }
 
 impl SaveIO {
-    /// Reads a v1-v3 (legacy) MSAV save end to end: meta region, map region
-    /// (legacy block format) and a best-effort entities region.  Building
-    /// chunk payloads and world entities are preserved raw — the port does
-    /// not decode their block-specific modules or subclass tails.
+    /// Reads legacy metadata, map data and team plans. Validate the full
+    /// entities region before returning, including chunks skipped by vanilla.
     pub fn read_legacy_save<R: Read>(reader: R) -> Result<LegacySaveInfo, Error> {
         let mut zlib = ZlibDecoder::new(reader);
 
@@ -598,7 +609,7 @@ impl SaveIO {
         }
         if groups > 0 {
             warnings.push(format!(
-                "unsupported legacy entity data: {skipped} world-entity chunks in {groups} group(s) preserved raw"
+                "unsupported legacy entity data: {skipped} world-entity chunks in {groups} group(s) skipped as in vanilla"
             ));
         }
 
@@ -626,15 +637,10 @@ impl SaveIO {
             ));
         }
         let mut plans = Vec::new();
+        let mut budget = super::typeio::PLAN_BUDGET;
         for _ in 0..team_count {
             let team = reader.read_i32::<BigEndian>()?;
-            let plan_count = reader.read_i32::<BigEndian>()?;
-            if !(0..=1000).contains(&plan_count) {
-                return Err(Error::new(
-                    ErrorKind::InvalidData,
-                    "invalid legacy team plan count",
-                ));
-            }
+            let plan_count = super::typeio::plan_count(reader, &mut budget)?;
             for _ in 0..plan_count {
                 plans.push(LegacyPlan {
                     team,
@@ -649,10 +655,9 @@ impl SaveIO {
         Ok(plans)
     }
 
-    /// `readLegacyEntities` (Save1/Save2/Save3): u8 group count, per group an
-    /// i32 amount and that many u16-prefixed entity chunks, which are skipped
-    /// (their subclass payloads are not modeled).  Returns (groups, skipped).
-    fn read_legacy_entity_groups<R: Read>(reader: &mut R) -> Result<(u8, usize), Error> {
+    /// LegacySaveVersion skips every unsigned-short chunk. Both inspection
+    /// and live import must consume those bytes before trusting the plans.
+    pub(super) fn read_legacy_entity_groups<R: Read>(reader: &mut R) -> Result<(u8, usize), Error> {
         let groups = reader.read_u8()?;
         let mut skipped = 0usize;
         for _ in 0..groups {
@@ -665,8 +670,7 @@ impl SaveIO {
             }
             for _ in 0..amount {
                 let chunk_len = reader.read_u16::<BigEndian>()? as usize;
-                let mut chunk = vec![0u8; chunk_len];
-                reader.read_exact(&mut chunk)?;
+                Self::skip_bytes(reader, chunk_len)?;
                 skipped += 1;
             }
         }
@@ -776,45 +780,32 @@ pub fn write_msav_meta(map: &HashMap<String, String>, version: i32) -> std::io::
     encoder.finish()
 }
 
-/// Official `SaveVersion.writeContentHeader`: the content region maps every
-/// mappable content type to its official names in id order. The port writes
-/// the four types it fully registers (items, blocks, liquids, units) with
-/// the exact v158.1 names from the jar-derived tables, so the official
-/// reader maps the save's content ids identically.
+/// The order matches SaveVersion.writeContentHeader, including command
+/// and stance references inside TypeIO arrays.
 pub fn write_msav_content_region() -> std::io::Result<Vec<u8>> {
-    use crate::game::block_names::block_name_from_id;
-    use crate::logic::{item_name_from_id, liquid_name_from_id, unit_name_from_id};
-    let mut out = Vec::new();
-    // writeByte(mappable) = 4 types.
-    out.push(4);
-    // items (ContentType.item ordinal 0), 22 entries.
-    out.push(0);
-    out.extend_from_slice(&22u16.to_be_bytes());
-    for id in 0..22 {
-        write_utf8(&mut out, item_name_from_id(id).unwrap_or_default())?;
+    Ok(canonical_content()?.to_vec())
+}
+
+/// The embedded content tables are immutable and shared by both profiles.
+pub(super) fn canonical_content() -> std::io::Result<&'static [u8]> {
+    static HEADER: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    if let Some(bytes) = HEADER.get() {
+        return Ok(bytes);
     }
-    // blocks (ContentType.block ordinal 1), 447 entries.
-    out.push(1);
-    out.extend_from_slice(&(crate::game::content::BLOCK_COUNT as u16).to_be_bytes());
-    for id in 0..crate::game::content::BLOCK_COUNT as i16 {
-        write_utf8(&mut out, block_name_from_id(id).unwrap_or_default())?;
+    let names = &*super::world_stream::entity_content::NAMES;
+    let mut out = vec![names.iter().filter(|table| !table.is_empty()).count() as u8];
+    for (kind, entries) in names
+        .iter()
+        .enumerate()
+        .filter(|(_, table)| !table.is_empty())
+    {
+        out.push(kind as u8);
+        out.extend_from_slice(&(entries.len() as u16).to_be_bytes());
+        for name in entries {
+            write_utf8(&mut out, name)?;
+        }
     }
-    // liquids (ContentType.liquid ordinal 4), 11 entries.
-    out.push(4);
-    out.extend_from_slice(&11u16.to_be_bytes());
-    for id in 0..11 {
-        write_utf8(&mut out, liquid_name_from_id(id).unwrap_or_default())?;
-    }
-    // units (ContentType.unit ordinal 6), 69 entries (desktop 158.1 jar
-    // dump: Vars.content.units() size). The port previously wrote 60 with
-    // empty names for the ids its old table did not cover, which the
-    // official reader cannot map; the unified registry fixes the names.
-    out.push(6);
-    out.extend_from_slice(&(crate::game::unit_types::UNIT_COUNT as u16).to_be_bytes());
-    for id in 0..crate::game::unit_types::UNIT_COUNT as i16 {
-        write_utf8(&mut out, unit_name_from_id(id).unwrap_or_default())?;
-    }
-    Ok(out)
+    Ok(HEADER.get_or_init(|| out))
 }
 
 /// Full save skeleton: zlib(header + version + meta region + content region
@@ -837,9 +828,9 @@ pub fn write_msav_skeleton(
         plain.extend_from_slice(&(patches.len() as i32).to_be_bytes());
         plain.extend_from_slice(&patches);
     }
-    let content_region = write_msav_content_region()?;
+    let content_region = canonical_content()?;
     plain.extend_from_slice(&(content_region.len() as i32).to_be_bytes());
-    plain.extend_from_slice(&content_region);
+    plain.extend_from_slice(content_region);
     // In Save11, patches followed content.
     if version == 11 {
         let patches = write_msav_content_patches_region(version)?;
@@ -955,9 +946,9 @@ pub fn write_msav_with_map(
     let meta_region = write_msav_meta_inner(meta, version)?;
     plain.extend_from_slice(&(meta_region.len() as i32).to_be_bytes());
     plain.extend_from_slice(&meta_region);
-    let content_region = write_msav_content_region()?;
+    let content_region = canonical_content()?;
     plain.extend_from_slice(&(content_region.len() as i32).to_be_bytes());
-    plain.extend_from_slice(&content_region);
+    plain.extend_from_slice(content_region);
     let map_region = write_msav_map_region(
         width,
         height,
@@ -1012,7 +1003,7 @@ fn write_msav_entities_region_with_units(
             out.extend_from_slice(&plan.y.to_be_bytes());
             out.extend_from_slice(&plan.rotation.to_be_bytes());
             out.extend_from_slice(&plan.block.to_be_bytes());
-            crate::engine::typeio::write_object_bytes(&mut out, &plan.config)?;
+            crate::engine::typeio::write_object_bytes(&mut out, plan.wire_config())?;
         }
     }
     out.extend_from_slice(&write_world_entities(enemy_units, puddles, runtime)?);
@@ -1051,29 +1042,34 @@ fn write_world_entities(
     let weather = runtime
         .map(|w| w.game_state.extras.weather.read().entries.clone())
         .unwrap_or_default();
+    let launches = runtime
+        .map(|w| w.game_state.extras.launches.lock().clone())
+        .unwrap_or_default();
     let units = enemy_units.iter().filter(|unit| !unit.block_unit());
-    let count = units.clone().count() + puddles.len() + fires.len() + weather.len();
-    if count > 50_000 {
+    let count =
+        units.clone().count() + puddles.len() + fires.len() + weather.len() + launches.len();
+    if count > crate::state::MAX_WORLD_ENTITIES {
         return Err(Error::new(
             ErrorKind::InvalidData,
             "world entity count exceeds the supported limit",
         ));
     }
     out.extend_from_slice(&(count as i32).to_be_bytes());
-    // Puddles (round 73 A2): `SaveVersion.writeWorldEntities` includes every
-    // entity with `serialize()==true`, and `Puddle.serialize()` returns true.
-    // Chunk = [b classId 13][i entity id][Puddle.write] with
-    // `Puddle.write(Writes)` = s 1 (rev), f amount, s liquid.id, i tile.pos
-    // (TypeIO.writeTile), f x, f y — all verified in the desktop.jar 158.1
-    // bytecode. x/y are the tile center world coordinates.
+    // Groups.all has its own swap-removal order, including launches.
+    // Collect byte ranges so sorting never moves the variable-length bodies.
+    use crate::state::strategy::sync::Member;
+    let mut slots =
+        Vec::with_capacity(puddles.len() + fires.len() + weather.len() + launches.len());
+    let mut chunks = Vec::new();
     for (position, amount, liquid, entity_id) in puddles {
-        let mut chunk = Vec::with_capacity(24);
-        chunk.push(13); // mindustry.gen.Puddle.classId()
-        chunk.extend_from_slice(&entity_id.to_be_bytes());
-        chunk.extend_from_slice(&1i16.to_be_bytes()); // Puddle.write revision
-        chunk.extend_from_slice(&amount.to_be_bytes());
-        chunk.extend_from_slice(&liquid.to_be_bytes());
-        chunk.extend_from_slice(&position.to_be_bytes());
+        let start = chunks.len();
+        chunks.extend_from_slice(&25i32.to_be_bytes());
+        chunks.push(13); // Puddle
+        chunks.extend_from_slice(&entity_id.to_be_bytes());
+        chunks.extend_from_slice(&1i16.to_be_bytes());
+        chunks.extend_from_slice(&amount.to_be_bytes());
+        chunks.extend_from_slice(&liquid.to_be_bytes());
+        chunks.extend_from_slice(&position.to_be_bytes());
         let (x, y) = runtime
             .and_then(|world| {
                 world
@@ -1084,23 +1080,38 @@ fn write_world_entities(
                     .map(|p| p.center)
             })
             .unwrap_or_else(|| crate::network::buildings::puddles::puddle_world_center(*position));
-        chunk.extend_from_slice(&x.to_be_bytes());
-        chunk.extend_from_slice(&y.to_be_bytes());
-        out.extend_from_slice(&(chunk.len() as i32).to_be_bytes());
-        out.extend_from_slice(&chunk);
+        chunks.extend_from_slice(&x.to_be_bytes());
+        chunks.extend_from_slice(&y.to_be_bytes());
+        slots.push((Member::Puddle(*entity_id), start..chunks.len()));
     }
     for (position, fire) in fires {
         use crate::network::wire::encode::{write_fire_sync, FIRE_ENTITY_CLASS_ID};
-        let mut chunk = Vec::with_capacity(27);
-        chunk.push(FIRE_ENTITY_CLASS_ID);
-        chunk.extend_from_slice(&fire.entity_id.to_be_bytes());
-        chunk.extend_from_slice(&1i16.to_be_bytes());
-        write_fire_sync(&mut chunk, position, &fire)?;
-        out.extend_from_slice(&(chunk.len() as i32).to_be_bytes());
-        out.extend_from_slice(&chunk);
+        let start = chunks.len();
+        chunks.extend_from_slice(&[0; 4]);
+        chunks.push(FIRE_ENTITY_CLASS_ID);
+        chunks.extend_from_slice(&fire.entity_id.to_be_bytes());
+        chunks.extend_from_slice(&1i16.to_be_bytes());
+        write_fire_sync(&mut chunks, position, &fire)?;
+        let length = (chunks.len() - start - 4) as i32;
+        chunks[start..start + 4].copy_from_slice(&length.to_be_bytes());
+        slots.push((Member::Fire(fire.entity_id), start..chunks.len()));
     }
     for entry in &weather {
-        crate::network::wire::weather::write_chunk(&mut out, entry)?;
+        let start = chunks.len();
+        crate::network::wire::weather::write_chunk(&mut chunks, entry)?;
+        slots.push((Member::Weather(entry.entity_id), start..chunks.len()));
+    }
+    for flight in &launches {
+        let start = chunks.len();
+        super::msav_roundtrip::launch::write_chunk(&mut chunks, flight)?;
+        slots.push((Member::Launch(flight.id), start..chunks.len()));
+    }
+    if let Some(world) = runtime {
+        world.strategy.synced.order_world(&mut slots, |row| row.0);
+    }
+    out.reserve(chunks.len());
+    for (_, range) in slots {
+        out.extend_from_slice(&chunks[range]);
     }
     // Groups.unit is serialized after the non-unit entities.
     for unit in units {
@@ -1156,29 +1167,50 @@ pub(crate) fn write_unit_entity_body(
             crate::network::units::controller::controlling_session_for_unit(w, unit.id)
         })
     });
-    let shooting = runtime
-        .is_some_and(|w| crate::network::wire::visibility::firing(w, unit, controller.as_ref()));
+    let shooting = runtime.map_or_else(
+        || {
+            unit.restored_activity
+                .as_ref()
+                .is_some_and(|activity| activity.shooting)
+        },
+        |w| crate::network::wire::visibility::firing(w, unit, controller.as_ref()),
+    );
     out.write_bool(shooting)?;
-    let lifetime = crate::game::unit_types::unit_missile_lifetime(unit.unit_type).unwrap_or(102.0);
-    if class_id == 39 {
-        out.write_f(lifetime)?;
+    let clock = (class_id == 39).then(|| unit.timed_kill());
+    if let Some(clock) = clock {
+        out.write_f(clock.lifetime)?;
     }
-    let mine = runtime.and_then(|w| {
-        crate::network::units::mining::active_mine_tile(w, unit, controller.as_ref())
-    });
+    let mine = runtime.map_or_else(
+        || {
+            unit.restored_activity
+                .as_ref()
+                .and_then(|activity| activity.mine)
+        },
+        |w| crate::network::units::mining::active_mine_tile(w, unit, controller.as_ref()),
+    );
     out.write_i(mine.unwrap_or(-1))?;
-    crate::network::wire::encode::write_unit_mounts(
-        &mut out,
-        runtime,
-        unit.id,
-        unit.unit_type,
-        controller.as_ref().map_or((0., 0.), |session| {
-            session
-                .weapon_aim
-                .unwrap_or((session.mouse_x, session.mouse_y))
-        }),
-        shooting,
-    )?;
+    if let Some(held) = unit.carried_armament() {
+        crate::network::wire::encode::write_mount_commands(
+            &mut out,
+            unit.unit_type,
+            Some(held),
+            (0., 0.),
+            false,
+        )?;
+    } else {
+        crate::network::wire::encode::write_unit_mounts(
+            &mut out,
+            runtime,
+            unit.id,
+            unit.unit_type,
+            controller.as_ref().map_or((0., 0.), |session| {
+                session
+                    .weapon_aim
+                    .unwrap_or((session.mouse_x, session.mouse_y))
+            }),
+            shooting && (controller.is_some() || unit.restored_activity.is_none()),
+        )?;
+    }
     if matches!(class_id, 5 | 23 | 26 | 36) {
         out.write_i(i32::try_from(unit.payloads.len()).unwrap_or(i32::MAX))?;
         for carried in &unit.payloads {
@@ -1188,7 +1220,7 @@ pub(crate) fn write_unit_entity_body(
     crate::network::wire::write_unit_plans_queue(&mut out, &unit.build_plans, false)?;
     out.extend_from_slice(&unit.rotation.to_be_bytes());
     out.extend_from_slice(&unit.shield.to_be_bytes());
-    out.write_bool(core.is_some())?;
+    out.write_bool(unit.spawned_by_core || core.is_some())?;
 
     let (item, amount) = crate::network::units::unit_fields::stack_record(unit);
     out.write_s(item)?;
@@ -1200,10 +1232,8 @@ pub(crate) fn write_unit_entity_body(
         unit.status_duration,
     )?;
     out.push(unit.team);
-    if class_id == 39 {
-        out.write_f(crate::network::units::controller::missile_age(
-            unit, lifetime,
-        ))?;
+    if let Some(clock) = clock {
+        out.write_f(clock.age)?;
     }
     out.extend_from_slice(&unit.unit_type.to_be_bytes());
     out.push(u8::from(unit.update_building)); // updateBuilding
@@ -1263,6 +1293,20 @@ pub fn write_msav_complete(
     version: i32,
     world: &MsavWorld<'_>,
 ) -> std::io::Result<Vec<u8>> {
+    let tail = world
+        .runtime
+        .filter(|w| !w.network_template.is_empty())
+        .map(|w| super::world_stream::NativeTail::read(&w.network_template))
+        .transpose()?;
+    write_msav_with_tail(meta, version, world, tail)
+}
+
+pub(super) fn write_msav_with_tail(
+    meta: &HashMap<String, String>,
+    version: i32,
+    world: &MsavWorld<'_>,
+    tail: Option<super::world_stream::NativeTail>,
+) -> std::io::Result<Vec<u8>> {
     let mut plain = Vec::new();
     plain.extend_from_slice(SAVE_HEADER);
     plain.extend_from_slice(&version.to_be_bytes());
@@ -1277,26 +1321,18 @@ pub fn write_msav_complete(
         world.puddles,
         world.runtime,
     )?;
-    let markers_region = match world.runtime {
-        Some(w) => match w.strategy.markers.read().as_ref() {
-            Some(map) => map.encode(),
-            None if !w.network_template.is_empty() => {
-                crate::engine::world_stream::inspect_markers(&w.network_template)?
-            }
-            None => write_msav_markers_region()?,
-        },
-        None => write_msav_markers_region()?,
+    let (mut markers_region, original) = match tail {
+        Some(tail) => (tail.markers, tail.custom),
+        None => (write_msav_markers_region()?, write_msav_custom_region()?),
     };
     let custom_region = if let Some(runtime) = world.runtime {
+        if let Some(map) = runtime.strategy.markers.read().as_ref() {
+            markers_region = map.encode();
+        }
         let current = crate::network::fog::capture(runtime, &runtime.wave_rules.read())?;
-        let original = if runtime.network_template.is_empty() {
-            write_msav_custom_region()?
-        } else {
-            crate::engine::world_stream::inspect_custom_chunks(&runtime.network_template)?
-        };
-        crate::engine::world_stream::exploration::replace(&original, current.as_deref())?
+        super::world_stream::exploration::replace(&original, current.as_deref())?
     } else {
-        write_msav_custom_region()?
+        original
     };
     // Official region order per version (SaveVersion.read + versions/Save*.java,
     // mirrored by world_stream::extract_msav_regions):
@@ -1445,7 +1481,7 @@ fn write_building_tail(
     }
     match tile.block {
         228 | 229 | 239 => out.push(u8::from(tile.door_open)),
-        5..=20 => write_construct_build_tail(out, tile)?,
+        5..=20 => tile.write_site_ledger(out)?,
         244 => out.extend_from_slice(&tile.shield.to_be_bytes()),
         251 => out.extend_from_slice(&tile.production_progress.to_be_bytes()),
         384 | 385 => out.extend_from_slice(&tile.mass_driver_rotation.to_be_bytes()),
@@ -1467,46 +1503,46 @@ fn write_building_tail(
     Ok(())
 }
 
-fn write_construct_build_tail(
-    out: &mut Vec<u8>,
-    tile: &crate::network::world::DynamicTile,
-) -> std::io::Result<()> {
-    use crate::network::codec::Writes;
-    out.write_f(tile.production_progress)?;
-    out.write_s(tile.stored_item)?;
-    out.write_s(i16::try_from(tile.stored_amount).unwrap_or(0))?;
-    if tile.payload_accum.is_empty() {
-        out.write_b(-1i8 as u8)?;
-    } else {
-        let count = (tile.payload_accum.len() / 3).min(127);
-        out.write_b(count as u8)?;
-        for chunk in tile.payload_accum.chunks(3).take(count) {
-            out.write_f(chunk.first().copied().unwrap_or(0.0))?;
-            out.write_f(chunk.get(1).copied().unwrap_or(0.0))?;
-            out.write_i(chunk.get(2).copied().unwrap_or(0.0) as i32)?;
-        }
-    }
-    Ok(())
-}
-
 fn apply_construct_build_tail(
     tile: &mut crate::network::world::DynamicTile,
     extra: &[u8],
+    revision: u8,
+    ids: &EntityContent,
 ) -> std::io::Result<()> {
-    use crate::network::codec::Reads;
+    use crate::network::{buildings::data::BuildingData, codec::Reads};
+    let invalid = || Error::new(ErrorKind::InvalidData, "invalid construction ledger");
     let mut cursor = std::io::Cursor::new(extra);
-    tile.production_progress = cursor.read_f().unwrap_or(0.0);
-    tile.stored_item = cursor.read_s().unwrap_or(-1);
-    tile.stored_amount = i32::from(cursor.read_s().unwrap_or(0));
-    let count = cursor.read_b().unwrap_or(0xFF) as i8;
-    tile.payload_accum.clear();
-    if count >= 0 {
-        for _ in 0..count {
-            tile.payload_accum.push(cursor.read_f().unwrap_or(0.0));
-            tile.payload_accum.push(cursor.read_f().unwrap_or(0.0));
-            tile.payload_accum.push(cursor.read_i().unwrap_or(0) as f32);
-        }
+    let progress = cursor.read_f()?;
+    let previous = ids.block(cursor.read_s()?)?;
+    let current = ids.block(cursor.read_s()?)?;
+    let count = cursor.read_b()? as i8;
+    if !progress.is_finite() || count < -1 {
+        return Err(invalid());
     }
+    let mut rows = Vec::with_capacity(count.max(0) as usize * 3);
+    for _ in 0..count {
+        let fraction = cursor.read_f()?;
+        let total = cursor.read_f()?;
+        if !fraction.is_finite() || !total.is_finite() {
+            return Err(invalid());
+        }
+        // The old stream has pairs of floats. Each revision 1 row
+        // appends a signed integer, even when two requirements coincide.
+        let left = if revision == 0 { 0 } else { cursor.read_i()? };
+        rows.extend([fraction, total, left as f32]);
+    }
+    if cursor.position() != extra.len() as u64 {
+        return Err(invalid());
+    }
+    tile.production_progress = progress;
+    tile.stored_item = previous.max(0);
+    tile.stored_amount = i32::from(current.max(0));
+    tile.payload_accum = rows;
+    tile.building_data = Some(Box::new(if count < 0 {
+        BuildingData::UninitializedConstruction
+    } else {
+        BuildingData::LoadedConstruction
+    }));
     Ok(())
 }
 
@@ -1628,18 +1664,33 @@ pub(crate) fn apply_msav_building_tail_revision(
     extra: &[u8],
     revision: u8,
 ) -> std::io::Result<()> {
+    read_saved_building_tail(tile, extra, revision, &EntityContent::default())
+}
+
+pub(crate) fn read_saved_building_tail(
+    tile: &mut crate::network::world::DynamicTile,
+    extra: &[u8],
+    revision: u8,
+    ids: &EntityContent,
+) -> std::io::Result<()> {
     if matches!(tile.block,325..=328|335..=338) {
         return crate::network::economy::drilling::read_tail(tile, extra, revision);
     }
     if let Some(spec) = crate::game::building::repair_station(tile.block) {
         return crate::network::economy::stations::read_tail(tile, spec, revision, extra);
     }
-    if extra.is_empty() && !matches!(tile.block, 249 | 315 | 316 | 323 | 324) {
+    if matches!(tile.block, 255 | 256) {
+        return crate::network::combat::force::base::read_tail(tile, revision, extra);
+    }
+    if tile.block == crate::network::buildings::accelerator::BLOCK {
+        return crate::network::buildings::accelerator::read(tile, extra, revision);
+    }
+    if extra.is_empty() && !matches!(tile.block, 5..=20 | 249 | 315 | 316 | 323 | 324) {
         return Ok(());
     }
     if let Some(stats) = crate::game::turrets::turret(tile.block) {
         use crate::network::buildings::turret;
-        return turret::read_tail(tile, extra, revision, stats);
+        return turret::read_tail(tile, extra, revision, stats, ids);
     }
     if crate::game::turrets::support(tile.block).is_some() {
         return crate::network::buildings::turret::read_rotation(tile, extra);
@@ -1652,22 +1703,28 @@ pub(crate) fn apply_msav_building_tail_revision(
     }
     match tile.block {
         419 => crate::network::buildings::dummy::read(tile, extra),
-        257 | 258 | 260 => crate::network::buildings::conveyor::read_tail(tile, extra, revision),
+        257 | 258 | 260 => {
+            crate::network::buildings::conveyor::read_tail(tile, extra, revision, ids)
+        }
         261 => crate::network::buildings::junction::read_tail(tile, extra, revision),
         271 => crate::network::buildings::driver::read_tail(tile, extra),
         262 | 263 | 293 | 294 => {
             crate::network::buildings::bridge::read_tail(tile, extra, revision)
         }
         259 | 264 | 265 | 268..=270 | 272..=274 | 278..=280 | 282 | 412 | 414 => {
-            crate::network::buildings::distribution::read_tail(tile, extra, revision)
+            crate::network::buildings::distribution::read_tail(tile, extra, revision, ids)
         }
         430 | 431 | 437..=442 | 445 | 446 => {
             crate::network::buildings::logic_io::read_tail(tile, extra, revision)
         }
-        435 | 436 | 444 => crate::network::buildings::data::read_memory(tile, extra, revision),
-        432..=434 | 443 => crate::network::buildings::processor::read_tail(tile, extra, revision),
+        435 | 436 | 444 => crate::network::buildings::data::read_memory(tile, extra, revision, ids),
+        432..=434 | 443 => {
+            crate::network::buildings::processor::read_tail(tile, extra, revision, ids)
+        }
         426 | 427 if revision >= 1 => crate::network::buildings::landing::read_launch(tile, extra),
-        428 if !extra.is_empty() => crate::network::buildings::landing::read(tile, extra, revision),
+        428 if !extra.is_empty() => {
+            crate::network::buildings::landing::read(tile, extra, revision, ids)
+        }
         315 | 316 | 323 | 324 => {
             crate::network::economy::generators::read_thermal(tile, extra, revision)
         }
@@ -1696,11 +1753,11 @@ pub(crate) fn apply_msav_building_tail_revision(
             Ok(())
         }
         377..=383 | 386..=396 => {
-            crate::network::buildings::unit_block::read_tail(tile, extra).map(|_| ())
+            crate::network::buildings::unit_block::read_tail(tile, extra, ids).map(|_| ())
         }
         398..=409 | 416 | 417 => {
             let mut input = std::io::Cursor::new(extra);
-            crate::network::buildings::payload::read(tile, &mut input, revision, 0)?;
+            crate::network::buildings::payload::read(tile, &mut input, revision, 0, ids)?;
             if input.position() != extra.len() as u64 {
                 return Err(Error::new(
                     ErrorKind::InvalidData,
@@ -1713,7 +1770,7 @@ pub(crate) fn apply_msav_building_tail_revision(
             tile.door_open = extra[0] != 0;
             Ok(())
         }
-        5..=20 => apply_construct_build_tail(tile, extra),
+        5..=20 => apply_construct_build_tail(tile, extra, revision, ids),
         244 => {
             if extra.len() >= 4 {
                 tile.shield = f32::from_be_bytes(extra[..4].try_into().unwrap_or([0; 4]));
@@ -1750,7 +1807,7 @@ pub(crate) fn apply_msav_building_tail_revision(
             tile.mass_driver_rotation = heat;
             Ok(())
         }
-        252 => crate::network::buildings::build_tower::read(tile, extra),
+        252 => crate::network::buildings::build_tower::read(tile, extra, ids),
         281 => {
             if extra.len() >= 4 {
                 tile.stored_amount = i32::from_be_bytes(extra[..4].try_into().unwrap_or([0; 4]));
@@ -1762,10 +1819,11 @@ pub(crate) fn apply_msav_building_tail_revision(
 }
 
 /// Payload.read / TypeIO.readPayload. All nested readers share the depth budget.
+#[cfg(test)]
 pub(crate) fn read_carried_payload<R: crate::network::codec::Reads + std::io::Seek>(
     input: &mut R,
 ) -> std::io::Result<Option<crate::network::world::CarriedPayload>> {
-    read_payload_at_depth(input, 0)
+    read_saved_payload(input, 0, &EntityContent::default())
 }
 
 // Nested payload records have no inner length delimiter. A malformed count
@@ -1774,14 +1832,7 @@ const MAX_PAYLOAD_DEPTH: usize = 8;
 /// The same count bounds network-compatible nested units and JSON saves.
 pub(crate) const MAX_CARRIED_PAYLOADS: usize = 256;
 
-pub(crate) fn read_payload_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
-    input: &mut R,
-    depth: usize,
-) -> std::io::Result<Option<crate::network::world::CarriedPayload>> {
-    read_saved_payload(input, depth, &EntityContent::default())
-}
-
-fn read_saved_payload<R: crate::network::codec::Reads + std::io::Seek>(
+pub(crate) fn read_saved_payload<R: crate::network::codec::Reads + std::io::Seek>(
     input: &mut R,
     depth: usize,
     ids: &EntityContent,
@@ -1799,10 +1850,15 @@ fn read_saved_payload<R: crate::network::codec::Reads + std::io::Seek>(
     match input.read_b()? {
         0 => {
             let class_id = input.read_b()?;
-            let unit = read_unit_at_depth(input, class_id, depth + 1, ids)?;
+            let (mut unit, _) = read_saved_unit(input, class_id, 0, depth + 1, ids)?;
+            unit.restore_passenger_descent();
             Ok(Some(CarriedPayload::Unit(unit)))
         }
-        1 => Ok(Some(CarriedPayload::Build(nested::read(input, depth + 1)?))),
+        1 => Ok(Some(CarriedPayload::Build(nested::read(
+            input,
+            depth + 1,
+            ids,
+        )?))),
         _ => Err(Error::new(ErrorKind::InvalidData, "invalid payload type")),
     }
 }
@@ -1810,6 +1866,7 @@ fn read_saved_payload<R: crate::network::codec::Reads + std::io::Seek>(
 fn read_write_base<R: crate::network::codec::Reads>(
     input: &mut R,
     tile: &mut crate::network::world::DynamicTile,
+    ids: &EntityContent,
 ) -> std::io::Result<()> {
     use crate::network::codec::Reads;
     tile.health = input.read_f()?;
@@ -1839,7 +1896,7 @@ fn read_write_base<R: crate::network::codec::Reads>(
     if bits & 1 != 0 {
         let count = usize::from(input.read_us()?);
         for _ in 0..count {
-            let item = input.read_s()?;
+            let item = ids.item(input.read_s()?)?;
             let amount = input.read_i()?;
             if item >= 0 && amount > 0 {
                 tile.inventory.push((item, amount));
@@ -1860,7 +1917,7 @@ fn read_write_base<R: crate::network::codec::Reads>(
     if bits & 4 != 0 {
         let count = usize::from(input.read_us()?);
         for _ in 0..count {
-            let liquid = input.read_s()?;
+            let liquid = ids.liquid(input.read_s()?)?;
             let amount = input.read_f()?;
             if liquid >= 0 && amount.is_finite() && amount > 0.0 {
                 tile.liquid_inventory.push((liquid, amount));
@@ -1891,14 +1948,13 @@ fn read_write_base<R: crate::network::codec::Reads>(
     }
     if version >= 3 {
         let efficiency = [input.read_b()?, input.read_b()?];
-        if matches!(tile.block, 345..=348) {
-            tile.modifiers.storage_efficiency = efficiency;
-        }
+        tile.modifiers.read_efficiency(tile.block, efficiency);
         if bits & 2 != 0 {
             // A freshly read payload has no previous consumption pass.
             tile.modifiers.carried = Some(crate::game::building::CarriedConsumption {
                 power_ready: false,
                 efficiency,
+                released: false,
             });
         }
     }
@@ -1982,24 +2038,22 @@ pub(crate) fn read_unit_write<R: crate::network::codec::Reads + std::io::Seek>(
     input: &mut R,
     class_id: u8,
 ) -> std::io::Result<crate::network::world::EnemyUnit> {
-    read_saved_unit(input, class_id, &EntityContent::default())
+    read_saved_unit(input, class_id, 0, 0, &EntityContent::default()).map(|(body, _)| body)
 }
 
+/// Keep the controller from the original read. The top-level entity
+/// installs it after registration. A passenger owns its stored order.
 pub(crate) fn read_saved_unit<R: crate::network::codec::Reads + std::io::Seek>(
     input: &mut R,
     class_id: u8,
-    ids: &EntityContent,
-) -> std::io::Result<crate::network::world::EnemyUnit> {
-    read_unit_at_depth(input, class_id, 0, ids)
-}
-
-fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
-    input: &mut R,
-    class_id: u8,
+    unit_id: i32,
     depth: usize,
     ids: &EntityContent,
-) -> std::io::Result<crate::network::world::EnemyUnit> {
-    use crate::network::units::controller::read_unit_controller;
+) -> std::io::Result<(
+    crate::network::world::EnemyUnit,
+    crate::network::units::controller::ControllerSnapshot,
+)> {
+    use crate::network::units::controller::read_saved_controller;
     use crate::network::world::EnemyUnit;
 
     let UnitPreamble {
@@ -2008,7 +2062,7 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
         owner,
         mech_base_rotation,
     } = read_unit_write_preamble(input, class_id)?;
-    let controller = read_unit_controller(input, 0)?;
+    let mut controller = read_saved_controller(input, unit_id, ids)?;
     let latest = crate::network::units::controller::unit_save_revision(class_id);
     let age = latest - revision;
     // The oldest oct had no deactivated flag and gained flag/mineTile
@@ -2024,16 +2078,19 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
         0.
     };
     let health = input.read_f()?;
-    let _shooting = input.read_bool()?;
+    let shooting = input.read_bool()?;
     let lifetime = if class_id == 39 { input.read_f()? } else { 0.0 };
     let mine_from = match class_id {
         2 | 3 | 4 | 20 | 21 | 23 | 24 => 3,
         26 => 2,
         _ => 0,
     };
-    if revision >= mine_from {
-        input.read_i()?;
-    }
+    let mine = if revision >= mine_from {
+        let pos = input.read_i()?;
+        (pos != -1).then_some(pos)
+    } else {
+        None
+    };
     let mounts = input.read_b()? as usize;
     for _ in 0..mounts {
         let _ = input.read_b()?;
@@ -2082,9 +2139,13 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
             if !crate::game::content::valid_content_id(1, block) {
                 return Err(Error::new(ErrorKind::InvalidData, "invalid plan block"));
             }
-            let rotation = crate::game::content::plan_rotation(block, input.read_b()?);
+            let rotation = crate::game::content::plan_rotation_for_version(
+                block,
+                input.read_b()?,
+                ids.profile,
+            );
             let has_config = input.read_b()? == 1;
-            let config = crate::engine::typeio::read_object_bytes(input)?;
+            let config = super::typeio::read_saved_object(input, ids)?;
             (block, rotation, if has_config { config } else { vec![0] })
         };
         build_plans.push(crate::network::world::UnitBuildPlan {
@@ -2097,20 +2158,23 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
     }
     let rotation = input.read_f()?;
     let shield = input.read_f()?;
-    let _spawned = input.read_bool()?;
+    let spawned_by_core = input.read_bool()?;
     let item = ids.item(input.read_s()?)?;
     let amount = input.read_i()?;
     let statuses =
         crate::network::units::unit_fields::read_mapped_statuses(input, |id| ids.status(id))?;
     let team = input.read_b()?;
-    let missile_time = if class_id == 39 {
+    let missile_clock = if class_id == 39 {
         let age = input.read_f()?;
         if !lifetime.is_finite() || lifetime < 0.0 || !age.is_finite() {
             return Err(Error::new(ErrorKind::InvalidData, "invalid timed unit age"));
         }
-        (lifetime - age).clamp(0.0, lifetime)
+        Some(crate::network::units::timed::MissileClock::new(
+            lifetime,
+            age.clamp(0.0, lifetime),
+        ))
     } else {
-        0.0
+        None
     };
     let unit_type = ids.unit(input.read_s()?)?;
     if statuses.iter().any(|s| {
@@ -2146,8 +2210,8 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
     {
         return Err(Error::new(ErrorKind::InvalidData, "non-finite unit state"));
     }
-    Ok(EnemyUnit {
-        id: 0,
+    let body = EnemyUnit {
+        id: unit_id,
         unit_type,
         entity_class: class_id,
         team,
@@ -2164,11 +2228,12 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
         elevation,
         payloads,
         flag,
-        items: if item >= 0 && amount > 0 {
+        items: if item >= 0 && (amount > 0 || (amount == 0 && item > 0)) {
             vec![(item, amount)]
         } else {
             Vec::new()
         },
+        restored_activity: crate::network::units::activity::Activity::cold(shooting, mine),
         mine_progress: 0.0,
         attack_reload: 0.0,
         secondary_attack_reload: 0.0,
@@ -2184,12 +2249,15 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
         missile_retarget: 0.0,
         missile_target: None,
         missile_shooter: None,
+        missile_intent: None,
         navanax_emp_reload: [0.0; 2],
         navanax_emp_side: [false; 2],
         navanax_lasers: Default::default(),
         missile_source_position: None,
         missile_source_generation: None,
-        missile_time,
+        spawned_by_core,
+        missile_clock,
+        missile_time: missile_clock.map_or(0.0, |c| c.remaining()),
         status_agg: None,
         mech_base_rotation,
         tether: crate::network::units::tether::Binding::read(owner, item),
@@ -2197,12 +2265,14 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
         ability_data,
         drown_progress: 0.0,
         stored_order: if depth > 0 {
-            // An unconfigured AI carries the null command byte. Do not
-            // turn it into an explicit move when round-tripping a payload.
+            // The modern controller reader resolves null and unknown
+            // command IDs to move, including recursively carried units.
+            // Legacy tag 4 has no command field.
             controller
                 .order
+                .take()
                 .filter(|order| {
-                    controller.explicit_command
+                    matches!(controller.tag, 6..=9)
                         || order.target_x.is_some()
                         || order.target_kind != 0
                         || order.stances != 0
@@ -2212,7 +2282,8 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
         } else {
             None
         },
-    })
+    };
+    Ok((body, controller))
 }
 
 // ---------------------------------------------------------------------------
@@ -2363,7 +2434,7 @@ fn sha256_hex(digest: &[u8; 32]) -> String {
 /// `listener.rs` (via `write_msav_complete`) to fingerprint saved maps.
 pub fn msav_content_hash(world: &MsavWorld<'_>) -> std::io::Result<[u8; 32]> {
     let mut hasher = Sha256::new();
-    hasher.update(&write_msav_content_region()?);
+    hasher.update(canonical_content()?);
     hasher.update(&write_map_for_world(world, 11)?);
     Ok(hasher.finish())
 }
@@ -2374,4 +2445,4 @@ pub fn msav_content_hash_hex(world: &MsavWorld<'_>) -> std::io::Result<String> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

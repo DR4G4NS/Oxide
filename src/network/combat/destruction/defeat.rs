@@ -35,8 +35,7 @@ pub(super) fn apply_losses(world: &DynamicWorld, out: &dyn FrameEmit) -> bool {
         let team = loss.team;
         let (defeated, local, range) = {
             let rules = world.wave_rules.read();
-            let pvp = rules.pvp
-                || *world.game_state.mode.read() == crate::state::game_state::GameMode::Pvp;
+            let pvp = rules.pvp;
             (
                 pvp && rules.cleanup_dead_teams,
                 loss.destroyed && !pvp && rules.core_destroy_clear && rules.is_ai_team(team),
@@ -51,22 +50,13 @@ pub(super) fn apply_losses(world: &DynamicWorld, out: &dyn FrameEmit) -> bool {
             continue;
         }
         if defeated {
-            for p in &mut world.team_build_plans.write().teams {
-                if p.team == i32::from(team) {
-                    p.plans.clear();
-                }
-            }
-            // Tombstone-only blueprints survive in early Oxide saves.
-            for mut t in world.tiles.iter_mut() {
-                if t.team == team && t.block == 0 {
-                    t.stored_amount = 0;
-                }
-            }
-        }
-        let candidates = buildings(world, loss, defeated, range, &remaining);
-        convert(world, out, team, candidates);
-        if defeated {
-            schedule_units(world, team);
+            retire_team(world, out, team);
+        } else {
+            let candidates = buildings(world, team, Some(loss), range, &remaining);
+            convert(world, out, team, candidates);
+            crate::network::buildings::construction::terrain::sector::core_lost(
+                world, loss, range, &remaining,
+            );
         }
         changed = true;
     }
@@ -76,19 +66,42 @@ pub(super) fn apply_losses(world: &DynamicWorld, out: &dyn FrameEmit) -> bool {
     changed
 }
 
+/// Both PvP elimination and SectorCaptureEvent retire a whole team.
+/// The latter can fire with live enemy cores on a wave-count victory.
+pub(crate) fn retire_team(world: &DynamicWorld, out: &dyn FrameEmit, team: u8) {
+    for p in &mut world.team_build_plans.write().teams {
+        if p.team == i32::from(team) {
+            p.plans.clear();
+        }
+    }
+    // Tombstone-only blueprints survive in early Oxide saves.
+    for mut t in world.tiles.iter_mut() {
+        if t.team == team && t.block == 0 {
+            t.stored_amount = 0;
+        }
+    }
+    let candidates = buildings(world, team, None, 0., &[]);
+    for core in team_core_snapshot(world, team) {
+        crate::network::combat::damage::damage_core_at(world, out, team, core.position, f32::MAX);
+    }
+    convert(world, out, team, candidates);
+    schedule_units(world, team);
+}
+
 fn buildings(
     world: &DynamicWorld,
-    loss: CoreLoss,
-    defeated: bool,
+    team: u8,
+    local: Option<CoreLoss>,
     range: f32,
     remaining: &[crate::network::world::TeamCore],
 ) -> Vec<nearby::Entry<(i32, i16)>> {
-    let entries = nearby::building_entries(world, loss.team);
+    let entries = nearby::building_entries(world, team);
     let tree = nearby::Index::buildings(world, &entries);
     let mut result = Vec::new();
-    if defeated {
-        tree.get_objects(&entries, &mut result);
-    } else if range > 0. {
+    if let Some(loss) = local {
+        if range <= 0. {
+            return result;
+        }
         let (x, y) = building_world_center(loss.position, loss.block);
         tree.visit_rect(
             &entries,
@@ -104,6 +117,8 @@ fn buildings(
                 }
             },
         );
+    } else {
+        tree.get_objects(&entries, &mut result);
     }
     result.retain(|e| !block_placement(e.value.1).privileged && !is_core_block(e.value.1));
     result
@@ -175,17 +190,27 @@ fn convert(
             continue;
         };
         if let Some(mut u) = passenger {
-            if let Ok(frame) = encode_destroy_payload_frame(pos) {
-                out.broadcast(frame);
-            }
+            // The server executes the dump locally before publishing
+            // destroyPayload. A rejected unit was never in the group, so
+            // it cannot fall, deal impact damage or count as a kill.
             if can_create_unit(world, u.team, u.unit_type)
                 && payload_dump_world_clear(world, &u, u.x, u.y)
             {
-                let mut state = world.game_state.extras.destruction.lock();
-                u.velocity_x += state.rand.range(0.5);
-                u.velocity_y += state.rand.range(0.5);
+                crate::network::economy::payload::launch_unit_payload(world, &mut u);
+                super::super::guidance::released(world, u.id, &u);
+                super::super::guidance::removed(world, &u);
+                world.register_body(&u);
+                if let Ok(frame) = crate::network::wire::encode::encode_unit_spawn_frame(world, &u)
+                {
+                    out.broadcast(frame);
+                }
+                if !super::unit_death(world, out, &u, false) {
+                    world.unregister_unit_group(u.id);
+                }
             }
-            super::unit_death(world, out, &u);
+            if let Ok(frame) = encode_destroy_payload_frame(pos) {
+                out.broadcast(frame);
+            }
         }
         {
             let mut state = world.game_state.extras.destruction.lock();

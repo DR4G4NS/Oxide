@@ -11,33 +11,13 @@ fn invalid() -> Error {
     Error::new(ErrorKind::InvalidData, "invalid logic building data")
 }
 
-pub(crate) fn message_config(block: i16, raw: &[u8]) -> Option<String> {
-    let (4, bytes) = raw.split_first()? else {
-        return None;
-    };
-    let mut input = Cursor::new(bytes);
-    let value = input.read_typeio_string().ok()??;
-    let stats = logic_stats(block);
-    if stats.text == 0
-        || input.position() != bytes.len() as u64
-        || value.encode_utf16().count() > stats.text
-    {
-        return None;
-    }
-    let mut lines = 0;
-    let value = value
-        .trim_matches(|c: char| c <= ' ')
-        .chars()
-        .filter(|&c| {
-            if c != '\n' {
-                return true;
-            }
-            lines += 1;
-            lines <= stats.newlines + 1
-        })
-        .collect();
-    Some(value)
-}
+mod display;
+pub(crate) use display::{
+    append_display, display_edges, display_queue, display_size, update_display, Display,
+};
+
+pub(crate) mod message;
+pub(crate) use message::message_config;
 
 pub(crate) fn valid_canvas(block: i16, object: &[u8]) -> bool {
     let len = logic_stats(block).canvas_bytes();
@@ -62,7 +42,7 @@ fn replace_pixel(bytes: &mut [u8], start: usize, width: usize, value: u8) {
     }
 }
 
-fn blank_canvas(stats: LogicStats) -> Vec<u8> {
+pub(crate) fn blank_canvas(stats: LogicStats) -> Vec<u8> {
     let len = stats.canvas_bytes();
     let mut bytes = vec![0; 5 + len];
     bytes[0] = config::TYPEIO_BYTE_ARRAY;
@@ -148,16 +128,7 @@ pub(crate) fn write_display(out: &mut Vec<u8>, tile: &DynamicTile) -> Result<()>
 pub(crate) fn read_tail(tile: &mut DynamicTile, raw: &[u8], revision: u8) -> Result<()> {
     let mut input = Cursor::new(raw);
     match tile.block {
-        430 | 442 | 445 => {
-            let message = input.read_utf()?;
-            if input.position() != raw.len() as u64 {
-                return Err(invalid());
-            }
-            let mut config = vec![4];
-            config.write_typeio_string(Some(&message))?;
-            tile.message = Some(message);
-            tile.config = config;
-        }
+        430 | 442 | 445 => message::read(tile, raw)?,
         431 | 446 if revision == 1 && raw.len() == 1 => {
             tile.enabled = input.read_bool()?;
             tile.config = vec![10, u8::from(tile.enabled)];
@@ -196,38 +167,4 @@ pub(crate) fn read_tail(tile: &mut DynamicTile, raw: &[u8], revision: u8) -> Res
         _ => return Err(invalid()),
     }
     Ok(())
-}
-
-/// Connected tileable screens share one command queue. Bounding dimensions
-/// include all four-way neighbours, with the outside frame counted once.
-pub(crate) fn display_layout(world: &DynamicWorld, pos: i32, block: i16) -> (i32, usize, usize) {
-    use std::collections::{HashSet, VecDeque};
-    let stats = logic_stats(block);
-    if stats.frame == 0 {
-        return (pos, stats.side, stats.side);
-    }
-    let mut queue = VecDeque::from([pos]);
-    let mut seen = HashSet::from([pos]);
-    let mut root = pos;
-    let mut min = (pos >> 16, i32::from(pos as i16));
-    let mut max = min;
-    while let Some(p) = queue.pop_front() {
-        let (x, y) = (p >> 16, i32::from(p as i16));
-        if x < root >> 16 || y < i32::from(root as i16) {
-            root = p;
-        }
-        min = (min.0.min(x), min.1.min(y));
-        max = (max.0.max(x), max.1.max(y));
-        for (tx, ty) in [(x + 1, y), (x, y + 1), (x - 1, y), (x, y - 1)] {
-            if !(0..world.width).contains(&tx) || !(0..world.height).contains(&ty) {
-                continue;
-            }
-            let at = (tx << 16) | ty;
-            if seen.insert(at) && world.tiles.get(&at).is_some_and(|t| t.block == block) {
-                queue.push_back(at);
-            }
-        }
-    }
-    let dimension = |n: i32| (n + 1) as usize * stats.side - 2 * stats.frame;
-    (root, dimension(max.0 - min.0), dimension(max.1 - min.1))
 }

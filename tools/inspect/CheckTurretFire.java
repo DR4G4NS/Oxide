@@ -128,5 +128,6 @@ public final class CheckTurretFire {
         System.out.println("rounds="+rounds+" missiles="+launches+" mismatches="+failed);
         if(failed!=0)throw new AssertionError("turret fire differences "+failed);
         System.out.println("OK turret firing build="+Version.buildString()+" ticks="+(67*840));
+        new CheckGunControl().run(args[0]);
     }
 }

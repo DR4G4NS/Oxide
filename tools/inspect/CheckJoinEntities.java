@@ -51,12 +51,14 @@ public final class CheckJoinEntities {
         require(weather.id==901 && weather.weather.id==0 && weather.intensity==0.75f && weather.life==300f
             && weather.opacity==0.4f && weather.windVector.x==0.8f && weather.windVector.y==0.6f
             && weather.x==100f && weather.y==150f,"weather values");
-        boolean core=blue||shot;
-        int expected=1+(blue?1:0)+(red?1:0)+(core?1:0)+(all?68:0);
+        // NetworkIO filters with inFogTo, even when isSyncHidden
+        // would expose a distant shooter on a later network frame.
+        boolean core=blue;
+        int expected=(blue?2:0)+(red?2:0)+(all?68:0);
         require(Groups.unit.size()==expected,"unit count "+Groups.unit.size()+" expected "+expected);
         for(int i=0;i<3;i++){
             var u=Groups.unit.getByID(801+i);
-            require((u!=null)==(i==0?blue:i==1?red:true),"visibility "+(801+i));
+            require((u!=null)==(i==0?blue:red),"visibility "+(801+i));
             if(u!=null){
                 require(u.type==UnitTypes.dagger && !u.spawnedByCore && u.isShooting==(i==2)
                     && u.team==(i==0?Team.sharded:Team.crux) && u.health==61f && u.shield==13f

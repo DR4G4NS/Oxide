@@ -52,7 +52,7 @@ impl Dummy {
             _ => Self::default(),
         }
     }
-    fn store(self, t: &mut DynamicTile) {
+    pub(crate) fn config(self, t: &DynamicTile) -> Vec<u8> {
         let mut config = Vec::with_capacity(23);
         config.extend_from_slice(&[21, 0, 5]);
         for word in [
@@ -64,7 +64,10 @@ impl Dummy {
         ] {
             config.extend_from_slice(&word.to_be_bytes());
         }
-        t.config = config;
+        config
+    }
+    fn store(self, t: &mut DynamicTile) {
+        t.config = self.config(t);
         let tally = Counter::get(t);
         t.building_data = Some(Box::new(BuildingData::TargetDummy(self, tally)));
     }
@@ -234,7 +237,22 @@ fn pull(u: &mut EnemyUnit, home: (f32, f32), dt: f32) {
     }
 }
 
-fn update(w: &DynamicWorld, out: &dyn FrameEmit, pad: &DynamicTile, dt: f32, now: f32) -> bool {
+/// The unit moves during Groups.unit. Only the pedestal pulls it back,
+/// so other units can observe the velocity before the pull.
+pub(crate) fn motion(w: &DynamicWorld, out: &dyn FrameEmit, mut u: EnemyUnit, dt: f32) {
+    let drag = crate::network::combat::terrain_drag(w, &u);
+    integrate_world_velocity(w, out, &mut u, dt, drag);
+    if let Some(mut live) = w.enemies.get_mut(&u.id).filter(|a| a.unit_type == UNIT) {
+        live.x = u.x;
+        live.y = u.y;
+        live.velocity_x = u.velocity_x;
+        live.velocity_y = u.velocity_y;
+        live.elevation = u.elevation;
+    }
+}
+
+pub(crate) fn update(w: &DynamicWorld, out: &dyn FrameEmit, pad: &DynamicTile, dt: f32) -> bool {
+    let now = *w.game_state.simulation_time.read();
     let mut d = Dummy::get(pad);
     if d.team == 0 {
         d.team = pad.team;
@@ -259,10 +277,6 @@ fn update(w: &DynamicWorld, out: &dyn FrameEmit, pad: &DynamicTile, dt: f32, now
     let Some(mut u) = w.enemies.get(&d.id).map(|u| u.clone()) else {
         return false;
     };
-    if !created {
-        let drag = crate::network::combat::terrain_drag(w, &u);
-        integrate_world_velocity(w, out, &mut u, dt, drag);
-    }
     let boost = d.boost || crate::network::units::terrain::solid_under(w, &u);
     let stats = unit_stats(UNIT).unwrap();
     u.elevation = if boost {
@@ -305,8 +319,6 @@ fn update(w: &DynamicWorld, out: &dyn FrameEmit, pad: &DynamicTile, dt: f32, now
         counter.0.lock().tick(d, dt, now);
         link.dummy = Some(counter);
         live.team = d.team;
-        live.x = u.x;
-        live.y = u.y;
         live.velocity_x = u.velocity_x;
         live.velocity_y = u.velocity_y;
         live.rotation = u.rotation;
@@ -318,18 +330,19 @@ fn update(w: &DynamicWorld, out: &dyn FrameEmit, pad: &DynamicTile, dt: f32, now
     true
 }
 
+#[cfg(test)]
 pub(crate) fn advance(w: &DynamicWorld, out: &dyn FrameEmit, dt: f32) -> bool {
     let mut pads = w
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|t| t.block == BLOCK)
         .map(|t| t.clone())
         .collect::<Vec<_>>();
     pads.sort_by_key(|t| (t.generation, t.position));
-    let now = *w.game_state.simulation_time.read();
     let mut changed = false;
     for pad in pads {
-        changed |= update(w, out, &pad, dt.max(0.), now);
+        changed |= update(w, out, &pad, dt.max(0.));
     }
     changed
 }

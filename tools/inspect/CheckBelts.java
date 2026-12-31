@@ -159,6 +159,7 @@ public final class CheckBelts {
             if (in.read()!=-1) throw new AssertionError("trailing belt data");
         }
         if (!errors.isEmpty()) throw new AssertionError(errors);
+        CheckAirTransport.run(args[0]);
         System.out.println("OK belts build="+Version.buildString()+" ticks=9360 snapshots="+snapshots+" slots="+slots);
     }
 }

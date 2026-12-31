@@ -41,8 +41,8 @@ fn block_limit_world() -> DynamicWorld {
         building_commands: DashMap::new(),
         unit_orders: DashMap::new(),
         next_player_unit_id: AtomicI32::new(2_500_000),
-        next_enemy_id: AtomicI32::new(3_000_000),
-        unit_group_order: parking_lot::Mutex::new(Vec::new()),
+        next_enemy_id: AtomicI32::new(3_000_000).into(),
+        unit_group_order: Default::default(),
         strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
@@ -68,9 +68,6 @@ fn block_limit_world() -> DynamicWorld {
         logic_flags: DashMap::new(),
         logic_executors: DashMap::new(),
         logic_display_commands: DashMap::new(),
-        base_drill_progress: DashMap::new(),
-        base_factory_progress: DashMap::new(),
-        base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new(crate::network::units::WaveRules::default()),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
@@ -376,6 +373,7 @@ fn block_limit_rechecked_at_construct_finish() {
             name: "builder".into(),
             color: 0,
             last_snapshot: -1,
+            viewport: [0.; 4],
             x: 0.0,
             y: 0.0,
             mouse_x: 0.0,
@@ -416,4 +414,56 @@ fn block_limit_rechecked_at_construct_finish() {
         "construct finish must stall when block limit exceeded"
     );
     assert_eq!(live_team_building_count(&world, 1, block), 2);
+}
+
+#[test]
+fn polygon_blocks_construction_outside_numbered_sectors_even_without_border_darkness() {
+    use crate::network::buildings::construction::sites::dark;
+    let mut world = block_limit_world();
+    world.width = 334;
+    world.height = 334;
+    let mut r = world.wave_rules.write();
+    r.details.sector = Some("serpulo-1".into());
+    r.border_darkness = false;
+    assert!(dark(&world, &r, 5 << 16 | 5));
+    assert!(!dark(&world, &r, 167 << 16 | 167));
+    r.details.sector = Some("serpulo-170".into());
+    assert!(!dark(&world, &r, 5 << 16 | 5));
+    r.border_darkness = true;
+    assert!(dark(&world, &r, 5));
+}
+
+#[test]
+fn base_footprint_lookups_follow_removal_and_checkpoint_recovery() {
+    use crate::network::combat::enemy::{base_building_at, base_origins, restore_base_buildings};
+    let mut world = block_limit_world();
+    let position = pos(9, 11);
+    let occupied = block_footprint_in(world.width, world.height, position, 346).unwrap();
+    let template = BaseBuildingState {
+        position,
+        block: 346,
+        team: 1,
+        health: 300.,
+        occupied: occupied.clone(),
+        inventory: Vec::new(),
+    };
+    world.base_building_templates.push(template.clone());
+    world.base_buildings.insert(position, template);
+    for indexed in [false, true] {
+        if indexed {
+            world.strategy.base_origins = Some(base_origins(&world.base_building_templates));
+        }
+        assert!(base_building_at(&world, pos(9, 9)).is_none());
+        for &cell in &occupied {
+            assert_eq!(base_building_at(&world, cell).unwrap().position, position);
+        }
+        world.base_buildings.get_mut(&position).unwrap().health = 7.;
+        assert_eq!(base_building_at(&world, pos(10, 12)).unwrap().health, 7.);
+        world.base_buildings.remove(&position);
+        assert!(occupied
+            .iter()
+            .all(|&cell| base_building_at(&world, cell).is_none()));
+        restore_base_buildings(&world, &[]);
+        assert_eq!(base_building_at(&world, pos(10, 12)).unwrap().health, 300.);
+    }
 }

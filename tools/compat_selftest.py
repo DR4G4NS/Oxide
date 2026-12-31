@@ -17,6 +17,7 @@ from compatlib.atomic import canonical_dumps
 from compatlib.classifier import classify_path
 from compatlib.current import current_build
 from compatlib.diff import diff_builds, diff_packets
+from compatlib.rpc import read_transports
 from compatlib.schema import ARTIFACT_KEYS, contains_local_path, validate_artifact_file, validate_provenance
 from compatlib.wrap import provenance, wrap
 
@@ -770,10 +771,22 @@ def test_release_jar_resolver() -> None:
 def test_supported_clients() -> None:
     """Clients sharing an integer build cannot negotiate different registries."""
     from compatlib.release_jar import target_from_file
+    from smoke.client_smoke import simulation_profile
 
     root = REPO_ROOT / "compat"
     releases = [target_from_file(root / "current.toml", key) for key in ("target", "previous")]
     check("different pinned revisions", releases[0].build != releases[1].build)
+    clients = {name: (None, None, release.build)
+               for name, release in zip(("target", "previous"), releases)}
+    check("default smoke profile", simulation_profile(clients, None) == "target")
+    for section, (_, _, version) in clients.items():
+        check(f"explicit {version} smoke profile", simulation_profile(clients, version) == section)
+    try:
+        simulation_profile(clients, "unlisted")
+    except ValueError:
+        check("reject unsupported smoke profile", True)
+    else:
+        check("reject unsupported smoke profile", False)
     check("shared protocol build", len({r.build.split(".")[0] for r in releases}) == 1)
     for name, key in ARTIFACT_KEYS.items():
         payloads = []
@@ -796,9 +809,431 @@ def test_supported_clients() -> None:
             check(f"shared {key} registry", payloads[0] == payloads[1])
 
 
+def test_smoke_cache() -> None:
+    from smoke import client_smoke
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        sources = root / "tools/smoke"
+        sources.mkdir(parents=True)
+        for file in ("SmokeJoin1597.java", "SmokeContest.java", "SmokePilot.java", "SmokeOrders.java", "SmokeLift.java", "SmokeAssist.java", "SmokeVotes.java"):
+            (sources / file).write_text(file)
+        jar = root / "example.jar"
+        jar.write_bytes(b"first")
+        with (patch.object(client_smoke, "ROOT", root),
+              patch.dict(client_smoke.os.environ, OXIDE_SMOKE_CLASSES=tmp),
+              patch.object(client_smoke.subprocess, "run") as javac):
+            initial = client_smoke.compile_client(jar, None)
+            same = client_smoke.compile_client(jar, None)
+            check("client cache hits when unchanged", initial == same and javac.call_count == 1)
+            (sources / "SmokePilot.java").write_text("new observation")
+            edited = client_smoke.compile_client(jar, None)
+            votes = sources / "SmokeVotes.java"
+            check("cached classes include vote client", votes in javac.call_args.args[0])
+            votes.write_text("updated ballot")
+            ballot = client_smoke.compile_client(jar, None)
+            (sources / "SmokeOrders.java").write_text("track command targets")
+            orders = client_smoke.compile_client(jar, None)
+            (sources / "SmokeLift.java").write_text("check pilot flight")
+            lift = client_smoke.compile_client(jar, None)
+            (sources / "SmokeAssist.java").write_text("measure helper progress")
+            assists = client_smoke.compile_client(jar, None)
+            jar.write_bytes(b"second")
+            updated = client_smoke.compile_client(jar, None)
+            check("client cache keys include sources and JAR",
+                  len({initial, edited, ballot, orders, lift, assists, updated}) == javac.call_count == 7)
+
+
+def test_transports() -> None:
+    call = ("  12: new #1 // class mindustry/gen/ExampleCallPacket2\n"
+            "  22: iconst_0\n"
+            "  23: invokevirtual #4 // Method mindustry/net/NetConnection.send:(Ljava/lang/Object;Z)V")
+    forward = call.replace("NetConnection.send", "Net.sendExcept")
+    check("numbered RPC and forward", read_transports(call + "\n\n" + forward) == {"ExampleCallPacket2": False})
+    for name, body in [
+        ("conflicting variants", call + "\n\n" + forward.replace("iconst_0", "iconst_1")),
+        ("missing delivery bit", call.replace("iconst_0", "iload_1")),
+    ]:
+        try:
+            read_transports(body)
+        except ValueError:
+            check(name, True)
+        else:
+            check(name, False)
+
+
+def test_paired_gates() -> None:
+    """Fail the shared job if either release fails, without stopping its peer."""
+    import os
+    import subprocess
+    import compat_jar_probes as probes
+
+    with patch.dict(os.environ, OXIDE_FIXTURE_RUNNER="/bin/runner", OXIDE_FIXTURE_LOCK="/tmp/lock"):
+        check("paired exports and readbacks stay serial", probes.fixture_command("trial") ==
+              ["flock", "/tmp/lock", "/bin/runner", "trial", "--test-threads=1"])
+
+    # The runner script uses GNU tar and flock on ubuntu-latest.
+    if not sys.platform.startswith("linux"):
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        tools = root / "tools"
+        tools.mkdir()
+        shutil.copy(REPO_ROOT / "tools/ci_jar_pair.sh", tools)
+        (tools / "fetch_current_mindustry.py").write_text(
+            'import sys\nprint(("server" if "--server" in sys.argv else "desktop") + '
+            '("-old" if "--previous" in sys.argv else "-new"))\n')
+        (tools / "compat_jar_gate.sh").write_text("""set -eu
+test -z "${MINDUSTRY_GITHUB_TOKEN:-}"
+if [[ $1 == --previous ]]; then
+    shift
+    profile=previous
+    test "$MINDUSTRY_PREVIOUS_JAR" == desktop-old
+    test "$2" == server-old
+else
+    profile=current
+    test "$MINDUSTRY_CURRENT_JAR" == desktop-new
+    test "$2" == server-new
+fi
+test "$1/$3/$4" == --server-jar/--shard/maps
+printf '%s\\n' "$PWD" "$OXIDE_FIXTURE_LOCK" > "$RESULTS/$profile"
+test "$FAIL_PROFILE" != "$profile"
+""")
+        subprocess.run(["git", "init", "-q"], check=True, cwd=root)
+        subprocess.run(["git", "add", "tools"], check=True, cwd=root)
+        for failed in ("none", "current", "previous"):
+            results = root / failed
+            results.mkdir()
+            env = dict(os.environ, FAIL_PROFILE=failed, RESULTS=str(results),
+                       MINDUSTRY_GITHUB_TOKEN="test", OXIDE_FIXTURE_RUNNER=sys.executable)
+            run = subprocess.run(["bash", "tools/ci_jar_pair.sh", "maps"], env=env,
+                                 cwd=root, capture_output=True, text=True, timeout=30)
+            first = (results / "current").read_text().splitlines()
+            second = (results / "previous").read_text().splitlines()
+            check(f"isolated paired gates with failure in {failed}", first[0] != second[0]
+                  and first[1] == second[1] and run.returncode == int(failed != "none"), run.stderr)
+
+
+def test_probe_jvm() -> None:
+    """Keep every Java launch and separate the desktop and server metadata."""
+    import os
+    import zipfile
+    from compatlib.probe_jvm import ProbeJvm
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        classes = root / "classes"
+        classes.mkdir()
+        (classes / "Check.class").write_bytes(b"probe")
+        (classes / "Check$Row.class").write_bytes(b"nested")
+        (classes / "stale.bin").write_bytes(b"output")
+        (classes / "game.jar").write_bytes(b"artifact")
+        scratch = root / "scratch"
+        scratch.mkdir()
+        vm = ProbeJvm(classes, scratch)
+        desktop = Path("desktop.jar")
+        server = Path("server.jar")
+        with zipfile.ZipFile(vm.classes) as package:
+            check("CDS class path contains just compiled inspectors",
+                  sorted(package.namelist()) == ["Check$Row.class", "Check.class"])
+
+        options = ["-Xmx1800m"]
+        first = vm.command(desktop, options, "Check", root)
+        second = vm.command(server, options, "Check", root)
+        check("each artifact trains a different archive during a real comparison",
+              vm.archives[desktop] != vm.archives[server] and all(
+                  command == ["java", *options, f"-XX:ArchiveClassesAtExit={vm.archives[artifact]}",
+                              "-cp", f"{artifact}{os.pathsep}{vm.classes}", "Check", str(root)]
+                  for artifact, command in [(desktop, first), (server, second)]))
+        vm.archives[server].touch()
+        check("a missing archive still launches the required comparison",
+              vm.command(desktop, options, "Again", root) ==
+              ["java", *options, "-cp", f"{desktop}{os.pathsep}{vm.classes}", "Again", str(root)])
+        check("a warm comparison uses only its own archive and heap settings",
+              vm.command(server, options, "Again", root) ==
+              ["java", *options, f"-XX:SharedArchiveFile={vm.archives[server]}",
+               "-cp", f"{server}{os.pathsep}{vm.classes}", "Again", str(root)])
+        check("the plain gate runs directly from the classes directory",
+              ProbeJvm(classes).command(desktop, [], "Check", root) ==
+              ["java", "-cp", f"{desktop}{os.pathsep}{classes}", "Check", str(root)])
+
+
+def test_dual_exports() -> None:
+    """Run two profile gates concurrently against one synthetic paired export."""
+    import os
+    import subprocess
+    from concurrent.futures import ThreadPoolExecutor
+    import compat_jar_probes as probes
+    from compatlib.paired_exports import SAVE_EXPORTS
+
+    if not sys.platform.startswith("linux"):
+        return
+    builds = [probes.target_from_file(REPO_ROOT / "compat/current.toml", key).build
+              for key in ("target", "previous")]
+    with tempfile.TemporaryDirectory() as temp:
+        pool = Path(temp)
+        jobs = []
+        comparisons = []
+
+        def command(cmd, **kwargs):
+            if cmd[0] == "java":
+                directory = Path(cmd[-1])
+                build = directory.name
+                src = directory / f"march-{build}.bin"
+                if list(directory.iterdir()) != [src] or src.read_text() != build:
+                    raise AssertionError("wrong profile export")
+                comparisons.append((build, Path(cmd[-3].split(os.pathsep)[0]).name))
+                output = "tested"
+            else:
+                jobs.append(cmd)
+                directory = Path(kwargs["env"]["OXIDE_MARCH_FIXTURES"])
+                for build in builds:
+                    (directory / f"march-{build}.bin").write_text(build)
+                output = "1 passed; 0 failed"
+            return subprocess.CompletedProcess(cmd, 0, output, "")
+
+        def replay(build):
+            directory = pool / build
+            directory.mkdir()
+            probes.check_fixture(Path("desktop"), directory, "OXIDE_MARCH_FIXTURES", ["march"],
+                                 "CheckMarch", "tested", server=Path("server"), build=build)
+
+        with patch.dict(os.environ, OXIDE_PAIRED_EXPORTS=temp, OXIDE_FIXTURE_RUNNER="/runner",
+                        OXIDE_FIXTURE_LOCK="/lock"), patch.object(subprocess, "run", command), \
+                ThreadPoolExecutor(max_workers=2) as workers:
+            list(workers.map(replay, builds))
+        check("two profiles share one full Rust export",
+              jobs == [["flock", "/lock", "/runner", "march", "--test-threads=1"]])
+        check("both profiles still run on desktop and server",
+              sorted(comparisons) == sorted((b, e) for b in builds for e in ("desktop", "server")))
+        (pool / builds[0] / f"march-{builds[0]}.bin").write_text("changed")
+        check("gate receives a private copy", (pool / "CheckMarch" /
+              f"march-{builds[0]}.bin").read_text() == builds[0])
+
+        for case in ("missing", "empty", "unexpected", "interrupted"):
+            def broken(output):
+                (output / f"escort-{builds[0]}.bin").write_text("one")
+                if case != "missing":
+                    (output / f"escort-{builds[1]}.bin").write_text("" if case == "empty" else "two")
+                if case == "unexpected":
+                    (output / "extra").write_text("extra")
+                if case == "interrupted":
+                    raise RuntimeError("interrupted")
+
+            rejected = False
+            try:
+                probes.share_export(pool, "CheckEscort", builds[0], pool, broken)
+            except (ValueError, RuntimeError):
+                rejected = True
+            check(f"reject {case} dual output", rejected and not (pool / "CheckEscort").exists())
+
+        def check_mixed(probe, common, stems):
+            shared = {s if "." in s else f"{s}.bin" for s in common}
+            specific = {b: {f"{s}-{b}.bin" for s in stems} for b in builds}
+
+            def write(directory):
+                for name in shared.union(*specific.values()):
+                    (directory / name).write_text(name)
+
+            for release in builds:
+                target = pool / release / probe
+                target.mkdir()
+                probes.share_export(pool, probe, release, target, write)
+                expected = shared | specific[release]
+                check(f"{probe} traces for {release} exclude the other simulation profile",
+                      {p.name for p in target.iterdir()} == expected
+                      and all((target / name).read_text() == name for name in expected))
+
+        check_mixed("CheckMissileFlight", ("missiles", "missile-locks", "missile-owner"),
+                    ("clock", "mscan", "builder-lock", "missile-impacts", "missile-turns"))
+        check_mixed("CheckBuilderOrders", ("builder-orders",), ("builder-lift",))
+        check_mixed("CheckCarriers", ("boarding-order", "cargo-restart", "carriers"), ("armed-cargo",))
+        check_mixed("CheckFormation", ("target-orders",), ("formation", "group-march"))
+        check_mixed("CheckWaveLive", ("naval-emp",), ("wave-live",))
+        check_mixed("CheckSiteOrder", ("site-order.bin", "site-order.msav"), ())
+        check_mixed("CheckHeatTurns", ("heat-turns", "heat-turrets"), ())
+        check_mixed("CheckNameBans",
+                    ("assertions", "invalid-windows", "names.tsv", "patterns", "references", "windows"), ())
+        check_mixed("CheckInputs", ("input", "input-chat", "pilot-land"), ("pilot-lift",))
+        check_mixed("CheckLogicOrders", ("logic-actions", "logic-flight", "logic-reuse", "logic-spill"),
+                    ("logic-targets", "logic-motion", "logic-vela", "logic-bombers", "logic-pilots", "logic-harvest"))
+        check_mixed("CheckMinerFlight", ("miner-flight", "miner-scans", "miner-limits", "miner-controller"), ("armed-miners", "miner-lift"))
+
+        def saves(output):
+            (output / "shared.msav").write_bytes(b"common")
+            for release in builds:
+                (output / f"trace-{release}-1.bin").write_text(release)
+
+        def incomplete(output):
+            saves(output)
+            (output / f"trace-{builds[1]}-1.bin").unlink()
+
+        probe = "CheckFallingEffects"
+        schema = {"shared.msav": 1, "trace-{build}-*.bin": 1}
+        with patch.dict(SAVE_EXPORTS, {probe: schema}):
+            rejected = False
+            try:
+                probes.share_export(pool, probe, builds[0], pool, incomplete)
+            except ValueError:
+                rejected = True
+            check("a missing trace blocks both releases", rejected and not (pool / probe).exists())
+            for release in builds:
+                target = pool / release / "saves"
+                target.mkdir()
+                probes.share_export(pool, probe, release, target, saves)
+                check(f"only {release} and common inputs delivered",
+                      {p.name for p in target.iterdir()} == {"shared.msav", f"trace-{release}-1.bin"} and
+                      (target / f"trace-{release}-1.bin").read_text() == release)
+                local = target / "shared.msav"
+                check(f"private native save for {release}", local.read_bytes() == b"common")
+                local.write_bytes(b"changed")
+
+
+def test_active_catalog() -> None:
+    """An explicit request for active worlds requires both readers."""
+    import contextlib
+    import io
+    import os
+    import subprocess
+    import compat_jar_probes as probes
+
+    test = "every_stock_map_can_resume_save_and_send_a_client_world"
+    with patch.dict(os.environ, {"OXIDE_ACTIVE_CHECKPOINTS": "all"}, clear=True):
+        check("active map tests retain debug assertions with an optimized simulation",
+              "profile.test.package.oxide.opt-level=2" in probes.fixture_command(test))
+        check("other cases keep the normal test profile",
+              "--config" not in probes.fixture_command("another_test"))
+        build = current_build()
+        flights = dict(OXIDE_COMPARE_FLIGHTS="1", OXIDE_MATCH_PROJECTORS="1",
+                       OXIDE_OBSERVED_IDENTITIES="identities",
+                       OXIDE_ACTIVE_CHECKPOINTS="maps/serpulo/hidden/111.msav")
+        check("opening flight counts include new Oct from tick two", probes.expected_flights(flights) == 22295)
+        stacked = dict(flights, OXIDE_ACTIVE_CHECKPOINTS="maps/serpulo/hidden/254.msav")
+        check("sector 254 observes six spawns from tick one", probes.expected_flights(stacked) == 2520)
+        for key in flights.keys() - {"OXIDE_COMPARE_FLIGHTS"}:
+            with contextlib.redirect_stderr(io.StringIO()):
+                try:
+                    probes.expected_flights({k: v for k, v in flights.items() if k != key})
+                except SystemExit:
+                    rejected = True
+                else:
+                    rejected = False
+            check(f"opening flight requires {key}", rejected)
+        for mode, reported, turns, identities, accepted, *flight_count in (
+                ("all", 114, 114, None, True), ("all", 1, 114, None, False), ("all", 114, 1, None, False),
+                ("maps/default/canyon.msav", 1, 1, None, True),
+                ("maps/default/canyon.msav", 114, 1, None, False),
+                ("maps/default/canyon.msav", 1, 114, None, False),
+                ("all", 114, 114, 114, True), ("all", 114, 114, 113, False),
+                ("maps/default/canyon.msav", 1, 1, 114, False),
+                ("maps/default/canyon.msav", 1, 1, 1, True),
+                (flights["OXIDE_ACTIVE_CHECKPOINTS"], 1, 1, 1, True, 22295),
+                (flights["OXIDE_ACTIVE_CHECKPOINTS"], 1, 1, 1, False, 22294)):
+            os.environ["OXIDE_ACTIVE_CHECKPOINTS"] = mode
+            if flight_count:
+                os.environ.update(flights)
+            else:
+                os.environ.pop("OXIDE_COMPARE_FLIGHTS", None)
+            if identities is None:
+                os.environ.pop("OXIDE_OBSERVED_IDENTITIES", None)
+            else:
+                os.environ["OXIDE_OBSERVED_IDENTITIES"] = "recorded/identities"
+            expected = 114 if mode == "all" else 1
+            output = [subprocess.CompletedProcess([], 0, "1 passed; 0 failed", "")]
+            for count, simulated, matched, samples in (
+                    (expected, expected, expected, 22295),
+                    (reported, turns, identities, flight_count[0] if flight_count else None)):
+                message = f"OK active catalog build={build} maps={count} tiles=1\nchecked"
+                output.append(subprocess.CompletedProcess([], 0, message, ""))
+                clocks = f"OK catalog turns build={build} maps={simulated} ticks={simulated * 420} deployments=0"
+                if identities is not None:
+                    clocks += f" verifiedIdentities={matched}"
+                if flight_count:
+                    clocks += f" flightSamples={samples}"
+                output.append(subprocess.CompletedProcess([], 0, clocks, ""))
+            passed = True
+            with patch.object(subprocess, "run", side_effect=output), contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                try:
+                    probes.check_fixture(Path("desktop"), Path("."), "OXIDE_CATALOG_FIXTURES", [test],
+                                         "CheckCatalog", "checked", server=Path("server"), build=build)
+                except SystemExit:
+                    passed = False
+            check(f"active catalog {mode} saves {reported}, turns {turns}, identities {identities}", passed == accepted)
+
+
+def test_jar_shards() -> None:
+    """Replay only the registry. The JAR gate still runs every actual export."""
+    import contextlib
+    import io
+    import os
+    import zipfile
+    from collections import Counter
+    from types import SimpleNamespace
+
+    import compat_jar_probes as probes
+    from compatlib.probe_shards import CI_SHARDS, COST, MAP_PROBES, SECTOR_PARTS, fixture_shards
+
+    with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, OXIDE_PAIRED_EXPORTS=""):
+        jar = Path(tmp) / "catalog.zip"
+        with zipfile.ZipFile(jar, "w") as output:
+            for name in ("canyon", "fortress", "shattered"):
+                output.writestr(f"maps/default/{name}.msav", b"")
+        server = Path(tmp) / "server.jar"
+
+        def registry(shard, previous):
+            target = probes.target_from_file(REPO_ROOT / "compat/current.toml", "previous" if previous else "target")
+            args = SimpleNamespace(shard=shard, previous=previous)
+            with patch.object(probes, "check_fixture") as run, contextlib.redirect_stdout(io.StringIO()):
+                probes.check_fixtures(jar, target, args, server)
+            return [(c.args[4], tuple(c.args[3]), c.args[5], c.args[0], c.kwargs["server"],
+                     c.args[2], c.kwargs.get("readback_key")) for c in run.call_args_list]
+
+        paired = []
+        for previous in (False, True):
+            expected = registry(None, previous)
+            by_group = {s: registry(s, previous) for s in CI_SHARDS if s != "tables"}
+            combined = [probe for group in by_group.values() for probe in group]
+            names = [row[0] for row in expected]
+            profile = "previous" if previous else "current"
+            check(f"{profile} gate assigns every export and readback once", (
+                len(set(names)) == len(names) and all(by_group.values()) and
+                all(row[3:5] == (jar, server) for row in expected) and Counter(expected) == Counter(combined)
+            ))
+            check(f"{profile} sector replay options match the job",
+                  Counter(p for part in SECTOR_PARTS for p in registry(part, previous)) == Counter(by_group["sectors"]))
+            check(f"{profile} shard hints refer to registered comparisons",
+                  set(COST).union(MAP_PROBES).issubset(names))
+            paired.append({r[0]: (r[1], r[5]) for r in expected if r[0] in probes.PAIRED_EXPORTS})
+            check(f"{profile} paired exports exclude readbacks and JAR inputs",
+                  probes.PAIRED_EXPORTS <= {r[0] for r in expected if not r[-1] and not probes.needs_jar(r[0], r[5])})
+            check(f"{profile} shard placement ignores registration order",
+                  fixture_shards(names) == fixture_shards(reversed(names)))
+            with patch.dict(os.environ, OXIDE_PAIRED_EXPORTS=tmp):
+                staggered = {s: registry(s, previous) for s in by_group}
+                check(f"{profile} unsharded gate preserves declaration order", registry(None, previous) == expected)
+            for shard, original in by_group.items():
+                order = staggered[shard]
+                if previous and shard.startswith("fixtures-"):
+                    middle = len(original) // 2
+                    check(f"{shard} previous gate keeps its first replay and shifts every other input",
+                          order == [original[0], *original[middle:], *original[1:middle]] and
+                          Counter(order) == Counter(original))
+                else:
+                    check(f"{shard} {profile} gate preserves declaration order", order == original)
+        check("shared exports run the same Rust tests with the same output key", paired[0] == paired[1])
+
+
 def main() -> int:
     print("== compat self-tests ==")
     test_supported_clients()
+    test_smoke_cache()
+    test_paired_gates()
+    test_probe_jvm()
+    test_dual_exports()
+    test_jar_shards()
+    test_active_catalog()
+    test_transports()
     test_classifier()
     test_packets_shift()
     test_typeio_and_saves()

@@ -1,27 +1,58 @@
 //! Routers select a neighbor before deciding whether to send. A probe must
 //! never change a downstream conveyor, gate, core inventory or flow counter.
-use super::{construction::dynamic_at, data::BuildingData};
+mod gates;
+pub(crate) mod proximity;
+use super::{construction::project_at, data::BuildingData};
 use crate::{
     game::{arc_angle, building::transport, content::block_stats},
     network::{
         economy::{
-            accept_logistics_item_from, building_center, configured_item, conveyor_facing_edge,
-            offset_position, spec::can_receive, tile_relative_to,
+            accept_logistics_item_from, building_center, offset_position, spec::can_receive,
         },
         world::{core_team_at_position, ControlledUnit, DynamicTile, DynamicWorld},
     },
 };
+pub(super) use gates::Delivery;
+pub(crate) use gates::Selector;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Router {
     cycles: [u8; 22],
     input: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    proximity: Option<Vec<i32>>,
 }
 
 impl Router {
+    pub(crate) fn tracks(block: i16) -> bool {
+        matches!(block, 266 | 267) || crate::network::economy::is_liquid_router(block)
+    }
+
     pub(crate) fn valid(&self, block: i16) -> bool {
-        matches!(block, 266 | 267) && self.cycles.iter().all(|&n| n < 8)
+        Self::tracks(block)
+            && if matches!(block, 266 | 267) {
+                self.cycles.iter().all(|&n| n < 8)
+            } else {
+                self.cycles == [0; 22] && self.input.is_none()
+            }
+            && self.proximity.as_ref().is_none_or(|order| {
+                order.len() <= 4 * usize::from(block_stats(block).size)
+                    && order
+                        .iter()
+                        .enumerate()
+                        .all(|(i, p)| !order[..i].contains(p))
+            })
+    }
+    pub(crate) fn uninitialized(tile: &DynamicTile) -> bool {
+        if tile.block == 270 {
+            return !matches!(tile.building_data.as_deref(), Some(BuildingData::Unloader(u)) if u.proximity.is_some());
+        }
+        Self::tracks(tile.block)
+            && !matches!(
+                tile.building_data.as_deref(),
+                Some(BuildingData::Router(r)) if r.proximity.is_some()
+            )
     }
     fn on(t: &mut DynamicTile) -> &mut Self {
         let data = t
@@ -52,82 +83,20 @@ pub(crate) fn instant(block: i16) -> bool {
     block_stats(block).instant_transfer
 }
 
-/// Only an actual tie advances a side selector. A single open side and a
-/// successful straight transfer leave the corresponding bit unchanged.
-pub(crate) fn route(
-    world: &DynamicWorld,
-    t: &DynamicTile,
-    from: i32,
-    item: i16,
-    depth: u8,
-    send: bool,
-) -> bool {
-    let source = dynamic_at(world, from);
-    let prior = source.as_ref().is_some_and(|s| instant(s.block));
-    let edge = source
-        .as_ref()
-        .and_then(|s| conveyor_facing_edge(s, t.position))
-        .unwrap_or(from);
-    let Some(forward) = tile_relative_to(edge, t.position) else {
-        return false;
-    };
-    let gate = matches!(t.block, 268 | 269);
-    let axis = if gate { (forward + 2) % 4 } else { forward };
-    let straight = offset_position(t.position, forward);
-    let open = |p| {
-        if let Some(other) = dynamic_at(world, p) {
-            if prior && instant(other.block) || (gate && other.team != t.team) {
-                return false;
-            }
-        } else if core_team_at_position(world, p) != Some(t.team) {
-            return false;
-        }
-        can_receive(world, p, item, Some(t.position), depth)
-    };
-    let send_to = |p| {
-        if dynamic_at(world, p).is_some_and(|other| other.team != t.team) {
-            return false;
-        }
-        !send || accept_logistics_item_from(world, p, item, Some(t.position), depth)
-    };
-    let direct = if gate {
-        open(straight)
-    } else {
-        let selected = configured_item(&t.config) == Some(item);
-        if (selected != (t.block == 265)) == t.enabled {
-            return open(straight) && send_to(straight);
-        }
-        false
-    };
-    if direct && (t.block == 269) != t.enabled {
-        return send_to(straight);
-    }
-    let a = offset_position(t.position, (axis + 3) % 4);
-    let b = offset_position(t.position, (axis + 1) % 4);
-    let mask = 1 << axis;
-    let (to, tie) = match (open(a), open(b)) {
-        (false, false) => return direct && send_to(straight),
-        (true, false) => (a, false),
-        (false, true) => (b, false),
-        (true, true) => (if t.rotation & mask == 0 { a } else { b }, true),
-    };
-    if !send_to(to) {
-        return false;
-    }
-    if tie && send {
-        if let Some(mut live) = world
-            .tiles
-            .get_mut(&t.position)
-            .filter(|b| b.block == t.block && b.generation == t.generation)
-        {
-            live.rotation ^= mask;
-        }
-    }
-    true
+pub(in crate::network) fn edge_offsets(block: i16) -> impl ExactSizeIterator<Item = (i32, i32)> {
+    // Only the size determines a perimeter. Never cache its occupants or
+    // the router's proximity order, which can change in the same frame.
+    use std::sync::OnceLock;
+    type Ring = Vec<(i32, i32)>;
+    static RINGS: [OnceLock<Ring>; 256] = [const { OnceLock::new() }; 256];
+    let size = crate::game::content::block_size(block);
+    RINGS[usize::from(size)]
+        .get_or_init(|| sorted_edges(i32::from(size)))
+        .iter()
+        .copied()
 }
 
-pub(super) fn edge_offsets(block: i16) -> Vec<(i32, i32)> {
-    let size = i32::from(block_stats(block).size);
+fn sorted_edges(size: i32) -> Vec<(i32, i32)> {
     let bottom = -((size - 1) / 2);
     let top = size / 2;
     let mut offsets = Vec::with_capacity((4 * size) as usize);
@@ -140,38 +109,97 @@ pub(super) fn edge_offsets(block: i16) -> Vec<(i32, i32)> {
     offsets
 }
 
-/// Origins at the edge of a building. Preserve placement order where it
-/// exists. A map without generation numbers uses a stable angular order.
-pub(crate) fn neighbors(world: &DynamicWorld, t: &DynamicTile) -> Vec<(i32, i16)> {
+struct Contact {
+    generation: u64,
+    position: i32,
+    block: i16,
+    // First index in the perimeter. On a one-cell bridge this is also
+    // the cardinal direction of the touching cell, even at a corner.
+    edge: u8,
+}
+
+/// Deduplicate multi-tile buildings in the same order as the block perimeter.
+fn edge_buildings(world: &DynamicWorld, t: &DynamicTile) -> Vec<Contact> {
     let offsets = edge_offsets(t.block);
-    let mut orders = Vec::with_capacity(offsets.len());
-    for (x, y) in offsets {
+    let mut orders: Vec<Contact> = Vec::with_capacity(offsets.len());
+    for (edge, (x, y)) in offsets.enumerate() {
         let px = (t.position >> 16) + x;
         let py = i32::from(t.position as i16) + y;
         if !(0..world.width).contains(&px) || !(0..world.height).contains(&py) {
             continue;
         }
         let p = (px << 16) | py;
-        if let Some(other) = dynamic_at(world, p) {
-            if other.team == t.team
-                && other.block != 0
-                && !orders.iter().any(|&(_, k, _)| k == other.position)
-            {
-                orders.push((other.generation, other.position, other.block));
+        if let Some((team, generation, position, block)) = project_at(world, p, |other| {
+            (other.team, other.generation, other.position, other.block)
+        }) {
+            if team == t.team && block != 0 && !orders.iter().any(|q| q.position == position) {
+                orders.push(Contact {
+                    generation,
+                    position,
+                    block,
+                    edge: edge as u8,
+                });
             }
         } else if core_team_at_position(world, p) == Some(t.team) {
             let origin = super::construction::base_origin(world, p);
-            if !orders.iter().any(|&(_, k, _)| k == origin) {
-                orders.push((0, origin, 339));
+            if !orders.iter().any(|q| q.position == origin) {
+                orders.push(Contact {
+                    generation: 0,
+                    position: origin,
+                    block: 339,
+                    edge: edge as u8,
+                });
             }
         }
     }
-    orders.sort_by_key(|&(n, _, _)| n);
-    orders.into_iter().map(|(_, p, b)| (p, b)).collect()
+    orders
+}
+
+/// Only live adjacent origins are candidates. Saved proximity can influence
+/// their order but can never authorize delivery to an unrelated tile.
+fn ordered_contacts(world: &DynamicWorld, t: &DynamicTile) -> Vec<Contact> {
+    let mut orders = edge_buildings(world, t);
+    let contacts = crate::network::economy::heat::contacts::orders_outputs(t.block)
+        .then(|| world.strategy.heat.lock());
+    let proximity = match t.building_data.as_deref() {
+        Some(BuildingData::Router(r)) => r.proximity.as_deref().unwrap_or_default(),
+        Some(BuildingData::Unloader(u)) => u.proximity.as_deref().unwrap_or_default(),
+        _ => contacts
+            .as_ref()
+            .and_then(|c| c.peers(t))
+            .unwrap_or_default(),
+    };
+    orders.sort_by_key(|site| {
+        (
+            proximity
+                .iter()
+                .position(|&q| site.position == q)
+                .unwrap_or(usize::MAX),
+            site.generation,
+        )
+    });
+    orders
+}
+
+pub(crate) fn neighbors(world: &DynamicWorld, t: &DynamicTile) -> Vec<(i32, i16)> {
+    ordered_contacts(world, t)
+        .into_iter()
+        .map(|c| (c.position, c.block))
+        .collect()
+}
+
+/// A bridge rejects the *face* occupied by each incoming link. Return
+/// the touching cell for this test. Transfer code resolves its owner.
+pub(crate) fn bridge_outlets(world: &DynamicWorld, t: &DynamicTile) -> Vec<i32> {
+    debug_assert_eq!(crate::game::content::block_size(t.block), 1);
+    ordered_contacts(world, t)
+        .into_iter()
+        .map(|c| offset_position(t.position, c.edge))
+        .collect()
 }
 
 fn manual(world: &DynamicWorld, t: &DynamicTile) -> Option<Option<i32>> {
-    if t.block != 266 {
+    if !matches!(t.block, 266 | 267) {
         return None;
     }
     let p = world
@@ -186,18 +214,22 @@ fn manual(world: &DynamicWorld, t: &DynamicTile) -> Option<Option<i32>> {
     Some(Some(offset_position(t.position, dir)))
 }
 
+pub(crate) fn charge(t: &DynamicTile, dt: f32) -> f32 {
+    let spec = transport(t.block).expect("router stats");
+    t.transport_progress + (1. / spec.speed) * (dt * t.modifiers.time_scale)
+}
+
 pub(crate) fn advance(world: &DynamicWorld, t: DynamicTile, dt: f32) -> bool {
     let id = t.stored_item;
     if !t.enabled || t.stored_amount <= 0 || !(0..22).contains(&id) {
         return false;
     }
-    let spec = transport(t.block).expect("router stats");
-    let time = t.transport_progress + (1. / spec.speed) * (dt * t.modifiers.time_scale);
+    let time = charge(&t, dt);
     let mut next = None;
     let target = if let Some(p) = manual(world, &t) {
-        p.and_then(|p| dynamic_at(world, p))
-            .filter(|other| other.team == t.team)
-            .map(|other| (other.position, other.block))
+        p.and_then(|p| project_at(world, p, |other| (other.team, other.position, other.block)))
+            .filter(|&(team, _, _)| team == t.team)
+            .map(|(_, pos, block)| (pos, block))
     } else {
         let (start, src) = match t.building_data.as_deref() {
             Some(BuildingData::Router(r)) => (usize::from(r.cycles[id as usize]), r.input),

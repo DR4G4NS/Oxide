@@ -877,11 +877,8 @@ pub fn encode_accelerator_sync(
 }
 
 pub fn encode_message_sync(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io::Result<()> {
-    use crate::network::codec::Writes;
-    // MessageBuild.write / WorldMessageBuild.write: super + write.str(text).
     encode_simple_wall_sync(output, tile)?;
-    output.write_utf(tile.message.as_deref().unwrap_or(""))?;
-    Ok(())
+    super::logic_io::message::write(tile, output)
 }
 
 pub fn encode_switch_sync(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io::Result<()> {
@@ -894,7 +891,7 @@ pub fn encode_switch_sync(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io::
     Ok(())
 }
 
-/// BaseShieldBuild saves its power links and both visual state fields.
+/// The base shield synchronizes its current radius, including decay without power.
 pub fn encode_shield_sync(
     output: &mut Vec<u8>,
     tile: &DynamicTile,
@@ -902,24 +899,19 @@ pub fn encode_shield_sync(
 ) -> std::io::Result<()> {
     use crate::network::codec::Writes;
 
-    // BaseShieldBuild (255 shield-projector, 256 large-shield-projector)
-    // overrides write(): base + PowerModule + efficiency bytes, then
-    // `f smoothRadius` + `bool broken` (BaseShield.java write()).
-    // Missing those 5 bytes makes the official client consume the next
-    // snapshot's bytes as smoothRadius/broken, corrupting the batch
-    // ("Block ID mismatch"/"Missing entity", snapshots dropped).
-    let efficiency = power
+    let status = power
         .get(&tile.position)
         .copied()
-        .unwrap_or(0.0)
-        .clamp(0.0, 1.0);
+        .unwrap_or(tile.power_stored)
+        .clamp(0., 1.);
+    let energy = if tile.enabled { status } else { 0. };
+    let state = crate::network::combat::force::base::State::get(tile);
     super::base::header(output, tile, 2 | 8)?;
-    write_power_module(output, tile, efficiency)?;
-    super::base::finish(output, tile, (efficiency * 255.0) as u8, 255)?;
-    // BaseShieldBuild.write tail: smoothRadius converges to radius*efficiency.
-    let radius = if tile.block == 256 { 400.0 } else { 200.0 };
-    output.write_f(radius * efficiency)?;
-    output.write_bool(false)?; // broken
+    write_power_module(output, tile, status)?;
+    let efficiency = (energy * 255.) as u8;
+    super::base::finish(output, tile, efficiency, efficiency)?;
+    output.write_f(state.radius)?;
+    output.write_bool(state.broken)?;
     Ok(())
 }
 
@@ -1016,24 +1008,8 @@ pub fn encode_construct_build_sync(
     output: &mut Vec<u8>,
     tile: &DynamicTile,
 ) -> std::io::Result<()> {
-    use crate::network::codec::Writes;
-
     encode_simple_wall_sync(output, tile)?;
-    output.write_f(tile.production_progress.clamp(0.0, 1.0))?;
-    output.write_s(tile.stored_item.max(0))?;
-    output.write_s(i16::try_from(tile.stored_amount).unwrap_or(0))?;
-    if tile.payload_accum.is_empty() {
-        output.write_b(255)?;
-    } else {
-        let count = (tile.payload_accum.len() / 3).min(127);
-        output.write_b(u8::try_from(count).unwrap_or(0))?;
-        for chunk in tile.payload_accum.chunks(3).take(count) {
-            output.write_f(chunk.first().copied().unwrap_or(0.0))?;
-            output.write_f(chunk.get(1).copied().unwrap_or(0.0))?;
-            output.write_i(chunk.get(2).copied().unwrap_or(0.0) as i32)?;
-        }
-    }
-    Ok(())
+    tile.write_site_ledger(output)
 }
 
 pub fn encode_basic_modules_sync(
@@ -1151,7 +1127,17 @@ pub fn encode_basic_modules_sync_with_items(
             0.
         }
         // Unpowered liquid consumers cannot run without their input.
-        209 | 434 if !super::base::has_liquid_input(tile) => 0.,
+        198 | 209 => crate::network::economy::disposal::sample(tile).map_or_else(
+            || {
+                if tile.block == 209 && !super::base::has_liquid_input(tile) {
+                    0.
+                } else {
+                    efficiency
+                }
+            },
+            |(_, active)| active,
+        ),
+        434 if !super::base::has_liquid_input(tile) => 0.,
         426..=428 => super::landing::sample(tile, efficiency),
         323 | 324 => f32::from(super::base::generator_running(tile)),
         404..=407 => super::payload::Motion::get(tile).sample.unwrap_or(0.),
@@ -1292,12 +1278,18 @@ fn unit_block_snapshot_efficiency(
     }
     let ready = if let Some(world) = world {
         unit_block_consumption_ready(
+            Some(world),
             tile,
             &world.wave_rules.read(),
-            *world.game_state.simulation_time.read(),
+            world.game_state.simulation_time.tick(),
         )
     } else {
-        unit_block_consumption_ready(tile, &crate::network::units::WaveRules::default(), 0.0)
+        unit_block_consumption_ready(
+            None,
+            tile,
+            &crate::network::units::WaveRules::default(),
+            0.0,
+        )
     };
     if ready {
         power_status
@@ -1419,7 +1411,7 @@ pub fn write_liquid_module(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io:
 
     if (matches!(
         tile.block,
-        200 | 201 | 249 | 281 | 283..=285 | 295 | 329 | 331 | 335 | 336 | 382 | 383 | 389..=392 | 427 | 428
+        200 | 201 | 249 | 281 | 283..=285 | 295 | 329 | 331 | 335 | 336 | 382 | 383 | 389..=392 | 414 | 427 | 428
     ) || crate::game::turrets::turret(tile.block).is_some()
         || crate::network::economy::crafting::handles(tile.block)
         || crate::network::economy::generators::handles(tile.block)
@@ -1445,7 +1437,7 @@ pub fn write_liquid_module(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io:
     }
     // A transport block can switch to another liquid with up to 0.2
     // units of the previous one still present. Save every occupied slot.
-    if matches!(tile.block,286..=294|296..=301) {
+    if matches!(tile.block,286..=294|296..=301|408|409) {
         liquids.extend(
             tile.liquid_inventory
                 .iter()
@@ -1667,7 +1659,14 @@ pub fn encode_battery_sync(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io:
         output.write_i(link)?;
     }
     output.write_f(status)?;
-    super::base::finish(output, tile, 255, 255)?;
+    // Beam nodes update every turn. Passive batteries only update their
+    // efficiency while carried, independently of their stored charge.
+    let [efficiency, optional] = if matches!(tile.block, 306 | 307) {
+        tile.modifiers.storage_efficiency
+    } else {
+        [255; 2]
+    };
+    super::base::finish(output, tile, efficiency, optional)?;
     Ok(())
 }
 

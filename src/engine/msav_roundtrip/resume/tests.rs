@@ -1,3 +1,6 @@
+mod activity;
+mod duplicates;
+mod movement;
 use super::*;
 use crate::{
     console::command::ServerCommand,
@@ -70,7 +73,7 @@ fn check(w: &DynamicWorld, updated: bool) {
         if updated { 76.125 } else { 245.25 }
     );
     assert_eq!(
-        *state.simulation_time.read(),
+        state.simulation_time.tick(),
         if updated { 1257.25 } else { 1061.75 }
     );
     assert_eq!(*state.mode.read(), GameMode::Sandbox);
@@ -152,6 +155,46 @@ fn native_resume_publishes_a_valid_match_and_leaves_a_live_game_alone_on_invalid
 }
 
 #[test]
+fn native_load_and_rotation_keep_process_time_separate_from_the_round_tick() {
+    use crate::network::wire::{bootstrap::host_map, persistence::tile_tests::restarted};
+
+    let data = archived();
+    let w = load_msav_world(&data, &format!("oxide-clock-test-{}", std::process::id())).unwrap();
+    let time = w.game_state.simulation_time.clone();
+    let store = WorldStore::new(Arc::into_inner(w).unwrap());
+    let peers = DashMap::new();
+    assert_eq!(time.tick(), 1061.75);
+    assert_eq!(time.snapshot().timers, 0.);
+    for _ in 0..375 {
+        assert_eq!(time.advance(7.), 4.);
+    }
+    time.advance(0.125);
+    let before = time.snapshot();
+    assert_eq!(before.timers, 1500.125);
+    assert_eq!(before.tick, 3686.875);
+
+    // A rejected native save must leave both clocks untouched.
+    assert!(resume_match(&store, &peers, vec![0], "invalid", None).is_err());
+    assert_eq!(time.snapshot(), before);
+    resume_match(&store, &peers, data.clone(), "valid", None).unwrap();
+    assert_eq!(time.tick(), 1061.75);
+    assert_eq!(time.snapshot().timers, before.timers);
+    let current = store.load();
+    let clock = current.game_state.simulation_time.snapshot();
+    assert_eq!(clock, time.snapshot());
+    let boot = restarted(&current, "timer-checkpoint", &data);
+    assert_eq!(boot.game_state.simulation_time.snapshot(), clock);
+    host_map(&store, &peers, "maze", "survival", None).unwrap();
+    assert_eq!(time.tick(), 0.);
+    assert_eq!(time.snapshot().timers, before.timers);
+    assert_eq!(
+        store.load().game_state.simulation_time.snapshot(),
+        time.snapshot()
+    );
+    std::fs::remove_file(&store.load().save_path).unwrap();
+}
+
+#[test]
 fn native_stock_above_capacity_survives_a_deposit_and_a_complete_checkpoint() {
     use crate::network::core_inventory::{
         core_item_capacity, deposit_core_items, normalize_loaded_inventories,
@@ -165,10 +208,9 @@ fn native_stock_above_capacity_survives_a_deposit_and_a_complete_checkpoint() {
     assert!((1..excess).contains(&capacity));
     for incinerate in [false, true] {
         loaded.wave_rules.write().core_incinerates = incinerate;
-        assert_eq!(
-            deposit_core_items(&loaded, 1, 0, 50),
-            if incinerate { 50 } else { 0 }
-        );
+        // Even with incineration, CoreBuild caps a stack offer at
+        // i32::MAX / 2. No call to handleStack may trim the imported stock.
+        assert_eq!(deposit_core_items(&loaded, 1, 0, 50), 0);
         assert_eq!(items_for_team(&loaded, 1)[0], excess);
     }
     normalize_loaded_inventories(&loaded, true);
@@ -178,4 +220,109 @@ fn native_stock_above_capacity_survives_a_deposit_and_a_complete_checkpoint() {
     assert_eq!(items_for_team(&resumed, 1)[0], excess);
     normalize_loaded_inventories(&resumed, false);
     assert_eq!(items_for_team(&resumed, 1)[0], capacity);
+}
+
+#[test]
+fn tick_tags_round_via_the_same_decimal_reader_as_logic_constants() {
+    // Accumulating two frames often puts the double clock exactly halfway
+    // between consecutive floats. The textual tag is not itself that tie.
+    let mut meta = NetworkMetadata {
+        rules: "{}".into(),
+        locales: "{}".into(),
+        tags: vec![
+            ("tick".into(), String::new()),
+            ("wavetime".into(), String::new()),
+        ],
+    };
+    let rules = WaveRules::default();
+    let mut out = Vec::new();
+    let mut sample = |tag: &str| {
+        meta.tags[0].1 = tag.into();
+        meta.tags[1].1 = tag.into();
+        let from_map = Round::read(&meta, &rules).map_or(f32::NAN, |v| {
+            assert_eq!(v.tick.to_bits(), v.countdown.to_bits());
+            v.tick
+        });
+        let decimal = crate::engine::arc_number::parse(tag).unwrap_or(f64::NAN);
+        crate::network::codec::Writes::write_utf(&mut out, tag).unwrap();
+        out.extend_from_slice(&from_map.to_be_bytes());
+        out.extend_from_slice(&decimal.to_be_bytes());
+        from_map
+    };
+    let original = sample("1.0899813771247864");
+    for i in 0..4096 {
+        let bits = 0x3f80_0000 + i * 50_003;
+        let a = f64::from(f32::from_bits(bits));
+        let b = f64::from(f32::from_bits(bits + 1));
+        sample(&((a + b) * 0.5).to_string());
+        sample(&(a * 0.123456789).to_string());
+    }
+    for s in [
+        "0",
+        "-0",
+        "0.0",
+        "-0.0",
+        ".1",
+        "1.",
+        "+3.75",
+        "2F",
+        "17.625f",
+        ".25e+3",
+        "3E-3",
+        "-.500",
+        "1.001e9",
+        "0.0000000000000000005",
+        "0.99999999999999999999",
+        "12.345678901234567890987654321",
+        "9007199254740993",
+        "9223372036854775807",
+        "9223372036854775808",
+        "1..5",
+        "1e",
+        "1e999",
+        "1e-400",
+        "1.2e3.4",
+        "n/a",
+        ".",
+        "0.12345678901234567890x",
+        " 12",
+        "23 ",
+        "",
+        "5.2e20",
+        "3.2e-40",
+        "４０１",
+        "+١.２٥e+２",
+        "𝟙",
+        "४२.৫৬f",
+        "0.12345678901234567٩0",
+        "0.123456789012345678٩",
+        "999999999999999999.０１２３４５６７８９",
+        "1e-२",
+        "-۰.۰",
+        "۰xFF",
+        "９223372036854775808",
+        "++.２",
+    ] {
+        sample(s);
+    }
+    if let Some(dir) = std::env::var_os("OXIDE_TIME_FIXTURES") {
+        std::fs::write(PathBuf::from(dir).join("decimal.bin"), out).unwrap();
+    }
+    assert_eq!(
+        original.to_bits(),
+        (1.0899813771247864_f64 as f32).to_bits()
+    );
+}
+
+#[test]
+fn checkpoint_keeps_subtick_values_without_decimal_drift() {
+    let times: Vec<_> = (0..4096)
+        .map(|tick| tick as f64 + 1.0899813771247864)
+        .collect();
+    let encoded = serde_json::to_vec(&times).unwrap();
+    let decoded: Vec<f64> = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(times.len(), decoded.len());
+    for (a, b) in times.into_iter().zip(decoded) {
+        assert_eq!(a.to_bits(), b.to_bits(), "tick={a} resumed={b}");
+    }
 }

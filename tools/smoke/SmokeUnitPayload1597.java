@@ -109,11 +109,12 @@ public final class SmokeUnitPayload1597 {
         Vars.world.tile(FX, FY).setBlock(AIR_CYCLE ? Blocks.airFactory : Blocks.groundFactory, Team.sharded, 0);
         if (AIR_CYCLE) Vars.world.tile(62, RY).setBlock(Blocks.multiplicativeReconstructor, Team.sharded, 0);
         if (SURVIVAL_CYCLE) {
+            checkArrival();
             Vars.world.tile(45, 88).setBlock(Blocks.laserDrill, Team.sharded, 0);
             for (int y = 90; y <= 100; y++) Vars.world.tile(45, y).setBlock(Blocks.plastaniumConveyor, Team.sharded, 1);
         }
 
-        Client client = new Client(32768, 32768, new ArcNetProvider.PacketSerializer());
+        Client client = new Client(16384, ArcNetProvider.clientReadBufferSize, new ArcNetProvider.PacketSerializer());
         CountDownLatch spawned = new CountDownLatch(1);
         CountDownLatch done = new CountDownLatch(SURVIVAL_CYCLE ? 5 : 3);
         AtomicBoolean confirmed = new AtomicBoolean();
@@ -358,6 +359,49 @@ public final class SmokeUnitPayload1597 {
         }
     }
 
+    private static boolean workingOrEntering(ReconstructorBuild build, boolean first) {
+        // Consumption reads the preceding update's upgrade decision. One
+        // snapshot can catch the incoming payload before power is requested.
+        return build.efficiency > 0f || (first && build.efficiency == 0f && build.progress == 0f
+            && !build.hasArrived() && build.payVector.x < 0f && build.payVector.y == 0f);
+    }
+
+    // Exercise the short entry window deterministically with the actual JAR.
+    // The live client's 200 ms polling interval normally skips this update.
+    private static void checkArrival() throws Exception {
+        var block = Blocks.additiveReconstructor;
+        var maker = (ReconstructorBuild)block.newBuilding().create(block, Team.sharded);
+        var copy = (ReconstructorBuild)block.newBuilding().create(block, Team.sharded);
+        maker.tile = copy.tile = Vars.world.tile(RX, RY);
+        maker.items.add(mindustry.content.Items.silicon, 40);
+        maker.items.add(mindustry.content.Items.graphite, 40);
+        var cargo = new mindustry.world.blocks.payloads.UnitPayload(UnitTypes.dagger.create(Team.sharded));
+        cargo.set(maker.x - 12f, maker.y, 0f);
+        maker.handlePayload(Vars.world.build(FX, FY), cargo);
+        float saved = arc.util.Time.delta;
+        try {
+            arc.util.Time.delta = 1f;
+            for (int tick = 1; tick <= 18; tick++) {
+                maker.power.status = 1f;
+                maker.updateConsumption();
+                maker.updateTile();
+                var data = new ByteArrayOutputStream();
+                maker.writeSync(arc.util.io.Writes.get(new java.io.DataOutputStream(data)));
+                var input = new DataInputStream(new ByteArrayInputStream(data.toByteArray()));
+                copy.readSync(Reads.get(input), copy.version());
+                if (input.available() != 0 || copy.payload == null || copy.payload.unit.type != UnitTypes.dagger
+                        || copy.efficiency != (tick == 1 ? 0f : 1f) || copy.progress != (tick == 18 ? 1f : 0f)
+                        || copy.hasArrived() != (tick == 18) || !workingOrEntering(copy, tick == 1)
+                        || tick == 1 && workingOrEntering(copy, false))
+                    throw new AssertionError("reference arrival tick=" + tick + " efficiency=" + copy.efficiency
+                        + " progress=" + copy.progress + " offset=" + copy.payVector);
+            }
+        } finally {
+            arc.util.Time.delta = saved;
+        }
+        System.out.println("SMOKE_OK reconstructor entry ticks=18 poweredFrom=2");
+    }
+
     private static void readSnapshot(
             BlockSnapshotCallPacket packet,
             AtomicBoolean factoryOk,
@@ -417,7 +461,8 @@ public final class SmokeUnitPayload1597 {
                 progressByTile.put(pos, second.progress);
             }
             if (pos == RECONSTRUCTOR && build instanceof ReconstructorBuild reconstructor) {
-                if (reconstructor.payload != null && absorbed.compareAndSet(false, true)) {
+                boolean first = reconstructor.payload != null && absorbed.compareAndSet(false, true);
+                if (first) {
                     lastProgress.set(reconstructor.progress);
                     done.countDown();
                 }
@@ -427,7 +472,9 @@ public final class SmokeUnitPayload1597 {
                     if (reconstructor.progress + 0.01f < previous) {
                         throw new AssertionError("reconstructor progress reset: " + previous + " -> " + reconstructor.progress);
                     }
-                    if (reconstructor.efficiency <= 0f) throw new AssertionError("loaded reconstructor lost snapshot efficiency");
+                    if (!workingOrEntering(reconstructor, first))
+                        throw new AssertionError("loaded reconstructor lost snapshot efficiency first=" + first
+                            + " progress=" + reconstructor.progress + " offset=" + reconstructor.payVector);
                     lastProgress.set(reconstructor.progress);
                 }
                 if (previous != null && previous >= 0f

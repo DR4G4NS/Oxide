@@ -17,6 +17,35 @@ use crate::state::weapons::{Armament, Command, Mount, ScheduledRound, ScheduledS
 
 type Point = (f32, f32);
 
+/// Control changes are visible between two simulation steps, including
+/// during a pause. Do not advance reload, targeting or any shot timers.
+pub(crate) fn accept_input(world: &DynamicWorld, id: i32, kind: i16, aim: Point, shooting: bool) {
+    let specs = weapon_mounts(kind);
+    if !specs.iter().any(|w| w.controllable) {
+        return;
+    }
+    let mut guns = world
+        .game_state
+        .extras
+        .weapons
+        .entry(id)
+        .or_insert_with(|| Armament::new(kind));
+    if guns.kind != kind {
+        *guns = Armament::new(kind);
+    }
+    for (gun, spec) in guns.mounts.iter_mut().zip(specs) {
+        if spec.controllable {
+            gun.command = Command {
+                aim,
+                shoot: shooting,
+                rotate: shooting,
+            };
+            gun.target = None;
+            gun.lock = None;
+        }
+    }
+}
+
 pub(super) fn translate(origin: Point, degrees: f32, x: f32, y: f32) -> Point {
     let a = degrees.to_radians();
     let (sin, cos) = (arc_sin(a), arc_cos(a));
@@ -80,6 +109,7 @@ impl Round {
                     velocity: (unit.velocity_x, unit.velocity_y),
                     multiplier: super::effective_unit_damage_multiplier(unit),
                     shooter: unit.missile_shooter,
+                    intent: unit.missile_intent,
                     position: unit.missile_source_position,
                     generation: unit.missile_source_generation,
                 }),
@@ -111,6 +141,49 @@ impl Round {
     }
 }
 
+/// A disconnect or a new core spawn can retire the session before
+/// its previous aircraft reaches the ground.
+pub(crate) fn release_pilot(world: &DynamicWorld, id: i32) {
+    if !world.has_falling_unit(id) {
+        remove(world, id);
+        world.weapon_aims.remove(&(false, id));
+    }
+}
+
+/// Removing a unit detaches its own continuous beams. The remaining
+/// lifetime is set even if the beam was about to expire.
+pub(crate) fn remove(world: &DynamicWorld, id: i32) {
+    let Some((_, armament)) = world.game_state.extras.weapons.remove(&id) else {
+        return;
+    };
+    // Delayed rounds are tied to this body, even if an identical unit
+    // receives the retired ID before the next scheduler pass.
+    if weapon_mounts(armament.kind)
+        .iter()
+        .any(|w| w.delay > 0. || w.shot_delay > 0.)
+    {
+        world
+            .game_state
+            .extras
+            .rounds
+            .lock()
+            .retain(|shot| !matches!(shot, ScheduledShot::Unit(r) if r.unit == id));
+    }
+    for (m, stats) in armament.mounts.iter().zip(weapon_mounts(armament.kind)) {
+        if !stats.continuous {
+            continue;
+        }
+        let Some(key) = m.continuous else { continue };
+        if let Some(mut p) = world
+            .projectiles
+            .get_mut(&key)
+            .filter(|p| p.shooter_id == id && p.source_position.is_none())
+        {
+            p.remaining_ticks = 10.;
+        }
+    }
+}
+
 pub(super) fn on_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUnit) {
     if !super::unit_can_shoot(unit) {
         return;
@@ -122,7 +195,9 @@ pub(super) fn on_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUn
             // mount. Its muzzle offset changes the fragment cone.
             let aim = unit
                 .missile_target
-                .and_then(|t| super::projectiles::weapon_target_position(world, t, unit.team))
+                .and_then(|t| {
+                    super::targeting::resolve_lock(world, unit.team, t).map(|aim| aim.point)
+                })
                 .unwrap_or_default();
             Round {
                 aim,
@@ -289,6 +364,29 @@ fn rounds(id: i32, m: &mut Mount, w: &MountStats, mut emit: impl FnMut(Scheduled
     }
 }
 
+/// Only a callback that this weapon can emit may survive a restart.
+/// An elapsed delay can be shorter than the original shot delay.
+pub(super) fn valid_round(saved: &ScheduledRound) -> bool {
+    let Some(w) = weapon_mounts(saved.kind).get(usize::from(saved.mount)) else {
+        return false;
+    };
+    (0..i32::from(w.barrels.max(1))).any(|barrel| {
+        let mut m = Mount {
+            barrel,
+            ..Mount::default()
+        };
+        let mut found = false;
+        rounds(saved.unit, &mut m, w, |r| {
+            found |= saved.delay > 0.
+                && saved.delay <= r.delay
+                && saved.helix == r.helix
+                && saved.offset == r.offset
+                && saved.spread == r.spread;
+        });
+        found
+    })
+}
+
 fn fire(
     world: &DynamicWorld,
     out: &dyn FrameEmit,
@@ -370,6 +468,7 @@ pub(crate) fn advance_scheduled(world: &DynamicWorld, out: &dyn FrameEmit, delta
                 .get(&r.unit)
                 .map(|u| u.clone())
                 .or_else(|| super::avatar::body(world, r.unit))
+                .or_else(|| world.observed_fall(r.unit).map(|(body, _)| body))
                 .filter(|u| u.unit_type == r.kind)
             else {
                 continue;
@@ -439,18 +538,46 @@ pub(crate) fn update(
     command: Command,
     delta: f32,
 ) -> bool {
-    let heal = repair::update(world, out, unit, Some(command), delta);
-    heal | update_with(
-        world,
-        out,
-        unit,
-        delta,
-        (unit.velocity_x, unit.velocity_y),
-        |_, m| {
-            m.idle = 0.0;
-            command
-        },
-    )
+    let heal = repair::update(world, unit, Some(command), delta);
+    heal | update_with(world, out, unit, delta, Shooter::Player, |_, m| {
+        m.idle = 0.0;
+        command
+    })
+}
+
+/// A remote player supplies a velocity. A controller on this server
+/// uses the length of its last physics step, including slides and pushes.
+#[derive(Clone, Copy)]
+pub(super) enum Shooter {
+    Player,
+    Local,
+}
+
+impl Shooter {
+    fn speed(self, world: &DynamicWorld, unit: &EnemyUnit, delta: f32) -> f32 {
+        let ((x, y), elapsed) = match self {
+            Self::Player => ((unit.velocity_x, unit.velocity_y), 1.),
+            Self::Local if delta > 0. => (
+                crate::network::units::collision::displacement(world, unit.id),
+                delta,
+            ),
+            Self::Local => return 0.,
+        };
+        (x * x + y * y).sqrt() / elapsed
+    }
+}
+
+/// A killed aircraft stops steering and acquiring new AI targets. The
+/// physical weapons continue to act on their last command until impact.
+pub(super) fn descending(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUnit, delta: f32) {
+    if world.game_state.extras.weapons.contains_key(&unit.id)
+        || weapon_mounts(unit.unit_type)
+            .iter()
+            .any(|w| w.point_defense || (w.no_attack && controlled(w)))
+    {
+        repair::descending(world, unit, delta);
+        update_with(world, out, unit, delta, Shooter::Local, |_, m| m.command);
+    }
 }
 
 pub(super) fn update_with(
@@ -458,10 +585,10 @@ pub(super) fn update_with(
     out: &dyn FrameEmit,
     unit: &EnemyUnit,
     delta: f32,
-    velocity: (f32, f32),
+    shooter: Shooter,
     mut command_for: impl FnMut(&MountStats, &mut Mount) -> Command,
 ) -> bool {
-    use crate::network::units::StatusContainer;
+    use crate::network::units::apply_status_in_world;
     super::abilities::before_mounts(world, out, unit, delta);
     let weapons = weapon_mounts(unit.unit_type);
     if weapons.is_empty() {
@@ -474,6 +601,7 @@ pub(super) fn update_with(
         .map(|s| s.clone())
         .unwrap_or_else(|| Armament::new(unit.unit_type));
     let mut changed = false;
+    let mut measured = None;
     for w in weapons {
         if w.point_defense {
             if let Some(frame) = world.game_state.extras.bullet_frame.lock().as_mut() {
@@ -488,7 +616,11 @@ pub(super) fn update_with(
         let i = usize::from(w.index);
         let m = &mut state.mounts[i];
         let command = command_for(w, m);
-        let speed = (velocity.0 * velocity.0 + velocity.1 * velocity.1).sqrt();
+        let speed = if w.min_shoot_velocity > 0. || w.max_shoot_velocity >= 0. {
+            *measured.get_or_insert_with(|| shooter.speed(world, unit, delta))
+        } else {
+            0.
+        };
         let ready = trigger(
             world,
             &mut state.mounts,
@@ -506,7 +638,7 @@ pub(super) fn update_with(
         }
         if w.shoot_status > 0 {
             if let Some(mut firing) = world.enemies.get_mut(&unit.id) {
-                firing.apply_status(w.shoot_status, w.shoot_status_duration);
+                apply_status_in_world(&mut *firing, world, w.shoot_status, w.shoot_status_duration);
             }
         }
         if w.delay > 0.0 {
@@ -529,7 +661,13 @@ pub(super) fn update_with(
             }
         }
     }
-    if world.enemies.contains_key(&unit.id) || world.players.contains_key(&unit.id) {
+    // A native read can resume an AI on a descending aircraft. It is
+    // absent from the normal targeting table but owns its group slot
+    // and its mount timers until impact.
+    if world.enemies.contains_key(&unit.id)
+        || world.players.contains_key(&unit.id)
+        || (unit.health <= 0. && world.unit_group_order.lock().contains(&unit.id))
+    {
         states.insert(unit.id, state);
     }
     changed

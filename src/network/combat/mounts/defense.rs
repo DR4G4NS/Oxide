@@ -95,7 +95,7 @@ pub(super) fn advance_mount(
 
 pub fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
     let ids: Vec<_> = world
-        .active_unit_ids()
+        .updating_unit_ids()
         .into_iter()
         .filter(|id| {
             world

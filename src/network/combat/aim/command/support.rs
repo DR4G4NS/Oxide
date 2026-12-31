@@ -115,6 +115,49 @@ pub(crate) fn retreat(
     false
 }
 
+/// A CommandAI delegates repair, rebuilding and assistance to another
+/// controller. Only a change of command constructs that controller and
+/// initializes its two intervals. The mounts stay on the unit.
+pub(crate) fn work_command(world: &DynamicWorld, u: &EnemyUnit, command: u8) {
+    let weapons = &world.game_state.extras.weapons;
+    if !(1..=3).contains(&command) {
+        if unit_stats(u.unit_type).is_none_or(|s| s.commands & 0b1110 == 0) {
+            return;
+        }
+        if let Some(mut state) = weapons.get_mut(&u.id) {
+            state.work_command = None;
+        }
+        return;
+    }
+    if weapons
+        .get(&u.id)
+        .is_some_and(|w| w.work_command == Some(command))
+    {
+        return;
+    }
+    let now = *world.game_state.simulation_time.read();
+    let (phase, secondary) = crate::network::units::controller_intervals(world);
+    if matches!(command, 2 | 3) {
+        crate::network::simulation::units::builder::delegate(world, u, command, now - secondary);
+    }
+    let mut w = weapons
+        .entry(u.id)
+        .or_insert_with(|| crate::state::weapons::Armament::new(u.unit_type));
+    w.work_command = Some(command);
+    // A fresh BuilderAI does not inherit the old delegate's flight target.
+    if matches!(command, 2 | 3) {
+        w.guidance = Default::default();
+    }
+    w.tracking = Tracking {
+        scan_time: now - phase,
+        ..Default::default()
+    };
+    w.support = Support {
+        scan_time: now - phase,
+        ..Default::default()
+    };
+}
+
 /// A repair order uses a single acquisition timer. The damaged-tile
 /// search resets it before the ordinary combat scan could become due.
 /// The target point survives healing and removal up to the next scan.
@@ -125,59 +168,107 @@ pub(crate) fn repair(
     order: &UnitOrder,
     dt: f32,
 ) -> bool {
-    let Some(stats) = unit_stats(snapshot.unit_type) else {
+    let mut u = snapshot.clone();
+    waypoint::begin(world, out, &mut u, dt);
+    let active = repair_work(world, out, &mut u, order, dt, false);
+    active
+        || (u.x, u.y, u.velocity_x, u.velocity_y)
+            != (
+                snapshot.x,
+                snapshot.y,
+                snapshot.velocity_x,
+                snapshot.velocity_y,
+            )
+}
+
+pub(super) fn repair_work(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    u: &mut EnemyUnit,
+    order: &UnitOrder,
+    dt: f32,
+    descending: bool,
+) -> bool {
+    let Some(stats) = unit_stats(u.unit_type) else {
         return false;
     };
     let weapons = &world.game_state.extras.weapons;
     let mut state = weapons
-        .get(&snapshot.id)
-        .filter(|w| w.kind == snapshot.unit_type)
+        .get(&u.id)
+        .filter(|w| w.kind == u.unit_type)
         .map(|w| w.support)
         .unwrap_or_default();
-    let mut u = snapshot.clone();
-    waypoint::begin(world, out, &mut u, dt);
     let now = *world.game_state.simulation_time.read();
     if due(&mut state.scan_time, now, 15.) {
-        state.goal = repair_site(world, &u);
+        state.goal = repair_site(world, u);
     }
     let hold = order.stances & (1 << 6) != 0;
     let mut aim = None;
     if let Some((x, y)) = state.goal {
         state.retreat = 0.;
         if within(u.x, u.y, x, y, stats.range) {
-            let point = super::super::pointer(&u, (x, y));
+            let point = super::super::pointer(u, (x, y));
             world.weapon_aims.insert((false, u.id), point);
             aim = Some(point);
         }
         if !hold {
             let radius = stats.range * 0.65;
             if stats.circle_target {
-                attack_circle(world, &mut u, Target::position(x, y), &mut false, dt);
+                attack_circle(world, u, Target::position(x, y), &mut false, dt);
             } else if !within(u.x, u.y, x, y, radius) {
-                steering::approach(world, &mut u, (x, y), radius, 100., true, dt);
+                steering::approach(world, u, (x, y), radius, 100., true, dt);
             }
         }
         if !stats.circle_target {
             let rotation = arc_angle(x - u.x, y - u.y);
-            steering::look(&mut u, rotation, dt);
+            steering::look(u, rotation, dt);
         }
     } else {
         state.idle += dt;
         if hold {
             state.retreat = 0.;
         } else {
-            retreat(world, &mut u, &mut state, now, dt, false);
+            retreat(world, u, &mut state, now, dt, false);
         }
     }
-    waypoint::commit(world, &u);
-    let fired = mounts::update_with(world, out, &u, dt, velocity(world, u.id, dt), |w, m| {
+    if !descending {
+        waypoint::commit(world, u);
+    }
+    // With no damaged building, RepairAI still lets existing weapon
+    // targets update the aim before it releases the firing trigger.
+    let mut prior_aim = None;
+    let fired = mounts::update_with(world, out, u, dt, mounts::Shooter::Local, |w, m| {
+        let inherited =
+            if state.goal.is_none() && w.ai_controllable && !w.no_attack && !stats.single_target {
+                let axis = mounts::axis(u, w);
+                let sight = m
+                    .lock
+                    .and_then(|lock| Sight::get(world, u.team, lock, dt))
+                    .filter(|s| s.target.within(axis, w.range));
+                m.lock = sight.map(|s| s.lock);
+                let other = retained(world, u.team, m, axis, w.range, dt, true);
+                sight.map(|s| s.target).or(other).map(|t| {
+                    super::super::predict_step(
+                        world.game_state.simulation_version,
+                        u,
+                        t,
+                        w.bullet,
+                        (velocity(world, u.id, dt), 1.),
+                    )
+                })
+            } else {
+                None
+            };
         let point = if let Some(p) = aim {
+            p
+        } else if let Some(p) = inherited {
+            prior_aim = Some(p);
             p
         } else if state.goal.is_none()
             && state.idle >= 300.
             && angle_distance(m.rotation, w.base_rotation) > 0.01
         {
-            let axis = mounts::axis(&u, w);
+            let axis = mounts::axis(u, w);
             let offset = crate::game::offset_degrees(u.rotation + w.base_rotation, 5.);
             (axis.0 + offset.0, axis.1 + offset.1)
         } else {
@@ -189,18 +280,13 @@ pub(crate) fn repair(
             rotate: aim.is_some(),
         }
     });
+    if let Some(p) = prior_aim {
+        world.weapon_aims.insert((false, u.id), p);
+    }
     if let Some(mut w) = weapons.get_mut(&u.id) {
         w.support = state;
     }
-    fired
-        || state.goal.is_some()
-        || (u.x, u.y, u.velocity_x, u.velocity_y)
-            != (
-                snapshot.x,
-                snapshot.y,
-                snapshot.velocity_x,
-                snapshot.velocity_y,
-            )
+    fired || state.goal.is_some()
 }
 
 /// Builders can track a hostile unit while working. Firing resumes when
@@ -210,6 +296,7 @@ pub(crate) struct Defense {
     view: EnemyUnit,
     main: Option<Sight>,
     tracking: Tracking,
+    can_fire: bool,
     scan: bool,
     dt: f32,
 }
@@ -220,13 +307,15 @@ impl Defense {
         u: &EnemyUnit,
         now: f32,
         dt: f32,
-        prebuild: bool,
+        automatic: bool,
     ) -> Self {
         let mut view = u.clone();
-        // PrebuildAI uses the default shooting predicate, even on a queued plan.
-        if prebuild {
-            view.build_plans.clear();
-        }
+        // Repair-only builders still acquire a main target. Only aiming
+        // and firing depend on BuilderAI.shouldShoot. PrebuildAI and
+        // MinerAI inherit the default predicate even with a queued plan.
+        let stats = unit_stats(u.unit_type).filter(|s| s.mounts != 0);
+        let can_fire =
+            automatic || (view.build_plans.is_empty() && stats.is_some_and(|s| s.can_attack));
         (view.velocity_x, view.velocity_y) = velocity(world, u.id, dt);
         let search = Search {
             world,
@@ -234,7 +323,7 @@ impl Defense {
             dt,
             attack: None,
             flying_ai: false,
-            building: !view.build_plans.is_empty(),
+            building: !can_fire,
         };
         let mut tracking = world
             .game_state
@@ -250,11 +339,10 @@ impl Defense {
         let interval = if tracking.main.is_some() { 90. } else { 40. };
         let scan = due(&mut tracking.scan_time, now, interval);
         let main = if scan {
-            unit_stats(u.unit_type)
-                .filter(|s| s.can_attack)
+            stats
                 .and_then(|s| search.choose((u.x, u.y), s.max_range, s.target_air, s.target_ground))
         } else {
-            search.recall(tracking.main)
+            search.recall_main(&mut tracking, now)
         };
         tracking.main = main.map(|v| v.lock);
         tracking.idle = if main.is_some() {
@@ -266,13 +354,14 @@ impl Defense {
             view,
             main,
             tracking,
+            can_fire,
             scan,
             dt,
         }
     }
 
     pub(crate) fn face(&self, u: &mut EnemyUnit) -> bool {
-        if let Some(t) = self.main.filter(|_| self.view.build_plans.is_empty()) {
+        if let Some(t) = self.main.filter(|_| self.can_fire) {
             let (x, y) = t.target.point;
             let heading = arc_angle(x - u.x, y - u.y);
             steering::look(u, heading, self.dt);
@@ -283,7 +372,7 @@ impl Defense {
     }
 
     pub(crate) fn fire(
-        self,
+        mut self,
         world: &DynamicWorld,
         out: &dyn FrameEmit,
         u: &EnemyUnit,
@@ -294,10 +383,10 @@ impl Defense {
             unit: &self.view,
             attack: None,
             flying_ai: false,
-            building: !self.view.build_plans.is_empty(),
+            building: !self.can_fire,
             dt: self.dt,
         };
-        let changed = search.fire(out, u, self.scan, self.main, hold, self.tracking.idle);
+        let changed = search.fire(out, u, self.scan, self.main, hold, &mut self.tracking);
         if let Some(mut w) = world.game_state.extras.weapons.get_mut(&u.id) {
             w.tracking = self.tracking;
         }

@@ -1,4 +1,7 @@
-//! Logic compiler: source text -> Program (LAssembler + LParser subset).
+//! Assembly of processor text and map scripts into executable instructions.
+
+mod fields;
+mod source;
 
 use super::executor::{
     ApplyStatusSpec, DrawSpec, DrawType, ExplosionSpec, Instr, LObject, LVar, LogicRule, RadarSort,
@@ -9,6 +12,7 @@ use super::ops::{
     liquid_id_from_name, team_id_from_token, try_item_id_from_name, Cond, FetchKind, LAccess,
     LookupKind, Op, TileLayer,
 };
+use crate::compat_target::SimulationVersion;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -31,12 +35,10 @@ pub struct Program {
     pub vars: Vec<LVar>,
     pub instructions: Vec<Instr>,
     /// Index of the @counter variable.
-    #[allow(dead_code)]
     pub counter_var: usize,
     /// Index of the @this variable (runtime-filled per tile).
     pub this_var: usize,
-    /// Index of the @unit variable (always null in phase 1).
-    #[allow(dead_code)]
+    /// Index of the @unit reference maintained by the binding instructions.
     pub unit_var: usize,
     /// Index of the @links variable (runtime-filled).
     pub links_var: usize,
@@ -108,18 +110,49 @@ impl Program {
     }
 }
 
-/// Compiler: source text -> Program (LAssembler + LParser subset).
+/// Compile standalone source, including aliases supported by older Oxide callers.
 pub fn compile(source: &str) -> Option<Arc<Program>> {
     compile_report(source).0
 }
 
-/// P0-7: compiles `source` and returns the program together with every
-/// structured diagnostic (unsupported statements and malformed arity with
-/// source line numbers). Strict callers reject programs with diagnostics
-/// instead of silently running a degraded program.
+/// Compile standalone source and return diagnostics with source line numbers.
 pub fn compile_report(source: &str) -> (Option<Arc<Program>>, Vec<String>) {
+    compile_processor(source, true, true)
+}
+
+/// A world-only statement in a regular processor occupies an invalid/no-op
+/// slot. A gated ClientData statement in a world processor can instead
+/// disappear during assembly. Labels have already been resolved at that point.
+pub(crate) fn compile_processor(
+    source: &str,
+    privileged: bool,
+    allow_logic_data: bool,
+) -> (Option<Arc<Program>>, Vec<String>) {
+    // Keep standalone callers that use numeric unit aliases and quoted
+    // block names. Installed processors use typed runtime operands.
     let mut asm = Assembler::new();
-    if asm.compile(source).is_none() {
+    asm.legacy_aliases = true;
+    assemble(asm, source, privileged, allow_logic_data)
+}
+
+pub(crate) fn compile_for(
+    source: &str,
+    privileged: bool,
+    allow_logic_data: bool,
+    version: SimulationVersion,
+) -> (Option<Arc<Program>>, Vec<String>) {
+    let mut asm = Assembler::new();
+    asm.version = version;
+    assemble(asm, source, privileged, allow_logic_data)
+}
+
+fn assemble(
+    mut asm: Assembler,
+    source: &str,
+    privileged: bool,
+    allow_logic_data: bool,
+) -> (Option<Arc<Program>>, Vec<String>) {
+    if asm.compile(source, privileged, allow_logic_data).is_none() {
         return (None, asm.diagnostics);
     }
     let program = match (
@@ -159,10 +192,12 @@ pub struct Assembler {
     ipt_var: Option<usize>,
     runtime_globals: Vec<(usize, RuntimeGlobal)>,
     warned: std::collections::HashSet<String>,
-    /// P0-7: structured diagnostics for statements that cannot be compiled
-    /// faithfully (unsupported names or malformed arity). Populated in
-    /// strict mode so callers can reject silently-degraded programs.
+    /// Compilation diagnostics are collected regardless of the host's
+    /// policy on rejecting unknown or malformed statements.
     pub(crate) diagnostics: Vec<String>,
+    privileged: bool,
+    legacy_aliases: bool,
+    version: SimulationVersion,
 }
 
 impl Assembler {
@@ -180,6 +215,9 @@ impl Assembler {
             runtime_globals: Vec::new(),
             warned: std::collections::HashSet::new(),
             diagnostics: Vec::new(),
+            privileged: true,
+            legacy_aliases: false,
+            version: SimulationVersion::Current,
         };
         // Standard constants (LAssembler constructor).
         asm.counter_var = Some(asm.put_var("@counter", false));
@@ -225,6 +263,38 @@ impl Assembler {
     /// `asm.var(symbol)`: constants, strings, numbers or named variables.
     fn var(&mut self, symbol: &str) -> usize {
         let symbol = symbol.trim();
+        if matches!(
+            symbol,
+            "@clientMusicPlaying"
+                | "@clientTeam"
+                | "@clientMobile"
+                | "@clientLocale"
+                | "@clientUnit"
+                | "@clientName"
+                | "@clientCurrentMusic"
+                | "@server"
+                | "@client"
+                | "@wait"
+        ) {
+            if !self.privileged
+                || matches!(
+                    symbol,
+                    "@clientLocale"
+                        | "@clientUnit"
+                        | "@clientName"
+                        | "@clientCurrentMusic"
+                        | "@wait"
+                )
+            {
+                return self.put_const_obj(symbol, LObject::Null);
+            }
+            if matches!(
+                symbol,
+                "@clientMusicPlaying" | "@clientTeam" | "@clientMobile"
+            ) {
+                return self.put_const_num(symbol, 0.);
+            }
+        }
         if symbol == "@queries" {
             return self.put_const_obj(symbol, LObject::Null);
         }
@@ -232,9 +302,12 @@ impl Assembler {
         if let Some(idx) = self.name_map.get(symbol) {
             return *idx;
         }
+        if let Some(field) = LAccess::global(symbol) {
+            return self.put_const_obj(symbol, LObject::Access(field));
+        }
         // string case
         if symbol.len() >= 2 && symbol.starts_with('"') && symbol.ends_with('"') {
-            let value = symbol[1..symbol.len() - 1].replace("\\n", "\n");
+            let value = symbol[1..symbol.len() - 1].to_string();
             let key = format!("___{value}");
             if let Some(idx) = self.name_map.get(&key) {
                 return *idx;
@@ -259,19 +332,18 @@ impl Assembler {
             }
             return idx;
         }
-        // GlobalVars registers Arc Align values used by `draw print` as
-        // constants. Keep these aliases numeric so ordinary source such as
-        // `draw print 0 0 @topLeft` does not allocate a writable variable.
+        // Only the prefixed Arc Align names are constants. Bare names can
+        // hold numbers or building references across instructions.
         let align = match cleaned.as_str() {
-            "@center" | "center" => Some(1.0),
-            "@top" | "top" => Some(2.0),
-            "@bottom" | "bottom" => Some(4.0),
-            "@left" | "left" => Some(8.0),
-            "@right" | "right" => Some(16.0),
-            "@topLeft" | "topLeft" => Some(10.0),
-            "@topRight" | "topRight" => Some(18.0),
-            "@bottomLeft" | "bottomLeft" => Some(12.0),
-            "@bottomRight" | "bottomRight" => Some(20.0),
+            "@center" => Some(1.0),
+            "@top" => Some(2.0),
+            "@bottom" => Some(4.0),
+            "@left" => Some(8.0),
+            "@right" => Some(16.0),
+            "@topLeft" => Some(10.0),
+            "@topRight" => Some(18.0),
+            "@bottomLeft" => Some(12.0),
+            "@bottomRight" => Some(20.0),
             _ => None,
         };
         if let Some(value) = align.or_else(|| parse_number(&cleaned)) {
@@ -280,18 +352,21 @@ impl Assembler {
         self.put_var(&cleaned, false)
     }
 
-    /// Team operand for `fetch`/`setblock`: official team content constants
-    /// (`@sharded` -> 1, Team.all ordinal) resolve to const numbers; any
-    /// other token is a runtime expression (numeric team ids are valid).
+    /// Installed processors keep Team objects distinct from numeric IDs.
     fn team_expr(&mut self, token: &str) -> Expr {
-        if let Some(team) = team_id_from_token(token) {
-            return Expr::Num(team);
+        if self.legacy_aliases {
+            if let Some(team) = team_id_from_token(token) {
+                return Expr::Num(team);
+            }
         }
         self.expr(&[token.to_string()])
     }
 
     /// Spawn type operand: resolves literal unit names to UnitType objects.
     fn unit_type_expr(&mut self, token: &str) -> Expr {
+        if !self.legacy_aliases {
+            return self.expr(&[token.to_owned()]);
+        }
         let token = token.trim();
         // Only registered @name content constants are UnitType objects.
         // `parse_unit_type` also accepts numeric console IDs, which must not
@@ -317,42 +392,45 @@ impl Assembler {
         Expr::Var(self.var(token))
     }
 
-    fn compile(&mut self, source: &str) -> Option<()> {
-        // Pass 1: collect labels.
-        for (line_index, raw) in source.lines().enumerate() {
-            let line = raw.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
+    fn compile(&mut self, source: &str, privileged: bool, allow_logic_data: bool) -> Option<()> {
+        self.privileged = privileged;
+        let statements = match source::read(source, &mut self.labels) {
+            Ok(lines) => lines,
+            Err(error) => {
+                self.diagnostics.push(error);
+                return None;
             }
-            let tokens = tokenize(line);
-            if tokens.is_empty() {
-                continue;
-            }
-            if tokens[0] == "label" && tokens.len() >= 2 {
-                let idx = self.instructions.len() as i32;
-                self.labels.insert(tokens[1].clone(), idx);
-            }
-            // Reserve an instruction slot per statement so labels align with
-            // the final instruction list.
-            self.instructions.push(Instr::NoOp);
-            let _ = line_index;
-        }
-        // Pass 2: rebuild with real instructions.
-        let mut built: Vec<Instr> = Vec::new();
-        for (line_index, raw) in source.lines().enumerate() {
-            let line = raw.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let tokens = tokenize(line);
-            if tokens.is_empty() {
-                continue;
-            }
+        };
+        let mut built = Vec::with_capacity(statements.len());
+        for source::Statement {
+            line: line_index,
+            mut tokens,
+        } in statements
+        {
             let statement_name = tokens[0].clone();
+            if let Some(layout) = fields::registered(&statement_name) {
+                if !privileged && layout.world {
+                    built.push(Instr::NoOp);
+                    continue;
+                }
+                if !self.legacy_aliases {
+                    layout.complete(&mut tokens);
+                }
+            }
+            if statement_name == "clientdata" {
+                if allow_logic_data {
+                    // This RPC travels from a client to NetServer. An
+                    // unmodified headless host has no channel handlers.
+                    // Consume the same instruction and reserve its variables.
+                    for token in tokens[1..].iter().take(3) {
+                        self.expr(std::slice::from_ref(token));
+                    }
+                    built.push(Instr::NoOp);
+                }
+                continue;
+            }
             let instr = self.build_statement(&tokens);
-            // P0-7: a statement that compiled to NoOp without being a
-            // structural no-op (label/end) is silent degradation. Record a
-            // located diagnostic so strict callers can reject it.
+            // Avoid diagnosing intentional no-ops on headless hosts.
             if matches!(instr, Instr::NoOp)
                 && !is_structural_or_client_noop(&statement_name)
                 && !self
@@ -375,29 +453,24 @@ impl Assembler {
 fn is_structural_or_client_noop(name: &str) -> bool {
     matches!(
         name,
-        "label"
-            | "end"
-            | "noop"
-            | "sync"
-            | "cutscene"
-            | "effect"
-            | "playsound"
-            | "playmusic"
-            | "clientdata"
+        "label" | "end" | "noop" | "sync" | "cutscene" | "effect" | "playsound" | "playmusic"
     )
 }
 
 impl Assembler {
     /// Resolves a jump target token: numeric instruction index or named label.
     fn resolve_label(&self, token: &str) -> i32 {
-        if let Some(index) = parse_i32(token) {
-            return index.clamp(0, self.instructions.len() as i32 - 1);
+        crate::engine::arc_number::index(token)
+            .or_else(|| self.labels.get(token).copied())
+            .unwrap_or(-1)
+    }
+
+    /// Bind all fixed fields, including ignored operands. Building the
+    /// typed instruction then reuses these variable indices.
+    fn reserve_operands(&mut self, args: &[String], n: usize) {
+        for arg in args.iter().take(n) {
+            self.expr(std::slice::from_ref(arg));
         }
-        self.labels
-            .get(token)
-            .copied()
-            .unwrap_or(0)
-            .clamp(0, self.instructions.len() as i32 - 1)
     }
 
     fn build_statement(&mut self, tokens: &[String]) -> Instr {
@@ -406,28 +479,32 @@ impl Assembler {
         match name {
             "set" => {
                 if args.len() >= 2 {
-                    let dest = self.var(&args[0]);
                     // 159.7 JAR: LogicIO.read assigns SetStatement.to =
                     // tokens[1] and SetStatement.from = tokens[2] only;
                     // extra tokens are ignored. `set a b + c` therefore
                     // stores the literal value token `b`, never an
                     // expression.
                     let expr = self.expr(&args[1..2]);
-                    return Instr::Set(dest, expr);
+                    return Instr::Set(self.var(&args[0]), expr);
                 }
                 Instr::NoOp
             }
             "op" => {
                 if args.len() >= 3 {
                     if let Some(op) = parse_op(&args[0]) {
-                        let dest = self.var(&args[1]);
-                        let a = self.expr(&args[2..]);
-                        if op.unary() && args.len() >= 3 {
-                            return Instr::Op(dest, op, a, None);
-                        }
-                        if args.len() >= 4 {
-                            let b = self.expr(&args[3..]);
-                            return Instr::Op(dest, op, a, Some(b));
+                        let a = self.expr(&args[2..3]);
+                        let b = args
+                            .get(3)
+                            .map(|token| self.expr(std::slice::from_ref(token)));
+                        // Both operand fields are bound before the destination,
+                        // even if this operation ignores its second argument.
+                        if op.unary() || b.is_some() {
+                            return Instr::Op(
+                                self.var(&args[1]),
+                                op,
+                                a,
+                                if op.unary() { None } else { b },
+                            );
                         }
                     }
                 }
@@ -453,18 +530,18 @@ impl Assembler {
             }
             "read" => {
                 if args.len() >= 3 {
-                    let dest = self.var(&args[0]);
                     let cell = self.expr(&args[1..2]);
                     let addr = self.expr(&args[2..]);
+                    let dest = self.var(&args[0]);
                     return Instr::Read(dest, cell, addr);
                 }
                 Instr::NoOp
             }
             "write" => {
                 if args.len() >= 3 {
-                    let value = self.expr(&args[0..1]);
                     let cell = self.expr(&args[1..2]);
                     let addr = self.expr(&args[2..]);
+                    let value = self.expr(&args[0..1]);
                     return Instr::Write(cell, addr, value);
                 }
                 Instr::NoOp
@@ -476,6 +553,9 @@ impl Assembler {
                         let a = self.expr(&args[2..3]);
                         let b = self.expr(&args[3..]);
                         return Instr::Jump(target, cond, a, b);
+                    }
+                    if !self.legacy_aliases {
+                        return Instr::NoOp;
                     }
                     // Expression condition form: jump <label> <a> <op> <b>
                     if let Some(cond) = parse_cond(&args[2]) {
@@ -511,9 +591,9 @@ impl Assembler {
             }
             "sensor" => {
                 if args.len() >= 3 {
-                    let dest = self.var(&args[0]);
                     let target = self.expr(&args[1..2]);
-                    if let Some(item) = LAccess::parse(&args[2]) {
+                    let dest = self.var(&args[0]);
+                    if let Some(item) = args[2].strip_prefix('@').and_then(LAccess::parse) {
                         return Instr::Sensor(dest, target, item);
                     }
                     return Instr::SensorContent(dest, target, self.expr(&args[2..3]));
@@ -610,6 +690,12 @@ impl Assembler {
             "control" => {
                 if args.len() >= 2 {
                     let ctrl = args[0].as_str();
+                    // An invalid enum never reaches the operand pass. A real
+                    // sensor name can be assembled even if it has no setter.
+                    if LAccess::parse(ctrl).and_then(LAccess::name) != Some(ctrl) {
+                        return Instr::NoOp;
+                    }
+                    self.reserve_operands(&args[1..], 5);
                     let target = self.expr(&args[1..2]);
                     match ctrl {
                         "enabled" => {
@@ -660,15 +746,16 @@ impl Assembler {
             }
             "ubind" => {
                 if !args.is_empty() {
-                    let name = args[0].trim_start_matches('@');
-                    if let Some(unit_type) = crate::network::units::parse_unit_type(name) {
-                        return Instr::Ubind(unit_type);
+                    if self.legacy_aliases {
+                        let name = args[0].trim_start_matches('@');
+                        if let Some(unit_type) = crate::network::units::parse_unit_type(name) {
+                            return Instr::Ubind(unit_type);
+                        }
                     }
-                    // Runtime operand (official UnitBindI evaluates
-                    // `type.obj()` when the instruction runs): a variable
-                    // holding a Unit object — a radar/fetch/ubind result —
-                    // binds that exact unit; anything else binds nothing.
-                    return Instr::UbindExpr(self.expr(&args[0..1]));
+                    return match self.expr(&args[0..1]) {
+                        Expr::UnitType(kind) => Instr::Ubind(kind),
+                        operand => Instr::UbindExpr(operand),
+                    };
                 }
                 self.warn_unsupported("ubind");
                 Instr::NoOp
@@ -679,6 +766,7 @@ impl Assembler {
                 }
                 let sub = args[0].as_str();
                 let rest = &args[1..];
+                self.reserve_operands(rest, 5);
                 match sub {
                     "move" if rest.len() >= 2 => {
                         let x = self.expr(&rest[0..1]);
@@ -738,14 +826,16 @@ impl Assembler {
                         let x = self.expr(&rest[0..1]);
                         let y = self.expr(&rest[1..2]);
                         let name = rest[2].trim_start_matches('@').trim_matches('"');
-                        let block =
-                            if let Some(id) = crate::game::block_names::block_id_from_name(name) {
-                                Some(Expr::Content(LObject::Block(id)))
-                            } else if !rest[2].starts_with(['@', '"']) {
-                                Some(self.expr(&rest[2..3]))
-                            } else {
-                                None
-                            };
+                        let block = if !self.legacy_aliases {
+                            Some(self.expr(&rest[2..3]))
+                        } else if let Some(id) = crate::game::block_names::block_id_from_name(name)
+                        {
+                            Some(Expr::Content(LObject::Block(id)))
+                        } else if !rest[2].starts_with(['@', '"']) {
+                            Some(self.expr(&rest[2..3]))
+                        } else {
+                            None
+                        };
                         if let Some(block) = block {
                             let rotation = self.expr(&rest[3..4]);
                             let config = if rest.len() >= 5 {
@@ -818,13 +908,13 @@ impl Assembler {
                 // Older Oxide programs put the source first.
                 // radar <from> <t1> <t2> <t3> <order> <sort> <output>
                 if args.len() >= 7 {
-                    let from = self.expr(&args[0..1]);
                     if let (Some(t1), Some(t2), Some(t3), Some(sort)) = (
                         RadarTarget::parse(&args[1]),
                         RadarTarget::parse(&args[2]),
                         RadarTarget::parse(&args[3]),
                         RadarSort::parse(&args[5]),
                     ) {
+                        let from = self.expr(&args[0..1]);
                         let order = self.expr(&args[4..5]);
                         let output = self.var(&args[6]);
                         return Instr::Radar(RadarSpec {
@@ -842,11 +932,15 @@ impl Assembler {
             "ulocate" => {
                 if args.len() >= 6 {
                     if let Some(kind) = UlocKind::parse(&args[0]) {
-                        // group is only meaningful for building/damaged finds;
-                        // real-world code writes `0` for spawn/core.
-                        let group = UlocGroup::parse(&args[1]).unwrap_or(UlocGroup::All);
+                        // The reader validates BlockFlag even on ore and spawn
+                        // instructions, before allocating any variables.
+                        let group = match UlocGroup::parse(&args[1]) {
+                            Some(group) => group,
+                            None if self.legacy_aliases => UlocGroup::All,
+                            None => return Instr::NoOp,
+                        };
                         let enemy = self.expr(&args[2..3]);
-                        let ore = (kind == UlocKind::Ore).then(|| self.expr(&args[3..4]));
+                        let ore = (kind == UlocKind::Ore).then_some(self.expr(&args[3..4]));
                         // The public grammar always carries an ore operand,
                         // even when its value is ignored by the search.
                         let (x, y, found, building) = if args.len() >= 8 {
@@ -894,9 +988,8 @@ impl Assembler {
             "message" => {
                 // JAR LogicIO: message <type> <duration> [outSuccess]
                 // (MessageType: notify/announce/toast/mission). Official
-                // FlushMessageI on a HEADLESS host sets outSuccess=1, clears
-                // the text buffer and returns — the dedicated server never
-                // sends announce/toast packets from logic (audit H19).
+                // The headless host consumes all messages. Mission also
+                // updates Rules, visible on the next world projection.
                 if !args.is_empty() {
                     if let Some(message_type) = MessageType::parse(&args[0]) {
                         let duration = if args.len() >= 2 {
@@ -924,6 +1017,18 @@ impl Assembler {
                         let index = self.expr(if legacy { &args[1..2] } else { &args[2..3] });
                         return Instr::Lookup(kind, index, result);
                     }
+                    // A registered ContentType can have an empty logic
+                    // table. Its instruction still binds both operands
+                    // and clears the destination on every execution.
+                    if include_str!("../game/content_counts.tsv")
+                        .lines()
+                        .skip(1)
+                        .any(|row| row.split('\t').nth(1) == Some(args[0].as_str()))
+                    {
+                        let result = self.var(&args[1]);
+                        self.expr(&args[2..3]);
+                        return Instr::Set(result, Expr::Content(LObject::Null));
+                    }
                 }
                 self.warn_unsupported("lookup");
                 Instr::NoOp
@@ -944,10 +1049,12 @@ impl Assembler {
                 } else {
                     Action::set(kind.unwrap_or("pos"))
                 };
-                let Some(action) = action else {
+                // makemarker uses a free string. An unregistered name
+                // still consumes operands but creates nothing at runtime.
+                if !make && action.is_none() {
                     self.warn_unsupported(name);
                     return Instr::NoOp;
-                };
+                }
                 let id = args
                     .get(1)
                     .map_or(Expr::Num(0.), |v| self.expr(std::slice::from_ref(v)));
@@ -1027,12 +1134,8 @@ impl Assembler {
                             .get(2)
                             .map(|token| self.team_expr(token))
                             .unwrap_or(Expr::Num(1.0)); // @sharded default
-                        let index = args
-                            .get(3)
-                            .map(|token| self.expr(std::slice::from_ref(token)))
-                            .unwrap_or(Expr::Num(0.0));
-                        // FetchStatement defaults its final operand to the
-                        // conveyor block. Quoted names are ordinary strings.
+                                                        // FetchStatement defaults its final operand to the
+                                                        // conveyor block. Quoted names are ordinary strings.
                         let extra = args.get(4).map_or_else(
                             || {
                                 Expr::Content(LObject::Block(
@@ -1042,6 +1145,10 @@ impl Assembler {
                             },
                             |t| self.expr(std::slice::from_ref(t)),
                         );
+                        let index = args
+                            .get(3)
+                            .map(|token| self.expr(std::slice::from_ref(token)))
+                            .unwrap_or(Expr::Num(0.0));
                         return Instr::Fetch(kind, result, team, index, extra);
                     }
                 }
@@ -1064,9 +1171,9 @@ impl Assembler {
                 // <x> <y>` — tile coordinates, privileged-only.
                 if args.len() >= 4 {
                     if let Some(layer) = TileLayer::parse(&args[0]) {
-                        let result = self.var(&args[1]);
                         let x = self.expr(&args[2..3]);
                         let y = self.expr(&args[3..4]);
+                        let result = self.var(&args[1]);
                         return Instr::GetBlock(layer, result, x, y);
                     }
                 }
@@ -1079,9 +1186,9 @@ impl Assembler {
                 // privileged-only.
                 if args.len() >= 6 {
                     if let Some(layer) = TileLayer::parse(&args[0]) {
-                        let block = self.expr(&args[1..2]);
                         let x = self.expr(&args[2..3]);
                         let y = self.expr(&args[3..4]);
+                        let block = self.expr(&args[1..2]);
                         let team = self.expr(&args[4..5]);
                         let rotation = self.expr(&args[5..6]);
                         return Instr::SetBlock(layer, block, x, y, team, rotation);
@@ -1211,11 +1318,21 @@ impl Assembler {
                 // Official LogicIO ApplyStatusStatement:
                 // status <clear> <effect> <unit> <duration>
                 if args.len() >= 3 {
-                    if let Some(clear) = parse_status_clear(&args[0]) {
-                        let effect = args[1]
-                            .trim_start_matches('@')
-                            .trim_matches('"')
-                            .to_string();
+                    let clear = if self.legacy_aliases {
+                        parse_status_clear(&args[0])
+                    } else {
+                        Some(args[0].eq_ignore_ascii_case("true"))
+                    };
+                    if let Some(clear) = clear {
+                        // Only 160.9 rewrites a legacy bare effect name.
+                        // In 160.5 it is still an ordinary variable.
+                        let legacy = (self.version == SimulationVersion::Current)
+                            .then(|| status_content(&format!("status-{}", args[1])))
+                            .flatten();
+                        let effect = legacy.map_or_else(
+                            || self.expr(&args[1..2]),
+                            |id| Expr::Content(LObject::Status(id)),
+                        );
                         let unit = self.expr(&args[2..3]);
                         let duration = if args.len() >= 4 {
                             self.expr(&args[3..4])
@@ -1236,9 +1353,9 @@ impl Assembler {
             "spawnwave" => {
                 // Official LogicIO SpawnWaveStatement: x y natural
                 if args.len() >= 3 {
+                    let natural = self.expr(&args[2..3]);
                     let x = self.expr(&args[0..1]);
                     let y = self.expr(&args[1..2]);
-                    let natural = self.expr(&args[2..3]);
                     return Instr::SpawnWave(natural, x, y);
                 }
                 self.warn_unsupported("spawnwave");
@@ -1249,12 +1366,18 @@ impl Assembler {
                 // setrule <rule> <value> [p1 p2 p3 p4]
                 if args.len() >= 2 {
                     if let Some(rule) = LogicRule::parse(&args[0]) {
-                        let value = if matches!(rule, LogicRule::Ban | LogicRule::Unban) {
-                            let name = args[1]
-                                .trim_start_matches('@')
-                                .trim_matches('"')
-                                .to_string();
-                            Expr::Str(name)
+                        let value = if self.legacy_aliases
+                            && matches!(rule, LogicRule::Ban | LogicRule::Unban)
+                        {
+                            // Standalone callers historically supplied bare or quoted names.
+                            let name = args[1].trim_start_matches('@').trim_matches('"');
+                            crate::network::units::parse_unit_type(name)
+                                .map(Expr::UnitType)
+                                .or_else(|| {
+                                    crate::game::block_names::block_id_from_name(name)
+                                        .map(|id| Expr::Content(LObject::Block(id)))
+                                })
+                                .unwrap_or_else(|| self.expr(&args[1..2]))
                         } else {
                             self.expr(&args[1..2])
                         };
@@ -1325,8 +1448,8 @@ impl Assembler {
             "weathersense" => {
                 // Official LogicIO WeatherSenseStatement field order: result, weather.
                 if args.len() >= 2 {
-                    let dest = self.var(&args[0]);
                     let weather = self.expr(&args[1..2]);
+                    let dest = self.var(&args[0]);
                     return Instr::WeatherSense(dest, weather);
                 }
                 self.warn_unsupported("weathersense");
@@ -1344,9 +1467,21 @@ impl Assembler {
             }
             "end" => Instr::End,
             "label" | "noop" => Instr::NoOp,
-            // Official LStatements that are client-visual or processor-local
-            // no-ops on a dedicated server (vanilla headless skips the FX).
-            "cutscene" | "effect" | "playsound" | "playmusic" | "clientdata" => Instr::NoOp,
+            // Headless skips presentation. Operand IDs still participate
+            // in SyncVariable, processor reads and the native save body.
+            "cutscene" | "effect" | "playsound" | "playmusic" => {
+                let (offset, count) = match name {
+                    "cutscene" => (1, 4),
+                    "effect" => (1, 5),
+                    "playsound" => (1, 7),
+                    _ => (0, 2),
+                };
+                self.reserve_operands(args.get(offset..).unwrap_or_default(), count);
+                if name == "effect" && args.len() < 6 {
+                    self.var("");
+                }
+                Instr::NoOp
+            }
             _ => {
                 self.warn_unsupported(name);
                 Instr::NoOp
@@ -1362,9 +1497,7 @@ impl Assembler {
 
     fn warn_unsupported(&mut self, name: &str) {
         if self.warned.insert(name.to_string()) {
-            log::warn!(
-                "logic: statement '{name}' is not supported yet (phase 1); compiled to NoOp"
-            );
+            log::warn!("Invalid logic instruction '{name}' compiled to NoOp");
         }
         // The located diagnostic is appended by the pass-2 NoOp detector.
     }
@@ -1417,7 +1550,7 @@ impl Assembler {
             return Expr::Bin(Op::Not, Box::new(Expr::Num(0.0)), Box::new(inner));
         }
         if token.len() >= 2 && token.starts_with('"') && token.ends_with('"') {
-            return Expr::Str(token[1..token.len() - 1].replace("\\n", "\n"));
+            return Expr::Str(token[1..token.len() - 1].to_string());
         }
         // Official GlobalVars constants (not allocated as user variables).
         match token.as_str() {
@@ -1431,11 +1564,11 @@ impl Assembler {
             "@liquidCount" => return Expr::Num(LookupKind::Liquid.count() as f64),
             "true" => return Expr::Num(1.0),
             "false" => return Expr::Num(0.0),
-            "@pi" | "π" => return Expr::Num(std::f64::consts::PI),
-            "@e" => return Expr::Num(std::f64::consts::E),
+            "@pi" | "π" => return Expr::Num(f64::from(std::f32::consts::PI)),
+            "@e" => return Expr::Num(f64::from(std::f32::consts::E)),
             // Mathf.degRad / Mathf.radDeg (GlobalVars.java:61-63).
-            "@degToRad" => return Expr::Num(std::f64::consts::PI / 180.0),
-            "@radToDeg" => return Expr::Num(180.0 / std::f64::consts::PI),
+            "@degToRad" => return Expr::Num(f64::from(std::f32::consts::PI / 180.)),
+            "@radToDeg" => return Expr::Num(f64::from(180. / std::f32::consts::PI)),
             _ => {}
         }
         if let Some(value) = parse_number(&token.replace(' ', "_")) {
@@ -1456,18 +1589,30 @@ impl Assembler {
                     return Expr::Content(LObject::Liquid(id));
                 }
                 if let Some(id) = crate::game::block_names::block_id_from_name(name) {
-                    return Expr::Content(LObject::Block(id));
+                    // LegacyBlock records remain in saves but have no global.
+                    if self.legacy_aliases || !(421..=425).contains(&id) {
+                        return Expr::Content(LObject::Block(id));
+                    }
                 }
             }
-            let name = token.trim().trim_start_matches('@').trim_matches('"');
-            if let Some(id) = crate::network::units::parse_unit_type(name) {
-                return Expr::UnitType(id);
-            }
-            if let Some(team) = crate::logic::ops::team_id_from_token(&token) {
-                return Expr::Team(team as u8);
-            }
-            if let Some(block_id) = crate::game::block_names::block_id_from_name(name) {
-                return Expr::Num(f64::from(block_id));
+            if let Some(name) = token.strip_prefix('@') {
+                use crate::game::unit_types::{
+                    unit_id_from_name, unit_name_from_id, unit_type_internal,
+                };
+                if let Some(id) = unit_id_from_name(name) {
+                    if self.legacy_aliases
+                        || (!unit_type_internal(id) && unit_name_from_id(id) == Some(name))
+                    {
+                        return Expr::UnitType(id);
+                    }
+                }
+                if let Some(team) = team_id_from_token(&token) {
+                    if self.legacy_aliases
+                        || (team < 6. && !name.bytes().any(|b| b.is_ascii_uppercase()))
+                    {
+                        return Expr::Team(team as u8);
+                    }
+                }
             }
         }
         let idx = self.var(&token);
@@ -1563,41 +1708,66 @@ fn parse_cond(token: &str) -> Option<Cond> {
     })
 }
 
-fn parse_number(token: &str) -> Option<f64> {
-    if token.is_empty() {
-        return None;
+fn color_literal(hex: &str) -> Option<f64> {
+    use crate::engine::arc_number::digit;
+
+    // Channels occupy exactly two UTF-16 units. An invalid pair gives
+    // zero for just that channel, even when it spans a surrogate pair.
+    let mut units = hex.encode_utf16();
+    let mut packed = 0u32;
+    for shift in [24, 16, 8, 0] {
+        let Some(first) = units.next() else {
+            return (shift == 0).then(|| f64::from_bits(u64::from(packed | 255)));
+        };
+        let second = units.next()?;
+        let channel = (|| {
+            let low = digit(char::from_u32(u32::from(second))?, 16)?;
+            Some(match char::from_u32(u32::from(first))? {
+                '+' => low,
+                '-' => low.wrapping_neg(),
+                high => digit(high, 16)? * 16 + low,
+            })
+        })()
+        .unwrap_or(0);
+        packed |= channel << shift;
     }
-    if let Some(rest) = token
-        .strip_prefix("0x")
-        .or_else(|| token.strip_prefix("+0x"))
-    {
-        if let Ok(v) = i64::from_str_radix(rest, 16) {
-            return Some(v as f64);
-        }
-    }
-    if let Some(rest) = token.strip_prefix("-0x") {
-        if let Ok(v) = i64::from_str_radix(rest, 16) {
-            return Some(-(v as f64));
-        }
-    }
-    if let Some(rest) = token
-        .strip_prefix("0b")
-        .or_else(|| token.strip_prefix("+0b"))
-    {
-        if let Ok(v) = i64::from_str_radix(rest, 2) {
-            return Some(v as f64);
-        }
-    }
-    if let Some(rest) = token.strip_prefix("-0b") {
-        if let Ok(v) = i64::from_str_radix(rest, 2) {
-            return Some(-(v as f64));
-        }
-    }
-    token.parse::<f64>().ok()
+    units
+        .next()
+        .is_none()
+        .then(|| f64::from_bits(u64::from(packed)))
 }
 
-fn parse_i32(token: &str) -> Option<i32> {
-    token.parse::<i32>().ok()
+fn parse_number(token: &str) -> Option<f64> {
+    if token.starts_with("@color") || token.starts_with("%[") {
+        return source::color(token);
+    }
+    if let Some(hex) = token.strip_prefix('%') {
+        return color_literal(hex);
+    }
+    let unsigned = token.strip_prefix(['+', '-']).unwrap_or(token);
+    for (prefix, shift) in [("0b", 1), ("0x", 4)] {
+        if let Some(body) = unsigned.strip_prefix(prefix) {
+            let significant = body.trim_start_matches('0');
+            if body.is_empty() || significant.chars().count() > 64 / shift {
+                return None;
+            }
+            let value = significant.chars().try_fold(0_u64, |value, c| {
+                let digit = crate::engine::arc_number::digit(c, 1 << shift)?;
+                Some((value << shift) | u64::from(digit))
+            })? as i64;
+            return Some(if token.starts_with('-') {
+                value.wrapping_neg()
+            } else {
+                value
+            } as f64);
+        }
+    }
+    let first = token.as_bytes().first()?;
+    if !matches!(first, b'0'..=b'9' | b'+' | b'-' | b'.') {
+        return None;
+    }
+    let value = crate::engine::arc_number::parse(token)?;
+    (!value.is_nan()).then_some(if value.is_finite() { value } else { 0. })
 }
 
 fn parse_status_clear(token: &str) -> Option<bool> {
@@ -1618,7 +1788,7 @@ fn parse_setprop_key(token: &str) -> Option<SetPropKey> {
     if let Some(status) = token.strip_prefix('@').and_then(status_content) {
         return Some(SetPropKey::Status(status));
     }
-    let name = token.trim().trim_start_matches('@').trim_matches('"');
+    let name = token.strip_prefix('@')?;
     if let Some(access) = LAccess::parse(name) {
         return Some(SetPropKey::Access(access));
     }
@@ -1629,40 +1799,4 @@ fn parse_setprop_key(token: &str) -> Option<SetPropKey> {
         return Some(SetPropKey::Liquid(liquid));
     }
     None
-}
-
-/// Splits a line into tokens, respecting double-quoted strings.
-fn tokenize(line: &str) -> Vec<String> {
-    let mut tokens = Vec::new();
-    let mut current = String::new();
-    let mut in_string = false;
-    for ch in line.chars() {
-        if in_string {
-            current.push(ch);
-            if ch == '"' {
-                in_string = false;
-                tokens.push(std::mem::take(&mut current));
-            }
-            continue;
-        }
-        match ch {
-            '"' => {
-                if !current.is_empty() {
-                    tokens.push(std::mem::take(&mut current));
-                }
-                current.push(ch);
-                in_string = true;
-            }
-            c if c.is_whitespace() => {
-                if !current.is_empty() {
-                    tokens.push(std::mem::take(&mut current));
-                }
-            }
-            c => current.push(c),
-        }
-    }
-    if !current.is_empty() {
-        tokens.push(current);
-    }
-    tokens
 }

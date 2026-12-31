@@ -11,6 +11,7 @@ import mindustry.content.Planets;
 import mindustry.core.*;
 import mindustry.entities.units.BuildPlan;
 import mindustry.game.Team;
+import mindustry.logic.LAccess;
 import mindustry.gen.*;
 import mindustry.io.TypeIO;
 import mindustry.net.Administration.Config;
@@ -23,8 +24,9 @@ import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
  * updates together, including the synchronized player and all mount bytes. */
 public final class CheckInputs {
     static int cases,ticks,accepted,equal,ignored,shots,during,quiet,finished;
+    static int nearSensors,playerSensors,headlessPings;
     static final int id=810;
-    static void receive(DataInputStream in,Player player,boolean breaking,Block block)throws Exception{
+    static void receive(DataInputStream in,Player player,boolean breaking,Block block,boolean near)throws Exception{
         int seq=in.readInt(),who=in.readInt();
         boolean dead=in.readBoolean();
         float x=in.readFloat(),y=in.readFloat(),mx=in.readFloat(),my=in.readFloat();
@@ -36,9 +38,11 @@ public final class CheckInputs {
         int prior=player.con.lastReceivedClientSnapshot;
         player.con.lastReceivedClientTime=Time.millis()-3000;
         NetServer.clientSnapshot(player,seq,who,dead,x,y,mx,my,angle,base,vx,vy,null,
-            boost,fire,chat,build,selected<0?null:Vars.content.block(selected),rotation,plans,0,0,64,64);
+            boost,fire,chat,build,selected<0?null:Vars.content.block(selected),rotation,plans,in.readFloat(),in.readFloat(),in.readFloat(),in.readFloat());
         player.unit().snapSync();
-        if(player.con.lastReceivedClientSnapshot==seq){
+        if(near){
+            if(player.con.lastReceivedClientSnapshot!=seq || who==id)throw new AssertionError("mismatched unit did not update aim");
+        }else if(player.con.lastReceivedClientSnapshot==seq){
             accepted++;
             if(seq==prior)equal++;
             if(who!=id || dead)ignored++;
@@ -71,6 +75,8 @@ public final class CheckInputs {
         Vars.state.rules.env=Vars.state.rules.planet.defaultEnv;
         Vars.indexer=new BlockIndexer();
         for(int y=0;y<144;y++)for(int x=0;x<144;x++)Vars.world.tiles.set(x,y,new Tile(x,y,33,0,0));
+        if(kind==30)for(int y=53;y<=59;y++)for(int x=57;x<=63;x++)
+            Vars.world.tiles.set(x,y,new Tile(x,y,22,0,0));
         var team=Team.sharded;
         var cell=Vars.world.tile(72,59);
         var base=Vars.world.tile(20,20);
@@ -106,13 +112,26 @@ public final class CheckInputs {
             Time.update();
             Vars.state.updateId++;
             boolean sample=in.readBoolean();
-            if(sample)receive(in,p,breaking,target);
+            if(sample)receive(in,p,breaking,target,false);
             if(!unit.isRemote())throw new AssertionError("expected a remote player");
             p.x=unit.x;
             p.y=unit.y;
             unit.update();
+            if(unit.dead)throw new AssertionError(CheckForce.label+" unexpectedly lost pilot");
             var site=cell.build instanceof ConstructBuild b?b:null;
             CheckForce.same("sequence",in.readInt(),p.con.lastReceivedClientSnapshot);
+            for(var key:new LAccess[]{LAccess.cameraX,LAccess.cameraY,LAccess.cameraWidth,LAccess.cameraHeight,
+                    LAccess.selectedRotation,LAccess.shootX,LAccess.shootY,LAccess.shooting,LAccess.buildX,LAccess.buildY,
+                    LAccess.controlled,LAccess.boosting,LAccess.mining}){
+                playerSensors++;
+                CheckForce.same(key.name(),in.readFloat(),(float)unit.sense(key));
+            }
+            for(var key:new LAccess[]{LAccess.selectedBlock,LAccess.building,LAccess.breaking}){
+                Object object=unit.senseObject(key);
+                int code=object==null?-1:object instanceof Block b?b.id:((Building)object).pos();
+                playerSensors++;
+                CheckForce.same(key.name(),in.readInt(),code);
+            }
             CheckForce.same("x",in.readFloat(),unit.x);
             CheckForce.same("y",in.readFloat(),unit.y);
             CheckForce.same("vx",in.readFloat(),unit.vel.x);
@@ -145,6 +164,23 @@ public final class CheckInputs {
             ticks++;
         }
         if(cell.block().id==(breaking?0:target.id))finished++;
+        for(int i=0;i<5;i++){
+            receive(in,p,breaking,target,true);
+            nearSensors+=2;
+            CheckForce.same("nearX",in.readFloat(),(float)unit.sense(LAccess.shootX));
+            CheckForce.same("nearY",in.readFloat(),(float)unit.sense(LAccess.shootY));
+        }
+        // The headless process has no local control player to display a ping.
+        Player local=Vars.player;
+        Vars.player=null;
+        try{
+            mindustry.input.InputHandler.pingLocation(p,337f,126f,"site");
+            if(p.isPinging() || !Double.isNaN(unit.sense(LAccess.pingX)) || !Double.isNaN(unit.sense(LAccess.pingY)) ||
+                    unit.senseObject(LAccess.pingText)!=null)throw new AssertionError("local player ping leaked into the server");
+            headlessPings++;
+        }finally{
+            Vars.player=local;
+        }
         p.clearUnit();
         cases++;
     }
@@ -175,7 +211,9 @@ public final class CheckInputs {
             while(in.available()>0)run(in);
         }
         if(CheckForce.errors!=0)throw new AssertionError("input mismatches "+CheckForce.errors);
-        System.out.printf("OK inputs build=%s cases=%d ticks=%d accepted=%d equal=%d ignored=%d shots=%d during=%d quiet=%d finished=%d%n",
-            Version.buildString(),cases,ticks,accepted,equal,ignored,shots,during,quiet,finished);
+        CheckPilotLift.compare(Path.of(args[0]));
+        CheckPilotLanding.compare(Path.of(args[0]));
+        System.out.printf("OK inputs build=%s cases=%d ticks=%d accepted=%d equal=%d ignored=%d shots=%d during=%d quiet=%d finished=%d playerSensors=%d near=%d headlessPings=%d%n",
+            Version.buildString(),cases,ticks,accepted,equal,ignored,shots,during,quiet,finished,playerSensors,nearSensors,headlessPings);
     }
 }

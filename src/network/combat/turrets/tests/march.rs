@@ -136,6 +136,7 @@ fn trace(
         }
         ids.push(id);
     }
+    crate::network::buildings::construction::index_world(&mut w);
     w.game_state.extras.destruction.lock().rand.set_seed(1123);
     let mut elapsed = 1000f64;
     // A short cycle with a slow frame followed by catch-up frames.
@@ -159,7 +160,7 @@ fn trace(
             .store(tick as u64, Ordering::Relaxed);
         sample_motion(&w, dt);
         crate::network::combat::mounts::advance_scheduled(&w, &NOOP, dt);
-        crate::network::combat::advance_destruction(&w, &NOOP, dt);
+        crate::network::combat::begin_unit_frame(&w, &NOOP, dt);
         let before: Vec<_> = ids
             .iter()
             .map(|id| {

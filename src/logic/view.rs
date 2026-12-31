@@ -1,7 +1,5 @@
 //! World access for logic side effects.
 
-use std::collections::HashSet;
-
 use super::executor::{ExecutorState, LObject, LVar, LogicRule, SetPropKey, MAX_DISPLAY_BUFFER};
 use super::ops::LAccess;
 
@@ -32,12 +30,13 @@ pub(crate) fn spawn_world_position(
 
 /// Official `LogicAI.transferDelay` (LogicAI.java:23): minimum delay between
 /// item/payload transfers, in game ticks (60 * 1.5).
-const LOGIC_TRANSFER_DELAY: f64 = 90.0;
+const LOGIC_TRANSFER_DELAY: f32 = 90.0;
 
 /// LExecutor.unitTimeouts is static, so changing processor or program does
 /// not bypass the timeout. Use the simulation clock on a hosted map.
-fn transfer_clock(world: &crate::network::world::DynamicWorld, state: &ExecutorState) -> f64 {
-    f64::from(*world.game_state.simulation_time.read()).max(state.exec_time)
+fn transfer_clock(world: &crate::network::world::DynamicWorld, state: &ExecutorState) -> f32 {
+    let now = *world.game_state.simulation_time.read();
+    now.max(state.exec_time as f32)
 }
 
 fn transfer_timeout_done(
@@ -51,7 +50,9 @@ fn transfer_timeout_done(
         .logic_transfer_times
         .get(&unit_id)
         .map_or(0.0, |t| *t);
-    transfer_clock(world, state) >= last + LOGIC_TRANSFER_DELAY
+    // Both Time.time and the sum in timeoutDone are single precision.
+    // Even at 90.00001 ticks, the next deadline rounds down to 180.
+    transfer_clock(world, state) >= last as f32 + LOGIC_TRANSFER_DELAY
 }
 
 fn update_transfer_timeout(
@@ -63,7 +64,18 @@ fn update_transfer_timeout(
         .game_state
         .extras
         .logic_transfer_times
-        .insert(unit_id, transfer_clock(world, state));
+        .insert(unit_id, f64::from(transfer_clock(world, state)));
+}
+
+/// Only the fields used at the storage boundary. An aircraft can
+/// contain a deep payload tree which does not participate in the transfer.
+struct TransferUnit {
+    id: i32,
+    unit_type: i16,
+    team: u8,
+    x: f32,
+    y: f32,
+    items: Vec<(i16, i32)>,
 }
 
 /// Sensor result (number or building object).
@@ -121,11 +133,7 @@ impl<'a> WorldView<'a> {
         let tile = self.world.tiles.get(&pos)?;
         if matches!(tile.block, 430 | 442 | 445) {
             let index = usize::try_from(addr.num() as i32).ok()?;
-            return tile
-                .message
-                .as_deref()?
-                .encode_utf16()
-                .nth(index)
+            return crate::network::buildings::logic_io::message::character(&tile, index)
                 .map(|c| SensorValue::Num(f64::from(c)));
         }
         if !privileged && (tile.team != team || matches!(tile.block, 443 | 444)) {
@@ -179,11 +187,12 @@ impl<'a> WorldView<'a> {
         }
     }
 
-    /// Official `PrintFlushI.run` gate (desktop 158.1 offsets 20-54): the
-    /// target must be a MessageBuild AND (executor privileged OR (same team
-    /// AND block not privileged)); the textBuffer is capped at
-    /// `MessageBlock.maxTextLength` (400, JAR MessageBlock offsets 5-11).
+    /// Write a Unicode message using the same permissions as printflush.
     pub fn write_message(&self, target: &LVar, text: &str, privileged: bool) {
+        self.write_message_units(target, &text.encode_utf16().collect::<Vec<_>>(), privileged);
+    }
+
+    pub(super) fn write_message_units(&self, target: &LVar, text: &[u16], privileged: bool) {
         let LObject::Building(pos) = target.objval else {
             return;
         };
@@ -192,24 +201,10 @@ impl<'a> WorldView<'a> {
         // the same map (get). Resolve the team before taking the guard.
         let processor_team = self.processor_team();
         if let Some(mut tile) = self.world.tiles.get_mut(&pos) {
-            let message_block = matches!(tile.block, 430 | 442 | 445);
-            if message_block {
-                let owned = privileged || (tile.team == processor_team && tile.block != 445);
-                if owned {
-                    // PrintFlushI appends min(textBuffer.length,
-                    // maxTextLength) — a UTF-16 code-unit cap.
-                    let max = crate::game::logic_blocks::logic_stats(tile.block).text;
-                    let mut length = 0;
-                    let mut capped = String::new();
-                    for character in text.chars() {
-                        length += character.len_utf16();
-                        if length > max {
-                            break;
-                        }
-                        capped.push(character);
-                    }
-                    tile.message = Some(capped);
-                }
+            if matches!(tile.block, 430 | 442 | 445)
+                && (privileged || tile.team == processor_team && tile.block != 445)
+            {
+                crate::network::buildings::logic_io::message::print(&mut tile, text);
             }
         }
     }
@@ -227,51 +222,19 @@ impl<'a> WorldView<'a> {
         let Some(tile) = self.world.tiles.get(&pos) else {
             return;
         };
-        let block = tile.block;
-        let owned = matches!(tile.block, 437..=439) && (privileged || tile.team == team);
+        if !matches!(tile.block, 437..=439) || !(privileged || tile.team == team) {
+            return;
+        }
+        let id = tile.identity();
         drop(tile);
-        if !owned || commands.is_empty() {
-            return;
-        }
-        let (root, _, _) =
-            crate::network::buildings::logic_io::display_layout(self.world, pos, block);
-        let mut queue = self.world.logic_display_commands.entry(root).or_default();
-        let room = MAX_DISPLAY_BUFFER.saturating_sub(queue.len());
-        queue.extend_from_slice(&commands[..commands.len().min(room)]);
-    }
-
-    /// Official `ControlI.run` gate (desktop 158.1 offsets 20-42): the
-    /// executor must be privileged OR the target must be a valid link of the
-    /// processor (`LogicBuild.validLink`: same team, inside
-    /// `range + target.size*8/2`, target block not privileged). The old
-    /// hardcoded `team == 1` gate allowed cross-team spoofing in PvP.
-    /// Official ControlI with LAccess.shoot / LAccess.shootp: store the
-    /// logic aim state on the building; the turret simulation consumes it
-    /// instead of its automatic targeting. Same team/link/privilege gate as
-    /// `set_enabled` (audit H18).
-    pub fn set_logic_shoot(
-        &self,
-        target: &LVar,
-        aim: Option<(f32, f32)>,
-        shooting: bool,
-        unit_id: i32,
-        privileged: bool,
-    ) {
-        let LObject::Building(pos) = target.objval else {
-            return;
-        };
-        if !privileged && !self.valid_target(pos) {
-            return;
-        }
-        let (x, y) = aim.unwrap_or((0.0, 0.0));
-        if let Some(mut tile) = self.world.tiles.get_mut(&pos) {
-            if let Some(stats) = crate::game::turrets::turret(tile.block) {
-                crate::network::buildings::turret::ensure(&mut tile, stats)
-                    .control
-                    .logic_time = 120.0;
-            }
-            tile.logic_control = Some((x, y, if shooting { 1.0 } else { 0.0 }, unit_id));
-        }
+        let queue = crate::network::buildings::logic_io::display_queue(self.world, id);
+        let mut display = queue.lock();
+        // Each flush counts, even if the headless command buffer is full.
+        display.operations = display.operations.wrapping_add(1);
+        let room = MAX_DISPLAY_BUFFER.saturating_sub(display.commands.len());
+        display
+            .commands
+            .extend_from_slice(&commands[..commands.len().min(room)]);
     }
 
     pub(super) fn valid_target(&self, pos: i32) -> bool {
@@ -292,91 +255,38 @@ impl<'a> WorldView<'a> {
         self.world.tiles.get(&pos).is_some_and(|t| access.valid(&t))
     }
 
-    /// Official `UnitBindI.run` for a UnitType operand (desktop 158.1
-    /// offsets 177-206): bind the NEXT unit of the EXECUTOR's team in the
-    /// team's unit cache for this type (round-robin, one candidate per
-    /// executed `ubind`), or null when the cache is empty.
-    ///
-    /// - Team: the processor tile's team (`exec.team`, which LogicBuild
-    ///   assigns from its own team every tick) — never a fixed team.
-    /// - Candidates: Java rebuilds `TeamData.unitCache` in `updateTeamStats`
-    ///   by iterating `Groups.unit`. That group is an unordered Seq
-    ///   (`EntityGroup` constructs `Seq(false, 32, class)`): add appends,
-    ///   remove is swap-remove. The port mirrors that with
-    ///   `DynamicWorld.unit_group_order`. Units never registered (older
-    ///   tests that only `enemies.insert`) fall back to ascending id, which
-    ///   matches first-insert spawn order. DashMap iteration is never the
-    ///   observable order.
-    /// - Cursor: `state.bind_cursors[type]` mirrors `exec.binds[type.id]`
-    ///   (`%= seq.size` then `++`); it survives candidate list changes and
-    ///   only resets when the processor is recompiled (new ExecutorState,
-    ///   like Java's fresh LExecutor).
-    /// - `ubind` alone never acquires Logic authority (that is ucontrol's
-    ///   `checkLogicAI`); this method changes no unit.
-    /// - Non-logic-controllable types (missiles, manifold, assembly-drone —
-    ///   `type.logicControllable == false`) bind null.
+    /// Resolve against the team's start-of-frame type list. Neither form of
+    /// ubind takes control until a subsequent instruction acquires LogicAI.
     pub fn bind_unit(&self, state: &mut ExecutorState, unit_type: i16) {
         if !crate::game::unit_types::unit_type_logic_controllable(unit_type) {
-            // Official: the type gate fails before the cache is consulted.
             state.bound_unit = None;
             return;
         }
         let team = self.processor_team();
-        let mut in_order = HashSet::new();
-        let mut candidates: Vec<i32> = {
-            let order = self.world.unit_group_order.lock();
-            let mut listed = Vec::new();
-            for &id in order.iter() {
-                in_order.insert(id);
-                let Some(unit) = self.world.enemies.get(&id) else {
-                    continue;
-                };
-                if unit.team == team && unit.unit_type == unit_type && unit.health > 0.0 {
-                    listed.push(id);
-                }
+        super::roster::units(self.world, team, Some(unit_type), |units| {
+            if units.is_empty() {
+                state.bound_unit = None;
+                return;
             }
-            listed
-        };
-        let mut leftovers: Vec<i32> = self
-            .world
-            .enemies
-            .iter()
-            .filter(|unit| {
-                unit.team == team
-                    && unit.unit_type == unit_type
-                    && unit.health > 0.0
-                    && !in_order.contains(&unit.id)
-            })
-            .map(|unit| unit.id)
-            .collect();
-        leftovers.sort_unstable();
-        candidates.extend(leftovers);
-        if candidates.is_empty() {
-            // No units of this type found: @unit = null.
-            state.bound_unit = None;
-            return;
-        }
-        let index = state.bind_cursor(unit_type) % candidates.len();
-        state.advance_bind_cursor(unit_type);
-        state.bound_unit = Some(candidates[index]);
+            let index = state.bind_cursor(unit_type) % units.len();
+            let id = units[index].id;
+            state.record_binding(unit_type, index);
+            state.bound_unit = Some(id);
+            state.remember_binding(id, team, unit_type);
+        });
     }
 
-    /// Official `UnitBindI.run` Unit-object branch (desktop 158.1
-    /// LExecutor.java:200-202, confirmed in the jar bytecode): bind the GIVEN
-    /// unit when `(u.team == exec.team || exec.privileged) &&
-    /// u.type.logicControllable`; otherwise null. Controller-level
-    /// eligibility (`unit.controller().isLogicControllable()`, Player /
-    /// CommandAI with an active target) is a `ucontrol`/`checkLogicAI` gate,
-    /// not a `ubind` gate — a held reference still binds. Java does not
-    /// re-check liveness here (a dead unit object still binds); the port
-    /// keeps that, except that a unit id no longer present in the world maps
-    /// to null (the port materializes unit objects from the live table).
-    /// Like `bind_unit`, this never acquires Logic authority.
-    pub fn bind_unit_object(&self, state: &ExecutorState, unit_id: i32) -> Option<i32> {
-        let unit = self.world.enemies.get(&unit_id)?;
-        let team_ok = unit.team == self.processor_team() || state.privileged;
-        let type_ok = crate::game::unit_types::unit_type_logic_controllable(unit.unit_type);
-        if team_ok && type_ok {
+    /// Binding an object also works for player-controlled bodies. Control
+    /// itself is checked when the processor issues an order. A retained
+    /// reference never puts a removed unit back in the active group.
+    pub fn bind_unit_object(&self, state: &mut ExecutorState, unit_id: i32) -> Option<i32> {
+        let (team, kind) = self
+            .with_body(unit_id, |u, _| (u.team, u.unit_type))
+            .or_else(|| state.unit_refs.get(&unit_id).copied())?;
+        if (team == self.processor_team() || state.privileged)
+            && crate::game::unit_types::unit_type_logic_controllable(kind)
+        {
+            state.remember_binding(unit_id, team, kind);
             Some(unit_id)
         } else {
             None
@@ -398,12 +308,15 @@ impl<'a> WorldView<'a> {
     /// and the current controller of any non-logic unit.
     pub fn ucontrol_unbind(&self, state: &ExecutorState) {
         if let Some(id) = state.bound_unit {
-            if self.world.enemies.get(&id).is_some_and(|unit| {
-                matches!(
-                    unit.authority,
-                    crate::network::world::UnitAuthority::Logic { .. }
-                )
-            }) {
+            if self
+                .with_body(id, |unit, _| {
+                    matches!(
+                        unit.authority,
+                        crate::network::world::UnitAuthority::Logic { .. }
+                    )
+                })
+                .unwrap_or(false)
+            {
                 crate::network::units::release_logic_control(self.world, id);
             }
         }
@@ -506,39 +419,33 @@ impl<'a> WorldView<'a> {
         }
     }
 
-    /// Official `ucontrol targetp` (desktop 159.7 LExecutor.java:387-391):
-    /// `ai.mainTarget = p1.obj() instanceof Teamc ? t : null`,
-    /// `ai.aimControl = targetp`, `ai.shoot = p2.bool()`. The port
-    /// materializes objects from live tables: a Unit object is tracked by id
-    /// (its CURRENT position is re-read on every fire tick), a Building
-    /// object aims at its static center. Anything else (numbers, strings,
-    /// null, a dead unit) is mainTarget=null, which ends manual aiming.
+    /// Assign the requested object. The previous trigger remains visible
+    /// to later instructions until the unit updates its weapons.
     pub fn ucontrol_targetp(&self, state: &ExecutorState, target: &LObject, shoot: bool) {
+        use crate::{network::combat::aim::Target, state::game_state::LogicAim};
         let Some(unit_id) = state.bound_unit else {
             return;
         };
-        use crate::state::game_state::LogicAim;
-        let aim = match *target {
-            LObject::Unit(id) => self.world.enemies.get(&id).map(|u| LogicAim {
-                x: u.x,
-                y: u.y,
-                unit: Some(id),
-                building: None,
-                shoot,
-            }),
+        let building = match *target {
+            LObject::Building(pos) => {
+                Some((pos, self.world.tiles.get(&pos).map_or(0, |t| t.generation)))
+            }
+            _ => None,
+        };
+        let (unit, bullet, target) = match *target {
+            LObject::Unit(id) => (Some(id), None, Target::sample_unit(self.world, id)),
+            LObject::Bullet(id) => (None, Some(id), Target::sample_bullet(self.world, id)),
             LObject::Building(pos) => {
                 let block =
                     crate::network::buildings::construction::effective_block(self.world, pos);
                 let (x, y) = crate::network::economy::building_center(pos, block);
-                (block > 0).then_some(LogicAim {
-                    x,
-                    y,
-                    unit: None,
-                    building: Some(pos),
-                    shoot,
-                })
+                (
+                    None,
+                    None,
+                    (block > 0).then(|| Target::building(self.world, pos, x, y)),
+                )
             }
-            _ => None,
+            _ => (None, None, None),
         };
         let mut controller = self
             .world
@@ -547,10 +454,13 @@ impl<'a> WorldView<'a> {
             .logic_controls
             .entry(unit_id)
             .or_default();
-        controller.aim = aim;
-        if aim.is_none() {
-            controller.shooting = false;
-        }
+        controller.aim = Some(LogicAim {
+            unit: unit.filter(|_| target.is_some()),
+            building: building.filter(|_| target.is_some()),
+            bullet: bullet.filter(|_| target.is_some()),
+            target,
+            shoot,
+        });
     }
 
     /// Official `ucontrol payDrop` (desktop 159.7 LExecutor.java:404-410):
@@ -564,10 +474,12 @@ impl<'a> WorldView<'a> {
         if !transfer_timeout_done(self.world, state, unit_id) {
             return;
         }
-        let frame = crate::network::economy::logic_unit_drop_payload(self.world, unit_id);
-        if let Some(frame) = frame {
+        if let Some(frames) = crate::network::economy::logic_unit_drop_payload(self.world, unit_id)
+        {
             update_transfer_timeout(self.world, state, unit_id);
-            self.out.broadcast(frame);
+            for frame in frames {
+                self.out.broadcast(frame);
+            }
         }
     }
 
@@ -592,10 +504,11 @@ impl<'a> WorldView<'a> {
         // Java runs exec.updateTimeout unconditionally once the unit is a
         // Payloadc; the port skips it only when the unit cannot carry
         // payloads at all (capacity 0 short-circuits both helpers).
-        let can_carry =
-            self.world.enemies.get(&unit_id).is_some_and(|unit| {
-                crate::network::economy::payload_capacity(unit.unit_type) > 0.0
-            });
+        let can_carry = self
+            .with_body(unit_id, |unit, _| {
+                crate::network::economy::payload_capacity(unit.unit_type) > 0.
+            })
+            .unwrap_or(false);
         if can_carry {
             update_transfer_timeout(self.world, state, unit_id);
         }
@@ -604,63 +517,13 @@ impl<'a> WorldView<'a> {
         }
     }
 
-    /// Official `ucontrol payEnter` (desktop 159.7 LExecutor.java:450-456):
-    /// `build.onControlSelect(unit)` on the same-team building under the
-    /// unit. For logic units `canControlSelect` is only true on payload
-    /// blocks/conveyors (CoreBlock demands a player): entering means the
-    /// unit becomes that block's payload. No transfer timeout applies.
+    /// Selection uses the tile under the unit and has no transfer cooldown.
     pub fn ucontrol_payenter(&self, state: &ExecutorState) {
-        let Some(unit_id) = state.bound_unit else {
-            return;
-        };
-        let Some(unit) = self.world.enemies.get(&unit_id).map(|unit| unit.clone()) else {
-            return;
-        };
-        let position =
-            (((unit.x / 8.0).floor() as i32) << 16) | ((unit.y / 8.0).floor() as i32 & 0xffff);
-        let Some(tile) = crate::network::buildings::construction::dynamic_at(self.world, position)
-        else {
-            return;
-        };
-        // Same team (Java: unit.team() == build.team) and an empty payload
-        // slot that accepts this unit (canControlSelect + acceptUnitPayload).
-        if tile.team != unit.team || tile.payload.is_some() {
-            return;
-        }
-        let payload = crate::network::world::CarriedPayload::Unit(unit.clone());
-        let Some(limit) = crate::network::economy::payload_block_limit(tile.block) else {
-            return;
-        };
-        if !crate::network::economy::payload_fits_limit(&payload, limit)
-            || !crate::network::economy::payload_block_accepts(tile.block, &payload)
+        if let Some(frame) = state
+            .bound_unit
+            .and_then(|id| crate::network::economy::logic_enter(self.world, id))
         {
-            return;
-        }
-        let rotation = unit.rotation;
-        let tile_position = tile.position;
-        let Some(mut live) = self.world.tiles.get_mut(&tile_position) else {
-            return;
-        };
-        live.payload = Some(Box::new(payload));
-        live.payload_progress = 0.0;
-        live.payload_rotation = rotation;
-        drop(live);
-        // The unit is now inside the block: remove it from the world exactly
-        // like a payload pickup does.
-        self.world.enemies.remove(&unit_id);
-        self.world.unregister_unit_group(unit_id);
-        crate::network::units::detach_unit_control(self.world, unit_id);
-        // Reuse the standard despawn wire so clients remove the entered unit.
-        use crate::network::codec::Writes;
-        let mut despawn = Vec::with_capacity(5);
-        if despawn.write_b(2).is_ok() && despawn.write_i(unit_id).is_ok() {
-            if let Ok(frame) = crate::network::wire::frame_generated_packet(
-                crate::network::protocol::UNIT_DESPAWN_PACKET_ID,
-                &despawn,
-                false,
-            ) {
-                self.out.broadcast(frame);
-            }
+            self.out.broadcast(frame);
         }
     }
 
@@ -684,9 +547,8 @@ impl<'a> WorldView<'a> {
             .entry(unit_id)
             .or_default()
             .mine_tile = None;
-        if let Some(mut unit) = self.world.enemies.get_mut(&unit_id) {
-            unit.build_plans.clear();
-        }
+        self.world
+            .edit_active_body(unit_id, |u| u.build_plans.clear());
     }
 
     /// ucontrol flag: sets the bound unit's logic flag.
@@ -694,9 +556,7 @@ impl<'a> WorldView<'a> {
         let Some(unit_id) = state.bound_unit else {
             return;
         };
-        if let Some(mut unit) = self.world.enemies.get_mut(&unit_id) {
-            unit.flag = value;
-        }
+        self.world.edit_active_body(unit_id, |u| u.flag = value);
     }
 
     pub fn ucontrol_boost(&self, state: &ExecutorState, enabled: bool) {
@@ -717,11 +577,7 @@ impl<'a> WorldView<'a> {
         use crate::network::combat::enemy::world_to_tile;
         use crate::network::units::mining::{mine_rate, unit_mine_result};
         let Some(id) = state.bound_unit else { return };
-        let Some((kind, team, ux, uy)) = self
-            .world
-            .enemies
-            .get(&id)
-            .map(|u| (u.unit_type, u.team, u.x, u.y))
+        let Some((kind, team, ux, uy)) = self.with_worker(id, |u| (u.unit_type, u.team, u.x, u.y))
         else {
             return;
         };
@@ -763,19 +619,49 @@ impl<'a> WorldView<'a> {
                 .entry(id)
                 .or_default()
                 .aim = Some(crate::state::game_state::LogicAim {
-                x: x as f32 * 8.0,
-                y: y as f32 * 8.0,
-                unit: None,
                 building: None,
+                target: Some(crate::network::combat::aim::Target::position(
+                    x as f32 * 8.0,
+                    y as f32 * 8.0,
+                )),
+                unit: None,
+                bullet: None,
                 shoot,
             });
         }
     }
 
+    /// A native load can restore the controller of a unit whose health
+    /// is negative. A subsequent kill retires its transfer authority.
+    /// Only inspect data local to the body while the guard is held.
+    pub(super) fn with_worker<T>(
+        &self,
+        id: i32,
+        read: impl FnOnce(&crate::network::world::EnemyUnit) -> T,
+    ) -> Option<T> {
+        if let Some(unit) = self.world.enemies.get(&id) {
+            return (unit.health > 0.).then(|| read(&unit));
+        }
+        // Only a pending flight can be edited. An observation of the
+        // aircraft currently being advanced belongs to the sensor path.
+        self.world.edit_active_body(id, |unit| read(unit))
+    }
+
+    fn transfer_unit(&self, id: i32) -> Option<TransferUnit> {
+        self.with_worker(id, |unit| TransferUnit {
+            id,
+            unit_type: unit.unit_type,
+            team: unit.team,
+            x: unit.x,
+            y: unit.y,
+            items: unit.items.clone(),
+        })
+    }
+
     fn transfer_target(
         &self,
         state: &ExecutorState,
-        unit: &crate::network::world::EnemyUnit,
+        unit: &TransferUnit,
         value: &LVar,
         depositing: bool,
     ) -> Option<crate::network::wire::transfer::ItemStorageTarget> {
@@ -783,7 +669,6 @@ impl<'a> WorldView<'a> {
             return None;
         };
         if !transfer_timeout_done(self.world, state, unit.id)
-            || unit.health <= 0.0
             || (!state.privileged && unit.team != self.processor_team())
         {
             return None;
@@ -810,7 +695,7 @@ impl<'a> WorldView<'a> {
 
     pub fn ucontrol_itemdrop(&self, state: &ExecutorState, to: &LVar, amount: i32) {
         let Some(id) = state.bound_unit else { return };
-        let Some(snapshot) = self.world.enemies.get(&id).map(|unit| unit.clone()) else {
+        let Some(snapshot) = self.transfer_unit(id) else {
             return;
         };
         if !state.privileged && snapshot.team != self.processor_team() {
@@ -818,9 +703,7 @@ impl<'a> WorldView<'a> {
         }
         // @air discards the whole stack, bypassing the transfer cooldown.
         if to.objval == LObject::Block(0) {
-            if let Some(mut unit) = self.world.enemies.get_mut(&id) {
-                unit.items.clear();
-            }
+            self.world.edit_active_body(id, |unit| unit.clear_stack());
             return;
         }
         let Some(target) = self.transfer_target(state, &snapshot, to, true) else {
@@ -838,9 +721,8 @@ impl<'a> WorldView<'a> {
         if accepted <= 0 {
             return;
         }
-        if let Some(mut unit) = self.world.enemies.get_mut(&id) {
-            crate::network::economy::inventory_remove(&mut unit.items, item, accepted);
-        }
+        self.world
+            .edit_active_body(id, |unit| unit.set_stack(item, held - accepted));
         update_transfer_timeout(self.world, state, id);
         if let Ok(frame) = crate::network::wire::encode_transfer_item_to_frame(
             id, item, accepted, snapshot.x, snapshot.y, pos,
@@ -853,7 +735,7 @@ impl<'a> WorldView<'a> {
     /// carries exactly one item type and has a type-specific capacity.
     pub fn ucontrol_itemtake(&self, state: &ExecutorState, from: &LVar, item: i16, amount: i32) {
         let Some(id) = state.bound_unit else { return };
-        let Some(snapshot) = self.world.enemies.get(&id).map(|unit| unit.clone()) else {
+        let Some(snapshot) = self.transfer_unit(id) else {
             return;
         };
         let Some(target) = self.transfer_target(state, &snapshot, from, false) else {
@@ -862,9 +744,10 @@ impl<'a> WorldView<'a> {
         let Some(stats) = crate::game::unit_types::unit_stats(snapshot.unit_type) else {
             return;
         };
-        let Some(mut unit) = self.world.enemies.get_mut(&id) else {
-            return;
-        };
+        // Packet handling and the whole processor turn share the
+        // world's transition lock. No map or destruction guard needs
+        // to span both the building and the unit inventory.
+        let unit = &snapshot;
         if unit.items.iter().any(|&(held, n)| n > 0 && held != item) {
             return;
         }
@@ -875,9 +758,8 @@ impl<'a> WorldView<'a> {
         ) else {
             return;
         };
-        unit.items.clear();
-        unit.items.push((item, carried + taken));
-        drop(unit);
+        self.world
+            .edit_active_body(id, |unit| unit.set_stack(item, carried + taken));
         update_transfer_timeout(self.world, state, id);
         if let Ok(frame) = crate::network::wire::transfer::encode_take_items_frame(
             target.position(),
@@ -912,10 +794,9 @@ impl<'a> WorldView<'a> {
         crate::network::simulation::weather::set(self.world, weather_id, enabled);
     }
 
-    /// spawn: create a unit on the resolved team at logic tile (x, y) with the
-    /// given rotation and broadcast the authoritative UNIT_SPAWN. Returns the unit id.
-    /// Mirrors v159.7 SpawnUnitI: non-internal type, Units.canCreate, optional effect.
-    /// Position: `World.unconv(tile) + Mathf.range(0.01f)` on each axis.
+    /// SpawnUnitI adds the body to Groups.sync. Only the optional
+    /// WaveSpawner effect sends an immediate call. The result holds the
+    /// live unit even before its first periodic entity snapshot.
     pub fn spawn_unit(
         &self,
         unit_type: i16,
@@ -960,57 +841,11 @@ impl<'a> WorldView<'a> {
             crate::network::units::new_body(self.world, spec, team, point, rotation as f32, true);
         let id = unit.id;
         if effect {
-            crate::network::combat::enemy::spawn_effect(self.out, &mut unit);
+            crate::network::combat::enemy::spawn_effect(self.world, self.out, &mut unit);
         }
-        self.world.register_unit_group(id);
-        self.world.enemies.insert(id, unit.clone());
-        if let Ok(payload) =
-            crate::network::wire::encode::encode_unit_spawn_payload(self.world, &unit)
-        {
-            if let Ok(frame) = crate::network::wire::encode::frame_generated_packet(
-                crate::network::protocol::UNIT_SPAWN_PACKET_ID,
-                &payload,
-                false,
-            ) {
-                self.out.broadcast(frame);
-            }
-        }
+        self.world.register_body(&unit);
+        self.world.enemies.insert(id, unit);
         Some(id)
-    }
-
-    /// Official ApplyEffectI: apply or unapply a named status on a unit object.
-    /// Duration is seconds (`* 60` ticks). Unknown effects no-op.
-    pub fn apply_effect(&self, clear: bool, effect: &str, unit: &LVar, duration_seconds: f64) {
-        let LObject::Unit(id) = unit.objval else {
-            return;
-        };
-        let status = crate::network::units::status_effect_id_by_name(effect);
-        if status < 0 {
-            return;
-        }
-        let apply_to = |target: &mut dyn crate::network::units::StatusContainer| {
-            if clear {
-                let (effect_field, duration_field, statuses) = target.status_fields();
-                statuses.retain(|entry| entry.effect != status);
-                let (legacy, time) = crate::game::status::sync_legacy_view(statuses);
-                *effect_field = legacy;
-                *duration_field = time;
-            } else {
-                crate::network::units::apply_status_in_world(
-                    target,
-                    self.world,
-                    status,
-                    (duration_seconds as f32) * 60.0,
-                );
-            }
-        };
-        if let Some(mut enemy) = self.world.enemies.get_mut(&id) {
-            apply_to(&mut *enemy);
-            return;
-        }
-        if let Some(mut player) = self.world.players.get_mut(&id) {
-            apply_to(&mut *player);
-        }
     }
 
     /// Official SpawnWaveI: `natural` runs `Logic.skipWave()`; otherwise
@@ -1043,7 +878,7 @@ impl<'a> WorldView<'a> {
         match rule {
             LogicRule::WaveTimer => self.world.wave_rules.write().wave_timer = lvar_bool(value),
             LogicRule::Wave => {
-                let wave = (value.num() as i64).max(1) as u32;
+                let wave = (value.num() as i32).max(1) as u32;
                 self.world
                     .game_state
                     .wave
@@ -1061,34 +896,22 @@ impl<'a> WorldView<'a> {
                 self.world.wave_rules.write().enemy_core_build_radius = value.num() as f32 * 8.0;
             }
             LogicRule::UnitCap => {
-                self.world.wave_rules.write().unit_cap = (value.num() as i64).max(0) as i32;
+                self.world.wave_rules.write().unit_cap = (value.num() as i32).max(0);
             }
             LogicRule::CanGameOver => {
                 self.world.wave_rules.write().can_game_over = lvar_bool(value);
             }
             LogicRule::Ban | LogicRule::Unban => {
-                let name = match &value.objval {
-                    LObject::Str(s) => s.as_str(),
+                let mut rules = self.world.wave_rules.write();
+                let (banned, id) = match (value.isobj, &value.objval) {
+                    (true, LObject::Block(id)) => (&mut rules.banned_blocks, *id),
+                    (true, LObject::UnitType(id)) => (&mut rules.banned_units, *id),
                     _ => return,
                 };
-                let add = rule == LogicRule::Ban;
-                let mut rules = self.world.wave_rules.write();
-                if let Some(unit) = crate::network::units::parse_unit_type(name) {
-                    if add {
-                        if !rules.banned_units.contains(&unit) {
-                            rules.banned_units.push(unit);
-                        }
-                    } else {
-                        rules.banned_units.retain(|id| *id != unit);
-                    }
-                } else if let Some(block) = crate::game::block_names::block_id_from_name(name) {
-                    if add {
-                        if !rules.banned_blocks.contains(&block) {
-                            rules.banned_blocks.push(block);
-                        }
-                    } else {
-                        rules.banned_blocks.retain(|id| *id != block);
-                    }
+                if rule == LogicRule::Unban {
+                    banned.retain(|&other| other != id);
+                } else if !banned.contains(&id) {
+                    banned.push(id);
                 }
             }
             LogicRule::BuildSpeed
@@ -1106,7 +929,8 @@ impl<'a> WorldView<'a> {
                 };
                 let num = value.num() as f32;
                 let mut rules = self.world.wave_rules.write();
-                let team_rule = rules.team_rules.entry(team).or_default();
+                let default = rules.team_rule(team).clone();
+                let team_rule = rules.team_rules.entry(team).or_insert(default);
                 match rule {
                     LogicRule::BuildSpeed => {
                         team_rule.build_speed_multiplier = num.clamp(0.001, 50.0);
@@ -1171,9 +995,10 @@ impl<'a> WorldView<'a> {
                 self.world.wave_rules.write().music_volume = (value.num() as f32).clamp(0., 1.)
             }
         }
+        // World processors run on each peer. Their local rule writes don't
+        // generate a SetRules call. New joins and saves read the live rules.
         self.world
-            .game_state
-            .rules_dirty
+            .persistence_dirty
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
@@ -1247,19 +1072,30 @@ impl<'a> WorldView<'a> {
     fn set_building_prop(&self, pos: i32, key: &SetPropKey, value: &LVar) {
         match key {
             SetPropKey::Access(LAccess::Health) if !value.isobj => {
-                let Some(tile) = self.world.tiles.get(&pos) else {
+                let Some(target) = self.sensed_building(pos) else {
                     return;
                 };
-                let max = crate::game::content::block_health(tile.block);
-                drop(tile);
+                let pos = target.position;
+                let max = crate::game::content::block_health(target.block);
                 let health = (value.num() as f32).clamp(0.0, max);
                 if health <= 0.0 {
-                    let _ =
-                        crate::network::combat::enemy::damage_building(self.world, pos, f32::MAX);
+                    crate::network::combat::enemy::destroy_building(self.world, self.out, pos);
                     return;
                 }
-                if let Some(mut tile) = self.world.tiles.get_mut(&pos) {
-                    tile.health = health;
+                if crate::game::content::is_core(target.block) {
+                    crate::network::buildings::health::assign_core(
+                        self.world,
+                        target.team,
+                        pos,
+                        health,
+                    );
+                } else {
+                    if let Some(mut tile) = self.world.tiles.get_mut(&pos) {
+                        tile.health = health;
+                    } else if let Some(mut base) = self.world.base_buildings.get_mut(&pos) {
+                        base.health = health;
+                    }
+                    self.world.strategy.health.mark_building(pos);
                 }
             }
             SetPropKey::Access(LAccess::Team) => {

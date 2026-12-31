@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Join from the other supported patch while the old socket is still open."""
 import argparse
+import json
 import re
 import sys
 from contextlib import ExitStack
@@ -26,17 +27,37 @@ def exercise(binary, trial, port, clients, version, phase):
         wait_ready(server, log, "Headless Console Ready")
         old, before, original = launch(first, phase)
         wait_ready(old, before, f"HOLDING {phase} id=")
+        # Ping is sent behind a plan on the same TCP stream. Capture the
+        # server's authoritative state while the first client is still open.
+        server.stdin.write(b"save pending\n")
+        server.stdin.flush()
+        wait_ready(server, log, "Saved runtime world to ")
+        state = json.loads((folder / "world-pending.json").read_text())
+        expected = int(phase == "hold-session")
+        if len(state["players"]) != expected:
+            raise RuntimeError(f"serialized {len(state['players'])} profiles before takeover in {phase}")
+        if not expected and any(t["position"] == (45 << 16) | 100 for t in state["tiles"]):
+            raise RuntimeError("client started construction before confirmation")
         # Strict mode rejects a duplicate even before the first world is confirmed.
         other, refused, build = launch(second, "duplicate")
         marker = f"SMOKE_OK rejected client={build} reason=idInUse"
         if other.wait(timeout=20) or marker not in refused.read_text() or old.poll() is not None:
             raise RuntimeError("strict duplicate admission failed")
 
-        server.stdin.write(b"config strict off\n")
+        # Both clients use the same UUID. The two builds send different
+        # device IDs, so the server must bind the grant to the old client.
+        server.stdin.write(b"admin add AQIDBAUGBwg=\nconfig strict off\n")
         server.stdin.flush()
+        wait_ready(server, log, "Admin added: AQIDBAUGBwg=")
         wait_ready(server, log, "Strict mode OFF")
         gate = folder / "old-closed"
-        new, after, _ = launch(second, "takeover", gate)
+        extra = []
+        if phase == "hold-session":
+            server.stdin.write(b"config allowCustomClients true\n")
+            server.stdin.flush()
+            wait_ready(server, log, "allowCustomClients set to true.")
+            extra.append("custom")
+        new, after, _ = launch(second, "takeover", gate, *extra)
         wait_ready(new, after, "REPLACEMENT id=")
         if old.wait(timeout=6) or f"SMOKE_OK displaced client={original}" not in before.read_text():
             raise RuntimeError("old TCP connection did not close after replacement")
@@ -44,12 +65,15 @@ def exercise(binary, trial, port, clients, version, phase):
         new_id = re.search(r"REPLACEMENT id=(-?\d+)", after.read_text())[1]
         if old_id == new_id:
             raise RuntimeError("replacement inherited the old player ID")
+        server.stdin.write(b"admin add smoke-join\n")
+        server.stdin.flush()
         gate.touch()
-        if new.wait(timeout=15) or "phase=replaced players=1" not in after.read_text():
+        if (new.wait(timeout=15) or "phase=replaced players=1" not in after.read_text()
+                or f"REPLACEMENT_GRANTED id={new_id}" not in after.read_text()):
             raise RuntimeError("expected one live player after reconnect")
         if server.poll() is not None:
             raise RuntimeError("server exited during reconnect")
-        print(f"SMOKE_OK reconnect phase={phase} clients={original}->{build} strict=idInUse players=1")
+        print(f"SMOKE_OK reconnect phase={phase} clients={original}->{build} strict=idInUse players=1 rebound=true custom={bool(extra)}")
 
 
 def main():

@@ -3,7 +3,11 @@ use crate::network::{
     buildings::block_footprint, economy::building_heal_suppressed, world::DynamicTile,
 };
 
-fn buildings(world: &DynamicWorld, data: &mut Vec<u8>, layout: &[(i32, i32, i16, u8)]) -> Vec<i32> {
+pub(super) fn buildings(
+    world: &DynamicWorld,
+    data: &mut Vec<u8>,
+    layout: &[(i32, i32, i16, u8)],
+) -> Vec<i32> {
     data.write_b(layout.len() as u8).unwrap();
     let mut keys = vec![];
     for &(x, y, b, team) in layout {

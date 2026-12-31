@@ -119,6 +119,7 @@ fn apply_movement(
     player.shooting = snapshot.shooting;
     player.building = snapshot.building;
     player.selection = snapshot.selection;
+    player.viewport = snapshot.viewport;
     if snapshot.dead || !client_snapshot_unit_matches(player, snapshot) {
         return None;
     }
@@ -149,14 +150,36 @@ fn apply_movement(
 /// Applies a ClientSnapshot to the unit currently exposed by Player.writeSync.
 /// Standard possessed units update their authoritative EnemyUnit transform;
 /// block proxy units accept aim/shoot state but remain fixed to their building.
+/// Live packets carry a receive time. Direct target comparisons use
+/// `None` and read the same pose as the official unit's snapSync().
 pub(crate) fn apply_controlled_client_snapshot(
     player: &mut SessionPlayer,
     snapshot: &ClientSnapshot,
     world: &DynamicWorld,
     strict: bool,
     elapsed_ms: u64,
+    received: Option<std::time::Instant>,
 ) -> Option<(f32, f32)> {
-    use crate::network::combat::aim;
+    use crate::network::{
+        combat::aim,
+        units::interpolation::{self, Pose},
+    };
+    // Strict checks already moved the body. Without verification the
+    // requested point becomes the target and the current body stays put.
+    let record = |player: &mut SessionPlayer, mut current: Pose| {
+        let Some(now) = received else {
+            return snapshot.base_rotation;
+        };
+        let mut target = Pose::of(player, snapshot.base_rotation);
+        target.rotation = snapshot.rotation;
+        if strict {
+            current.position = target.position;
+        }
+        interpolation::receive(world, player, current, target, now);
+        (player.x, player.y) = current.position;
+        player.rotation = current.rotation;
+        current.base
+    };
     // MinerComp validates the current beam every tick. A null target
     // pauses the clock, including across packet loss and retargeting.
     player.mining_position = snapshot.mining_position.filter(|&tile| {
@@ -167,47 +190,57 @@ pub(crate) fn apply_controlled_client_snapshot(
     let cursor = (snapshot.mouse_x, snapshot.mouse_y);
     match player.controlled_unit {
         ControlledUnit::Core => {
+            let current = Pose::of(player, 0.);
             // H4: player core/unit movement uses Floor.speedMultiplier when
             // the live unit is grounded (alpha itself is flying).
-            if let Some(unit) = world.enemies.get(&player.unit_id).map(|unit| unit.clone()) {
-                player.weapon_aim = Some(aim::pointer(&unit, cursor));
-                let floor = crate::network::combat::floor_at(world, unit.x, unit.y);
-                let speed =
-                    crate::network::combat::effective_unit_speed_on_floor(&unit, Some(floor))
-                        .max(0.05);
-                apply_client_snapshot_with_speed(player, snapshot, strict, elapsed_ms, speed, false)
-            } else {
-                let floor = crate::network::combat::floor_at(world, player.x, player.y);
-                let content = crate::network::combat::avatar::session_kind(
-                    world,
-                    player,
-                    player_team(world, player),
-                );
-                player.weapon_aim = Some(aim::player_pointer(content, player.x, player.y, cursor));
-                let stats = crate::game::unit_types::unit_stats(content)?;
-                let speed = if crate::game::content::unit_movement(content).flying {
-                    stats.speed
-                        * crate::network::combat::unit_combat::player_strafe(
-                            content,
-                            player.rotation,
-                            (player.velocity_x, player.velocity_y),
-                        )
+            let (kind, pointer, speed) =
+                if let Some(unit) = world.enemies.get(&player.unit_id).map(|unit| unit.clone()) {
+                    let floor = crate::network::combat::floor_at(world, unit.x, unit.y);
+                    let speed =
+                        crate::network::combat::effective_unit_speed_on_floor(&unit, Some(floor))
+                            .max(0.05);
+                    (unit.unit_type, aim::pointer(&unit, cursor), speed)
                 } else {
-                    stats.speed * crate::game::content::floor_speed_multiplier(floor)
+                    let floor = crate::network::combat::floor_at(world, player.x, player.y);
+                    let content = crate::network::combat::avatar::session_kind(
+                        world,
+                        player,
+                        player_team(world, player),
+                    );
+                    let stats = crate::game::unit_types::unit_stats(content)?;
+                    let speed = if crate::game::content::unit_movement(content).flying {
+                        stats.speed
+                            * crate::network::combat::unit_combat::player_strafe(
+                                content,
+                                player.rotation,
+                                (player.velocity_x, player.velocity_y),
+                            )
+                    } else {
+                        stats.speed * crate::game::content::floor_speed_multiplier(floor)
+                    };
+                    let status = world
+                        .players
+                        .get(&player.unit_id)
+                        .map_or(1., |p| p.status_aggregate().speed);
+                    (
+                        content,
+                        aim::player_pointer(content, player.x, player.y, cursor),
+                        speed * status,
+                    )
                 };
-                let status = world
-                    .players
-                    .get(&player.unit_id)
-                    .map_or(1., |p| p.status_aggregate().speed);
-                apply_client_snapshot_with_speed(
-                    player,
-                    snapshot,
-                    strict,
-                    elapsed_ms,
-                    speed * status,
-                    false,
-                )
-            }
+            player.weapon_aim = Some(pointer);
+            let correction = apply_client_snapshot_with_speed(
+                player, snapshot, strict, elapsed_ms, speed, false,
+            );
+            crate::network::combat::mounts::accept_input(
+                world,
+                player.unit_id,
+                kind,
+                pointer,
+                player.shooting,
+            );
+            record(player, current);
+            correction
         }
         ControlledUnit::Standard(unit_id) => {
             let unit = world.enemies.get(&unit_id)?.clone();
@@ -218,21 +251,32 @@ pub(crate) fn apply_controlled_client_snapshot(
                     && !crate::game::content::unit_movement(unit.unit_type).flying,
                 ground: (unit.elevation < 0.09).then_some((world, &unit)),
             };
-            player.weapon_aim = Some(aim::pointer(&unit, cursor));
+            let pointer = aim::pointer(&unit, cursor);
+            player.weapon_aim = Some(pointer);
             // The avatar can be on the other side of the map after possession.
             (player.x, player.y) = (unit.x, unit.y);
             (player.velocity_x, player.velocity_y) = (unit.velocity_x, unit.velocity_y);
+            player.rotation = unit.rotation;
+            let current = Pose::of(player, unit.mech_base_rotation.unwrap_or_default());
             let correction = apply_movement(player, snapshot, strict, elapsed_ms, limits);
+            let base = record(player, current);
             if stats.mech && unit.elevation >= 0.09 {
                 player.shooting = false;
             }
+            crate::network::combat::mounts::accept_input(
+                world,
+                unit_id,
+                unit.unit_type,
+                pointer,
+                player.shooting,
+            );
             let builder = stats.build_speed > 0. && unit.status_aggregate().build_speed > 0.;
             if let Some(mut controlled) = world.enemies.get_mut(&unit_id) {
                 controlled.x = player.x;
                 controlled.y = player.y;
                 controlled.rotation = player.rotation;
                 if stats.mech {
-                    controlled.mech_base_rotation = Some(snapshot.base_rotation);
+                    controlled.mech_base_rotation = Some(base);
                 }
                 controlled.velocity_x = player.velocity_x;
                 controlled.velocity_y = player.velocity_y;
@@ -244,6 +288,7 @@ pub(crate) fn apply_controlled_client_snapshot(
         }
         ControlledUnit::Building(position) => {
             player.selection = snapshot.selection;
+            player.viewport = snapshot.viewport;
             player.last_snapshot = snapshot.snapshot_id;
             player.mouse_x = snapshot.mouse_x;
             player.mouse_y = snapshot.mouse_y;

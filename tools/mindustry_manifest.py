@@ -18,6 +18,7 @@ from compatlib.atomic import atomic_write_tree
 from compatlib.classifier import fingerprint_source, resolve_commit
 from compatlib.current import load_current
 from compatlib.jar_identity import check_jar_build, sha256_file
+from compatlib.rpc import call_transports
 from compatlib.schema import validate_compat_dir
 from compatlib.wrap import provenance, wrap
 
@@ -114,6 +115,9 @@ def generate_manifest(
         return 2
 
     data = extract_from_jar(jar_path)
+    transports = call_transports(jar_path, {rpc["generated_class"] for rpc in data["rpc"]})
+    for rpc in data["rpc"]:
+        rpc["reliable"] = transports[rpc["generated_class"]]
     jar_sha = sha256_file(jar_path)
     jar_size = jar_path.stat().st_size
     jar_name = jar_path.name

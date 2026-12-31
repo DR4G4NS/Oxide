@@ -1,3 +1,6 @@
+mod boost;
+mod reacquire;
+mod targets;
 use super::{authority_tests::authority_world, *};
 use crate::{
     compat_target::SimulationVersion,
@@ -137,6 +140,7 @@ fn compare(version: SimulationVersion, automatic: bool) {
             }
             let duration = if automatic { 480 } else { 600 };
             data.write_i(duration).unwrap();
+            crate::network::buildings::construction::index_world(&mut world);
             for tick in 1..=duration {
                 *world.game_state.simulation_time.write() = 1000. + tick as f32;
                 world
@@ -162,6 +166,9 @@ fn compare(version: SimulationVersion, automatic: bool) {
                     data.write_f(foe.y).unwrap();
                 }
                 collision::sample_motion(&world, 1.);
+                if s.can_boost {
+                    crate::network::simulation::units::pilot_elevation(&world, 1.);
+                }
                 if pulse {
                     let mut unit = world.enemies.get_mut(&id).unwrap();
                     tick_unit_statuses_with_floor(&mut unit, &world, 1.);
@@ -172,10 +179,9 @@ fn compare(version: SimulationVersion, automatic: bool) {
                 if pulse {
                     crate::network::combat::enemy::apply_enemy_support_abilities(&world, &NOOP, 1.);
                 }
-                if s.can_boost {
-                    crate::network::simulation::simulate_unit_elevation(&world, 1.);
-                }
-                let u = world.enemies.get(&id).unwrap();
+                super::wave_tests::focus::finish(&world, id, kind);
+                let u = world.enemies.get(&id).unwrap().clone();
+                super::wave_tests::focus::write_pose(&mut data, &world, &u, tick);
                 let o = world.unit_orders.get(&id).unwrap();
                 if automatic {
                     data.write_b(o.queue.len() as u8).unwrap();

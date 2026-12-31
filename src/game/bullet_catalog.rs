@@ -3,10 +3,9 @@
 //! Unknown bullet ids must not silently degrade to plain direct damage. Rows
 //! classified `IMPLEMENTED` *or* `DEVIATION` count as inventoried.
 
-use std::collections::HashSet;
 use std::sync::OnceLock;
 
-static INVENTORIED: OnceLock<HashSet<i16>> = OnceLock::new();
+static BULLETS: &[BulletStats] = &include!(concat!(env!("OUT_DIR"), "/bullet_stats.rs"));
 
 /// Initialized BulletType properties, in network content order.
 #[derive(Clone, Copy, Debug)]
@@ -153,8 +152,7 @@ pub struct BulletStats {
 }
 
 pub fn bullet_stats(id: i16) -> Option<&'static BulletStats> {
-    static DATA: &[BulletStats] = &include!(concat!(env!("OUT_DIR"), "/bullet_stats.rs"));
-    DATA.get(usize::try_from(id).ok()?)
+    BULLETS.get(id as usize)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -167,6 +165,8 @@ pub struct BulletCollision {
     pub hit_size: f32,
     pub scale_life: bool,
     pub despawn_hit: bool,
+    pub collide_floor: bool,
+    pub collide_terrain: bool,
 }
 
 pub fn bullet_collision(id: i16) -> BulletCollision {
@@ -188,6 +188,8 @@ pub fn bullet_collision(id: i16) -> BulletCollision {
                     hit_size: fields.next().unwrap().parse().unwrap(),
                     scale_life: fields.next().unwrap().parse().unwrap(),
                     despawn_hit: fields.next().unwrap().parse().unwrap(),
+                    collide_floor: fields.next().unwrap().parse().unwrap(),
+                    collide_terrain: fields.next().unwrap().parse().unwrap(),
                 }
             })
             .collect()
@@ -205,59 +207,34 @@ pub fn bullet_collision(id: i16) -> BulletCollision {
             hit_size: 0.0,
             scale_life: false,
             despawn_hit: false,
+            collide_floor: false,
+            collide_terrain: false,
         })
 }
 
-fn parse_id_token(token: &str, out: &mut HashSet<i16>) {
-    let token = token.trim();
-    if token.is_empty() {
-        return;
-    }
-    if let Some((lo, hi)) = token.split_once('-') {
-        if let (Ok(lo), Ok(hi)) = (lo.parse::<i16>(), hi.parse::<i16>()) {
-            let (a, b) = if lo <= hi { (lo, hi) } else { (hi, lo) };
-            for id in a..=b {
-                out.insert(id);
-            }
-            return;
-        }
-    }
-    if token.contains('+') {
-        for part in token.split('+') {
-            parse_id_token(part, out);
-        }
-        return;
-    }
-    if token.contains('/') {
-        for part in token.split('/') {
-            parse_id_token(part, out);
-        }
-        return;
-    }
-    if let Ok(id) = token.parse::<i16>() {
-        out.insert(id);
-    }
-}
-
-fn inventory() -> &'static HashSet<i16> {
-    INVENTORIED.get_or_init(|| {
-        let mut ids = HashSet::new();
+/// Direct indexing is safe for the two flight passes. Holes in the reviewed
+/// inventory and unknown IDs must remain inert even when stats are present.
+pub fn bullet_is_inventoried(bullet_id: i16) -> bool {
+    static REVIEWED: OnceLock<[bool; BULLETS.len()]> = OnceLock::new();
+    let reviewed = REVIEWED.get_or_init(|| {
+        let mut flags = [false; BULLETS.len()];
         for line in include_str!("bullet_inventory.tsv").lines() {
             if line.starts_with('#') || line.is_empty() {
                 continue;
             }
-            let Some(id_field) = line.split('\t').next() else {
-                continue;
-            };
-            parse_id_token(id_field, &mut ids);
+            let id = line
+                .split_once('\t')
+                .and_then(|(id, _)| id.parse::<usize>().ok());
+            if let Some(flag) = id.and_then(|i| flags.get_mut(i)) {
+                *flag = true;
+            }
         }
-        ids
-    })
-}
-
-/// True when `bullet_id` appears in the inventory TSV (including DEVIATION).
-pub fn bullet_is_inventoried(bullet_id: i16) -> bool {
-    inventory().contains(&bullet_id)
+        flags
+    });
+    reviewed
+        .get(bullet_id as usize)
+        .copied()
+        .unwrap_or_default()
 }
 
 /// Direct/splash damage applied for an unmodeled id is zero (fail-closed).
@@ -272,6 +249,37 @@ pub fn inventoried_damage(bullet_id: i16, damage: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn each_authoritative_type_has_exactly_one_reviewed_inventory_row() {
+        let mut seen = HashSet::new();
+        for row in include_str!("bullet_inventory.tsv")
+            .lines()
+            .filter(|r| !r.starts_with('#') && !r.is_empty())
+        {
+            let mut fields = row.split('\t');
+            let id = fields.next().unwrap().parse::<i16>().unwrap();
+            assert!(
+                bullet_stats(id).is_some() && seen.insert(id),
+                "unexpected or duplicate bullet {id}"
+            );
+            assert!(!fields.next().unwrap().is_empty());
+            let paths = fields.collect::<Vec<_>>();
+            assert_eq!(paths.len(), 11, "bullet {id}");
+            assert!(paths
+                .iter()
+                .all(|s| matches!(*s, "IMPLEMENTED" | "DEVIATION" | "—")));
+        }
+        for i in 0..=201 {
+            assert_eq!(seen.contains(&i), !matches!(i, 0 | 5), "bullet {i}");
+        }
+        for id in i16::MIN..=i16::MAX {
+            assert_eq!(bullet_is_inventoried(id), seen.contains(&id), "bullet {id}");
+        }
+        assert_eq!(inventoried_damage(0, 9.), 0.);
+        assert_eq!(inventoried_damage(112, 60.), 60.);
+    }
 
     #[test]
     fn inventoried_family_ranges_expand() {

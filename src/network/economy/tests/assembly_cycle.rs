@@ -63,6 +63,13 @@ fn assembly_consumption_progress_changes_and_release_match_all_plans() {
         data.write_b(rot).unwrap();
         data.write_f(scale).unwrap();
         data.write_f(cost).unwrap();
+        // A warm host has an interval clock older than this round.
+        w.game_state
+            .simulation_time
+            .restore(crate::state::clock::ClockValue {
+                tick: 0.,
+                timers: 4800.,
+            });
         for step in 0..480 {
             let dt = [1., 1.5, 0.25, 2.][step % 4];
             let speed = if step % 17 < 13 { 1.25 } else { 0.75 };
@@ -113,7 +120,7 @@ fn assembly_consumption_progress_changes_and_release_match_all_plans() {
                 w.enemies.get_mut(id).unwrap().rotation =
                     225. + 90. * (i % 4) as f32 + if i >= positioned { 90. } else { 0. };
             }
-            *w.game_state.simulation_time.write() += dt;
+            w.game_state.simulation_time.advance(dt);
             {
                 let mut rules = w.wave_rules.write();
                 rules.unit_build_speed_multiplier = speed;
@@ -210,6 +217,7 @@ fn assembly_output_is_held_only_by_a_compatible_allied_receiver() {
     use crate::network::{economy::spawn_factory_unit, world::CarriedPayload};
     let mut data = Vec::new();
     let mut held = 0;
+    let mut sequence = 0;
     for block in 393..=395 {
         for tier in 0..2 {
             let (kind, _, _) = assembler_plan(block, tier).unwrap();
@@ -221,7 +229,13 @@ fn assembly_output_is_held_only_by_a_compatible_allied_receiver() {
                     let mut dest = erekir_tile(output, receiver, 1);
                     dest.team = team;
                     w.tiles.insert(output, dest);
-                    let events = Events::default();
+                    let events = crate::network::outbound::capture::CapturedPackets::default();
+                    let id = 20_000_000 + sequence * 50;
+                    w.next_enemy_id
+                        .store(id, std::sync::atomic::Ordering::Relaxed);
+                    let seed = 9272 + i64::from(sequence) * 59;
+                    sequence += 1;
+                    w.game_state.extras.destruction.lock().rand.set_seed(seed);
                     spawn_factory_unit(&w, &events, &a, kind);
                     let t = w.tiles.get(&output).unwrap().clone();
                     data.write_s(block).unwrap();
@@ -230,6 +244,39 @@ fn assembly_output_is_held_only_by_a_compatible_allied_receiver() {
                     data.write_b(team).unwrap();
                     data.write_bool(t.payload.is_some()).unwrap();
                     data.write_s(kind).unwrap();
+                    let unit = match t.payload.as_deref() {
+                        Some(CarriedPayload::Unit(unit)) => unit.clone(),
+                        _ => w.enemies.iter().next().unwrap().clone(),
+                    };
+                    assert_eq!(unit.id, id);
+                    let packet = events.0.lock();
+                    assert_eq!(packet.len(), usize::from(t.payload.is_none()));
+                    let frame = packet.first().map_or(&[][..], Vec::as_slice);
+                    data.write_i(id).unwrap();
+                    data.write_l(seed).unwrap();
+                    data.write_l(
+                        w.game_state
+                            .extras
+                            .destruction
+                            .lock()
+                            .rand
+                            .clone()
+                            .next_long(),
+                    )
+                    .unwrap();
+                    data.write_f(unit.x).unwrap();
+                    data.write_f(unit.y).unwrap();
+                    data.write_f(unit.rotation).unwrap();
+                    data.write_f(
+                        w.game_state
+                            .extras
+                            .ground_contacts
+                            .get(&id)
+                            .map_or(-1., |c| c.distance),
+                    )
+                    .unwrap();
+                    data.write_s(frame.len() as i16).unwrap();
+                    data.extend(frame);
                     if let Some(payload) = t.payload.as_deref() {
                         held += 1;
                         assert_eq!(team, 1);

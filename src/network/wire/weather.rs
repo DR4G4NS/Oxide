@@ -4,6 +4,7 @@ use super::super::{
     codec::{Reads, Writes},
     world::DynamicWorld,
 };
+use crate::state::strategy::sync::Member;
 use crate::state::weather::{WeatherEntry, WeatherState};
 use std::{
     io::{Cursor, Error, ErrorKind, Result},
@@ -72,16 +73,21 @@ pub(crate) fn restore_entity(w: &DynamicWorld, id: i32, body: &[u8]) -> Result<(
         return Err(invalid());
     }
     if revision < 2 {
-        entry.wind = state.direction();
+        entry.wind = state.direction(&mut w.game_state.extras.destruction.lock().rand);
     }
+    w.strategy.synced.add(Member::Weather(id));
     state.entries.push(entry);
     Ok(())
 }
 
 pub(crate) fn restore_checkpoint(w: &DynamicWorld, saved: Option<WeatherState>) {
     let mut state = w.game_state.extras.weather.write();
+    for entry in &state.entries {
+        w.strategy.synced.remove(Member::Weather(entry.entity_id));
+    }
     if let Some(saved) = saved {
         for entry in &saved.entries {
+            w.strategy.synced.add(Member::Weather(entry.entity_id));
             w.next_enemy_id
                 .fetch_max(entry.entity_id + 1, Ordering::Relaxed);
         }

@@ -8,11 +8,14 @@ use crate::{
         combat::{
             collision_position_passable,
             enemy::{enemy_goals_field, navigation_index, world_to_tile, NavigationClass},
-            unit_combat::{unit_can_shoot, unit_collision_layer},
+            unit_combat::unit_collision_layer,
         },
         units::mining::{choose_flow_step, navigation_tile_avoided},
     },
 };
+
+#[cfg(test)]
+mod tests;
 
 impl Lanes {
     fn field(&self, u: &EnemyUnit) -> Option<&crate::network::combat::enemy::NavigationGrid> {
@@ -29,19 +32,7 @@ impl Lanes {
             return;
         }
         let class = NavigationClass::for_unit(u.unit_type);
-        let mut goals: Vec<_> = self
-            .cores
-            .iter()
-            .filter(|c| c.team != u.team)
-            .filter_map(|c| navigation_index(world, c.pos >> 16, c.pos as i16 as i32))
-            .collect();
-        if self.waves && self.default_team == u.team {
-            goals.extend(
-                self.spawns.iter().filter_map(|p| {
-                    navigation_index(world, world_to_tile(p.0), world_to_tile(p.1))
-                }),
-            );
-        }
+        let goals = self.goals(world, u.team, class);
         if goals.is_empty() {
             return;
         }
@@ -50,6 +41,25 @@ impl Lanes {
             class,
             enemy_goals_field(world, class, u.team, goals),
         ));
+    }
+    fn goals(&self, world: &DynamicWorld, team: u8, class: NavigationClass) -> Vec<usize> {
+        let mut goals: Vec<_> = self
+            .cores
+            .iter()
+            .filter(|c| c.team != team && (c.team != 0 || self.capture))
+            .filter_map(|c| navigation_index(world, c.pos >> 16, c.pos as i16 as i32))
+            .collect();
+        if self.random && self.wave_team == team {
+            fields::extend(self, world, team, class, &mut goals);
+        }
+        if self.waves && self.default_team == team {
+            goals.extend(
+                self.spawns.iter().filter_map(|p| {
+                    navigation_index(world, world_to_tile(p.0), world_to_tile(p.1))
+                }),
+            );
+        }
+        goals
     }
 }
 
@@ -238,7 +248,7 @@ pub(super) fn suicide(
     s: &UnitStats,
     tracking: &mut Tracking,
     now: f32,
-) -> bool {
+) -> Command {
     let world = search.world;
     let at = (u.x, u.y);
     let core = lanes.core(u, false);
@@ -258,7 +268,8 @@ pub(super) fn suicide(
     tracking.main = target.map(|t| t.lock);
     let mut direct = false;
     let mut fire = false;
-    if let Some(t) = target.filter(|t| t.target.within(at, s.max_range)) {
+    let close = target.filter(|t| t.target.within(at, s.max_range));
+    if let Some(t) = close {
         fire = weapon_mounts(u.unit_type)
             .first()
             .is_some_and(|w| t.target.within(at, w.range));
@@ -285,5 +296,9 @@ pub(super) fn suicide(
         path(world, lanes, u, false, search.dt);
     }
     face(world, search.unit, u, target, search.dt);
-    fire && unit_can_shoot(u)
+    Command {
+        rotate: close.is_some(),
+        shoot: fire,
+        ..Command::default()
+    }
 }

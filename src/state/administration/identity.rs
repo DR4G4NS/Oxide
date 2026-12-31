@@ -39,15 +39,27 @@ impl Identities {
         *self = stored;
     }
 
-    fn current(&self, uuid: &str) -> Option<ClientKey> {
+    // Connection IDs are arbitrary. During a relaxed reconnect the old TCP
+    // task can retain a reservation after its replacement has confirmed.
+    fn current(&self, uuid: &str, confirmed: Option<i32>) -> Option<ClientKey> {
+        if let Some(id) = confirmed {
+            return self
+                .online
+                .get(&id)
+                .filter(|(name, _)| name == uuid)
+                .map(|(_, key)| *key);
+        }
         self.online
             .values()
             .find(|(id, _)| id == uuid)
             .map(|(_, key)| *key)
     }
 
-    fn grant(&mut self, uuid: &str, admin: bool) -> bool {
-        let Some(key) = self.current(uuid).or_else(|| self.last.get(uuid).copied()) else {
+    fn grant(&mut self, uuid: &str, admin: bool, confirmed: Option<i32>) -> bool {
+        let Some(key) = self
+            .current(uuid, confirmed)
+            .or_else(|| self.last.get(uuid).copied())
+        else {
             return false;
         };
         let grants = if admin {
@@ -66,13 +78,22 @@ pub(crate) struct ClientLogin {
     id: i32,
     uuid: String,
     key: ClientKey,
+    joined: bool,
     confirmed: Option<Arc<AtomicU32>>,
 }
 
 impl ClientLogin {
     /// Discovery, the console and the dashboard count players after
     /// ConnectConfirm. A world refresh may confirm the same player again.
-    pub(crate) fn confirm(&mut self, count: &Arc<AtomicU32>, name: &str, ip: &str, unit_id: i32) {
+    pub(crate) fn confirm(
+        &mut self,
+        count: &Arc<AtomicU32>,
+        name: &str,
+        ip: &str,
+        unit_id: i32,
+    ) -> bool {
+        let first = !self.joined;
+        self.joined = true;
         if self.confirmed.is_none() {
             count.fetch_add(1, Ordering::Relaxed);
             self.confirmed = Some(count.clone());
@@ -84,6 +105,16 @@ impl ClientLogin {
             player_id: self.id,
             unit_id,
         });
+        first
+    }
+
+    /// Leave the old roster while retaining the same authenticated socket.
+    /// Confirming a new map must not repeat the login announcement.
+    pub(crate) fn begin_reload(&mut self) {
+        if let Some(count) = self.confirmed.take() {
+            count.fetch_sub(1, Ordering::Relaxed);
+            self.admin.unregister_session(&self.uuid, self.id);
+        }
     }
 
     pub(crate) fn is_admin(&self) -> bool {
@@ -102,11 +133,6 @@ impl Drop for ClientLogin {
 }
 
 impl Administration {
-    pub(crate) fn unregister_session(&self, uuid: &str, id: i32) {
-        self.connected_players
-            .remove_if(uuid, |_, player| player.player_id == id);
-    }
-
     pub fn strict_connections(&self) -> bool {
         !self.identities.read().relaxed
     }
@@ -121,11 +147,29 @@ impl Administration {
         self.is_admin(uuid) && identities.admin.get(uuid).is_none_or(|id| *id == key)
     }
 
+    /// Admin requests address a live entity. Two admitted connections can
+    /// share a UUID when strict mode is off. Check the named session.
+    pub(crate) fn session_admin(&self, id: i32, uuid: &str) -> bool {
+        let identities = self.identities.read();
+        identities.online.get(&id).is_some_and(|(name, key)| {
+            name == uuid
+                && self.is_admin(uuid)
+                && identities
+                    .admin
+                    .get(uuid)
+                    .is_none_or(|granted| granted == key)
+        })
+    }
+
+    fn confirmed_id(&self, uuid: &str) -> Option<i32> {
+        self.connected_players.get(uuid).map(|p| p.player_id)
+    }
+
     pub fn connected_admin(&self, uuid: &str) -> bool {
         let identities = self.identities.read();
         self.is_admin(uuid)
             && identities
-                .current(uuid)
+                .current(uuid, self.confirmed_id(uuid))
                 .is_none_or(|key| identities.admin.get(uuid).is_none_or(|id| *id == key))
     }
 
@@ -149,6 +193,16 @@ impl Administration {
             self.persist_quiet();
         }
         false
+    }
+
+    /// Strict names and IDs are checked before validating the protocol
+    /// build. Repeat the reservation atomically when admitting the player.
+    pub(crate) fn login_reserved(&self, uuid: &str, key: ClientKey) -> bool {
+        self.identities
+            .read()
+            .online
+            .values()
+            .any(|(other, token)| other == uuid || *token == key)
     }
 
     pub(crate) fn begin_login(&self, id: i32, uuid: &str, key: ClientKey) -> Option<ClientLogin> {
@@ -180,6 +234,7 @@ impl Administration {
             id,
             uuid: uuid.to_string(),
             key,
+            joined: false,
             confirmed: None,
         })
     }
@@ -188,7 +243,7 @@ impl Administration {
         let ids = if admin { &self.admins } else { &self.whitelist };
         let mut identities = self.identities.write();
         if add {
-            let rebound = identities.grant(uuid, admin);
+            let rebound = identities.grant(uuid, admin, self.confirmed_id(uuid));
             ids.insert(uuid.to_owned()) || rebound
         } else {
             if admin {
@@ -218,10 +273,16 @@ mod tests {
         let mut a = admin.begin_login(2, "A", key).unwrap();
         let mut b = admin.begin_login(3, "B", ClientKey::new("second")).unwrap();
         assert!(admin.connected_players_list().is_empty());
-        a.confirm(&count, "Alpha", "127.0.0.1", 1);
-        a.confirm(&count, "Alpha", "127.0.0.1", 3);
+        assert!(a.confirm(&count, "Alpha", "127.0.0.1", 1));
+        assert!(!a.confirm(&count, "Alpha", "127.0.0.1", 3));
         assert_eq!(count.load(Ordering::Relaxed), 1);
         assert_eq!(admin.find_connected_by_uuid("A").unwrap().unit_id, 3);
+        a.begin_reload();
+        a.begin_reload();
+        assert_eq!(count.load(Ordering::Relaxed), 0);
+        assert!(admin.connected_players_list().is_empty());
+        assert!(!a.confirm(&count, "Alpha", "127.0.0.1", 4));
+        assert_eq!(admin.find_connected_by_uuid("A").unwrap().unit_id, 4);
         b.confirm(&count, "Beta", "127.0.0.2", 2);
         assert_eq!(count.load(Ordering::Relaxed), 2);
         drop(b);
@@ -252,6 +313,66 @@ mod tests {
         assert!(admin.connected_players_list().is_empty());
         assert_eq!(count.load(Ordering::Relaxed), 0);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn reconnect_grants_use_the_confirmed_session_even_before_the_old_socket_exits() {
+        let path = temp_file("handoff-grants");
+        let admin = Administration::with_file(path.clone());
+        admin.set_strict_connections(false);
+        let count = Arc::new(AtomicU32::new(0));
+        let first = ClientKey::new("first");
+        let second = ClientKey::new("second");
+        let mut transitions = Vec::new();
+        for (old_id, new_id) in [(6, 13), (15, 1)] {
+            let mut old = admin.begin_login(old_id, "A", first).unwrap();
+            old.confirm(&count, "Old", "127.0.0.1", 7);
+            assert!(admin.add_admin("A"));
+            let mut replacement = admin.begin_login(new_id, "A", second).unwrap();
+            assert!(admin.connected_admin("A"));
+            admin.unregister_session("A", old_id);
+            replacement.confirm(&count, "New", "127.0.0.1", 9);
+            assert!(!admin.connected_admin("A"));
+            assert!(!admin.session_admin(new_id, "A"));
+            for id in [old_id, new_id] {
+                transitions.push(u8::from(admin.session_admin(id, "A")));
+            }
+            assert!(admin.add_admin("A"));
+            assert!(admin.whitelist_add("A"));
+            assert!(admin.connected_admin("A"));
+            assert!(admin.session_admin(new_id, "A"));
+            assert!(!admin.session_admin(new_id, "B"));
+            assert!(!admin.session_admin(old_id, "A"));
+            assert!(!admin.session_admin(999, "A"));
+            admin.set_whitelist_enabled(true);
+            drop(old);
+            assert_eq!(count.load(Ordering::Relaxed), 1);
+            assert!(admin.connected_admin("A"));
+            assert!(admin.allowed_client("A", second));
+            assert!(!admin.allowed_client("A", first));
+            drop(replacement);
+            assert!(!admin.session_admin(new_id, "A"));
+            let restored = Administration::with_file(path.clone());
+            assert!(restored.admin_for_client("A", second));
+            assert!(!restored.admin_for_client("A", first));
+            assert!(restored.allowed_client("A", second));
+            assert!(!restored.allowed_client("A", first));
+            for client in [first, second] {
+                transitions.push(u8::from(restored.admin_for_client("A", client)));
+                transitions.push(u8::from(restored.allowed_client("A", client)));
+            }
+            admin.set_whitelist_enabled(false);
+            assert!(admin.whitelist_remove("A"));
+            assert!(admin.remove_admin("A"));
+        }
+        if let Some(dir) = std::env::var_os("OXIDE_ADMIN_FIXTURES") {
+            std::fs::write(
+                std::path::PathBuf::from(dir).join("handoff.bin"),
+                transitions,
+            )
+            .unwrap();
+        }
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

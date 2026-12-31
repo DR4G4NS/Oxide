@@ -1,5 +1,27 @@
+mod speed;
+
 use super::*;
 use crate::network::outbound::NOOP;
+
+#[derive(Default)]
+pub(super) struct Creations(std::cell::RefCell<Vec<u8>>);
+impl crate::network::outbound::FrameEmit for Creations {
+    fn broadcast(&self, frame: Vec<u8>) {
+        let packet = crate::network::codec::read_packet(&frame[2..]).unwrap();
+        if packet[0] == CREATE_BULLET_PACKET_ID {
+            self.0.borrow_mut().extend(packet);
+        }
+    }
+    fn enqueue_to(&self, _: i32, _: Vec<u8>, _: bool) -> bool {
+        false
+    }
+    fn for_each_connection(&self, _: &mut dyn FnMut(i32)) {}
+}
+impl Creations {
+    pub(super) fn packets(self) -> Vec<u8> {
+        self.0.into_inner()
+    }
+}
 
 fn save(name: &str, data: Vec<u8>) {
     if let Some(dir) = std::env::var_os("OXIDE_BULLET_FIXTURES") {
@@ -153,7 +175,9 @@ fn trace_mounts(version: crate::compat_target::SimulationVersion) {
     let mut data = Vec::new();
     let mut count = 0;
     let mut kinds = 0;
+    let out = Creations::default();
     let mut spawned = 0;
+    let mut queued = 0;
     for kind in 0..69 {
         let weapons: Vec<_> = weapon_mounts(kind)
             .iter()
@@ -190,7 +214,7 @@ fn trace_mounts(version: crate::compat_target::SimulationVersion) {
         };
         for tick in 1..=540 {
             *world.game_state.simulation_time.write() = (240 + tick) as f32;
-            mounts::advance_scheduled(&world, &NOOP, 1.0);
+            mounts::advance_scheduled(&world, &out, 1.0);
             unit.x = 85.0 + ((tick / 4) % 7) as f32;
             unit.y = 88.0 + ((tick / 8) % 3) as f32;
             unit.rotation = match tick {
@@ -236,7 +260,7 @@ fn trace_mounts(version: crate::compat_target::SimulationVersion) {
             data.write_bool(command.shoot).unwrap();
             data.write_bool(command.rotate).unwrap();
             world.enemies.insert(unit.id, unit.clone());
-            mounts::update(&world, &NOOP, &unit, command, 1.0);
+            mounts::update(&world, &out, &unit, command, 1.0);
             let state = world.game_state.extras.weapons.get(&42).unwrap();
             for w in &weapons {
                 let m = state.mounts[usize::from(w.index)];
@@ -249,6 +273,22 @@ fn trace_mounts(version: crate::compat_target::SimulationVersion) {
                 data.write_i(m.barrel).unwrap();
             }
             drop(state);
+            if tick % 29 == 0 {
+                // Continue the real JAR comparison after replacing every weapon
+                // timer and callback with the result of its JSON round trip.
+                let bodies = std::slice::from_ref(&unit);
+                let state = &world.game_state;
+                let saved = checkpoint::Saved::capture(state, bodies, &[], &world.tiles);
+                let bytes = serde_json::to_vec(&saved).unwrap();
+                let read: checkpoint::Saved = serde_json::from_slice(&bytes)
+                    .unwrap_or_else(|e| panic!("kind={kind} tick={tick} {e}"));
+                read.validate(bodies).unwrap();
+                state.extras.weapons.clear();
+                queued += state.extras.rounds.lock().len();
+                state.extras.rounds.lock().clear();
+                state.extras.destruction.lock().rand.set_seed(7);
+                read.restore(state);
+            }
             crate::network::wire::encode::write_unit_mounts(
                 &mut data,
                 Some(&world),
@@ -307,6 +347,8 @@ fn trace_mounts(version: crate::compat_target::SimulationVersion) {
     }
     assert_eq!((kinds, count), (50, 120));
     assert!(spawned > 1200);
+    assert!(out.packets().is_empty());
+    assert!(queued > 0);
     save(&format!("bullet-mounts-{}.bin", version.name()), data);
 }
 
@@ -419,97 +461,124 @@ fn pvp_projectiles_hit_the_live_core_ship_or_the_intervening_wall() {
 
 #[test]
 fn mount_lead_and_range_under_logic_control_match_moving_and_point_targets() {
-    use super::aim::{drive, Orders, Target};
+    use super::aim::{firing, focus};
     use crate::compat_target::SimulationVersion;
     use crate::game::mounts::weapon_mounts;
+    use crate::state::game_state::LogicAim;
     for version in [SimulationVersion::Current, SimulationVersion::Previous] {
         let (mut world, _) = tests::test_world();
         world.game_state.simulation_version = version;
         *world.game_state.core_health.write() = 0.0;
         let mut data = Vec::new();
         let mut checked = 0;
-        for kind in 0..70 {
-            let weapons: Vec<_> = weapon_mounts(kind)
-                .iter()
-                .filter(|w| mounts::controlled(w) && !w.no_attack)
-                .collect();
-            if weapons.is_empty() {
-                continue;
-            }
-            let mut u = tests::enemy_unit(41);
-            u.unit_type = kind;
-            u.x = 80.0;
-            u.y = 86.0;
-            data.write_s(kind).unwrap();
-            data.write_b(weapons.len() as u8).unwrap();
-            for w in &weapons {
-                data.write_b(w.index).unwrap();
-            }
-            for i in 0..72 {
-                let a = (i as f32 * 41.3).to_radians();
-                let r = [2.0, 8.0, 42.0, 76.5, 128., 201., 393., 95., 115.][i % 9];
-                let point = (u.x + a.cos() * r, u.y + a.sin() * r);
-                let mut t = Target::position(point.0, point.1);
-                let body = i % 3 != 0;
-                if body {
-                    t.velocity = match (i / 3) % 4 {
-                        0 => (0.0, 1.4),
-                        1 => (-1.0, 0.0),
-                        2 => (2.0, -0.67),
-                        _ => (-3.0, 4.0),
-                    };
-                    t.radius = unit_hit_size(0) * 0.5;
+        for boosted in [false, true] {
+            for kind in 0..70 {
+                let weapons: Vec<_> = weapon_mounts(kind)
+                    .iter()
+                    .filter(|w| mounts::controlled(w) && !w.no_attack)
+                    .collect();
+                if weapons.is_empty() {
+                    continue;
                 }
-                u.rotation = (i as f32 * 73.0 + 17.0) % 360.0;
-                (u.velocity_x, u.velocity_y) = if i % 2 == 0 { (1.4, -0.6) } else { (0.0, 0.0) };
-                world.enemies.clear();
-                world.enemies.insert(u.id, u.clone());
-                world.projectiles.clear();
-                world.game_state.extras.rounds.lock().clear();
-                let shoot = i % 5 != 0;
-                for f in [
-                    u.rotation,
-                    u.velocity_x,
-                    u.velocity_y,
-                    point.0,
-                    point.1,
-                    t.velocity.0,
-                    t.velocity.1,
-                ] {
-                    data.write_f(f).unwrap();
-                }
-                data.write_bool(body).unwrap();
-                data.write_bool(shoot).unwrap();
-                let flags = drive(
-                    &world,
-                    &NOOP,
-                    &u,
-                    Orders {
-                        logic: true,
-                        target: Some(t),
-                        shoot,
-                        hold: false,
-                    },
-                    1.0,
-                );
-                data.write_bool(flags.shooting).unwrap();
-                data.write_f(world.enemies.get(&41).unwrap().rotation)
-                    .unwrap();
-                let state = world.game_state.extras.weapons.get(&41).unwrap();
+                let mut u = tests::enemy_unit(41);
+                u.unit_type = kind;
+                u.team = 1;
+                world.weapon_aims.remove(&(false, u.id));
+                world.game_state.extras.weapons.remove(&u.id);
+                world.game_state.extras.logic_controls.remove(&u.id);
+                u.x = 80.0;
+                u.y = 86.0;
+                data.write_s(kind).unwrap();
+                data.write_b(weapons.len() as u8).unwrap();
                 for w in &weapons {
-                    let cmd = state.mounts[usize::from(w.index)].command;
-                    data.write_bool(cmd.shoot).unwrap();
-                    data.write_bool(cmd.rotate).unwrap();
-                    data.write_f(cmd.aim.0).unwrap();
-                    data.write_f(cmd.aim.1).unwrap();
-                    checked += 1;
+                    data.write_b(w.index).unwrap();
                 }
-                let (px, py) = super::aim::pointer(&u, point);
-                data.write_f(px).unwrap();
-                data.write_f(py).unwrap();
+                for i in 0..72 {
+                    let a = (i as f32 * 41.3).to_radians();
+                    let r = [2.0, 8.0, 42.0, 76.5, 128., 201., 393., 95., 115.][i % 9];
+                    let point = (u.x + a.cos() * r, u.y + a.sin() * r);
+                    let mut velocity = (0., 0.);
+                    let body = i % 3 != 0;
+                    if body {
+                        velocity = match (i / 3) % 4 {
+                            0 => (0.0, 1.4),
+                            1 => (-1.0, 0.0),
+                            2 => (2.0, -0.67),
+                            _ => (-3.0, 4.0),
+                        };
+                    }
+                    u.rotation = (i as f32 * 73.0 + 17.0) % 360.0;
+                    (u.velocity_x, u.velocity_y) =
+                        if i % 2 == 0 { (1.4, -0.6) } else { (0.0, 0.0) };
+                    world.enemies.clear();
+                    world.enemies.insert(u.id, u.clone());
+                    world.projectiles.clear();
+                    world.game_state.extras.rounds.lock().clear();
+                    let shoot = i % 5 != 0;
+                    for f in [
+                        u.rotation,
+                        u.velocity_x,
+                        u.velocity_y,
+                        point.0,
+                        point.1,
+                        velocity.0,
+                        velocity.1,
+                    ] {
+                        data.write_f(f).unwrap();
+                    }
+                    data.write_bool(body).unwrap();
+                    data.write_bool(shoot).unwrap();
+                    // CheckAim supplies a reference to a detached Dagger.
+                    // Only units added to the world can trigger auto drops.
+                    let sight = if body {
+                        let mut target = tests::enemy_unit(313);
+                        (target.x, target.y) = point;
+                        (target.velocity_x, target.velocity_y) = velocity;
+                        super::aim::Target::unit(&target)
+                    } else {
+                        super::aim::Target::position(point.0, point.1)
+                    };
+                    let boost = boosted && i % 4 < 3;
+                    data.write_bool(boost).unwrap();
+                    {
+                        let mut c = world
+                            .game_state
+                            .extras
+                            .logic_controls
+                            .entry(u.id)
+                            .or_default();
+                        c.boost = boost;
+                        c.aim = Some(LogicAim {
+                            building: None,
+                            target: Some(sight),
+                            unit: None,
+                            bullet: None,
+                            shoot,
+                        });
+                    }
+                    crate::network::simulation::logic::simulate_logic_fire(&world, &NOOP, &u, 1.);
+                    let (x, y) = focus(&world, u.id, None);
+                    data.write_bool(firing(&world, &u, None)).unwrap();
+                    data.write_f(x).unwrap();
+                    data.write_f(y).unwrap();
+                    data.write_f(world.enemies.get(&41).unwrap().rotation)
+                        .unwrap();
+                    let state = world.game_state.extras.weapons.get(&41).unwrap();
+                    for w in &weapons {
+                        let cmd = state.mounts[usize::from(w.index)].command;
+                        data.write_bool(cmd.shoot).unwrap();
+                        data.write_bool(cmd.rotate).unwrap();
+                        data.write_f(cmd.aim.0).unwrap();
+                        data.write_f(cmd.aim.1).unwrap();
+                        checked += 1;
+                    }
+                    let (px, py) = super::aim::pointer(&u, point);
+                    data.write_f(px).unwrap();
+                    data.write_f(py).unwrap();
+                }
             }
         }
-        assert_eq!(checked, 118 * 72);
+        assert_eq!(checked, 2 * 118 * 72);
         save(
             &format!("bullet-controller-aim-{}.bin", version.name()),
             data,
@@ -763,7 +832,13 @@ fn trace_plasma(version: crate::compat_target::SimulationVersion) {
     world.game_state.simulation_version = version;
     let mut data = Vec::new();
     let mut shots = 0;
-    for mode in 0..4 {
+    let cargo = crate::network::world::CarriedPayload::test_wall(2);
+    let mut cargo_counts = [0usize; 5];
+    for mode in 0..7 {
+        let carrier = mode >= 4;
+        if mode == 4 {
+            assert_eq!(shots, 32);
+        }
         world.enemies.clear();
         world.projectiles.clear();
         world.game_state.extras.weapons.clear();
@@ -776,6 +851,11 @@ fn trace_plasma(version: crate::compat_target::SimulationVersion) {
         world.enemies.insert(42, u);
         for id in [43, 44] {
             let mut victim = tests::enemy_unit(id);
+            if carrier && id == 43 {
+                victim.unit_type = 58 + (mode - 4);
+                victim.elevation = 1.;
+                crate::network::units::StatusContainer::refresh_status_aggregate(&mut victim);
+            }
             victim.health = 100_000.0;
             world.enemies.insert(id, victim);
         }
@@ -791,7 +871,7 @@ fn trace_plasma(version: crate::compat_target::SimulationVersion) {
             let t = tick as f32;
             let phase = ((tick % 120) as f32 - 60.0).abs();
             let (x, y, rotation) = match mode {
-                0 => (160.0, 160.0, 90.0),
+                0 | 4..=6 => (160.0, 160.0, 90.0),
                 1 => (160.0 + phase * 0.06, 160.0, 90.0),
                 2 => (150.0, 140.0 + phase * 0.5, t * 0.76),
                 _ => (160.0, 160.0, 0.0),
@@ -805,10 +885,27 @@ fn trace_plasma(version: crate::compat_target::SimulationVersion) {
             }
             let pos = match mode {
                 0 => [(160.0, 210.0), (302.0, 300.0)],
+                _ if carrier => {
+                    let alternate = if (98..=180).contains(&tick) {
+                        (185., 220.)
+                    } else {
+                        (302., 300.)
+                    };
+                    [(160., 210.), alternate]
+                }
                 1 => [(85.0 + phase, 195.0), (225.0 - phase * 0.4, 210.0)],
                 2 => [(84.0 + phase, 210.0), (200.0 + phase, 145.0)],
                 _ => [(158.0 + phase * 2.1, 200.0), (260.0, 140.0 - phase * 1.9)],
             };
+            let loaded = !matches!(tick, 2|11..=27|39|65..=79|115..=143|187..=205|292..=339|360|370|381..=395);
+            if carrier {
+                data.write_bool(loaded).unwrap();
+                let mut victim = world.enemies.get_mut(&43).unwrap();
+                victim.payloads.clear();
+                if loaded {
+                    victim.payloads.push(cargo.clone());
+                }
+            }
             for (id, (x, y)) in [43, 44].into_iter().zip(pos) {
                 let mut victim = world.enemies.get_mut(&id).unwrap();
                 victim.velocity_x = x - victim.x;
@@ -818,14 +915,25 @@ fn trace_plasma(version: crate::compat_target::SimulationVersion) {
                 data.write_f(y).unwrap();
             }
             simulate_projectiles(&world, &NOOP, 1.0);
+            if tick % 19 == 0 {
+                checkpoint::replay::reload_body(&world, 42);
+                checkpoint::replay::interrupt(&world);
+            }
             let locks = world.enemies.get(&42).unwrap().navanax_lasers.clone();
             let state = world.game_state.extras.weapons.get(&42).unwrap().clone();
             for (lock, m) in locks.into_iter().zip(&state.mounts[2..]) {
-                let target = match lock.target {
+                let target = match lock.target.map(|l| l.hit) {
                     None => 0,
                     Some(ProjectileHit::Unit(id)) => id,
                     _ => panic!("unexpected lock"),
                 };
+                if carrier {
+                    cargo_counts[0] += 1;
+                    cargo_counts[1] += usize::from(target == 43);
+                    cargo_counts[2] += usize::from(target == 43 && !loaded);
+                    cargo_counts[3] += usize::from(target == 44);
+                    cargo_counts[4] += usize::from(m.command.shoot);
+                }
                 data.write_i(target).unwrap();
                 data.write_bool(m.command.shoot).unwrap();
                 data.write_bool(m.command.rotate).unwrap();
@@ -873,6 +981,8 @@ fn trace_plasma(version: crate::compat_target::SimulationVersion) {
         data.write_l(world.game_state.extras.destruction.lock().rand.next_long())
             .unwrap();
     }
-    assert_eq!(shots, 32);
+    assert_eq!(shots, 56);
+    // Mount turns, carrier locks, empty carrier locks, fallback locks and firing.
+    assert_eq!(cargo_counts, [5040, 1656, 0, 660, 2316], "{version:?}");
     save(&format!("bullet-plasma-{}.bin", version.name()), data);
 }

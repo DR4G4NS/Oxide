@@ -1,6 +1,7 @@
 //! The physics pass indexes the bullet group once, before units and
 //! buildings update. Newly fired rounds move in this tick's bullet pass,
 //! but cannot be queried by another shield until the next physics pass.
+mod references;
 use super::flight_order::Group;
 use crate::{
     game::bullet_catalog::{bullet_collision, bullet_stats},
@@ -38,13 +39,16 @@ fn sample(world: &DynamicWorld) -> Arc<[nearby::Entry<i32>]> {
 
 pub(crate) fn begin(world: &DynamicWorld) {
     // Groups.updatePooling runs after Time.run tasks, before physics.
-    world
+    let sweep = world
         .game_state
         .extras
         .destruction
         .lock()
         .timers
         .next_frame();
+    if sweep {
+        references::collect(world);
+    }
     let order = sample(world);
     *world.game_state.extras.bullet_frame.lock() = Some(BulletFrame {
         order,
@@ -104,9 +108,7 @@ pub(super) fn record(world: &DynamicWorld, id: i32, shot: BulletContact) {
 /// fields can charge again for the same object. A projector checks absorbed.
 pub(super) fn intercept(world: &DynamicWorld, id: i32, absorbed: bool) -> Option<Projectile> {
     if let Some(p) = Group::intercept(world, id) {
-        if let Some(m) = p.motion {
-            m.retire(world);
-        }
+        p.retire(world, id);
         record(world, id, view(&p, absorbed));
         Some(p)
     } else {
@@ -185,3 +187,60 @@ pub(super) fn closest(world: &DynamicWorld, team: u8, at: (f32, f32), range: f32
 
 #[cfg(test)]
 mod tests;
+
+/// Live units and player bodies in team-tree insertion order. A pilot
+/// controlling another body has no extra core ship at their last position.
+pub(super) fn opponents(
+    world: &DynamicWorld,
+    team: u8,
+) -> impl Iterator<Item = Vec<nearby::Entry<(i32, bool)>>> {
+    use crate::network::{combat::unit_hit_size, world::ControlledUnit};
+    let mut teams = std::collections::BTreeMap::<u8, Vec<_>>::new();
+    for id in world.active_unit_ids() {
+        if let Some(u) = world
+            .enemies
+            .get(&id)
+            .filter(|u| u.team != team && u.health > 0.)
+        {
+            teams.entry(u.team).or_default().push(nearby::Entry {
+                x: u.x,
+                y: u.y,
+                size: unit_hit_size(u.unit_type),
+                value: (id, false),
+            });
+        }
+    }
+    let mut players: Vec<_> = world
+        .players
+        .iter()
+        .filter(|u| !u.dead && u.team != team && u.health > 0.)
+        .map(|u| {
+            (
+                u.unit_id,
+                u.x,
+                u.y,
+                u.team,
+                crate::network::combat::avatar::core_ship_type(world, &u),
+            )
+        })
+        .collect();
+    players.sort_by_key(|p| p.0);
+    for (id, x, y, team, kind) in players {
+        if world
+            .player_sessions
+            .get(&id)
+            .is_some_and(|s| s.controlled_unit != ControlledUnit::Core)
+        {
+            continue;
+        }
+        let size = unit_hit_size(kind);
+        teams.entry(team).or_default().push(nearby::Entry {
+            x,
+            y,
+            size,
+            value: (id, true),
+        });
+    }
+
+    teams.into_values()
+}

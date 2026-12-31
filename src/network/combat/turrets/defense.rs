@@ -163,6 +163,52 @@ pub(super) fn step(
         return false;
     }
     let power = power.clamp(0., 1.);
+    let center = building_world_center(tile.position, tile.block);
+    let state = update(world, out, &mut tile, spec, delta, power, center);
+    let Some(mut live) = world.tiles.get_mut(&tile.position) else {
+        return state.control.fired;
+    };
+    if live.identity() != tile.identity() || live.block != tile.block || live.team != tile.team {
+        return state.control.fired;
+    }
+    let changed = state.control.fired
+        || live.power_stored != power
+        || live.production_progress != tile.production_progress
+        || live.turret.as_ref().is_none_or(|previous| {
+            previous.rotation != state.rotation
+                || previous.control.efficiency != state.control.efficiency
+        });
+    live.turret = Some(Box::new(state));
+    live.production_progress = tile.production_progress;
+    live.power_stored = power;
+    changed
+}
+
+/// Support weapons see the same bullet index in the hold as on the grid.
+/// Consumption still follows the target from the preceding update.
+pub(crate) fn carried_defense(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    tile: &mut DynamicTile,
+    spec: &SupportStats,
+    delta: f32,
+    center: Point,
+) -> (f32, f32) {
+    let state = update(world, out, tile, spec, delta, tile.power_stored, center);
+    let reading = (state.control.efficiency, state.control.optional_efficiency);
+    tile.turret = Some(Box::new(state));
+    reading
+}
+
+fn update(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    tile: &mut DynamicTile,
+    spec: &SupportStats,
+    delta: f32,
+    power: f32,
+    at: Point,
+) -> TurretState {
     let scale = tile.modifiers.time_scale;
     let mut state = *tile.turret.take().unwrap_or_default();
     let c = &mut state.control;
@@ -189,7 +235,7 @@ pub(super) fn step(
         world,
         out,
         spec,
-        at: building_world_center(tile.position, tile.block),
+        at,
         team: tile.team,
         scale,
         delta: c.efficiency * (delta * scale),
@@ -202,21 +248,5 @@ pub(super) fn step(
     }
     let mut state = tower.state;
     state.control.shooting = state.control.fired;
-    let Some(mut live) = world.tiles.get_mut(&tile.position) else {
-        return state.control.fired;
-    };
-    if live.identity() != tile.identity() || live.block != tile.block || live.team != tile.team {
-        return state.control.fired;
-    }
-    let changed = state.control.fired
-        || live.power_stored != power
-        || live.production_progress != tile.production_progress
-        || live.turret.as_ref().is_none_or(|previous| {
-            previous.rotation != state.rotation
-                || previous.control.efficiency != state.control.efficiency
-        });
-    live.turret = Some(Box::new(state));
-    live.production_progress = tile.production_progress;
-    live.power_stored = power;
-    changed
+    state
 }

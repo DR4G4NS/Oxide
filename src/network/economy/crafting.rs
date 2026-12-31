@@ -19,10 +19,7 @@ use crate::{
     },
 };
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::HashMap,
-    io::{Error, ErrorKind, Result},
-};
+use std::io::{Error, ErrorKind, Result};
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Craft {
@@ -139,6 +136,19 @@ fn boost(world: &DynamicWorld, t: &DynamicTile) -> Boost {
     }
 }
 
+fn heat_scale(r: &Recipe, heat: f32) -> f32 {
+    let over = (heat - r.heat).max(0.);
+    ((heat / r.heat).clamp(0., 1.) + over / r.heat * r.overheat).min(r.maximum)
+}
+
+pub(super) fn consumption_scale(w: &DynamicWorld, t: &DynamicTile, r: &Recipe) -> f32 {
+    if r.heat > 0. {
+        heat_scale(r, Craft::get(t).map_or(0., |c| c.heat))
+    } else {
+        boost(w, t).consumption
+    }
+}
+
 fn can_produce(t: &DynamicTile, r: &Recipe, output: f32) -> bool {
     let b = block_stats(t.block);
     if !t.enabled
@@ -234,10 +244,10 @@ fn send_item(w: &DynamicWorld, key: i32, c: &mut Craft, adj: &[(i32, i16)], item
     false
 }
 
-pub(super) fn dump_liquid(
+pub(crate) fn dump_liquid(
     w: &DynamicWorld,
     t: &mut DynamicTile,
-    c: &Craft,
+    cursor: usize,
     adj: &[(i32, i16)],
     id: i16,
 ) -> bool {
@@ -245,13 +255,14 @@ pub(super) fn dump_liquid(
     if initial <= 0.0001 {
         return false;
     }
+    crate::network::simulation::campaign::produced(w, t.team, 4, id, 1);
     let direction = recipe(t.block)
         .and_then(|r| r.fluids.iter().find(|p| p.0 == id))
         .map_or(-1, |p| p.2);
     let mut remaining = initial;
     let cap = block_stats(t.block).liquid_capacity;
     for i in 0..adj.len() {
-        let next = adj[(i + c.cursor) % adj.len()].0;
+        let next = adj[(i + cursor) % adj.len()].0;
         if direction >= 0
             && !dynamic_at(w, next).is_some_and(|other| {
                 super::heat::relative(t, &other) == ((direction as u8 + t.rotation) % 4)
@@ -259,7 +270,7 @@ pub(super) fn dump_liquid(
         {
             continue;
         }
-        let dest = resolve_liquid_destination(w, t.position, next);
+        let dest = resolve_liquid_destination(w, t.position, next, id);
         let Some(other) =
             dynamic_at(w, dest).filter(|q| q.position != t.position && q.team == t.team)
         else {
@@ -342,9 +353,7 @@ fn cycle(
     let before = c;
     let mut scale = boost(w, t);
     if r.heat > 0. {
-        let over = (c.heat - r.heat).max(0.);
-        let rate = (c.heat / r.heat).clamp(0., 1.) + over / r.heat * r.overheat;
-        scale.consumption = rate.min(r.maximum);
+        scale.consumption = heat_scale(r, c.heat);
     }
     let cheat = w.wave_rules.read().team_rule(t.team).cheat;
     let dt = delta * t.modifiers.time_scale;
@@ -427,6 +436,15 @@ fn cycle(
             c.residual += n as f32 * scale.output;
             let count = c.residual.floor();
             c.residual -= count;
+            if count >= 1. && b.item_capacity > 0 {
+                crate::network::simulation::campaign::produced(
+                    w,
+                    t.team,
+                    0,
+                    item,
+                    (count as i32).min(b.item_capacity),
+                );
+            }
             for _ in 0..(count as i32).min(b.item_capacity) {
                 if !send_item(w, t.position, &mut c, &adj, item) {
                     inventory_add(&mut t.inventory, item, 1);
@@ -452,7 +470,7 @@ fn cycle(
         }
     }
     for &(id, _, _) in &r.fluids {
-        changed |= dump_liquid(w, t, &c, &adj, id);
+        changed |= dump_liquid(w, t, c.cursor, &adj, id);
     }
     if b.has_power {
         t.power_stored = power.clamp(0., 1.);
@@ -472,32 +490,4 @@ fn cycle(
             || before.efficiency != eff
             || before.heat != c.heat,
     )
-}
-
-pub(super) fn run(
-    w: &DynamicWorld,
-    delta: f32,
-    power: &HashMap<i32, f32>,
-    select: fn(i16) -> bool,
-) -> bool {
-    let mut tiles: Vec<_> = w
-        .tiles
-        .iter()
-        .filter(|t| select(t.block))
-        .map(|t| (t.generation, t.position))
-        .collect();
-    tiles.sort_unstable();
-    let mut changed = false;
-    for (generation, key) in tiles {
-        let Some(t) = w
-            .tiles
-            .get(&key)
-            .filter(|t| t.generation == generation && select(t.block))
-            .map(|t| t.clone())
-        else {
-            continue;
-        };
-        changed |= advance(w, t, delta, power.get(&key).copied().unwrap_or(1.), 0.);
-    }
-    changed
 }

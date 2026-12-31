@@ -35,7 +35,7 @@ impl ChatRateLimiter {
     }
 
     pub fn allow(&mut self, window_ms: u64, limit: u32) -> bool {
-        self.allow_at(std::time::Instant::now(), window_ms, limit)
+        self.allow_at(std::time::Instant::now(), i128::from(window_ms), limit)
     }
 
     #[cfg(test)]
@@ -44,10 +44,10 @@ impl ChatRateLimiter {
         window.last = window.last.map(|start| start - elapsed);
     }
 
-    fn allow_at(&self, now: std::time::Instant, window_ms: u64, limit: u32) -> bool {
+    pub(super) fn allow_at(&self, now: std::time::Instant, window_ms: i128, limit: u32) -> bool {
         let mut window = self.0.lock();
         if window.last.is_none_or(|start| {
-            now.saturating_duration_since(start).as_millis() > u128::from(window_ms)
+            now.saturating_duration_since(start).as_millis() as i128 > window_ms
         }) {
             window.last = Some(now);
             window.count = 0;

@@ -93,6 +93,10 @@ fn readings(w: &DynamicWorld, k: i32, trace: &mut Vec<u8>) {
         out: &NOOP,
     };
     let target = LVar::new_obj("drill", LObject::Building(k));
+    let t = w.tiles.get(&k).unwrap().clone();
+    trace
+        .write_bool(super::super::strategic::active(w, &t))
+        .unwrap();
     write_production_sensors(w, k, false, trace);
     let first = match view.sensor(&target, LAccess::FirstItem) {
         SensorValue::Obj(LObject::Item(id)) => id,
@@ -160,7 +164,11 @@ fn drill_trace_checks_mixed_ore_batches_wall_lanes_and_consumer_state() {
             trace.write_s(block).unwrap();
             trace.write_b(rotation).unwrap();
             terrain(&mut w, &t, n, &mut trace);
-            w.tiles.insert(key, t);
+            if matches!(block, 325..=328) && matches!(n, 0 | 1 | 7) {
+                super::rebuilt::rebuild(&mut w, t);
+            } else {
+                w.tiles.insert(key, t);
+            }
             let output = if n >= 6 {
                 ((16 - (i32::from(stats.size) - 1) / 2 - 2) << 16) | 16
             } else {
@@ -172,6 +180,10 @@ fn drill_trace_checks_mixed_ore_batches_wall_lanes_and_consumer_state() {
                 sink.occupied = block_footprint(&w, output, 345).unwrap();
                 w.tiles.insert(output, sink);
             }
+            let mut production = super::campaign::Production::start(&w);
+            let seed = 135_277 + i64::from(block) * 8 + n as i64;
+            w.game_state.extras.destruction.lock().rand.set_seed(seed);
+            trace.write_l(seed).unwrap();
             for tick in 1..=960 {
                 counts[1] += 1;
                 let dt = if n == 3 && tick == 150 {
@@ -236,6 +248,9 @@ fn drill_trace_checks_mixed_ore_batches_wall_lanes_and_consumer_state() {
                 trace.write_s(-1).unwrap();
                 let t = w.tiles.get(&key).unwrap().clone();
                 drilling::advance(&w, t, dt, status);
+                let (a, b) = w.game_state.extras.destruction.lock().rand.state();
+                trace.write_l(a as i64).unwrap();
+                trace.write_l(b as i64).unwrap();
                 let mut t = w.tiles.get(&key).unwrap().clone();
                 if output >= 0 {
                     let sink = w.tiles.get(&output).unwrap();
@@ -283,6 +298,7 @@ fn drill_trace_checks_mixed_ore_batches_wall_lanes_and_consumer_state() {
                     }
                     w.tiles.insert(key, t);
                 }
+                production.record(&w, &mut trace);
             }
         }
     }

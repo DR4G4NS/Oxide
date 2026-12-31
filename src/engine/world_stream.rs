@@ -1,6 +1,8 @@
 pub(crate) mod entity_content;
 pub(crate) mod exploration;
 pub(crate) mod markers;
+mod plans;
+mod template;
 use byteorder::{BigEndian, ReadBytesExt, WriteBytesExt};
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
@@ -39,7 +41,7 @@ pub struct EmbeddedPlayer {
     pub color: i32,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct NetworkMap {
     pub width: u16,
     pub height: u16,
@@ -444,6 +446,9 @@ fn personalize_impl(
         w.player_sessions
             .iter()
             .find_map(|s| (s.id == player_id).then(|| (w, s.value().clone())))
+            .or_else(|| {
+                crate::network::units::respawn::joining::traveling(w, player_id).map(|s| (w, s))
+            })
     });
     if let Some((w, mut session)) = session {
         session.name = name.to_owned();
@@ -510,49 +515,65 @@ pub fn inspect(compressed: &[u8]) -> std::io::Result<EmbeddedPlayer> {
 
 /// Extracts the authoritative block layer from a Mindustry 8 network world.
 pub fn inspect_map(compressed: &[u8]) -> std::io::Result<NetworkMap> {
-    let mut decoder = ZlibDecoder::new(compressed);
-    let mut world = Vec::new();
-    decoder
-        .by_ref()
-        .take(MAX_WORLD_STREAM_SIZE + 1)
-        .read_to_end(&mut world)?;
-    if world.len() as u64 > MAX_WORLD_STREAM_SIZE {
-        return Err(Error::new(
-            ErrorKind::InvalidData,
-            "world stream is too large",
-        ));
-    }
+    let world = decompress_limited(compressed, "world stream")?;
+    read_mapped_map(&world).map(|(map, _, _)| map)
+}
 
-    let offsets = locate_player(&world)?;
-    let mut cursor = Cursor::new(world.as_slice());
+/// The complete input to a round. Decode with one bounded inflation and
+/// one pass over the map runs. The end of the last run also identifies the
+/// start of the team queues, even in saves with remapped content.
+pub(crate) struct RoundData {
+    pub base_map: NetworkMap,
+    pub content_ids: entity_content::EntityContent,
+    pub metadata: NetworkMetadata,
+    pub exploration: crate::game::fog::Fog,
+    pub team_build_plans: super::typeio::TeamBlocks,
+}
+
+pub(crate) fn inspect_round(
+    compressed: &[u8],
+    prepare_content: impl FnOnce(&mut entity_content::EntityContent),
+) -> std::io::Result<RoundData> {
+    let world = decompress_limited(compressed, "world stream")?;
+    let (base_map, mut content_ids, end) = read_mapped_map(&world)?;
+    prepare_content(&mut content_ids);
+    let metadata = read_network_metadata(&world)?;
+    let tail = locate_trailing_sections(&world, end)?;
+    let exploration = exploration::load(
+        &world[tail.custom_start..],
+        i32::from(base_map.width),
+        i32::from(base_map.height),
+    )?;
+    let team_build_plans = plans::restore(&world[tail.plans], &content_ids, false)?;
+    Ok(RoundData {
+        base_map,
+        content_ids,
+        metadata,
+        exploration,
+        team_build_plans,
+    })
+}
+
+/// Building tails, recursive payloads and plans share the same ID space.
+fn read_mapped_map(
+    world: &[u8],
+) -> std::io::Result<(NetworkMap, entity_content::EntityContent, usize)> {
+    let offsets = locate_player(world)?;
+    let mut cursor = Cursor::new(world);
     cursor.set_position(offsets.name_end as u64);
     // selected block, selected rotation, shooting, team, typing, unit ref, x/y
     advance(&mut cursor, 2 + 4 + 1 + 1 + 1 + 5 + 8, world.len())?;
-    let selected_content = read_content_names(&mut cursor)?;
-    let canonical_blocks = canonical_block_names()?;
-    let block_remap = content_id_remap(&selected_content[1], &canonical_blocks)?;
-    let mut map = read_network_map_remapped(&mut cursor, Some(&block_remap))?;
-    // The same temporary content header applies to module entries. Resolve
-    // their names here, while saving the raw network table for clients.
+    let ids = entity_content::EntityContent::read_from(&mut cursor)?;
+    let mut map = read_network_map_remapped(&mut cursor, Some(ids.blocks()))?;
     for building in &mut map.buildings {
         for (id, _) in &mut building.inventory {
-            if !selected_content[0].is_empty() {
-                *id = selected_content[0]
-                    .get(*id as usize)
-                    .and_then(|name| crate::logic::try_item_id_from_name(name))
-                    .ok_or_else(|| Error::new(ErrorKind::Unsupported, "unknown saved item"))?;
-            }
+            *id = ids.item(*id)?;
         }
         for (id, _) in &mut building.liquids {
-            if !selected_content[4].is_empty() {
-                *id = selected_content[4]
-                    .get(*id as usize)
-                    .and_then(|name| crate::logic::liquid_id_from_name(name))
-                    .ok_or_else(|| Error::new(ErrorKind::Unsupported, "unknown saved liquid"))?;
-            }
+            *id = ids.liquid(*id)?;
         }
     }
-    Ok(map)
+    Ok((map, ids, cursor.position() as usize))
 }
 
 pub fn inspect_metadata(compressed: &[u8]) -> std::io::Result<NetworkMetadata> {
@@ -587,6 +608,36 @@ pub fn inspect_team_count(compressed: &[u8]) -> std::io::Result<u32> {
     u32::try_from(teams).map_err(|_| Error::new(ErrorKind::InvalidData, "negative team count"))
 }
 
+/// Sections inherited by a native save. Drop the inflated map before
+/// encoding live buildings, units and their inventories.
+pub(super) struct NativeTail {
+    pub markers: Vec<u8>,
+    pub custom: Vec<u8>,
+}
+
+impl NativeTail {
+    fn from_world(world: &[u8]) -> std::io::Result<Self> {
+        let (_, map_end) = locate_network_map_range(world)?;
+        let tail = locate_trailing_sections(world, map_end)?;
+        Ok(Self {
+            markers: world[tail.markers_start..tail.custom_start].to_vec(),
+            custom: world[tail.custom_start..].to_vec(),
+        })
+    }
+
+    pub(super) fn read(compressed: &[u8]) -> std::io::Result<Self> {
+        Self::from_world(&decompress_limited(compressed, "world stream")?)
+    }
+}
+
+pub(super) fn save_source(compressed: &[u8]) -> std::io::Result<(NetworkMetadata, NativeTail)> {
+    let world = decompress_limited(compressed, "world stream")?;
+    Ok((
+        read_network_metadata(&world)?,
+        NativeTail::from_world(&world)?,
+    ))
+}
+
 /// The raw UBJSON markers section carried by a network world stream.
 pub fn inspect_markers(compressed: &[u8]) -> std::io::Result<Vec<u8>> {
     let world = decompress_limited(compressed, "world stream")?;
@@ -604,16 +655,15 @@ pub fn inspect_custom_chunks(compressed: &[u8]) -> std::io::Result<Vec<u8>> {
     Ok(world[tail.custom_start..].to_vec())
 }
 
-/// Decodes the `SaveVersion.writeTeamBlocks` section that follows the map
-/// region of a network world stream (team ID → non-empty build plans).
-/// The extracted plans are re-emitted verbatim by the world stream, so a
-/// decoded `TeamBlocks` value is the authoritative per-team plan table.
+/// Interpret the network queue in its own content namespace. Builders
+/// and future joins use current IDs after loading a map.
 pub fn inspect_team_plans(compressed: &[u8]) -> std::io::Result<crate::engine::typeio::TeamBlocks> {
     let world = decompress_limited(compressed, "world stream")?;
     let (_, map_end) = locate_network_map_range(&world)?;
     let tail = locate_trailing_sections(&world, map_end)?;
-    let (plans, _) = crate::engine::typeio::TeamBlocks::decode(&world[tail.plans])?;
-    Ok(plans)
+    let (start, end) = locate_network_content_range(&world)?;
+    let ids = entity_content::EntityContent::read(&world[start..end])?;
+    plans::restore(&world[tail.plans], &ids, false)
 }
 
 /// Replaces the `SaveVersion.writeMap` section of a network-world template with
@@ -624,19 +674,25 @@ pub fn replace_map_from_msav(
     compressed_template: &[u8],
     compressed_msav: &[u8],
 ) -> std::io::Result<Vec<u8>> {
-    let mut template = decompress_limited(compressed_template, "world stream")?;
-    let (metadata_start, metadata_end) = locate_network_metadata_range(&template)?;
-    let (content_start, content_end) = locate_network_content_range(&template)?;
-    let (map_start, map_end) = locate_network_map_range(&template)?;
-    let tail = locate_trailing_sections(&template, map_end)?;
+    let sections = template::sections(compressed_template)?;
     let extracted = extract_msav_regions(compressed_msav)?;
-    let map = extracted.map;
-    let msav_content = extracted.content;
-    let metadata = metadata_from_msav_meta(&extracted.meta)?;
+    let map = &extracted.map;
+    let mut metadata = metadata_from_msav_meta(&extracted.meta)?;
+    // SaveVersion records the title in mapname. NetworkIO sends a Map
+    // with a name tag, even if the save has no matching installed editor map.
+    if !metadata.tags.iter().any(|(key, _)| key == "name") {
+        if let Some((_, title)) = metadata
+            .tags
+            .iter()
+            .find(|(k, v)| k == "mapname" && !v.is_empty())
+        {
+            metadata.tags.push(("name".into(), title.clone()));
+        }
+    }
     let encoded_metadata = encode_network_metadata(&metadata)?;
 
     let mut map_cursor = Cursor::new(map.as_slice());
-    let _ = read_network_map(&mut map_cursor)?;
+    scan_network_map(&mut map_cursor, None, None)?;
     if map_cursor.position() != map.len() as u64 {
         return Err(Error::new(
             ErrorKind::InvalidData,
@@ -644,22 +700,13 @@ pub fn replace_map_from_msav(
         ));
     }
 
-    // Splice from the end of the stream backwards so earlier offsets stay valid:
-    // markers + custom chunks, then team blocks, then map, content and metadata.
-    let mut markers_and_custom = extracted.markers;
-    markers_and_custom.extend_from_slice(&extracted.custom);
-    template.splice(tail.markers_start.., markers_and_custom);
-    template.splice(tail.plans, extracted.team_blocks);
-    template.splice(map_start..map_end, map);
-    template.splice(content_start..content_end, msav_content);
-    template.splice(metadata_start..metadata_end, encoded_metadata);
+    let template = sections.assemble(&encoded_metadata, &extracted);
     let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
     encoder.write_all(&template)?;
     let compressed = encoder.finish()?;
     // Validate the finished stream, including all offsets after the splice.
-    let _ = inspect_map(&compressed)?;
     let world = decompress_limited(&compressed, "converted world stream")?;
-    let (_, map_end) = locate_network_map_range(&world)?;
+    let (_, _, map_end) = read_mapped_map(&world)?;
     let _ = locate_trailing_sections(&world, map_end)?;
     Ok(compressed)
 }
@@ -677,38 +724,27 @@ pub fn replace_rules(compressed_template: &[u8], rules_json: &str) -> std::io::R
     if metadata.rules == rules_json {
         return Ok(compressed_template.to_vec());
     }
-    let (metadata_start, metadata_end) = locate_network_metadata_range(&template)?;
     metadata.rules = rules_json.to_owned();
-    let encoded = encode_network_metadata(&metadata)?;
-    template.splice(metadata_start..metadata_end, encoded);
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
-    encoder.write_all(&template)?;
-    let compressed = encoder.finish()?;
-    // Re-validate the finished stream: every offset after the metadata section
-    // shifted, so the map and the trailing sections must still resolve.
-    let world = decompress_limited(&compressed, "re-encoded world stream")?;
-    let decoded = read_network_metadata(&world)?;
-    if decoded.rules != rules_json {
-        return Err(Error::new(
-            ErrorKind::InvalidData,
-            "rules section did not round trip after replacement",
-        ));
-    }
-    let (_, map_end) = locate_network_map_range(&world)?;
-    let _ = locate_trailing_sections(&world, map_end)?;
-    Ok(compressed)
+    splice_metadata(&mut template, &metadata)?;
+    encode_checked(&template, Some(rules_json), None)
+}
+
+fn splice_metadata(template: &mut Vec<u8>, metadata: &NetworkMetadata) -> std::io::Result<()> {
+    let (start, end) = locate_network_metadata_range(template)?;
+    template.splice(start..end, encode_network_metadata(metadata)?);
+    Ok(())
 }
 
 /// Replaces the `SaveVersion.writeTeamBlocks` section of a network-world
-/// template with the given live plans, exactly like the official server's
-/// `NetServer.sendWorldData` (which writes the current `TeamData.plans` of
-/// every active team on each connection). The template's own plans (from host
-/// time) are superseded; late joiners see the current ghost builds.
+/// template, keeping its content namespace. Live joins use
+/// `replace_team_state` to replace the map and content header together.
 pub fn replace_team_blocks(
     compressed_template: &[u8],
     plans: &crate::engine::typeio::TeamBlocks,
 ) -> std::io::Result<Vec<u8>> {
-    replace_team_state(compressed_template, plans, None, None, |s| Ok(s.to_vec()))
+    replace_team_state(compressed_template, plans, None, None, None, |s| {
+        Ok(s.to_vec())
+    })
 }
 
 /// Late joiners receive the current explored terrain together with the
@@ -718,6 +754,7 @@ pub(crate) fn replace_team_state(
     plans: &crate::engine::typeio::TeamBlocks,
     markers: Option<Vec<u8>>,
     map: Option<Vec<u8>>,
+    rules: Option<&crate::network::units::WaveRules>,
     custom: impl FnOnce(&[u8]) -> std::io::Result<Vec<u8>>,
 ) -> std::io::Result<Vec<u8>> {
     let mut template = decompress_limited(compressed_template, "world stream")?;
@@ -739,19 +776,51 @@ pub(crate) fn replace_team_state(
         template.splice(map_start..map_end, bytes);
         template.splice(start..end, super::save_io::write_msav_content_region()?);
     }
+    // Metadata is first in the stream, so write it last. Live joins
+    // need no intermediate compressed copy with the old map rules.
+    let expected_rules = if let Some(rules) = rules {
+        let mut metadata = read_network_metadata(&template)?;
+        let live = crate::network::units::serialize_live_rules_json(&metadata.rules, rules);
+        if live != metadata.rules {
+            metadata.rules = live;
+            splice_metadata(&mut template, &metadata)?;
+        }
+        Some(metadata.rules)
+    } else {
+        None
+    };
+    encode_checked(&template, expected_rules.as_deref(), Some(plans))
+}
+
+/// Check every updated section after compression. Inserting rules can
+/// shift the map and every trailing offset, including the team queues.
+fn encode_checked(
+    template: &[u8],
+    rules: Option<&str>,
+    plans: Option<&super::typeio::TeamBlocks>,
+) -> std::io::Result<Vec<u8>> {
     let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
-    encoder.write_all(&template)?;
+    encoder.write_all(template)?;
     let compressed = encoder.finish()?;
-    // Re-validate the finished stream, including all offsets after the splice.
     let world = decompress_limited(&compressed, "re-encoded world stream")?;
+    if let Some(expected) = rules {
+        if read_network_metadata(&world)?.rules != expected {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "rules section did not round trip after replacement",
+            ));
+        }
+    }
     let (_, map_end) = locate_network_map_range(&world)?;
     let tail = locate_trailing_sections(&world, map_end)?;
-    let (decoded, _) = crate::engine::typeio::TeamBlocks::decode(&world[tail.plans])?;
-    if decoded != *plans {
-        return Err(Error::new(
-            ErrorKind::InvalidData,
-            "team-block section did not round trip after replacement",
-        ));
+    if let Some(plans) = plans {
+        let (decoded, _) = super::typeio::TeamBlocks::decode(&world[tail.plans])?;
+        if decoded != *plans {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "team-block section did not round trip after replacement",
+            ));
+        }
     }
     Ok(compressed)
 }
@@ -795,7 +864,7 @@ fn locate_network_map_range(world: &[u8]) -> std::io::Result<(usize, usize)> {
     advance(&mut cursor, 2 + 4 + 1 + 1 + 1 + 5 + 8, world.len())?;
     skip_content_header(&mut cursor)?;
     let start = cursor.position() as usize;
-    let _ = read_network_map(&mut cursor)?;
+    scan_network_map(&mut cursor, None, None)?;
     Ok((start, cursor.position() as usize))
 }
 
@@ -859,7 +928,7 @@ fn locate_trailing_sections(world: &[u8], map_end: usize) -> std::io::Result<Net
         skip_team_blocks(&mut cursor)?;
         plans = start..cursor.position() as usize;
         let entities = cursor.read_i32::<BigEndian>()?;
-        if !(0..=50_000).contains(&entities) {
+        if !(0..=crate::state::MAX_WORLD_ENTITIES as i32).contains(&entities) {
             return Err(Error::new(
                 ErrorKind::InvalidData,
                 "invalid network entity count",
@@ -989,6 +1058,11 @@ fn read_network_metadata(world: &[u8]) -> std::io::Result<NetworkMetadata> {
     })
 }
 
+#[cfg(test)]
+pub(crate) fn msav_metadata(bytes: &[u8]) -> std::io::Result<NetworkMetadata> {
+    metadata_from_msav_meta(&extract_msav_regions(bytes)?.meta)
+}
+
 fn metadata_from_msav_meta(meta: &[u8]) -> std::io::Result<NetworkMetadata> {
     let tags = read_string_map(&mut Cursor::new(meta))?;
     let rules = tags
@@ -1030,17 +1104,26 @@ fn locate_network_content_range(world: &[u8]) -> std::io::Result<(usize, usize)>
     Ok((start, cursor.position() as usize))
 }
 
-fn network_content_names(world: &[u8]) -> std::io::Result<Vec<Vec<String>>> {
-    let offsets = locate_player(world)?;
-    let mut cursor = Cursor::new(world);
-    cursor.set_position(offsets.name_end as u64);
-    advance(&mut cursor, 2 + 4 + 1 + 1 + 1 + 5 + 8, world.len())?;
+/// Consume just the content section. The map may immediately follow it.
+fn take_canonical_header(cursor: &mut Cursor<&[u8]>) -> bool {
+    let Ok(header) = super::save_io::canonical_content() else {
+        return false;
+    };
     let start = cursor.position() as usize;
-    let mut content_cursor = Cursor::new(&world[start..]);
-    read_content_names(&mut content_cursor)
+    if cursor
+        .get_ref()
+        .get(start..)
+        .is_some_and(|bytes| bytes.starts_with(header))
+    {
+        cursor.set_position((start + header.len()) as u64);
+        true
+    } else {
+        false
+    }
 }
 
-fn read_content_names(cursor: &mut Cursor<&[u8]>) -> std::io::Result<Vec<Vec<String>>> {
+fn read_content_names<'a>(cursor: &mut Cursor<&'a [u8]>) -> std::io::Result<Vec<Vec<&'a str>>> {
+    let bytes = *cursor.get_ref();
     let mapped = cursor.read_u8()?;
     if mapped > 18 {
         return Err(Error::new(
@@ -1066,7 +1149,7 @@ fn read_content_names(cursor: &mut Cursor<&[u8]>) -> std::io::Result<Vec<Vec<Str
                 .filter(|end| *end <= cursor.get_ref().len())
                 .ok_or_else(|| Error::new(ErrorKind::UnexpectedEof, "truncated content name"))?;
             names[content_type].push(
-                String::from_utf8(cursor.get_ref()[start..end].to_vec())
+                std::str::from_utf8(&bytes[start..end])
                     .map_err(|err| Error::new(ErrorKind::InvalidData, err))?,
             );
             cursor.set_position(end as u64);
@@ -1075,24 +1158,7 @@ fn read_content_names(cursor: &mut Cursor<&[u8]>) -> std::io::Result<Vec<Vec<Str
     Ok(names)
 }
 
-fn content_id_remap(saved: &[String], current: &[String]) -> std::io::Result<Vec<i16>> {
-    saved
-        .iter()
-        .map(|name| {
-            let name = block_name_fallback(name);
-            let id = current
-                .iter()
-                .position(|current| current == name)
-                .map_or(Ok(-1), |id| {
-                    i16::try_from(id)
-                        .map_err(|_| Error::new(ErrorKind::InvalidData, "content ID is too large"))
-                })?;
-            Ok(id)
-        })
-        .collect()
-}
-
-fn block_name_fallback(name: &str) -> &str {
+pub(super) fn block_name_fallback(name: &str) -> &str {
     match name {
         "dart-mech-pad" | "dart-ship-pad" | "javelin-ship-pad" | "trident-ship-pad"
         | "glaive-ship-pad" | "alpha-mech-pad" | "tau-mech-pad" | "omega-mech-pad"
@@ -1138,6 +1204,7 @@ fn block_name_fallback(name: &str) -> &str {
     }
 }
 
+#[cfg(test)]
 fn canonical_block_names() -> std::io::Result<Vec<String>> {
     include_str!("../game/block_names.tsv")
         .lines()
@@ -1188,9 +1255,16 @@ pub fn msav_world_entity_section(
 
 pub(crate) fn msav_entity_data(
     compressed_msav: &[u8],
-) -> std::io::Result<(MsavWorldEntitySection, entity_content::EntityContent)> {
+) -> std::io::Result<(
+    MsavWorldEntitySection,
+    entity_content::EntityContent,
+    Option<super::typeio::TeamBlocks>,
+)> {
     let extracted = extract_msav_regions(compressed_msav)?;
     let ids = entity_content::EntityContent::read(&extracted.content)?;
+    let legacy_plans = (extracted.save_version == 3)
+        .then(|| plans::restore(&extracted.team_blocks, &ids, true))
+        .transpose()?;
     Ok((
         MsavWorldEntitySection {
             save_version: extracted.save_version,
@@ -1198,6 +1272,7 @@ pub(crate) fn msav_entity_data(
             bytes: extracted.world_entities,
         },
         ids,
+        legacy_plans,
     ))
 }
 
@@ -1670,13 +1745,8 @@ fn upgrade_short_map_chunks(map: &[u8]) -> std::io::Result<Vec<u8>> {
     Ok(output)
 }
 
-/// Extracts the team-blocks section of a v1-v3 entities region.  Save1/Save2
-/// have no plans table at all (the region is `readLegacyEntities` only), so
-/// the empty official team table is synthesized; Save3 carries a raw-i32
-/// plans table (no TypeIO wrapper) followed by the legacy entity groups.
-/// The opaque entity chunks are validated and skipped.
-/// LegacySaveVersion.readLegacyEntities skips every length-delimited
-/// entity. Validate the full table before accepting the surrounding plans.
+/// Save1 and Save2 have no plans table. Save3 places plans with raw
+/// integer configurations before the same obsolete entity groups.
 fn extract_legacy_entities(entities: &[u8], version: i32) -> std::io::Result<Vec<u8>> {
     let mut cursor = Cursor::new(entities);
     let mut plans_bytes = Vec::new();
@@ -1690,17 +1760,12 @@ fn extract_legacy_entities(entities: &[u8], version: i32) -> std::io::Result<Vec
                 "invalid legacy team count",
             ));
         }
+        let mut budget = super::typeio::PLAN_BUDGET;
         let mut teams = Vec::with_capacity(team_count as usize);
         for _ in 0..team_count {
             let team = cursor.read_i32::<BigEndian>()?;
-            let plan_count = cursor.read_i32::<BigEndian>()?;
-            if !(0..=1000).contains(&plan_count) {
-                return Err(Error::new(
-                    ErrorKind::InvalidData,
-                    "invalid legacy plan count",
-                ));
-            }
-            let mut plans = Vec::with_capacity(plan_count as usize);
+            let plan_count = super::typeio::plan_count(&mut cursor, &mut budget)?;
+            let mut plans = Vec::with_capacity(plan_count.min(1000));
             for _ in 0..plan_count {
                 let x = cursor.read_i16::<BigEndian>()?;
                 let y = cursor.read_i16::<BigEndian>()?;
@@ -1723,22 +1788,7 @@ fn extract_legacy_entities(entities: &[u8], version: i32) -> std::io::Result<Vec
         }
         plans_bytes = crate::engine::typeio::TeamBlocks { teams }.encode()?;
     }
-    // readLegacyEntities tail: u8 group count, per group an i32 amount, then
-    // that many u16-prefixed opaque entity chunks.
-    let groups = cursor.read_u8()?;
-    for _ in 0..groups {
-        let amount = cursor.read_i32::<BigEndian>()?;
-        if !(0..=1_000_000).contains(&amount) {
-            return Err(Error::new(
-                ErrorKind::InvalidData,
-                "invalid legacy entity group size",
-            ));
-        }
-        for _ in 0..amount {
-            let length = usize::from(cursor.read_u16::<BigEndian>()?);
-            advance(&mut cursor, length, entities.len())?;
-        }
-    }
+    super::save_io::SaveIO::read_legacy_entity_groups(&mut cursor)?;
     if cursor.position() != entities.len() as u64 {
         return Err(Error::new(
             ErrorKind::InvalidData,
@@ -1760,6 +1810,9 @@ fn extract_legacy_entities(entities: &[u8], version: i32) -> std::io::Result<Vec
 }
 
 fn skip_content_header(cursor: &mut Cursor<&[u8]>) -> std::io::Result<()> {
+    if take_canonical_header(cursor) {
+        return Ok(());
+    }
     let mapped = cursor.read_u8()?;
     if mapped > 18 {
         return Err(Error::new(
@@ -1799,7 +1852,8 @@ fn read_module_count(cursor: &mut Cursor<&[u8]>, legacy: bool) -> std::io::Resul
     Ok(count)
 }
 
-fn read_network_map(cursor: &mut Cursor<&[u8]>) -> std::io::Result<NetworkMap> {
+#[cfg(test)]
+pub(crate) fn read_network_map(cursor: &mut Cursor<&[u8]>) -> std::io::Result<NetworkMap> {
     read_network_map_remapped(cursor, None)
 }
 
@@ -1807,6 +1861,19 @@ fn read_network_map_remapped(
     cursor: &mut Cursor<&[u8]>,
     block_remap: Option<&[i16]>,
 ) -> std::io::Result<NetworkMap> {
+    let mut map = NetworkMap::default();
+    scan_network_map(cursor, block_remap, Some(&mut map))?;
+    Ok(map)
+}
+
+/// Offset checks run for every personalized stream, including large maps.
+/// Walk exactly the same runs, revisions and module boundaries as a load.
+/// Only retain the decoded layers and buildings when a caller needs them.
+fn scan_network_map(
+    cursor: &mut Cursor<&[u8]>,
+    block_remap: Option<&[i16]>,
+    mut output: Option<&mut NetworkMap>,
+) -> std::io::Result<()> {
     let remap = |id: i16| -> std::io::Result<i16> {
         if id < 0 {
             return Err(Error::new(ErrorKind::InvalidData, "negative block ID"));
@@ -1829,8 +1896,18 @@ fn read_network_map_remapped(
     let height = cursor.read_u16::<BigEndian>()?;
     let total = super::save_io::checked_map_area(width.into(), height.into())?;
 
-    let mut floors = vec![0i16; total];
-    let mut overlays = vec![0i16; total];
+    if let Some(map) = output.as_deref_mut() {
+        *map = NetworkMap {
+            width,
+            height,
+            floors: vec![0; total],
+            overlays: vec![0; total],
+            blocks: vec![0; total],
+            block_centers: vec![true; total],
+            tile_data: vec![0; total],
+            ..Default::default()
+        };
+    }
     let mut index = 0usize;
     while index < total {
         let floor = remap(cursor.read_i16::<BigEndian>()?)?;
@@ -1840,16 +1917,13 @@ fn read_network_map_remapped(
             .checked_add(run)
             .filter(|end| *end <= total)
             .ok_or_else(|| Error::new(ErrorKind::InvalidData, "floor run exceeds map"))?;
-        floors[index..end].fill(floor);
-        overlays[index..end].fill(overlay);
+        if let Some(map) = output.as_deref_mut() {
+            map.floors[index..end].fill(floor);
+            map.overlays[index..end].fill(overlay);
+        }
         index = end;
     }
 
-    let mut blocks = vec![0i16; total];
-    let mut block_centers = vec![true; total];
-    let mut tile_data = vec![0u8; total];
-    let mut tile_extras = Vec::new();
-    let mut buildings = Vec::new();
     index = 0;
     while index < total {
         let block = remap(cursor.read_i16::<BigEndian>()?)?;
@@ -1861,17 +1935,24 @@ fn read_network_map_remapped(
             // SaveVersion.writeMap writes Tile.data, floorData, overlayData and
             // extraData. Leg pathfinding consumes the first byte through
             // Tile.staticDarkness()/legSolid().
-            tile_data[index] = cursor.read_u8()?;
+            let data = cursor.read_u8()?;
             let mut extra = [0; 6];
             cursor.read_exact(&mut extra)?;
-            if extra != [0; 6] {
-                tile_extras.push((index, extra));
+            if let Some(map) = output.as_deref_mut() {
+                map.tile_data[index] = data;
+                if extra != [0; 6] {
+                    map.tile_extras.push((index, extra));
+                }
             }
         }
-        blocks[index] = block;
+        if let Some(map) = output.as_deref_mut() {
+            map.blocks[index] = block;
+        }
         if has_entity {
             let center = cursor.read_u8()? != 0;
-            block_centers[index] = center;
+            if let Some(map) = output.as_deref_mut() {
+                map.block_centers[index] = center;
+            }
             if center {
                 let length = cursor.read_i32::<BigEndian>()?;
                 let length = usize::try_from(length)
@@ -1948,7 +2029,7 @@ fn read_network_map_remapped(
                                 cursor.read_i16::<BigEndian>()?
                             };
                             let amount = cursor.read_i32::<BigEndian>()?;
-                            if item >= 0 && amount > 0 {
+                            if output.is_some() && item >= 0 && amount > 0 {
                                 inventory.push((item, amount));
                             }
                         }
@@ -1956,7 +2037,10 @@ fn read_network_map_remapped(
                     if module_bits & 2 != 0 {
                         let count = read_module_count(cursor, false)?;
                         for _ in 0..count {
-                            power_links.push(cursor.read_i32::<BigEndian>()?);
+                            let link = cursor.read_i32::<BigEndian>()?;
+                            if output.is_some() {
+                                power_links.push(link);
+                            }
                         }
                         power_status = cursor.read_f32::<BigEndian>()?;
                         if !power_status.is_finite() {
@@ -1972,7 +2056,8 @@ fn read_network_map_remapped(
                                 cursor.read_i16::<BigEndian>()?
                             };
                             let amount = cursor.read_f32::<BigEndian>()?;
-                            if liquid >= 0 && amount.is_finite() && amount > 0.0 {
+                            if output.is_some() && liquid >= 0 && amount.is_finite() && amount > 0.0
+                            {
                                 liquids.push((liquid, amount));
                             }
                         }
@@ -1995,9 +2080,7 @@ fn read_network_map_remapped(
                     }
                     if version >= 3 {
                         let efficiency = [cursor.read_u8()?, cursor.read_u8()?];
-                        if matches!(block, 345..=348) {
-                            modifiers.storage_efficiency = efficiency;
-                        }
+                        modifiers.read_efficiency(block, efficiency);
                     }
                     if version == 4 {
                         modifiers.visible_flags = cursor.read_u64::<BigEndian>()?;
@@ -2010,49 +2093,46 @@ fn read_network_map_remapped(
                         "building modules exceed chunk",
                     ));
                 }
-                let x = (index % usize::from(width)) as i32;
-                let y = (index / usize::from(width)) as i32;
-                buildings.push(NetworkBuilding {
-                    modifiers,
-                    revision,
-                    position: (x << 16) | y,
-                    block,
-                    health,
-                    rotation,
-                    team,
-                    inventory,
-                    power_links,
-                    power_status,
-                    liquids,
-                    enabled,
-                    extra_data: cursor.get_ref()[extra_start..chunk_end].to_vec(),
-                });
+                if let Some(map) = output.as_deref_mut() {
+                    let x = (index % usize::from(width)) as i32;
+                    let y = (index / usize::from(width)) as i32;
+                    map.buildings.push(NetworkBuilding {
+                        modifiers,
+                        revision,
+                        position: (x << 16) | y,
+                        block,
+                        health,
+                        rotation,
+                        team,
+                        inventory,
+                        power_links,
+                        power_status,
+                        liquids,
+                        enabled,
+                        extra_data: cursor.get_ref()[extra_start..chunk_end].to_vec(),
+                    });
+                }
                 cursor.set_position(chunk_end as u64);
             }
         } else if has_old_data {
-            tile_data[index] = cursor.read_u8()?;
+            let data = cursor.read_u8()?;
+            if let Some(map) = output.as_deref_mut() {
+                map.tile_data[index] = data;
+            }
         } else if !has_new_data {
             let run = usize::from(cursor.read_u8()?);
             let end = index
                 .checked_add(run + 1)
                 .filter(|end| *end <= total)
                 .ok_or_else(|| Error::new(ErrorKind::InvalidData, "block run exceeds map"))?;
-            blocks[index..end].fill(block);
+            if let Some(map) = output.as_deref_mut() {
+                map.blocks[index..end].fill(block);
+            }
             index += run;
         }
         index += 1;
     }
-    Ok(NetworkMap {
-        width,
-        height,
-        blocks,
-        block_centers,
-        floors,
-        overlays,
-        tile_data,
-        tile_extras,
-        buildings,
-    })
+    Ok(())
 }
 
 fn locate_player(world: &[u8]) -> std::io::Result<PlayerOffsets> {
@@ -2478,13 +2558,87 @@ mod tests {
         assert_eq!(copy.modifiers.time_scale, 1.);
         assert_eq!(copy.modifiers.remaining_ticks, 0.);
 
+        let mut scan = Cursor::new(map.as_slice());
+        scan_network_map(&mut scan, None, None).unwrap();
+        assert_eq!(scan.position() as usize, map.len());
+        for end in 0..map.len() {
+            assert!(
+                scan_network_map(&mut Cursor::new(&map[..end]), None, None).is_err(),
+                "end={end}"
+            );
+        }
         for len in 7..chunk.len() - 8 {
             map[start..start + 4].copy_from_slice(&(len as i32).to_be_bytes());
+            assert!(
+                scan_network_map(&mut Cursor::new(&map), None, None).is_err(),
+                "short base during scan {len}"
+            );
             assert!(
                 read_network_map(&mut Cursor::new(&map)).is_err(),
                 "short base {len}"
             );
         }
+    }
+
+    #[test]
+    fn map_scan_preserves_all_run_and_tile_boundaries() {
+        // One floor run, an old and a new data record, a multiblock
+        // follower and a final air run. Keep the sentinel outside the map.
+        let map = [
+            0, 3, 0, 2, 0, 33, 0, 0, 5, 0, 9, 2, 81, 0, 5, 4, 42, 6, 5, 4, 3, 2, 1, 0, 70, 1, 0, 0,
+            0, 0, 2, 0xab,
+        ];
+        let mut cursor = Cursor::new(map.as_slice());
+        let restored = read_network_map(&mut cursor).unwrap();
+        assert_eq!(restored.tile_data, [81, 42, 0, 0, 0, 0]);
+        assert_eq!(restored.tile_extras, [(1, [6, 5, 4, 3, 2, 1])]);
+        assert!(!restored.block_centers[2]);
+        assert_eq!(restored.blocks, [9, 5, 70, 0, 0, 0]);
+        let end = cursor.position();
+        cursor.set_position(0);
+        scan_network_map(&mut cursor, None, None).unwrap();
+        assert_eq!(cursor.position(), end);
+        assert_eq!(cursor.read_u8().unwrap(), 0xab);
+        for pos in [8, map.len() - 2] {
+            let mut invalid = map;
+            invalid[pos] += 1;
+            assert_eq!(
+                read_network_map(&mut Cursor::new(&invalid))
+                    .unwrap_err()
+                    .kind(),
+                scan_network_map(&mut Cursor::new(&invalid), None, None)
+                    .unwrap_err()
+                    .kind()
+            );
+        }
+    }
+
+    #[test]
+    fn map_import_keeps_the_template_player_and_revalidates_every_save() {
+        let embedded = embedded_template();
+        let plans = TeamBlocks::default().encode().unwrap();
+        let mut map = short_format_map_with_building();
+        let first = fixture_msav_v4(&plans, &map, "first");
+        let second = fixture_msav_v4(&plans, &map, "second");
+        let base = replace_map_from_msav(embedded, &first).unwrap();
+        let named = personalize(embedded, 721, "Oxide 🛠", 0x129bfaff).unwrap();
+        let modified = replace_map_from_msav(&named, &second).unwrap();
+        assert_eq!(inspect(&modified).unwrap(), inspect(&named).unwrap());
+        assert_ne!(inspect(&modified).unwrap(), inspect(&base).unwrap());
+        assert_eq!(inspect_map(&base).unwrap(), inspect_map(&modified).unwrap());
+        assert!(inspect_metadata(&modified)
+            .unwrap()
+            .tags
+            .iter()
+            .any(|(name, value)| name == "name" && value == "second"));
+        let mut copy = embedded.to_vec();
+        assert_eq!(replace_map_from_msav(&copy, &first).unwrap(), base);
+        copy[0] ^= 0xff;
+        assert!(replace_map_from_msav(&copy, &first).is_err());
+        map.push(0);
+        let invalid = fixture_msav_v4(&plans, &map, "bad");
+        assert!(replace_map_from_msav(embedded, &invalid).is_err());
+        assert_eq!(replace_map_from_msav(embedded, &first).unwrap(), base);
     }
 
     #[test]
@@ -2546,14 +2700,27 @@ mod tests {
     }
 
     #[test]
-    fn official_fortress_v4_map_loads_with_short_chunks() {
-        // Differential fixture: fortress.msav is a Save4 editor save shipped
-        // with the Java sources (256x256, short chunks, no entity mapping).
-        let path = std::path::Path::new("../core/assets/maps/default/fortress.msav");
-        if !path.exists() {
+    fn v4_editor_maps_use_short_chunks_and_have_no_entity_mapping() {
+        let verify = |bytes: &[u8]| {
+            let section = msav_world_entity_section(bytes).unwrap();
+            assert_eq!(section.save_version, 4);
+            assert!(section.mapping.is_empty());
+            let converted = replace_map_from_msav(embedded_template(), bytes).unwrap();
+            let map = inspect_map(&converted).unwrap();
+            assert_eq!(
+                map.blocks.len(),
+                usize::from(map.width) * usize::from(map.height)
+            );
+        };
+        verify(include_bytes!(
+            "../../tests/fixtures/msav-world-entities/v4.msav"
+        ));
+        let Some(root) = std::env::var_os("OXIDE_CATALOG_FIXTURES") else {
             return;
-        }
-        let msav = std::fs::read(path).unwrap();
+        };
+        let msav = std::fs::read(std::path::Path::new(&root).join("fortress.msav")).unwrap();
+        verify(&msav);
+        verify(&std::fs::read(std::path::Path::new(&root).join("shattered.msav")).unwrap());
         let converted = replace_map_from_msav(embedded_template(), &msav).unwrap();
         let map = inspect_map(&converted).unwrap();
         assert_eq!(map.width, 256);
@@ -2613,8 +2780,28 @@ mod tests {
 
         assert_eq!(inspect_markers(&converted).unwrap(), markers);
         assert_eq!(inspect_custom_chunks(&converted).unwrap(), custom);
+        let (metadata, tail) = save_source(&converted).unwrap();
+        assert_eq!(metadata, inspect_metadata(&converted).unwrap());
+        for actual in [tail, NativeTail::read(&converted).unwrap()] {
+            assert_eq!(actual.markers, markers);
+            assert_eq!(actual.custom, custom);
+        }
+        let mut incomplete = decompress(&converted);
+        incomplete.pop();
+        let mut compressed = ZlibEncoder::new(Vec::new(), Compression::fast());
+        compressed.write_all(&incomplete).unwrap();
+        let truncated = compressed.finish().unwrap();
+        assert!(save_source(&truncated).is_err());
+        assert!(NativeTail::read(&truncated).is_err());
         let team_count = inspect_team_count(&converted).unwrap();
         assert_eq!(team_count, 1);
+        let round = inspect_round(&converted, |_| {}).unwrap();
+        assert_eq!(round.base_map, inspect_map(&converted).unwrap());
+        assert_eq!(round.metadata, inspect_metadata(&converted).unwrap());
+        assert_eq!(
+            round.team_build_plans,
+            inspect_team_plans(&converted).unwrap()
+        );
         // The team plan must survive: one team, one plan, exact plan bytes.
         let world = decompress(&converted);
         let (_, map_end) = locate_network_map_range(&world).unwrap();
@@ -2735,16 +2922,12 @@ mod tests {
     }
 
     #[test]
-    fn official_fortress_building_chunks_retain_base_modules() {
+    fn official_frontier_building_chunks_retain_base_modules() {
         // Official campaign map (GPLv3, Anuken) under third_party/mindustry-maps.
         // Parsing it exercises real SaveVersion entity chunks rather than a
         // hand-made stream, and verifies that module bytes are consumed before
         // subclass data is retained.
-        let path = std::path::Path::new("third_party/mindustry-maps/frontier.msav");
-        if !path.exists() {
-            return;
-        }
-        let msav = std::fs::read(path).unwrap();
+        let msav = std::fs::read("third_party/mindustry-maps/frontier.msav").unwrap();
         let converted = replace_map_from_msav(embedded_template(), &msav).unwrap();
         let map = inspect_map(&converted).unwrap();
         assert!(!map.buildings.is_empty());
@@ -2851,6 +3034,20 @@ mod tests {
     }
 
     #[test]
+    fn round_rejects_truncated_or_trailing_data_after_a_valid_map() {
+        let mut bytes = decompress(embedded_template());
+        let original = bytes.len();
+        bytes.push(0);
+        for end in [original - 1, original + 1] {
+            let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+            encoder.write_all(&bytes[..end]).unwrap();
+            let compressed = encoder.finish().unwrap();
+            assert!(inspect_map(&compressed).is_ok());
+            assert!(inspect_round(&compressed, |_| {}).is_err());
+        }
+    }
+
+    #[test]
     fn network_entities_reject_corrupt_counts_and_chunk_boundaries() {
         // Mapping, empty team list, entity count, class/id/body, markers
         // and custom chunks. Do not trust a declared length past the end.
@@ -2890,6 +3087,59 @@ mod tests {
                 "{count}/{n}"
             );
         }
+    }
+
+    #[test]
+    fn live_projection_matches_separate_map_and_rules_replacements_byte_for_byte() {
+        use crate::network::units::{serialize_live_rules_json, WaveRules};
+        let plans = TeamBlocks {
+            teams: vec![TeamPlans {
+                team: 5,
+                plans: vec![TeamBlockPlan {
+                    x: 1,
+                    y: 2,
+                    rotation: 2,
+                    block: 257,
+                    config: vec![1, 0, 0, 0, 42],
+                }],
+            }],
+        };
+        let mut custom = 1i32.to_be_bytes().to_vec();
+        custom.extend(utf_bytes("clé"));
+        custom.extend(3i32.to_be_bytes());
+        custom.extend([3, 2, 1]);
+        let markers = b"{i\x03tagSi\x05hello}";
+        let project = |rules, chunks: &[u8]| {
+            replace_team_state(
+                embedded_template(),
+                &plans,
+                Some(markers.to_vec()),
+                Some(short_format_map()),
+                rules,
+                |_| Ok(chunks.to_vec()),
+            )
+        };
+        let old = project(None, &custom).unwrap();
+        let rules = WaveRules {
+            pvp: true,
+            unit_cap: 73,
+            ..Default::default()
+        };
+        let raw = serialize_live_rules_json(
+            &inspect_metadata(embedded_template()).unwrap().rules,
+            &rules,
+        );
+        let sequential = replace_rules(&old, &raw).unwrap();
+        let joined = project(Some(&rules), &custom).unwrap();
+        assert!(joined == sequential, "compressed stream changed");
+        assert_eq!(inspect_markers(&joined).unwrap(), markers);
+        assert_eq!(inspect_custom_chunks(&joined).unwrap(), custom);
+        let round = inspect_round(&joined, |_| {}).unwrap();
+        assert_eq!(round.base_map.width, 4);
+        assert_eq!(round.team_build_plans, plans);
+        assert_eq!(round.metadata.rules, raw);
+        custom.pop();
+        assert!(project(Some(&rules), &custom).is_err());
     }
 
     #[test]

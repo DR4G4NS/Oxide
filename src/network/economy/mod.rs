@@ -15,10 +15,7 @@ use crate::network::protocol::*;
 use crate::network::units::mining::heal_building_for_team;
 use crate::network::units::*;
 use crate::network::wire::client_snapshot::raw_mine_result;
-use crate::network::wire::encode::{
-    encode_build_destroyed_frame, encode_build_health_update_frame, encode_unit_spawn_payload,
-    frame_generated_packet,
-};
+use crate::network::wire::encode::{encode_build_destroyed_frame, frame_generated_packet};
 use crate::network::wire::tile_config::{configured_unit_command, unit_factory_plan};
 use crate::network::world::*;
 use dashmap::DashMap;
@@ -64,85 +61,119 @@ mod transport;
 #[cfg(test)]
 pub(crate) use transport::simulate_logistics;
 pub(crate) use transport::{
-    accept_plain_conveyor_item, aligned_conveyor_next_max, begin_logistics,
-    conveyor_accept_minitem, conveyor_facing_edge, conveyor_rotates, conveyor_side_insert_index,
-    is_plain_conveyor, normalized_conveyor_items, routed_transport, sanitize_conveyor_queue,
-    simulate_base_drills, simulate_base_factories, tile_relative_to, update_transport,
+    accept_plain_conveyor_item, aligned_conveyor_next_max, conveyor_accept_minitem,
+    conveyor_facing_edge, conveyor_rotates, conveyor_side_insert_index, is_plain_conveyor,
+    normalized_conveyor_items, routed_transport, sanitize_conveyor_queue, tile_relative_to,
+    update_transport,
 };
 
+pub(crate) mod active;
 mod attributes;
+pub(crate) use attributes::sample_environment;
 pub(crate) mod crafting;
+pub(crate) mod disposal;
 pub(crate) mod drilling;
 mod fires;
 pub(crate) mod generators;
 pub(crate) mod pumps;
 pub(crate) mod separation;
+#[cfg(test)]
 pub(crate) use fires::simulate_fires;
-mod liquids;
+pub(crate) use fires::update_fire;
+pub(crate) mod liquids;
 pub(crate) use liquids::{
     accept_liquid, accept_liquid_from, aligned_direction, base_block_at, dump_liquid_offer,
     floor_liquid_drop, is_conduit, is_liquid_bridge, is_liquid_junction, is_liquid_router, is_pump,
-    liquid_can_output, liquid_capacity, memory_capacity, puddle_spread_passable, pump_floor_liquid,
-    resolve_liquid_destination, same_liquid_amount, set_crafter_liquid, simulate_liquids,
-    simulate_puddle_tile_effects, tile_block_at, tile_has_building, unit_receives_puddle_effect,
+    liquid_capacity, memory_capacity, puddle_spread_passable, pump_floor_liquid,
+    resolve_liquid_destination, same_liquid_amount, set_crafter_liquid, tile_block_at,
+    tile_has_building, unit_receives_puddle_effect,
+};
+#[cfg(test)]
+pub(crate) use liquids::{
+    liquid_can_output, simulate_liquids, simulate_puddle_tile_effects, update_liquid_network,
 };
 
 mod factories;
-pub(crate) use factories::count_unit_type_with_payloads;
+#[cfg(test)]
 pub(crate) use factories::{
-    admit as admit_commanded_unit, apply_move_in, can_create_unit, core_unit_modifier,
-    create_unit_for_block, default_unit_command, dump_factory_output,
+    accepts_upgrade, simulate_factories, simulate_liquid_factories, simulate_reconstructors,
+    simulate_separators, simulate_unit_factories,
+};
+pub(crate) use factories::{
+    admit as admit_commanded_unit, apply_move_in, can_create_unit, choose_initial_plan,
+    core_unit_modifier, create_unit_for_block, default_unit_command, dump_factory_output, embark,
     encode_unit_block_spawn_frame, encode_unit_despawn_frame_legacy,
     encode_unit_entered_payload_frame, entry_destination, front_accepts_payload,
-    initialize_received_unit_payload, liquid_factory_recipe, move_out_payload,
-    reconstructor_item_capacity, reconstructor_recipe, reconstructor_upgrade, separator_spec,
-    sharded_unit_cap, simulate_factories, simulate_liquid_factories, simulate_reconstructors,
-    simulate_separators, simulate_unit_factories, simulate_unit_payload_entries,
+    initialize_received_unit_payload, is_core_ship_type, liquid_factory_recipe, logic_enter,
+    move_in_at, move_out_payload, reconstructor_item_capacity, reconstructor_recipe,
+    reconstructor_upgrade, separator_spec, sharded_unit_cap, simulate_unit_payload_entries,
     spawn_factory_unit, team_unit_cap, unit_allowed_in_payloads, unit_block_consumption_ready,
-    unit_factory_item_capacity, unit_factory_recipe, unit_spawned_by_core,
+    unit_factory_item_capacity, unit_factory_recipe,
+};
+pub(crate) use factories::{
+    production::{production_before_offer, unit_power_request, unit_production_turn},
+    team_unit_count,
 };
 
-mod projectors;
-pub(crate) use projectors::{mender_spec, simulate_menders, simulate_overdrives};
+pub(crate) mod projectors;
+#[cfg(test)]
+pub(crate) use projectors::{simulate_menders, simulate_overdrives};
 pub(crate) mod doors;
-mod loader;
+pub(crate) mod loader;
 pub(crate) mod regen;
 mod repair;
+#[cfg(test)]
 pub(crate) use doors::advance as simulate_auto_doors;
 pub(crate) mod stations;
-pub(crate) use regen::{advance as simulate_regen_projectors, REGEN_PROJECTOR_BLOCK};
-mod support;
+pub(crate) mod strategic;
+pub(crate) use regen::REGEN_PROJECTOR_BLOCK;
+pub(crate) mod support;
+#[cfg(test)]
 pub(crate) use repair::simulate_repair_and_cargo;
+pub(crate) use repair::{fly_assembler_drone, prune_tethers};
 pub(crate) use support::PowerRole;
 pub(crate) use support::{
     block_can_emp_boost, block_is_suppressable, building_heal_suppressed, building_time_scale,
     lerp_delta, projectile_building_hit, projectile_position, segment_intersects_circle,
-    simulate_navanax_suppression, simulate_radars, simulate_shield_walls, simulate_shock_mines,
+    simulate_navanax_suppression, simulate_shock_mines,
 };
+#[cfg(test)]
+pub(crate) use support::{simulate_radars, simulate_shield_walls};
 pub(crate) use support::{
     CYANOGEN_LIQUID, FORCE_PROJECTOR_BLOCK, SHOCKWAVE_TOWER_BLOCK, SHOCK_MINE_BLOCK,
 };
 
 mod power;
 pub(crate) use power::{
-    active_cycle_item, apply_power_diode_transfers, beam_east_target, beam_node_spec,
-    beam_nodes_connected, beam_target, calculate_power_network, compute_power_efficiency,
-    continuous_liquid_efficiency, economy_is_power_node, effective_power_role,
-    generator_efficiency, item_explosiveness, output_item_fits, power_component_at,
-    power_connected, power_graph_components, power_role, power_role_vertices,
-    refresh_beam_power_links, should_consume_power, snapshot_for_component, stored_liquid_amount,
-    update_power_network,
+    active_cycle_item, advance_grid, beam_east_target, beam_node_spec, beam_nodes_connected,
+    beam_target, calculate_power_network, compute_power_efficiency, continuous_liquid_efficiency,
+    economy_is_power_node, effective_power_role, generator_efficiency, item_explosiveness,
+    output_item_fits, power_component_at, power_connected, power_graph_components, power_role,
+    power_role_vertices, sample_consumption, should_consume_power, snapshot_for_component,
+    stored_liquid_amount, update_beam,
 };
+#[cfg(test)]
+pub(crate) use power::{
+    apply_power_diode_transfers, refresh_beam_power_links, update_power_network,
+};
+pub(crate) use power::{native as grid_order, rewire, Diodes};
 
 pub(crate) mod heat;
-pub(crate) use heat::{erekir_heat_at, simulate_heat_network, update_heat_source};
+#[cfg(test)]
+pub(crate) use heat::simulate_heat_network;
+pub(crate) use heat::{erekir_heat_at, update_heat_source};
 pub(crate) mod assembly;
 mod erekir;
 pub(crate) use erekir::{
     assembler_for_module, assembler_plan, assembler_tier, beam_drill_facing, deliver_item_to,
     duct_accept_item, duct_speed, erekir_drill_spec, erekir_offset_by, is_erekir_conveyor_block,
-    is_erekir_duct_block, is_erekir_turret_block, module_tier, simulate_erekir_assemblers,
-    simulate_erekir_crafters, simulate_erekir_drills, simulate_erekir_ducts, wall_ore_drop,
+    is_erekir_duct_block, is_erekir_turret_block, module_tier, update_assembler_module,
+    wall_ore_drop,
+};
+#[cfg(test)]
+pub(crate) use erekir::{
+    simulate_erekir_assemblers, simulate_erekir_crafters, simulate_erekir_drills,
+    simulate_erekir_ducts,
 };
 
 #[cfg(test)]

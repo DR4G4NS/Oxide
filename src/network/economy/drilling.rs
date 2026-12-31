@@ -19,7 +19,6 @@ use crate::network::{
     world::{DynamicTile, DynamicWorld},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 
 pub(crate) fn floor(id: i16) -> bool {
     matches!(id, 325..=328 | 337 | 338)
@@ -91,6 +90,17 @@ enum Site {
     Beam(Vec<(i32, i16)>),
 }
 impl Site {
+    /// No deposit lies under a detached drill, even when its former
+    /// position has ore. Burst and wall drills still test output space.
+    fn detached(t: &DynamicTile) -> Self {
+        if erekir_drill_spec(t.block).is_some() {
+            Self::Beam(Vec::new())
+        } else if floor(t.block) {
+            Self::Ore { item: -1, count: 0 }
+        } else {
+            Self::Wall(0.)
+        }
+    }
     fn read(w: &DynamicWorld, t: &DynamicTile) -> Self {
         if let Some(spec) = erekir_drill_spec(t.block) {
             Self::Beam(beam_drill_facing(w, t, &spec))
@@ -127,9 +137,15 @@ pub(super) fn ready_for_power(t: &DynamicTile, delta: f32) -> bool {
             dt > 0.00000001 && stored_liquid_amount(t, id) > rate * dt * 0.0000001
         })
 }
-pub(super) fn requests_power(w: &DynamicWorld, t: &DynamicTile) -> bool {
+pub(super) fn carried_demand(t: &DynamicTile) -> bool {
+    t.enabled && Site::detached(t).wants(t, drill(t.block).unwrap())
+}
+pub(super) fn wants_output(w: &DynamicWorld, t: &DynamicTile) -> bool {
     Site::read(w, t).wants(t, drill(t.block).unwrap())
-        && (w.wave_rules.read().team_rule(t.team).cheat || ready_for_power(t, 1.))
+}
+
+pub(super) fn requests_power(w: &DynamicWorld, t: &DynamicTile) -> bool {
+    wants_output(w, t) && (w.wave_rules.read().team_rule(t.team).cheat || ready_for_power(t, 1.))
 }
 
 fn sample(
@@ -215,6 +231,7 @@ impl Output<'_> {
         false
     }
     fn offload(&mut self, t: &mut DynamicTile, c: &mut Cycle, item: i16) {
+        crate::network::simulation::campaign::produced(self.world, t.team, 0, item, 1);
         if !self.send(t, c, item) {
             inventory_add(&mut t.inventory, item, 1);
         }
@@ -247,21 +264,20 @@ impl Output<'_> {
     }
 }
 
-pub(super) fn advance(w: &DynamicWorld, mut t: DynamicTile, delta: f32, status: f32) -> bool {
+fn cycle(w: &DynamicWorld, t: &mut DynamicTile, delta: f32, status: f32, site: Site) -> Cycle {
     let spec = drill(t.block).unwrap();
     let stats = block_stats(t.block);
-    let mut c = Cycle::get(&t).unwrap_or_default();
-    let site = Site::read(w, &t);
-    restore_stack(&mut t);
-    let wants = site.wants(&t, spec);
+    let mut c = Cycle::get(t).unwrap_or_default();
+    restore_stack(t);
+    let wants = site.wants(t, spec);
     let scale = t.modifiers.time_scale;
     let dt = delta * scale;
     let now = *w.game_state.simulation_time.read();
-    sample(w, &mut t, &mut c, dt, status, wants);
+    sample(w, t, &mut c, dt, status, wants);
     let boosted = 1. + (spec.boost - 1.) * c.optional;
     let mut output = Output {
         world: w,
-        adjacent: None,
+        adjacent: t.modifiers.carried.is_some().then(Vec::new),
     };
     let burst = matches!(t.block, 337 | 338);
     let dump = !matches!(site,Site::Ore{item:-1,..} if burst)
@@ -275,9 +291,9 @@ pub(super) fn advance(w: &DynamicWorld, mut t: DynamicTile, delta: f32, status: 
         Site::Ore { item, count } => {
             if dump {
                 if item >= 0 && inventory_count(&t.inventory, item) > 0 {
-                    output.dump(&mut t, &mut c, item);
+                    output.dump(t, &mut c, item);
                 } else {
-                    output.any(&mut t, &mut c);
+                    output.any(t, &mut c);
                 }
             }
             if item >= 0 {
@@ -300,6 +316,17 @@ pub(super) fn advance(w: &DynamicWorld, mut t: DynamicTile, delta: f32, status: 
                 };
                 t.transport_progress = approach(t.transport_progress, target, warm * delta);
                 if active {
+                    // Regular drills sample the warmup effect even on a
+                    // headless world. BurstDrill gates its effects on visibility.
+                    if !burst {
+                        let effect = if t.block == 328 { 0.03f32 } else { 0.02f32 };
+                        w.game_state
+                            .extras
+                            .destruction
+                            .lock()
+                            .rand
+                            .effect_delta(f64::from(effect * t.transport_progress), delta);
+                    }
                     t.production_progress += if burst {
                         dt * speed
                     } else {
@@ -316,7 +343,7 @@ pub(super) fn advance(w: &DynamicWorld, mut t: DynamicTile, delta: f32, status: 
                         // any excess in the output stack for subsequent dumps.
                         let routed = n.min(4096);
                         for _ in 0..routed {
-                            output.offload(&mut t, &mut c, item);
+                            output.offload(t, &mut c, item);
                         }
                         if n > routed {
                             let room = i32::MAX - inventory_total(&t.inventory);
@@ -343,13 +370,14 @@ pub(super) fn advance(w: &DynamicWorld, mut t: DynamicTile, delta: f32, status: 
             if t.transport_progress >= delay {
                 for (_, id) in lines {
                     if inventory_total(&t.inventory) < stats.item_capacity {
+                        crate::network::simulation::campaign::produced(w, t.team, 0, id, 1);
                         inventory_add(&mut t.inventory, id, 1);
                     }
                 }
                 t.transport_progress %= delay;
             }
             if dump {
-                output.any(&mut t, &mut c);
+                output.any(t, &mut c);
             }
         }
         Site::Wall(attr) => {
@@ -369,18 +397,30 @@ pub(super) fn advance(w: &DynamicWorld, mut t: DynamicTile, delta: f32, status: 
             if wants {
                 t.production_progress += dt * c.efficiency * speed;
                 if t.production_progress >= spec.base {
-                    output.offload(&mut t, &mut c, spec.output);
+                    output.offload(t, &mut c, spec.output);
                     t.production_progress %= spec.base;
                 }
             }
             if dump {
-                output.dump(&mut t, &mut c, spec.output);
+                output.dump(t, &mut c, spec.output);
             }
         }
     }
     if floor(t.block) && t.inventory.len() == 1 {
         (t.stored_item, t.stored_amount) = t.inventory.pop().unwrap();
     }
+    c
+}
+
+pub(super) fn in_flight(w: &DynamicWorld, t: &mut DynamicTile, delta: f32) -> (f32, f32) {
+    let c = cycle(w, t, delta, t.power_stored, Site::detached(t));
+    t.building_data = Some(Box::new(BuildingData::Drill(c)));
+    (c.efficiency, c.optional)
+}
+
+pub(super) fn advance(w: &DynamicWorld, mut t: DynamicTile, delta: f32, status: f32) -> bool {
+    let site = Site::read(w, &t);
+    let c = cycle(w, &mut t, delta, status, site);
     let Some(mut live) = w
         .tiles
         .get_mut(&t.position)
@@ -406,29 +446,6 @@ pub(super) fn advance(w: &DynamicWorld, mut t: DynamicTile, delta: f32, status: 
     live.liquid_amount = t.liquid_amount;
     live.stored_liquid = t.stored_liquid;
     live.building_data = Some(Box::new(BuildingData::Drill(c)));
-    changed
-}
-
-pub(super) fn run(w: &DynamicWorld, delta: f32, power: &HashMap<i32, f32>, ground: bool) -> bool {
-    let mut order: Vec<_> = w
-        .tiles
-        .iter()
-        .filter(|t| handles(t.block) && floor(t.block) == ground)
-        .map(|t| (t.generation, t.position))
-        .collect();
-    order.sort_unstable();
-    let mut changed = false;
-    for (generation, pos) in order {
-        let Some(t) = w
-            .tiles
-            .get(&pos)
-            .filter(|t| t.generation == generation && handles(t.block) && floor(t.block) == ground)
-            .map(|t| t.clone())
-        else {
-            continue;
-        };
-        changed |= advance(w, t, delta, power.get(&pos).copied().unwrap_or(0.));
-    }
     changed
 }
 

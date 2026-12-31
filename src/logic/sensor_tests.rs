@@ -8,6 +8,7 @@ fn encoded(value: SensorValue) -> String {
         SensorValue::Num(n) => format!("number {n}"),
         SensorValue::Obj(obj) => match obj {
             LObject::Null => "null".to_owned(),
+            LObject::Access(access) => format!("property {}", access.name().unwrap()),
             LObject::Item(id) => format!("item {id}"),
             LObject::Block(id) => format!("block {id}"),
             LObject::UnitType(id) => format!("unit {id}"),
@@ -26,9 +27,19 @@ fn encoded(value: SensorValue) -> String {
 
 #[test]
 fn logic_sensor_values_match_initialized_entities_and_content() {
+    use crate::compat_target::SimulationVersion;
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        check_initialized(version);
+    }
+}
+
+fn check_initialized(version: crate::compat_target::SimulationVersion) {
     let mut world = logic_test_world("sensors");
+    world.game_state.simulation_version = version;
     let position = (14 << 16) | 14;
     world.core_position = position;
+    world.wave_rules.write().unit_cap = 1000;
+    world.wave_rules.write().unit_cap_variable = false;
     let view = WorldView {
         world: &world,
         processor_pos: 0,
@@ -38,7 +49,8 @@ fn logic_sensor_values_match_initialized_entities_and_content() {
     let mut cases = 0;
     let mut check = |kind: &str, id: i16, object: LObject, access: &str| {
         let var = LVar::new_obj("", object);
-        for name in access.split_ascii_whitespace() {
+        let properties = (0..77).map(|i| LAccess::from_id(i).unwrap().name().unwrap());
+        for name in properties.chain(access.split_ascii_whitespace()) {
             let value = match name {
                 "copper" => view.content_sensor(&var.objval, &LObject::Item(0)),
                 "lead" => view.content_sensor(&var.objval, &LObject::Item(1)),
@@ -69,18 +81,11 @@ fn logic_sensor_values_match_initialized_entities_and_content() {
         };
         world.enemies.insert(unit.id, unit);
         world.weapon_aims.insert((false, 4000), (26.5, 35.0));
-        check("entity",id,LObject::Unit(4000),
-            "x y health maxHealth team dead range size totalItems itemCapacity flag shield armor rotation flying boosting speed type velocityX velocityY shootX shootY shooting mining mineX mineY buildX buildY controlled controller payloadCount totalPayload payloadCapacity payloadType firstItem id name selectedRotation building breaking copper lead");
-        check(
-            "unit",
-            id,
-            LObject::UnitType(id),
-            "id name health maxHealth armor size range flying speed itemCapacity payloadCapacity",
-        );
+        check("entity", id, LObject::Unit(4000), "copper lead water");
+        check("unit", id, LObject::UnitType(id), "");
     }
     for id in 0..447 {
-        check("block",id,LObject::Block(id),
-            "id name health maxHealth armor size solid itemCapacity liquidCapacity powerCapacity copper lead");
+        check("block", id, LObject::Block(id), "copper lead");
         let stats = block_stats(id);
         if stats.has_building {
             let mut tile = DynamicTile {
@@ -91,6 +96,18 @@ fn logic_sensor_values_match_initialized_entities_and_content() {
                 rotation: 0,
                 ..Default::default()
             };
+            world
+                .game_state
+                .extras
+                .destruction
+                .lock()
+                .rand
+                .set_seed(1111);
+            crate::network::buildings::projector::initialize(&mut tile, &world.game_state);
+            crate::network::combat::shockwave::initialize(&mut tile, &world.game_state);
+            if id == crate::game::building::FORCE.block {
+                crate::network::combat::force::set_force_broken(&mut tile, true);
+            }
             if stats.items > 0 {
                 tile.inventory = vec![(1, 2), (0, 1)];
             }
@@ -102,25 +119,33 @@ fn logic_sensor_values_match_initialized_entities_and_content() {
                 *crate::network::economy::items_for_team_mut(&world, 1) = vec![1, 2];
             }
             world.tiles.insert(position, tile);
-            check("building",id,LObject::Building(position),
-                "x y team type size enabled armor range solid maxHealth health itemCapacity liquidCapacity powerCapacity timescale totalItems totalLiquids firstItem copper lead water");
+            check(
+                "building",
+                id,
+                LObject::Building(position),
+                "copper lead water",
+            );
         }
     }
     for id in 0..22 {
-        check("item", id, LObject::Item(id), "id name");
+        check("item", id, LObject::Item(id), "");
     }
     for id in 0..11 {
-        check("liquid", id, LObject::Liquid(id), "id name");
+        check("liquid", id, LObject::Liquid(id), "");
     }
     for id in 0..=255 {
-        check("team", id, LObject::Team(id as u8), "id name");
+        check("team", id, LObject::Team(id as u8), "");
     }
     assert_eq!(
         cases,
-        70 * (42 + 11) + 447 * 12 + 282 * 21 + 2 * (22 + 11 + 256)
+        70 * (77 * 2 + 3) + 447 * 79 + 282 * 80 + 77 * (22 + 11 + 256)
     );
     if let Some(path) = std::env::var_os("OXIDE_LOGIC_FIXTURES") {
-        std::fs::write(std::path::Path::new(&path).join("logic-sensors.tsv"), data).unwrap();
+        std::fs::write(
+            std::path::Path::new(&path).join(format!("logic-sensors-{}.tsv", version.name())),
+            data,
+        )
+        .unwrap();
     }
 }
 

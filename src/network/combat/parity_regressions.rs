@@ -275,19 +275,19 @@ fn parity_navanax_autonomous_mounts_select_separate_targets() {
     simulate_projectiles(&world, &out, 1.0);
     let shooter = world.enemies.get(&42).unwrap();
     assert_eq!(
-        shooter.navanax_lasers[0].target,
+        shooter.navanax_lasers[0].target.map(|l| l.hit),
         Some(ProjectileHit::Unit(43))
     );
     assert_eq!(
-        shooter.navanax_lasers[1].target,
+        shooter.navanax_lasers[1].target.map(|l| l.hit),
         Some(ProjectileHit::Unit(44))
     );
     assert_eq!(
-        shooter.navanax_lasers[2].target,
+        shooter.navanax_lasers[2].target.map(|l| l.hit),
         Some(ProjectileHit::Unit(43))
     );
     assert_eq!(
-        shooter.navanax_lasers[3].target,
+        shooter.navanax_lasers[3].target.map(|l| l.hit),
         Some(ProjectileHit::Unit(44))
     );
 }
@@ -583,6 +583,14 @@ fn parity_missile_player_target_uses_current_core_body_size_and_priority() {
         unit_combat::missile_proximity_target(&world, &missile, spec, None),
         None,
         "An empty Emanate is immune to acquisition"
+    );
+    let mut session = crate::network::units::test_session(1);
+    session.unit_id = 42;
+    world.player_sessions.insert(42, session);
+    assert_eq!(
+        unit_combat::missile_proximity_target(&world, &missile, spec, None),
+        None,
+        "A confirmed Emanate remains immune before pickup"
     );
     // A loaded ship becomes targetable. Keep the range and priority
     // checks on the same body so its size remains the only variable.

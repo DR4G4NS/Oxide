@@ -2,12 +2,11 @@
 
 use crate::network::{
     combat::{
-        abilities, aim, attack_elimination_winner,
+        abilities, aim,
         enemy::{hostile_unit_count, spawn_wave},
         kill_enemy,
     },
     economy::simulate_navanax_suppression,
-    wire::bootstrap::emit_game_over_packet_with_winner,
     world::DynamicWorld,
 };
 use std::sync::atomic::Ordering;
@@ -16,72 +15,101 @@ pub use crate::network::combat::abilities::energy::advance as simulate_aegires_e
 
 pub use crate::network::combat::mounts::defense::update as simulate_enemy_point_defense;
 
-pub fn simulate_enemy_statuses(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    delta_ticks: f32,
-) -> bool {
-    let mut dead = Vec::new();
-    let mut changed = false;
-    for id in world.active_unit_ids() {
-        let Some(mut unit) = world.enemies.get_mut(&id) else {
-            continue;
-        };
+pub use super::statuses::simulate_enemy_statuses;
 
-        changed |=
-            crate::network::units::tick_unit_statuses_with_floor(&mut unit, world, delta_ticks);
-        if unit.health <= 0.0 {
-            dead.push(id);
-            continue;
-        }
-        abilities::prepare_pulse(&mut unit);
-        let kind = unit.unit_type;
-        drop(unit);
-        abilities::status_field(world, id, kind, delta_ticks);
-    }
-    for id in dead {
-        kill_enemy(world, out, id);
-    }
-    changed
-}
-
-/// P1-B2: official `StatusComp.update` for every live unit before movement
-/// and weapons (`Groups.unit.update` precedes `Groups.bullet.collide`).
 pub fn simulate_waves_and_enemies(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
     delta_ticks: f32,
 ) -> (bool, Vec<i32>, Vec<(i32, f32)>) {
-    if !world.game_state.is_active() || world.game_state.game_over.load(Ordering::Relaxed) {
+    run(world, out, delta_ticks, false)
+}
+
+/// The scheduler owns the complete non-editor unit group. Public simulation
+/// helpers can still advance just the autonomous controllers in isolation.
+pub(crate) fn live(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    delta_ticks: f32,
+) -> (bool, Vec<i32>, Vec<(i32, f32)>) {
+    run(world, out, delta_ticks, true)
+}
+
+/// Resolve the physical body in the live group. A session slot can
+/// refer to a core ship or to a separately registered standard unit.
+pub(super) fn player_work<'a>(
+    world: &'a DynamicWorld,
+    out: &'a dyn crate::network::outbound::FrameEmit,
+    delta_ticks: f32,
+) -> impl Fn(i32) -> Option<crate::network::world::SessionPlayer> + 'a {
+    let mut pilots = std::collections::HashMap::new();
+    for p in world.player_sessions.iter() {
+        let body = match p.controlled_unit {
+            crate::network::world::ControlledUnit::Core => p.unit_id,
+            crate::network::world::ControlledUnit::Standard(id) => id,
+            crate::network::world::ControlledUnit::Building(_) => continue,
+        };
+        pilots.insert(body, p.unit_id);
+    }
+    let now = std::time::Instant::now();
+    move |id| {
+        let mut pilot = pilots.get(&id).and_then(|key| {
+            world
+                .player_sessions
+                .get(key)
+                .filter(|p| {
+                    p.controlled_unit.building_position().is_none()
+                        && p.controlled_unit.standard_id().unwrap_or(p.unit_id) == id
+                })
+                .map(|p| p.clone())
+        });
+        // A remote builder validates the front plan before mining. Core
+        // capacity is shared with every following unit on this pass.
+        if let Some(p) = &mut pilot {
+            crate::network::buildings::construction::player_turn(world, out, p, delta_ticks);
+            crate::network::units::mining::player::tick(world, out, p, delta_ticks);
+            // PayloadComp follows mining and sees the ship before remote
+            // interpolation. Registration order also breaks ties between
+            // two guns appending projectiles on the same tick.
+            crate::network::economy::payload::flight::pilot(world, out, id, delta_ticks);
+            crate::network::units::interpolation::apply_pose(world, p, now);
+        }
+        pilot
+    }
+}
+
+fn run(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    delta_ticks: f32,
+    live: bool,
+) -> (bool, Vec<i32>, Vec<(i32, f32)>) {
+    if !world.game_state.is_active() {
         return (false, Vec::new(), Vec::new());
     }
 
     // ASTRA W01: flags, not GameMode, decide the clock and the spawn. Sandbox
     // still simulates units; `waveTimer` is the only auto-countdown gate.
-    // Manual `waves` / AdminRequest set wavetime to 0 and must fire one wave
-    // when `waves` is on, even with `waveTimer=false`.
-    let (waves_enabled, wave_timer, wait_enemies, win_wave, can_game_over) = {
+    // The compatibility console command `waves` can set wavetime to zero.
+    // Waiting prevents a decrement, not dispatch of a wave already due.
+    let (waves_enabled, wave_timer, wait_enemies, win_wave) = {
         let rules = world.wave_rules.read();
         (
             rules.waves_enabled,
             rules.wave_timer,
             rules.wait_enemies,
             rules.win_wave,
-            rules.can_game_over,
         )
     };
-    let hostiles = hostile_unit_count(world);
+    let hostiles =
+        (*world.strategy.frame_hostiles.lock()).unwrap_or_else(|| hostile_unit_count(world));
     let wave = world.game_state.wave.load(Ordering::Relaxed);
     let freeze_clock = hostiles > 0 && (wait_enemies || (win_wave > 0 && wave >= win_wave as u32));
     let should_spawn = waves_enabled && {
-        if wave_timer {
-            if freeze_clock {
-                false
-            } else {
-                let mut time = world.game_state.wave_time.write();
-                *time = (*time - delta_ticks).max(0.0);
-                *time <= 0.0
-            }
+        if wave_timer && !freeze_clock && !world.game_state.game_over.load(Ordering::Relaxed) {
+            let mut time = world.game_state.wave_time.write();
+            *time = (*time - delta_ticks).max(0.0);
+            *time <= 0.0
         } else {
             *world.game_state.wave_time.read() <= 0.0
         }
@@ -90,76 +118,92 @@ pub fn simulate_waves_and_enemies(
         spawn_wave(world, out);
     }
 
-    // ASTRA W06: wave-count victory is inside canGameOver, requires waves,
-    // waits until WaveSpawner.isSpawning() (121 ticks) is false, and uses
-    // isEnemy() counts — not every unit on waveTeam.
-    let attack_mode = world.wave_rules.read().attack_mode;
-    let spawning = *world.game_state.simulation_time.read()
-        < f32::from_bits(
-            world
-                .game_state
-                .extras
-                .spawner_until
-                .load(Ordering::Relaxed),
-        );
-    if can_game_over
-        && waves_enabled
-        && !attack_mode
-        && win_wave > 0
-        && wave >= win_wave as u32
-        && hostile_unit_count(world) == 0
-        && !spawning
-    {
-        world.game_state.game_over.store(true, Ordering::Relaxed);
-        emit_game_over_packet_with_winner(world, out, world.wave_rules.read().default_team);
-    }
-
-    if attack_mode
-        && can_game_over
-        && *world.game_state.mode.read() != crate::state::game_state::GameMode::Sandbox
-    {
-        if let Some(winner) = attack_elimination_winner(world) {
-            if !world.game_state.game_over.swap(true, Ordering::Relaxed) {
-                emit_game_over_packet_with_winner(world, out, winner);
-            }
-        }
-    }
-
-    abilities::after_statuses(world, out, delta_ticks);
-    simulate_aegires_energy_fields(world, out, delta_ticks);
-    simulate_navanax_suppression(world, delta_ticks);
+    let mut statuses = if live {
+        abilities::decay(world, delta_ticks);
+        Some(super::statuses::StatusTicks::new(world, out, delta_ticks))
+    } else {
+        simulate_aegires_energy_fields(world, out, delta_ticks);
+        simulate_navanax_suppression(world, delta_ticks);
+        None
+    };
     let mut exploded = Vec::new();
     let mut lanes = aim::command::wave::Lanes::new(world);
-    // A beam may destroy another unit immediately. Re-read each body
-    // when its turn arrives so an earlier kill is never undone by a stale copy.
-    for id in world.active_unit_ids() {
-        let Some(enemy) = world.enemies.get(&id).map(|u| u.clone()) else {
-            continue;
+    let work = live.then(|| player_work(world, out, delta_ticks));
+    // A beam can destroy a unit immediately, while pickup swaps the final
+    // body into its slot. A launcher appended here can still fly this tick.
+    let mut cargo = crate::network::units::cargo::Turns::default();
+    let mut landings = crate::network::units::terrain::LandingPass::default();
+    let mut turn = |id| {
+        let pilot = work.as_ref().and_then(|apply| apply(id));
+        if statuses.as_mut().is_some_and(|ticks| !ticks.turn(id, true)) {
+            return;
+        }
+        let occupied = if live {
+            if let Some(p) = pilot {
+                super::units::controlled_turn(world, out, delta_ticks, p);
+                true
+            } else {
+                let Some(unit) = world.enemies.get(&id).map(|u| u.clone()) else {
+                    return;
+                };
+                // If LogicAI resets during this turn, the replacement AI
+                // first gets to act on the next pass through Groups.unit.
+                let was_logic = matches!(
+                    unit.authority,
+                    crate::network::world::UnitAuthority::Logic { .. }
+                );
+                super::units::allied_turn(
+                    world,
+                    out,
+                    delta_ticks,
+                    unit,
+                    super::units::Slot::Live,
+                    &mut landings,
+                    Some(&mut lanes),
+                );
+                was_logic
+            }
+        } else {
+            crate::network::units::controller::unit_is_player_controlled(world, id)
         };
-        if enemy.entity_class == 39 {
-            continue;
+        let Some(mut enemy) = world.enemies.get(&id).map(|u| u.clone()) else {
+            return;
+        };
+        let controlled = enemy.entity_class == 39
+            || matches!(
+                enemy.authority,
+                crate::network::world::UnitAuthority::Player { .. }
+                    | crate::network::world::UnitAuthority::Logic { .. }
+            )
+            || occupied
+            || crate::network::units::unit_uses_command_ai(Some(world), &enemy);
+        if controlled && !crate::network::units::terrain::ensure_passable(world, out, &mut enemy) {
+            return;
         }
-        if matches!(
-            enemy.authority,
-            crate::network::world::UnitAuthority::Player { .. }
-                | crate::network::world::UnitAuthority::Logic { .. }
-        ) {
-            continue;
-        }
-        if crate::network::units::controller::unit_is_player_controlled(world, enemy.id) {
-            continue;
-        }
-        // CommandAI units (any non-AI team, or an AI team with rtsAi) belong
-        // on the allied path, not GroundAI (ASTRA E01).
-        if crate::network::units::unit_uses_command_ai(Some(world), &enemy) {
-            continue;
-        }
-        if super::units::builder::autonomous(world, out, &enemy, delta_ticks) {
-            continue;
-        }
-        let id = enemy.id;
-        if aim::command::wave::drive(world, out, &mut lanes, enemy, delta_ticks) {
+        if live && enemy.unit_type == 62 {
+            cargo.update(world, out, &enemy, delta_ticks);
+        } else if live && enemy.unit_type == 63 && enemy.tether.is_some() {
+            crate::network::economy::fly_assembler_drone(world, out, id, delta_ticks);
+        } else if live && enemy.unit_type == crate::network::buildings::dummy::UNIT {
+            crate::network::buildings::dummy::motion(world, out, enemy, delta_ticks);
+        } else if live && enemy.entity_class == 39 {
+            crate::network::combat::unit_combat::missile_turn(world, out, delta_ticks, enemy);
+        } else if !controlled
+            && !super::units::builder::autonomous(world, out, &enemy, delta_ticks)
+            && aim::command::wave::drive(world, out, &mut lanes, enemy, delta_ticks)
+        {
             exploded.push(id);
+        }
+        abilities::finish_turn(world, out, id, delta_ticks);
+    };
+    if live {
+        crate::network::combat::update_unit_group(world, out, delta_ticks, turn);
+        if let Some(statuses) = statuses {
+            statuses.finish();
+        }
+    } else {
+        for id in world.updating_unit_ids() {
+            turn(id);
         }
     }
     // Autonomous guns normally run in mount order. Controllers that
@@ -167,14 +211,15 @@ pub fn simulate_waves_and_enemies(
     simulate_enemy_point_defense(world, out, delta_ticks);
     // A missile created by a weapon joins the tail of the current
     // entity group. Both immediate and delayed shots move in this tick.
-    crate::network::combat::unit_combat::simulate_missile_units(world, out, delta_ticks);
+    if !live && !world.wave_rules.read().editor {
+        crate::network::combat::unit_combat::simulate_missile_units(world, out, delta_ticks);
+    }
     for id in exploded {
         kill_enemy(world, out, id);
     }
-    world
-        .game_state
-        .enemies_count
-        .store(hostile_unit_count(world), Ordering::Relaxed);
-    // Hits dispatch their own health and destruction frames.
+    crate::network::combat::enemy::refresh_hostiles(world);
+    super::outcome::check(world, out, Some(hostiles));
+    // Preserve the public result shape. Damage queues the position in the
+    // world. Destruction notifications are sent during hit resolution.
     (true, Vec::new(), Vec::new())
 }

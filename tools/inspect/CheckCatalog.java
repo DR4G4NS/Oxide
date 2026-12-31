@@ -14,7 +14,7 @@ import mindustry.world.Tile;
 
 /** Compare the built-in map, a client stream and a new native save by tile coordinate. */
 public final class CheckCatalog {
-    static int maps, centers, errors, groups, goals, edges, units;
+    static int maps, centers, errors, groups, goals, edges, units, checkpoints;
     static long cells, amounts, fluids;
     static String name;
     static final Map<String, Integer> differences = new TreeMap<>();
@@ -138,7 +138,7 @@ public final class CheckCatalog {
         void compare(String pass) {
             var actual = Vars.state.rules;
             // On a join, units arrive separately in entity snapshots.
-            if (pass.equals("save"))
+            if (pass.equals("save") || pass.equals("checkpoint"))
                 rule(pass, "units", saved, unitState(ids));
             rule(pass, "defaultTeam", rules.defaultTeam, actual.defaultTeam);
             rule(pass, "waveTeam", rules.waveTeam, actual.waveTeam);
@@ -199,17 +199,113 @@ public final class CheckCatalog {
             version = input.readInt();
         }
         var original = new MapState(version);
+        var checkpoint = CheckCheckpoint.required(name) ? new CheckCheckpoint() : null;
         Vars.logic.reset();
         CheckMapEdits.join(root.resolve(i + ".net"));
         original.compare("join");
         CheckWorldSave.load(root.resolve(i + ".save"));
         original.compare("save");
+        if (checkpoint != null) {
+            checkpoint.compare("save");
+            CheckWorldSave.load(root.resolve(i + ".restored"));
+            original.compare("checkpoint");
+            checkpoint.compare("checkpoint");
+            checkpoints++;
+        }
         maps++;
+    }
+
+    record Controller(int team, int type, Class<?> owner) {}
+
+    static Map<Integer, Controller> controllers() {
+        var result = new TreeMap<Integer, Controller>();
+        for (var unit : mindustry.gen.Groups.unit) {
+            var current = new Controller(unit.team.id, unit.type.id, unit.controller().getClass());
+            if (result.put(unit.id, current) != null) throw new AssertionError("duplicate unit " + unit.id);
+        }
+        return result;
+    }
+
+    // Optional extended run. The two inputs on each side of the host
+    // restart are Rust MSAVs read with the release's actual SaveIO.
+    static void playing(Path root, List<String> paths, String selection) throws Exception {
+        boolean all = selection.equals("all");
+        int checked = 0, datagrams = 0, entries = 0, syncedMaps = 0, owners = 0;
+        long firstCell = cells;
+        int firstCenter = centers, firstUnit = units;
+        var codec = new mindustry.net.ArcNetProvider.PacketSerializer();
+        for (int i = 0; i < paths.size(); i++) {
+            name = paths.get(i);
+            if (!all && !selection.equals(name)) continue;
+            try {
+                CheckWorldSave.load(root.resolve(i + ".live"));
+                var before = new MapState(13);
+                var transientState = new CheckCheckpoint();
+                var previous = controllers();
+                CheckWorldSave.load(root.resolve(i + ".resume"));
+                var resumed = controllers();
+                if (!previous.keySet().equals(resumed.keySet())) throw new AssertionError("unit IDs changed");
+                for (var entry : previous.entrySet()) {
+                    var current = resumed.get(entry.getKey());
+                    if (!entry.getValue().equals(current))
+                        throw new AssertionError("unit " + entry + " reloaded as " + current);
+                    owners++;
+                }
+                before.compare("checkpoint");
+                transientState.compare("checkpoint");
+                Vars.logic.reset();
+                CheckMapEdits.join(root.resolve(i + ".rejoin"));
+                before.compare("join");
+                var pending = new HashSet<Integer>();
+                for (var tile : Vars.world.tiles) {
+                    if (tile.build != null && tile.isCenter()
+                            && tile.block().flags.contains(mindustry.world.meta.BlockFlag.synced))
+                        pending.add(tile.pos());
+                }
+                if (!pending.isEmpty()) syncedMaps++;
+                try (var in = new DataInputStream(new ByteArrayInputStream(
+                        Files.readAllBytes(root.resolve(i + ".blocks"))))) {
+                    while (in.available() != 0) {
+                        int size = in.readUnsignedShort();
+                        var buf = java.nio.ByteBuffer.wrap(in.readNBytes(size));
+                        if (buf.limit() != size) throw new EOFException("truncated block packet");
+                        var packet = (mindustry.gen.BlockSnapshotCallPacket)codec.read(buf);
+                        packet.handled();
+                        if (buf.hasRemaining() || packet.amount <= 0)
+                            throw new AssertionError("block packet length or count");
+                        var body = new DataInputStream(new ByteArrayInputStream(packet.data));
+                        for (int n = 0; n < packet.amount; n++) {
+                            int pos = body.readInt();
+                            int type = body.readShort();
+                            var building = Vars.world.build(pos);
+                            if (!pending.remove(pos) || building == null || building.block.id != type)
+                                throw new AssertionError("unexpected block " + type + " at " + pos);
+                            building.readSync(arc.util.io.Reads.get(body), building.version());
+                            entries++;
+                        }
+                        if (body.read() != -1) throw new AssertionError("unread block records");
+                        datagrams++;
+                    }
+                }
+                if (!pending.isEmpty()) throw new AssertionError("missing block snapshots " + pending.size());
+                checked++;
+            } catch (Exception | AssertionError failure) {
+                throw new AssertionError("active map " + name, failure);
+            }
+        }
+        if (errors != 0 || checked != (all ? paths.size() : 1) || (all && datagrams == 0))
+            throw new AssertionError("active maps=" + checked + " errors=" + errors + " diffs=" + differences);
+        System.out.println("OK active catalog build=" + Version.buildString() + " maps=" + checked
+            + " tiles=" + (cells - firstCell) + " buildings=" + (centers - firstCenter)
+            + " units=" + (units - firstUnit) + " syncedMaps=" + syncedMaps
+            + " frames=" + datagrams + " entries=" + entries + " controllers=" + owners);
     }
 
     public static void main(String[] args) throws Exception {
         Version.init();
         Path root = Path.of(args[0]);
+        String profile = Files.readString(root.resolve("catalog.profile"));
+        if (!profile.equals(Version.buildString())) throw new AssertionError("Rust profile " + profile + " for " + Version.buildString());
         CheckWorldSave.setup(root);
         Vars.netClient = new NetClient();
         Vars.mods = new mindustry.mod.Mods();
@@ -228,11 +324,15 @@ public final class CheckCatalog {
                 errors++;
             }
         }
-        if (errors != 0 || maps != paths.size() || cells != 19586152 || centers != 718732)
+        int required = System.getenv("OXIDE_EXHAUSTIVE_CHECKPOINTS") == null ? 4 : paths.size();
+        if (checkpoints != required || errors != 0 || maps != paths.size() || cells != 19586152 || centers != 718732)
             throw new AssertionError("catalog errors=" + errors + " maps=" + maps + " cells=" + cells
-                + " buildings=" + centers + " diffs=" + differences);
-        System.out.println("OK catalog build=" + Version.buildString() + " maps=" + maps + " tiles=" + cells
+                + " buildings=" + centers + " checkpoints=" + checkpoints + " diffs=" + differences);
+        var summary = "OK catalog build=" + Version.buildString() + " maps=" + maps + " tiles=" + cells
             + " buildings=" + centers + " groups=" + groups + " objectives=" + goals + " edges=" + edges
-            + " units=" + units + " items=" + amounts + " liquids=" + fluids);
+            + " units=" + units + " items=" + amounts + " liquids=" + fluids + " checkpoints=" + checkpoints + " profile=" + profile;
+        String active = System.getenv("OXIDE_ACTIVE_CHECKPOINTS");
+        if (active != null) playing(root, paths, active);
+        System.out.println(summary);
     }
 }

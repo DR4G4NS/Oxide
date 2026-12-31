@@ -1,7 +1,9 @@
 pub mod abilities;
+pub(crate) mod astar;
 pub mod block_names;
 pub mod building;
 pub mod bullet_catalog;
+pub(crate) mod campaign;
 pub mod content;
 pub mod drilling;
 pub mod environment;
@@ -10,6 +12,7 @@ pub(crate) mod logic_blocks;
 pub mod mounts;
 pub mod production;
 pub mod reactor;
+pub(crate) mod resources;
 pub mod status;
 pub mod turrets;
 pub mod unit_types;

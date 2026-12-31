@@ -1,5 +1,6 @@
 //! Turret subclass state shared by item delivery, combat, saves and snapshots.
 //! Ammunition is an ordered stack, independent of the building's ItemModule.
+use crate::engine::world_stream::entity_content::EntityContent;
 use crate::game::turrets::{ammunition, turret, OrdnanceStats, TurretStats};
 use crate::network::{
     codec::{Reads, Writes},
@@ -12,7 +13,7 @@ pub struct TurretState {
     pub rotation: f32,
     pub last_length: f32,
     pub magazine: Vec<(i16, i16)>,
-    #[serde(skip)]
+    #[serde(default)]
     pub(crate) control: FireControl,
 }
 
@@ -27,18 +28,23 @@ impl Default for TurretState {
     }
 }
 
-/// Only the loading angle, counter, ammunition and beam length persist.
+/// Native saves keep the loading angle, counter, ammunition and beam length.
 /// Locks, delayed shots and emitter ownership belong to this instance.
-#[derive(Clone, Debug, Default)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default)]
 pub(crate) struct FireControl {
     pub aim: (f32, f32),
+    #[serde(default, skip_serializing_if = "skip_target")]
     pub target: Option<TurretTarget>,
     pub threat: Option<i32>,
     pub last_search: f32,
     pub phase: usize,
     pub shots: i32,
     pub warmup: f32,
+    /// Ticks for existing checkpoints. The fractional clock retains
+    /// the rounding at the final active turn across a save.
     pub hold: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold_fraction: Option<f32>,
     pub charge: f32,
     pub shooting: bool,
     pub fired: bool,
@@ -48,23 +54,88 @@ pub(crate) struct FireControl {
     pub efficiency: f32,
     pub optional_efficiency: f32,
     pub logic_time: f32,
+    // Recount the delayed shots that still belong to this building.
+    #[serde(skip)]
     pub pending: usize,
     pub beam: Option<Beam>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TurretTarget {
     Body(crate::network::world::ProjectileHit),
     Fire(i32),
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug)]
 pub(crate) struct Beam {
     pub id: i32,
     pub time: f32,
     pub offset: (f32, f32),
     pub angle: f32,
+    #[serde(with = "crate::game::turrets::ammo_id")]
     pub ammo: &'static OrdnanceStats,
+}
+
+fn skip_target(t: &Option<TurretTarget>) -> bool {
+    matches!(
+        t,
+        None | Some(TurretTarget::Body(
+            crate::network::world::ProjectileHit::Player(_)
+        ))
+    )
+}
+
+impl FireControl {
+    pub(crate) fn maintain_warmup(&mut self, duration: f32, reset: bool, delta: f32) -> bool {
+        if duration <= 0. {
+            self.hold = 0.;
+            self.hold_fraction = None;
+            return false;
+        }
+        let remaining = if reset {
+            1.
+        } else {
+            self.hold_fraction
+                .unwrap_or_else(|| (self.hold / duration).clamp(0., 1.))
+        };
+        let next = (remaining - delta / duration).max(0.);
+        self.hold_fraction = (next > 0.).then_some(next);
+        self.hold = next * duration;
+        remaining > 0.
+    }
+
+    fn valid(&self, block: i16) -> bool {
+        let stats = turret(block);
+        self.phase < stats.map_or(1, |s| s.phases)
+            && (0.0..=1.0).contains(&self.warmup)
+            && (0.0..=1.0).contains(&self.charge)
+            && self.hold_fraction.is_none_or(|f| {
+                (0.0..=1.0).contains(&f)
+                    && stats.is_some_and(|s| s.warmup_hold > 0. && self.hold == f * s.warmup_hold)
+            })
+            && [
+                self.aim.0,
+                self.aim.1,
+                self.last_search,
+                self.hold,
+                self.heat,
+                self.potential,
+                self.efficiency,
+                self.optional_efficiency,
+                self.logic_time,
+            ]
+            .into_iter()
+            .all(f32::is_finite)
+            && self.target.is_none_or(|t| !skip_target(&Some(t)))
+            && self.beam.is_none_or(|b| {
+                stats.is_some_and(|s| s.continuous || s.duration > 0.)
+                    && b.id > 0
+                    && b.ammo.block == block
+                    && [b.time, b.offset.0, b.offset.1, b.angle]
+                        .into_iter()
+                        .all(f32::is_finite)
+            })
+    }
 }
 
 pub(crate) fn revision(stats: &TurretStats) -> u8 {
@@ -75,6 +146,31 @@ pub(crate) fn item_ammo(block: i16, item: i16) -> Option<&'static OrdnanceStats>
     ammunition(block)
         .iter()
         .find(|a| a.item >= 0 && a.item == item)
+}
+
+/// Resolve the top usable ammunition for a weapon update or an
+/// immediate logic aim. Both paths may select a new magazine entry.
+pub(crate) fn ready_ammo(
+    tile: &mut DynamicTile,
+    s: &TurretStats,
+    active: bool,
+    potential: f32,
+    cheat: bool,
+) -> Option<&'static OrdnanceStats> {
+    if s.item_turret() {
+        let ready = select(tile, s);
+        if (ready || cheat) && potential > 0.0 {
+            item_ammo(s.block, tile.stored_item)
+        } else {
+            None
+        }
+    } else if s.liquid_turret() {
+        ready_liquid(tile, s, active)
+    } else if !s.continuous || potential > 0.0 {
+        ammunition(s.block).first()
+    } else {
+        None
+    }
 }
 
 pub(crate) fn ready_liquid(
@@ -258,6 +354,28 @@ fn mirror(tile: &mut DynamicTile) {
         .unwrap_or((-1, 0));
 }
 
+/// The compact base-map record stores items, not an ItemTurret magazine.
+/// Convert once, whether the first update is firing or a team switch.
+pub(crate) fn restore_base_ammo(tile: &mut DynamicTile, inventory: &[(i16, i32)]) {
+    for &(item, n) in inventory {
+        for _ in 0..n {
+            if !insert(tile, item) {
+                break;
+            }
+        }
+    }
+    if inventory.is_empty() {
+        // The legacy format lacks the subclass tail. Preserve its single
+        // default ammunition delivery without inventing an infinite supply.
+        if let Some(a) = crate::game::turrets::ammunition(tile.block)
+            .first()
+            .filter(|a| a.item >= 0)
+        {
+            insert(tile, a.item);
+        }
+    }
+}
+
 pub(crate) fn insert(tile: &mut DynamicTile, item: i16) -> bool {
     let Some(stats) = turret(tile.block) else {
         return false;
@@ -334,6 +452,9 @@ pub(crate) fn restore(tile: &mut DynamicTile) -> bool {
     let Some(state) = tile.turret.as_ref() else {
         return true;
     };
+    if !state.control.valid(tile.block) {
+        return false;
+    }
     let Some(stats) = turret(tile.block) else {
         return crate::game::turrets::support(tile.block).is_some()
             && state.rotation.is_finite()
@@ -402,6 +523,7 @@ pub(crate) fn read_tail(
     extra: &[u8],
     revision: u8,
     stats: &TurretStats,
+    ids: &EntityContent,
 ) -> Result<()> {
     let mut input = Cursor::new(extra);
     let mut state = TurretState::default();
@@ -428,6 +550,10 @@ pub(crate) fn read_tail(
                 input.read_s()?
             };
             let amount = input.read_s()?.min(stats.max_ammo);
+            let item = ids.item(item)?;
+            if ids.remapped() && item_ammo(tile.block, item).is_none() {
+                continue;
+            }
             state.magazine.push((item, amount));
         }
     }
@@ -456,6 +582,38 @@ mod tests {
     fn frame(out: &mut Vec<u8>, payload: &[u8]) {
         out.write_i(payload.len() as i32).unwrap();
         out.extend_from_slice(payload);
+    }
+
+    #[test]
+    fn warmup_fraction_survives_the_last_turn_and_older_tick_only_saves_still_load() {
+        let block = 370;
+        let duration = turret(block).unwrap().warmup_hold;
+        assert_eq!(duration, 120.);
+        let mut c = FireControl::default();
+        for step in 1..=120 {
+            assert!(c.maintain_warmup(duration, step == 1, 1.));
+        }
+        assert!(c.hold > 0. && c.hold < 0.001);
+        let raw = serde_json::to_vec(&c).unwrap();
+        let mut restored: FireControl = serde_json::from_slice(&raw).unwrap();
+        assert!(restored.valid(block));
+        assert!(restored.maintain_warmup(duration, false, 1.));
+        assert!(!restored.maintain_warmup(duration, false, 1.));
+        let mut legacy = serde_json::to_value(&restored).unwrap();
+        assert!(legacy.get("hold_fraction").is_none());
+        legacy["hold"] = 60.into();
+        let mut old: FireControl = serde_json::from_value(legacy).unwrap();
+        assert!(old.valid(block));
+        assert!(old.maintain_warmup(duration, false, 1.));
+        assert_eq!(old.hold_fraction, Some(0.5 - 1. / duration));
+        assert!(old.valid(block));
+        for f in [f32::NAN, -0.1, 0.25, 1.01] {
+            old.hold_fraction = Some(f);
+            assert!(!old.valid(block));
+        }
+        assert!(!c.maintain_warmup(0., true, 1.));
+        assert_eq!(c.hold, 0.);
+        assert!(c.hold_fraction.is_none());
     }
 
     #[test]
@@ -527,12 +685,26 @@ mod tests {
                 block: tile.block,
                 ..Default::default()
             };
-            read_tail(&mut copy, &tail, revision(stats), stats).unwrap();
+            read_tail(
+                &mut copy,
+                &tail,
+                revision(stats),
+                stats,
+                &EntityContent::default(),
+            )
+            .unwrap();
             let mut again = Vec::new();
             write_tail(&mut again, &copy, stats).unwrap();
             assert_eq!(again, tail);
             for end in 0..tail.len() {
-                assert!(read_tail(&mut copy, &tail[..end], revision(stats), stats).is_err());
+                assert!(read_tail(
+                    &mut copy,
+                    &tail[..end],
+                    revision(stats),
+                    stats,
+                    &EntityContent::default()
+                )
+                .is_err());
             }
             assert!(chunk.ends_with(&tail) && sync.ends_with(&tail));
             let mut json: DynamicTile =
@@ -552,7 +724,14 @@ mod tests {
             ..Default::default()
         };
         let stats = turret(349).unwrap();
-        read_tail(&mut t, &[2, 0, 0, 4, 3, 0, 8], 0, stats).unwrap();
+        read_tail(
+            &mut t,
+            &[2, 0, 0, 4, 3, 0, 8],
+            0,
+            stats,
+            &EntityContent::default(),
+        )
+        .unwrap();
         assert_eq!((t.stored_item, t.ammo_units), (3, 12.0));
         for bad in [
             &[1, 1, 0, 2][..],
@@ -561,7 +740,7 @@ mod tests {
             &[1, 0, 0, 1, 2],
             &[255],
         ] {
-            assert!(read_tail(&mut t, bad, 0, stats).is_err());
+            assert!(read_tail(&mut t, bad, 0, stats, &EntityContent::default()).is_err());
             assert_eq!((t.stored_item, t.ammo_units), (3, 12.0));
         }
         assert!(insert(&mut t, 0));

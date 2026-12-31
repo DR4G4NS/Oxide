@@ -24,7 +24,7 @@ public final class CheckMissileMetadata {
                 if(Float.floatToIntBits(actual)!=Float.floatToIntBits(expected))
                     throw new AssertionError(unit.name+" "+names[i]+" "+actual+" != "+expected);
             }
-            if(Float.floatToIntBits(unit.range)!=Float.floatToIntBits(Float.parseFloat(values[8])) || Float.floatToIntBits(unit.weapons.first().range())!=Float.floatToIntBits(Float.parseFloat(values[9]))) throw new AssertionError(unit.name+" range");
+            if(Float.floatToIntBits(unit.maxRange)!=Float.floatToIntBits(Float.parseFloat(values[8])) || Float.floatToIntBits(unit.weapons.first().range())!=Float.floatToIntBits(Float.parseFloat(values[9]))) throw new AssertionError(unit.name+" range");
             if(unit.targetAir!=Boolean.parseBoolean(values[11])) throw new AssertionError(unit.name+" targetAir");
             if(unit.targetGround!=Boolean.parseBoolean(values[10])) throw new AssertionError(unit.name+" targetGround");
             rows++;

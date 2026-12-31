@@ -1,20 +1,34 @@
 //! MLog senses tiles, seconds, and typed objects. The simulation stores
 //! distances in world units (eight per tile) and velocities per tick.
 
+mod buildings;
 use super::executor::{LObject, LVar};
 use super::ops::{LAccess, LookupKind};
 use super::view::{SensorValue, WorldView};
 use crate::game::{content, unit_types::unit_stats};
 use crate::network::{
-    buildings::{construction::dynamic_at, snapshot::dynamic_tile_health},
+    buildings::{
+        construction::dynamic_at, payload::processing_payload, snapshot::dynamic_tile_health,
+    },
     core_inventory, economy,
     units::{self, StatusContainer},
-    world::{CarriedPayload, DynamicTile, UnitAuthority},
+    world::{CarriedPayload, DynamicTile, EnemyUnit, UnitAuthority},
 };
 
 const NULL: SensorValue = SensorValue::Obj(LObject::Null);
 fn num(value: impl Into<f64>) -> SensorValue {
     SensorValue::Num(value.into())
+}
+
+fn viewport(field: LAccess, session: Option<&crate::network::world::SessionPlayer>) -> SensorValue {
+    let index = match field {
+        LAccess::CameraX => 0,
+        LAccess::CameraY => 1,
+        LAccess::CameraWidth => 2,
+        LAccess::CameraHeight => 3,
+        _ => return NULL,
+    };
+    num(session.map_or(0., |p| p.viewport[index] / 8.))
 }
 
 fn absent(sensor: LAccess) -> SensorValue {
@@ -32,27 +46,51 @@ fn payload_type(payload: &CarriedPayload) -> LObject {
     }
 }
 
+/// Sensor validity and radar membership are separate. A wreck is still
+/// indexed until impact. A native load can clear its transient death flag
+/// while leaving a non-positive health value intact.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum BodyState {
+    Standard,
+    Core,
+    Falling { active: bool },
+}
+
 impl WorldView<'_> {
+    pub(super) fn with_body<T>(
+        &self,
+        id: i32,
+        read: impl FnOnce(&EnemyUnit, BodyState) -> T,
+    ) -> Option<T> {
+        if let Some(u) = self.world.enemies.get(&id) {
+            return Some(read(&u, BodyState::Standard));
+        }
+        if let Some(body) = crate::network::combat::avatar::body(self.world, id) {
+            return Some(read(&body, BodyState::Core));
+        }
+        // The reader may consult other units or the weapon simulator.
+        // Never retain the destruction lock during those queries.
+        let (body, active) = self.world.observed_fall(id)?;
+        Some(read(&body, BodyState::Falling { active }))
+    }
+
     pub fn unit_sensor(&self, id: i32, item: LAccess) -> SensorValue {
+        self.with_body(id, |unit, body| self.read_unit(unit, body, item))
+            .unwrap_or_else(|| absent(item))
+    }
+
+    fn read_unit(&self, unit: &EnemyUnit, body: BodyState, item: LAccess) -> SensorValue {
         use LAccess::*;
-        // Core ships have a persistent player ID and a separate combat table.
-        // A radar can return either that body or the currently piloted unit.
-        let standard = self.world.enemies.get(&id);
-        let core;
-        let unit = if let Some(u) = standard.as_deref() {
-            u
-        } else {
-            let Some(body) = crate::network::combat::avatar::body(self.world, id) else {
-                return absent(item);
-            };
-            core = body;
-            &core
-        };
+        let id = unit.id;
         let Some(stats) = unit_stats(unit.unit_type) else {
             return NULL;
         };
         // An unlinked BlockUnit has no backing building and is never added.
-        let valid = unit.health > 0.0 && stats.entity_class != 2;
+        let valid = stats.entity_class != 2
+            && match body {
+                BodyState::Falling { active } => active,
+                _ => unit.health > 0.0,
+            };
         match item {
             X => num(unit.x / 8.0),
             Y => num(unit.y / 8.0),
@@ -78,8 +116,9 @@ impl WorldView<'_> {
             Type => SensorValue::Obj(LObject::UnitType(unit.unit_type)),
             VelocityX => num(unit.velocity_x * 60.0 / 8.0),
             VelocityY => num(unit.velocity_y * 60.0 / 8.0),
-            ShootX | ShootY | Shooting | Name | Mining | MineX | MineY => {
-                let player = if standard.is_none() {
+            CameraX | CameraY | CameraWidth | CameraHeight | ShootX | ShootY | Shooting | Name
+            | Mining | MineX | MineY | SelectedBlock | SelectedRotation => {
+                let player = if body == BodyState::Core {
                     self.world.player_sessions.get(&id).map(|s| s.clone())
                 } else if matches!(unit.authority, UnitAuthority::Player { .. }) {
                     units::controlling_session_for_unit(self.world, id)
@@ -87,29 +126,23 @@ impl WorldView<'_> {
                     None
                 };
                 match item {
+                    CameraX | CameraY | CameraWidth | CameraHeight => {
+                        viewport(item, player.as_ref())
+                    }
+                    SelectedRotation => num(player.map_or(0, |p| p.selection.rotation)),
+                    SelectedBlock => player
+                        .and_then(|p| p.selection.block)
+                        .map_or(NULL, |id| SensorValue::Obj(LObject::Block(id))),
                     Name => player.map_or(NULL, |p| SensorValue::Obj(LObject::Str(p.name))),
-                    Shooting => num(player.map_or_else(
-                        || {
-                            self.world
-                                .game_state
-                                .extras
-                                .logic_controls
-                                .get(&id)
-                                .is_some_and(|control| control.shooting)
-                        },
-                        |p| p.shooting,
+                    Shooting => num(crate::network::combat::aim::firing(
+                        self.world,
+                        unit,
+                        player.as_ref(),
                     )),
                     ShootX | ShootY => {
-                        let (x, y) = player.map_or_else(
-                            || {
-                                self.world
-                                    .weapon_aims
-                                    .get(&(false, id))
-                                    .map_or((0.0, 0.0), |aim| *aim)
-                            },
-                            |p| (p.mouse_x, p.mouse_y),
-                        );
-                        num(if item == ShootX { x } else { y } / 8.0)
+                        let (x, y) =
+                            crate::network::combat::aim::focus(self.world, id, player.as_ref());
+                        num(if item == ShootX { x } else { y } / 8.)
                     }
                     _ => {
                         let mine =
@@ -129,13 +162,30 @@ impl WorldView<'_> {
                 }
             }
             BuildX | BuildY | Building | Breaking => {
-                let plan = unit.build_plans.first().filter(|_| unit.update_building);
+                // A paused queue is still visible until cleared or completed.
+                let plan = if body != BodyState::Core {
+                    unit.build_plans.first().map(|p| (p.position, p.breaking))
+                } else {
+                    self.world
+                        .strategy
+                        .player_plans
+                        .get(&id)
+                        .filter(|q| {
+                            q.body == id.into()
+                                && q.team == unit.team
+                                && unit.authority
+                                    == UnitAuthority::Player {
+                                        player_id: q.player,
+                                    }
+                        })
+                        .and_then(|q| q.plans.first().map(|p| (p.position, p.breaking)))
+                };
                 match item {
-                    BuildX => num(plan.map_or(-1, |p| p.position >> 16)),
-                    BuildY => num(plan.map_or(-1, |p| p.position as i16)),
+                    BuildX => num(plan.map_or(-1, |(pos, _)| pos >> 16)),
+                    BuildY => num(plan.map_or(-1, |(pos, _)| pos as i16)),
                     _ => plan
-                        .filter(|p| p.breaking == (item == Breaking))
-                        .and_then(|p| self.sensed_building(p.position))
+                        .filter(|(_, breaking)| *breaking == (item == Breaking))
+                        .and_then(|(pos, _)| self.sensed_building(pos))
                         .map_or(NULL, |tile| {
                             SensorValue::Obj(LObject::Building(tile.position))
                         }),
@@ -165,7 +215,6 @@ impl WorldView<'_> {
                 .first()
                 .filter(|(_, n)| *n > 0)
                 .map_or(NULL, |&(item, _)| SensorValue::Obj(LObject::Item(item))),
-            SelectedRotation => num(0),
             _ => NULL,
         }
     }
@@ -221,19 +270,8 @@ impl WorldView<'_> {
     pub fn content_sensor(&self, target: &LObject, content: &LObject) -> SensorValue {
         match *target {
             LObject::Bullet(_) => num(0.),
-            LObject::Unit(id) => {
-                let standard = self.world.enemies.get(&id);
-                let core;
-                let unit = if let Some(u) = standard.as_deref() {
-                    u
-                } else {
-                    let Some(body) = crate::network::combat::avatar::body(self.world, id) else {
-                        return NULL;
-                    };
-                    core = body;
-                    &core
-                };
-                match content {
+            LObject::Unit(id) => self
+                .with_body(id, |unit, _| match content {
                     LObject::Status(id) => {
                         let ticks = if unit.statuses.is_empty() && unit.status_effect == *id {
                             unit.status_duration
@@ -245,20 +283,14 @@ impl WorldView<'_> {
                         };
                         num(ticks / 60.)
                     }
-                    LObject::Item(id) => unit
-                        .items
-                        .first()
-                        .filter(|(item, _)| item == id)
-                        .map_or_else(
-                            || {
-                                if unit.items.is_empty() && *id == 0 {
-                                    num(0)
-                                } else {
-                                    NULL
-                                }
-                            },
-                            |&(_, n)| num(n),
-                        ),
+                    LObject::Item(id) => {
+                        let (kind, amount) = crate::network::units::unit_fields::stack_record(unit);
+                        if kind == *id {
+                            num(amount)
+                        } else {
+                            NULL
+                        }
+                    }
                     LObject::Block(_) | LObject::UnitType(_) => num(unit
                         .payloads
                         .iter()
@@ -266,14 +298,42 @@ impl WorldView<'_> {
                         .count()
                         as f64),
                     _ => NULL,
-                }
-            }
+                })
+                .unwrap_or(NULL),
             LObject::Building(pos) => {
                 let Some(tile) = self.sensed_building(pos) else {
                     return NULL;
                 };
                 let stats = content::block_stats(tile.block);
+                if let Some(p) = tile.payload.as_deref() {
+                    let matches = payload_type(p) == *content;
+                    if processing_payload(&tile) {
+                        return num(matches);
+                    }
+                    if matches {
+                        return num(1);
+                    }
+                }
                 match content {
+                    LObject::Block(id) | LObject::UnitType(id)
+                        if matches!(tile.block, 393..=395) =>
+                    {
+                        let kind = if matches!(content, LObject::Block(_)) {
+                            1
+                        } else {
+                            6
+                        };
+                        num(tile
+                            .payload_inventory
+                            .iter()
+                            .filter(|(part, _)| {
+                                part == id
+                                    && crate::network::buildings::unit_block::stack_type(*part)
+                                        == kind
+                            })
+                            .map(|&(_, n)| n)
+                            .sum::<i32>())
+                    }
                     LObject::Item(id) if stats.has_items || self.shared_storage(&tile) => num(self
                         .held_items(&tile)
                         .iter()
@@ -428,6 +488,9 @@ impl WorldView<'_> {
         use LAccess::*;
         let block = tile.block;
         let stats = content::block_stats(block);
+        if let Some(value) = buildings::weapon(tile, item) {
+            return value;
+        }
         let size = content::block_size(block);
         let offset = if size % 2 == 0 { 0.5 } else { 0.0 };
         match item {
@@ -518,7 +581,7 @@ impl WorldView<'_> {
             Efficiency if economy::generators::handles(block) => {
                 num(economy::generators::Run::get(tile).map_or(0., |g| g.efficiency))
             }
-            Progress if economy::generators::handles(block) => num(0.),
+
             Heat if block == 316 || economy::heat::handles(block) => {
                 num(economy::heat::sense(tile))
             }
@@ -534,8 +597,10 @@ impl WorldView<'_> {
             Progress if matches!(block, 393..=395) => {
                 num(economy::assembly::progress(self.world, tile))
             }
-            Progress => num(tile.production_progress),
-            Ammo => num(tile.ammo_units),
+            Building | Breaking if matches!(block, 5..=20) => buildings::constructing(tile, item),
+            Progress => buildings::progress(tile),
+            Efficiency if block == 209 && economy::disposal::dry(tile) => NULL,
+            Efficiency => num(buildings::efficiency(tile)),
             FirstItem if economy::drill_parameters(block).is_some() => {
                 economy::drill_parameters(block)
                     .and_then(|(tier, _, _)| economy::dominant_drill_ore(self.world, tile, tier))
@@ -558,11 +623,7 @@ impl WorldView<'_> {
             }),
             LiquidCapacity => num(stats.liquids),
             DisplayWidth | DisplayHeight if matches!(block, 437..=441) => {
-                let (_, w, h) = crate::network::buildings::logic_io::display_layout(
-                    self.world,
-                    tile.position,
-                    block,
-                );
+                let (w, h) = crate::network::buildings::logic_io::display_size(self.world, tile);
                 num(if item == DisplayWidth {
                     w as f64
                 } else {
@@ -575,20 +636,39 @@ impl WorldView<'_> {
                 .unwrap_or_default()
                 .encode_utf16()
                 .count() as f64),
-            BufferSize if matches!(block, 437..=439) => {
-                let (root, _, _) = crate::network::buildings::logic_io::display_layout(
-                    self.world,
-                    tile.position,
-                    block,
-                );
-                num(self
-                    .world
-                    .logic_display_commands
-                    .get(&root)
-                    .map_or(0, |commands| commands.len()) as f64)
+            BufferSize | Operations if matches!(block, 437..=439) => {
+                buildings::display(self, tile, item)
             }
             MemoryCapacity => economy::memory_capacity(block).map_or(NULL, |n| num(n as f64)),
-            TotalPower => num(tile.power_stored),
+            PowerNetIn | PowerNetOut | PowerNetStored | PowerNetCapacity | TotalPower => {
+                let reading = self
+                    .world
+                    .game_state
+                    .extras
+                    .power_meter
+                    .read()
+                    .values
+                    .get(&(tile.position, tile.generation))
+                    .copied();
+                match item {
+                    TotalPower if stats.buffered_power => num(tile.power_stored),
+                    TotalPower if stats.unbuffered_consumer => {
+                        num(reading.map_or(tile.power_stored, |r| r.status))
+                    }
+                    PowerNetIn => num(reading.unwrap_or_default().input),
+                    PowerNetOut => num(reading.unwrap_or_default().output),
+                    PowerNetStored => num(reading.unwrap_or_default().stored),
+                    PowerNetCapacity => num(reading.unwrap_or_default().capacity),
+                    _ => num(0.),
+                }
+            }
+            CameraX | CameraY | CameraWidth | CameraHeight => viewport(
+                item,
+                units::controlling_session_for_building(self.world, tile.position).as_ref(),
+            ),
+
+            PayloadCount if processing_payload(tile) => num(0),
+            PayloadType if processing_payload(tile) => NULL,
             PayloadCount => num(tile.payload_inventory.iter().map(|&(_, n)| n).sum::<i32>()
                 + i32::from(tile.payload.is_some())),
             PayloadType => tile

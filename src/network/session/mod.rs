@@ -9,39 +9,30 @@ use crate::network::buildings::construction::apply_build_plans;
 use crate::network::buildings::construction::encode_begin_break;
 use crate::network::buildings::construction::encode_begin_place;
 use crate::network::buildings::construction::remove_team_plan;
-use crate::network::codec::{
-    read_packet, write_tcp_packet, Reads, FRAMEWORK_MESSAGE_ID, MAX_PACKET_SIZE,
-};
+use crate::network::codec::{write_tcp_packet, Reads, FRAMEWORK_MESSAGE_ID, MAX_PACKET_SIZE};
 use crate::network::economy::compute_power_efficiency;
 use crate::network::economy::payload::{
     apply_request_build_payload, apply_request_drop_payload, apply_request_unit_payload,
 };
 use crate::network::listener::apply_client_snapshot;
-use crate::network::listener::apply_rotate_block;
-use crate::network::listener::apply_tile_config;
-use crate::network::listener::broadcast_except;
 use crate::network::listener::broadcast_player_snapshot;
 use crate::network::listener::broadcast_respawn;
-use crate::network::listener::deposit_player_inventory;
 use crate::network::listener::encode_block_snapshot;
 use crate::network::listener::encode_construct_finish;
-use crate::network::listener::encode_rotate_block_frame;
-use crate::network::listener::encode_take_items_frame;
 use crate::network::listener::encode_tile_config_frame;
-use crate::network::listener::encode_transfer_item_to_frame;
 use crate::network::listener::player_team;
 use crate::network::listener::request_block_snapshot_target;
-use crate::network::listener::respawn_session_player;
-use crate::network::listener::unit_control_allowed;
 use crate::network::listener::valid_client_noop_payload;
-use crate::network::listener::withdraw_items_to_player;
 use crate::network::listener::SnapshotTarget;
 use crate::network::listener::*;
+use crate::network::outbound::forward_call;
 use crate::network::packets::{KickReason, Packet};
 use crate::network::protocol::*;
+use crate::network::units::respawn::joining;
+use crate::network::wire::encode::player_call;
 use crate::network::world::{
-    core_world_for_team, DynamicTile, DynamicWorld, PendingBreak, PendingBuild, PendingConnection,
-    PlayerCombatState, Projectile, SessionPlayer, StreamMap, WorldStore,
+    DynamicTile, DynamicWorld, PendingBreak, PendingBuild, PendingConnection, Projectile,
+    SessionPlayer, StreamMap, WorldStore,
 };
 use crate::state::administration::{Administration, ClientKey, ClientLogin};
 use dashmap::DashMap;
@@ -55,8 +46,16 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpStream, UdpSocket};
 use tracing::{debug, info, warn};
 
+mod admission;
+mod operator;
+mod presence;
+pub(crate) use operator::admin_request;
+pub(crate) use presence::release_player;
+#[cfg(test)]
+mod diagnostics;
+mod ingress;
+pub(crate) mod input;
 mod replay;
-pub(crate) use replay::replay_active_projectiles;
 pub use replay::{
     encode_all_player_snapshots, read_frame, replay_dynamic_tiles, replay_pending_breaks,
     replay_pending_builds, send_all_player_snapshots, send_generated_packet,
@@ -67,43 +66,43 @@ pub(crate) use replay::{framework_ping, framework_ping_reply, packet_id_label};
 
 use crate::network::buildings::construction::{dynamic_at, effective_building_team, project_world};
 
-/// A socket can finish after its replacement has already joined. Only the
-/// task that removed the matching session may release control or notify peers.
-pub(crate) fn release_player(
+/// The runtime holds the transition lock. An accepted socket is visible
+/// here even if it has not yet sent its identity. Its task owns the final
+/// kick, socket closure and registration lease. Retire the in-world bodies
+/// now so an immediate host cannot take them to the next round.
+pub(crate) fn stop_hosting(
     world: &DynamicWorld,
     connections: &DashMap<i32, PendingConnection>,
     admin: &Administration,
-    player_id: i32,
-    unit_id: i32,
-) {
-    if let Some((_, mut session)) = world
+) -> usize {
+    close_match(world, connections, admin, KickReason::ServerClose)
+}
+
+pub(crate) fn close_match(
+    world: &DynamicWorld,
+    connections: &DashMap<i32, PendingConnection>,
+    admin: &Administration,
+    reason: KickReason,
+) -> usize {
+    world.game_state.stop_hosting();
+    crate::network::simulation::release_round_pause(world);
+    for connection in connections.iter() {
+        connection.disconnect(reason.clone());
+    }
+    let sessions: Vec<_> = world
         .player_sessions
-        .remove_if(&unit_id, |_, player| player.id == player_id)
-    {
-        crate::network::units::formation::disconnected(world, session.id);
-        if let Ok(frames) = encode_player_disconnect_frames(&session) {
-            for frame in frames {
-                broadcast(connections, frame);
-            }
-        }
-        admin.unregister_session(&session.uuid, player_id);
-        crate::network::buildings::plans::pause_player_build_queue(world, &session);
-        if matches!(
-            session.controlled_unit,
-            crate::network::world::ControlledUnit::Standard(_)
-        ) {
-            crate::network::units::switch_player_unit(world, &mut session, None);
-        }
+        .iter()
+        .map(|entry| (entry.id, *entry.key()))
+        .collect();
+    let count = sessions.len();
+    for (player, unit) in sessions {
+        // Every writer is already closing. Broadcasting disconnects here
+        // races the final kick, including on unconfirmed connections.
+        release_player(world, &crate::network::outbound::NOOP, admin, player, unit);
     }
-    // A client can disconnect during the world stream, before ConnectConfirm.
-    if world
-        .players
-        .remove_if(&unit_id, |_, player| player.player_id == player_id)
-        .is_some()
-    {
-        world.game_state.extras.weapons.remove(&unit_id);
-        world.persistence_dirty.store(true, Ordering::Relaxed);
-    }
+    world.strategy.joining.lock().clear();
+    admin.clear_connections();
+    count
 }
 
 /// In relaxed mode a returning client may arrive before the old socket times
@@ -127,6 +126,11 @@ pub(crate) fn replace_stale_uuid_session(
             stale.insert((*player.key(), player.player_id));
         }
     }
+    for (&unit, player) in world.strategy.joining.lock().iter() {
+        if player.uuid == uuid {
+            stale.insert((unit, player.player_id));
+        }
+    }
     for (unit_id, player_id) in stale {
         let old_connection = connection_for_player(player_id);
         if old_connection == incoming_connection_id {
@@ -137,6 +141,29 @@ pub(crate) fn replace_stale_uuid_session(
         }
         release_player(world, connections, admin, player_id, unit_id);
     }
+}
+
+async fn send_response(
+    writer: &mut OwnedWriteHalf,
+    socket: &UdpSocket,
+    endpoint: Option<SocketAddr>,
+    frame: &[u8],
+) -> std::io::Result<()> {
+    if let (Some(address), Some(body)) =
+        (endpoint, crate::network::outbound::unreliable_body(frame))
+    {
+        if socket.send_to(body, address).await.is_ok() {
+            return Ok(());
+        }
+    }
+    writer.write_all(frame).await
+}
+
+fn status_flags(disconnected: bool, connected: bool, added: bool, begun: bool) -> i32 {
+    i32::from(disconnected)
+        | (i32::from(connected) << 1)
+        | (i32::from(added) << 2)
+        | (i32::from(begun) << 3)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -155,8 +182,19 @@ pub async fn handle_tcp(
     socket.set_nodelay(true)?;
     let (mut reader, mut writer) = socket.into_split();
     let mut inbound = replay::FrameReader::default();
+    let endpoint = || {
+        connections
+            .get(&connection_id)
+            .and_then(|connection| *connection.udp_endpoint.read())
+    };
+    // Public handle_tcp callers may supply their own registry and ID.
+    // Listener sessions always hold a separate ArcNet registration.
+    let wire = store
+        .registrations
+        .wire_id(connection_id)
+        .unwrap_or(connection_id);
     writer
-        .write_all(&framework_registration(REGISTER_TCP, connection_id))
+        .write_all(&framework_registration(REGISTER_TCP, wire))
         .await?;
     let mut joined = false;
     let mut refreshing = false;
@@ -166,13 +204,8 @@ pub async fn handle_tcp(
     let mut login: Option<ClientLogin> = None;
     // P1 anticheat: wall-clock baseline of the last accepted ClientSnapshot
     // (official NetConnection.lastReceivedClientTime).
-    let mut last_client_snapshot_time = std::time::Instant::now();
-    // Official Config.snapshotInterval default is 200 ms (5 Hz). 50 ms (20 Hz)
-    // is a documented deviation: 200 ms made units/conveyors visibly stutter
-    // on desktop 158.1, and the client interpolates the higher rate without
-    // hitting the 20 s UDP timeout.
-    let mut snapshot_interval = tokio::time::interval(crate::network::listener::SNAPSHOT_INTERVAL);
-    snapshot_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut last_client_snapshot_time = None;
+    let mut snapshots = store.snapshots.subscribe();
     // Arc TcpConnection.keepAliveMillis = 8000: if TCP has been quiet that
     // long, send a Framework Ping (the repo's RTT probe; KeepAlive also
     // satisfies the client 12 s read timeout). First tick is delayed so the
@@ -191,7 +224,7 @@ pub async fn handle_tcp(
     let mut last_tcp_read = std::time::Instant::now();
     let mut last_udp_comm = std::time::Instant::now();
     let mut packet_rate = crate::network::listener::ChatRateLimiter::new();
-    let mut deposit_rate = crate::network::listener::ChatRateLimiter::new();
+    let deposit_rate = crate::network::listener::ChatRateLimiter::new();
     let connection_state = connections
         .get(&connection_id)
         .map(|connection| connection.value().clone())
@@ -221,24 +254,28 @@ pub async fn handle_tcp(
         if host_maps != last_host_maps {
             last_host_maps = host_maps;
             refreshing = false;
+            if !joined && session_player.is_some() {
+                let reason = KickReason::Custom(
+                    "[scarlet]Server switched maps; reconnect to load the new world.".into(),
+                );
+                writer.write_all(&kick_reason_frame(&reason)?).await?;
+                return Ok(());
+            }
             awaiting_confirm = joined;
             transferred = world.strategy.host_map.get().cloned();
             if let Some(player) = session_player.as_mut() {
-                if let Some(fresh) = world.player_sessions.get(&player.unit_id) {
-                    player.x = fresh.x;
-                    player.y = fresh.y;
-                    player.mouse_x = fresh.mouse_x;
-                    player.mouse_y = fresh.mouse_y;
-                    player.active_plans.clear();
-                    player.last_snapshot = -1;
-                    player.mining_position = None;
-                    player.mining_progress = 0.0;
-                    player.carried_item = -1;
-                    player.carried_amount = 0;
+                if let Some(fresh) = joining::traveling(&world, player.id) {
+                    if let Some(active) = login.as_mut() {
+                        active.begin_reload();
+                    }
+                    *player = fresh;
                 }
             }
         }
-        if let Some(player) = session_player.as_mut() {
+        if let Some(player) = session_player
+            .as_mut()
+            .filter(|_| joined && !awaiting_confirm)
+        {
             if let Some(profile) = world.player_profiles.get(&player.uuid) {
                 if player.unit_id != profile.unit_id {
                     player.unit_id = profile.unit_id;
@@ -265,6 +302,7 @@ pub async fn handle_tcp(
         }
         let tcp_deadline = tokio::time::Instant::now()
             + crate::network::listener::TCP_TIMEOUT.saturating_sub(last_tcp_read.elapsed());
+        let mut datagram = false;
         let frame = tokio::select! {
             // The writer owns socket closure. Read a pre-existing request as
             // well as new ones and release the watch guard before any await.
@@ -272,7 +310,7 @@ pub async fn handle_tcp(
                 close.wait_for(Option::is_some).await.ok().and_then(|value|value.clone())
             } => {
                 if let Some(reason)=reason {
-                    let message=kick_reason_frame(&reason)?;
+                    let message=store.registrations.close_frames(connection_id, kick_reason_frame(&reason)?);
                     tokio::time::timeout(crate::network::listener::TCP_TIMEOUT,writer.write_all(&message)).await??;
                 }
                 return Ok(());
@@ -303,9 +341,22 @@ pub async fn handle_tcp(
                     connection.outbound_queued.fetch_sub(1, Ordering::Relaxed);
                 }
                 writer.write_all(&message).await?;
+                if !joined && message == framework_registration(REGISTER_UDP, 0) {
+                    if store.registrations.full(connection_id) {
+                        return Ok(());
+                    }
+                    let ip = peer.ip().to_canonical().to_string();
+                    if admin.is_address_banned(&ip) {
+                        let reason = KickReason::Banned;
+                        admin.kick_address(&ip, reason.cooldown());
+                        writer.write_all(&kick_reason_frame(&reason)?).await?;
+                        return Ok(());
+                    }
+                }
                 continue;
             }
-            message = udp_inbound.recv(), if joined => {
+            message = udp_inbound.recv() => {
+                datagram = true;
                 last_udp_comm = std::time::Instant::now();
                 message.ok_or_else(|| {
                     Error::new(ErrorKind::ConnectionAborted, "UDP inbound channel closed")
@@ -340,27 +391,32 @@ pub async fn handle_tcp(
                 }
                 continue;
             }
-            _ = snapshot_interval.tick(), if joined => {
-                // P1: the 50 ms state/entity snapshots prefer the client's
-                // registered UDP endpoint (unreliable transport) with a TCP
-                // fallback, so a slow or UDP-less client still gets them.
-                let udp_endpoint = connections
-                    .get(&connection_id)
-                    .and_then(|connection| *connection.udp_endpoint.read());
-                let state_payload = encode_state_snapshot_for(&world.game_state, Some(&world))?;
-                send_generated_packet_prefer_udp(
-                    &udp_socket,
-                    udp_endpoint,
-                    &mut writer,
-                    STATE_SNAPSHOT_PACKET_ID,
-                    &state_payload,
-                    true,
-                )
-                .await?;
-                let team=session_player.as_ref().map(|p|player_team(&world,p));
-                use crate::network::wire::visibility::{frames,Scope};
-                for (id,payload) in frames(&world,team,Scope::All)? {
-                    send_generated_packet_prefer_udp(&udp_socket,udp_endpoint,&mut writer,id,&payload,true).await?;
+            Ok(()) = snapshots.changed(), if joined && !awaiting_confirm => {
+                let due = *snapshots.borrow_and_update();
+                // The selected world can have changed while waiting for a
+                // socket event. Never interleave old UDP entity frames with
+                // the new world stream.
+                if host_maps != world.game_state.host_map_events.load(Ordering::Relaxed) {
+                    continue;
+                }
+                let destination = endpoint();
+                let team = session_player.as_ref().map(|p| player_team(&world, p));
+                let Some(series) = store.snapshots.current(&world,team,due) else {continue};
+                if destination.is_some() {
+                    udp_socket.writable().await?;
+                }
+                for frame in &series.frames {
+                    let sent = series.if_current(&world, || {
+                        destination.zip(crate::network::outbound::unreliable_body(frame))
+                            .is_some_and(|(address, body)| udp_socket.try_send_to(body, address).is_ok())
+                    });
+                    // Only this session writes TCP. An immediate TCP update
+                    // queued after the check will follow this write.
+                    match sent {
+                        Some(true) => {}
+                        Some(false) => writer.write_all(frame).await?,
+                        None => break,
+                    }
                 }
                 continue;
             }
@@ -379,7 +435,28 @@ pub async fn handle_tcp(
                 Ordering::Relaxed,
             );
         }
-        let packet_data = read_packet(std::io::Cursor::new(frame))?;
+        let Some(packet_data) = ingress::unpack(&frame, datagram, |id| {
+            // Only consult administration for an ID outside the registry.
+            if !admin.strict_connections() {
+                return true;
+            }
+            warn!(
+                "Unregistered packet id {} from {} (phase: {}, {} wire bytes) — {}",
+                id,
+                peer,
+                if joined { "joined" } else { "pre-join" },
+                frame.len(),
+                if datagram {
+                    "dropped UDP"
+                } else {
+                    "closing TCP"
+                }
+            );
+            false
+        })?
+        else {
+            continue;
+        };
         if packet_data.is_empty() || packet_data[0] as i8 == FRAMEWORK_MESSAGE_ID {
             // ArcNet framework message. Payload layout (PacketSerializer.
             // writeFramework, 158.1): [b type][...]. Ping = [b 0][i32 id]
@@ -421,30 +498,64 @@ pub async fn handle_tcp(
                 "packet spam limit exceeded",
             ));
         }
-        if joined {
-            if let Some(local) = session_player.as_mut() {
-                if let Some(active) = world
-                    .player_sessions
-                    .iter()
-                    .find(|active| active.id == local.id)
-                {
-                    *local = active.value().clone();
-                }
-            }
+        if !ingress::may_dispatch_packet(packet_data[0], joined) {
+            continue;
         }
-
-        let id = packet_data[0];
-        match Packet::read(std::io::Cursor::new(&packet_data[1..]), id)
-            .map_err(|err| Error::new(err.kind(), format!("packet {id}: {err}")))
+        let new_round = joined && awaiting_confirm && !refreshing;
+        if (joined && awaiting_confirm && !ingress::during_transfer(packet_data[0]))
+            || (session_player.is_some()
+                && host_maps != world.game_state.host_map_events.load(Ordering::Acquire))
         {
+            // A delayed input from a discarded world must never configure a
+            // building at the same coordinates on the replacement map.
+            continue;
+        }
+        let id = packet_data[0];
+        // Generated handlers return immediately if the connection has
+        // no Player yet. ConnectPacket creates it before confirmation.
+        if session_player.is_none()
+            && matches!(
+                id,
+                CLIENT_SNAPSHOT_PACKET_ID | CONNECT_CONFIRM_PACKET_ID | PING_PACKET_ID
+            )
+        {
+            continue;
+        }
+        let inbound = Packet::read_inbound(&packet_data[1..], id);
+        let has_version_type = matches!(inbound, Ok((_, true)));
+        let packet = inbound
+            .map(|(packet, _)| packet)
+            .map_err(|err| Error::new(err.kind(), format!("packet {id}: {err}")));
+        // Commit synchronous actions and queue their effects before another
+        // frame or map can run. Release the turn before every socket write.
+        let Some(turn) = input::lock_for_packet(
+            &store,
+            &world,
+            session_player.as_mut(),
+            joined && !new_round,
+        ) else {
+            if !joined && session_player.is_none() {
+                return Err(Error::new(
+                    ErrorKind::Interrupted,
+                    "world retired during admission",
+                ));
+            }
+            continue;
+        };
+        if close.borrow().is_some() {
+            continue;
+        }
+        match packet {
             Ok(Packet::MissingIdentity) => {
+                drop(turn);
                 writer
                     .write_all(&kick_reason_frame(&KickReason::IdInUse)?)
                     .await?;
                 return Ok(());
             }
             Ok(Packet::ConnectPacket(mut connect)) => {
-                use crate::state::administration::display::{display_name, raw_name, strip_colors};
+                drop(turn);
+                use crate::state::administration::display::raw_name;
                 // P0-11: the 158.1 client does not send ConnectPacket until
                 // RegisterUDP completes. Reject an early ConnectPacket so a
                 // session is never promoted from TCP-only.
@@ -467,9 +578,7 @@ pub async fn handle_tcp(
                     world.game_state.simulation_version
                         == crate::compat_target::SimulationVersion::Current,
                 );
-                if admin.is_banned(&ip, &connect.uuid) || admin.is_name_banned(&connect.name) {
-                    let reason = KickReason::Banned;
-                    admin.kick_address(&ip, reason.cooldown());
+                if let Some(reason) = admission::ban_reason(&admin, &ip, &connect) {
                     writer.write_all(&kick_reason_frame(&reason)?).await?;
                     return Ok(());
                 }
@@ -518,67 +627,18 @@ pub async fn handle_tcp(
                     );
                     return Ok(());
                 }
-                // 6. Whitelist admission is bound to both identity fields.
-                if !admin.allowed_client(&connect.uuid, client_key) {
-                    if let Ok(frame) = kick_reason_frame(&KickReason::Whitelist) {
-                        // whitelist (direct write, round-73 A1)
-                        writer.write_all(&frame).await?;
+                if let Err(reason) = admission::validate_login(
+                    &world,
+                    &admin,
+                    &ip,
+                    &mut connect,
+                    client_key,
+                    has_version_type,
+                ) {
+                    if let Some(notice) = admission::admission_notice(&reason)? {
+                        writer.write_all(&notice).await?;
                     }
-                    return Ok(());
-                }
-                // 7. Version type and custom-client policy precede strict duplicate checks.
-                const SERVER_BUILD: i32 = crate::compat_target::CURRENT_PROTOCOL_BUILD;
-                const SERVER_TYPE: &str = "official";
-                let mut kick_reason: Option<KickReason> = None;
-                if connect.version_type != SERVER_TYPE {
-                    kick_reason = Some(KickReason::TypeMismatch); // typeMismatch
-                } else if connect.version == -1 {
-                    kick_reason = Some(KickReason::CustomClient); // customClient
-                }
-                // 8. strict duplicates (official `preventDuplicates =
-                //    headless && admins.isStrict()`): duplicate names ->
-                //    nameInUse (6), duplicate uuid/usid -> idInUse (7).
-                let strict = admin.strict_connections();
-                if kick_reason.is_none() && strict {
-                    let wanted = strip_colors(&connect.name)
-                        .trim_matches(|ch| ch <= ' ')
-                        .to_lowercase();
-                    if world.player_sessions.iter().any(|session| {
-                        strip_colors(&session.name)
-                            .trim_matches(|ch| ch <= ' ')
-                            .to_lowercase()
-                            == wanted
-                    }) {
-                        kick_reason = Some(KickReason::NameInUse);
-                    }
-                }
-                if kick_reason.is_none() && strict {
-                    let duplicate_id = world
-                        .player_sessions
-                        .iter()
-                        .any(|session| session.value().uuid == connect.uuid);
-                    if duplicate_id {
-                        kick_reason = Some(KickReason::IdInUse); // idInUse
-                    }
-                }
-                if kick_reason.is_none() {
-                    connect.name = display_name(&connect.name);
-                    if connect.name.trim_matches(|ch| ch <= ' ').is_empty() {
-                        kick_reason = Some(KickReason::NameEmpty);
-                    } else if connect.version != SERVER_BUILD {
-                        kick_reason = Some(if connect.version > SERVER_BUILD {
-                            KickReason::ServerOutdated
-                        } else {
-                            KickReason::ClientOutdated
-                        });
-                    }
-                }
-                if let Some(reason) = kick_reason {
-                    if let Ok(frame) = kick_reason_frame(&reason) {
-                        // version/type/nameEmpty/nameInUse/idInUse
-                        // (direct write, round-73 A1)
-                        writer.write_all(&frame).await?;
-                    }
+                    writer.write_all(&kick_reason_frame(&reason)?).await?;
                     return Ok(());
                 }
                 let player_id = player_id_for_connection(connection_id);
@@ -588,6 +648,15 @@ pub async fn handle_tcp(
                         .await?;
                     return Ok(());
                 };
+                let Some(registration) = input::lock_for_packet(&store, &world, None, false) else {
+                    return Err(Error::new(
+                        ErrorKind::Interrupted,
+                        "world retired during login",
+                    ));
+                };
+                if close.borrow().is_some() {
+                    continue;
+                }
                 let is_admin_player = active.is_admin();
                 login = Some(active);
                 info!(
@@ -597,14 +666,7 @@ pub async fn handle_tcp(
                 if let Some(connection) = connections.get(&connection_id) {
                     *connection.player_name.write() = Some(connect.name.clone());
                 }
-                admin.player_joined(
-                    &connect.uuid,
-                    &ip,
-                    &connect.name,
-                    &connect.locale,
-                    connect.mobile,
-                    world.game_state.simulation_version,
-                );
+                admission::record_admitted_player(&world, &admin, &ip, &connect);
                 let uuid = connect.uuid.clone();
                 replace_stale_uuid_session(&world, &connections, &admin, &uuid, connection_id);
                 let unit_id = initial_unit_for_connection(connection_id);
@@ -617,64 +679,19 @@ pub async fn handle_tcp(
                     .map(|profile| profile.team)
                     .unwrap_or(1);
                 let team = assign_team_for_join(&world, &uuid, persisted_team);
-                let origin = core_world_for_team(&world, team);
-                let (spawn_x, spawn_y) =
-                    crate::network::units::respawn::ready_core(&world, team, origin.0, origin.1)
-                        .map(|core| {
-                            crate::network::buildings::construction::building_world_center(
-                                core.position,
-                                core.block,
-                            )
-                        })
-                        .unwrap_or(origin);
-                let mut combat = world
+                let fresh = crate::network::units::respawn::fresh_profile(
+                    &world,
+                    team,
+                    player_id,
+                    unit_id,
+                    uuid.clone(),
+                );
+                let (spawn_x, spawn_y) = (fresh.x, fresh.y);
+                let position = world
                     .player_profiles
                     .get(&uuid)
-                    .map(|profile| profile.clone())
-                    .unwrap_or(PlayerCombatState {
-                        core_kind: None,
-                        flag: 0.,
-                        payloads: Vec::new(),
-                        uuid: uuid.clone(),
-                        player_id,
-                        unit_id,
-                        x: spawn_x,
-                        y: spawn_y,
-                        health: crate::network::combat::avatar::spawn_health(
-                            &world, team, spawn_x, spawn_y,
-                        ),
-                        shield: 0.0,
-                        status_effect: -1,
-                        status_duration: 0.0,
-                        statuses: Vec::new(),
-                        dead: false,
-                        respawn_timer: 0.0,
-                        team,
-                    });
-                combat.player_id = player_id;
-                combat.unit_id = unit_id;
-                if combat.team != team {
-                    combat.core_kind = None;
-                    combat.payloads.clear();
-                }
-                combat.team = team;
-                let kind = crate::network::combat::avatar::core_ship_type(&world, &combat);
-                combat.core_kind = Some(kind);
-                if !combat.payloads.is_empty() {
-                    let used: f32 = combat
-                        .payloads
-                        .iter()
-                        .map(crate::network::economy::payload::payload_used_of)
-                        .sum();
-                    if combat.dead
-                        || used > crate::network::economy::payload::payload_capacity(kind) + 0.001
-                    {
-                        combat.payloads.clear();
-                    }
-                }
-                world.players.insert(unit_id, combat.clone());
-                world.player_profiles.insert(uuid.clone(), combat.clone());
-                world.persistence_dirty.store(true, Ordering::Relaxed);
+                    .filter(|p| p.team == team)
+                    .map_or((spawn_x, spawn_y), |p| (p.x, p.y));
                 let projection = project_world(&world)?;
                 transferred = Some(projection.map);
                 let template = projection.template;
@@ -685,7 +702,7 @@ pub async fn handle_tcp(
                         id: player_id,
                         name: &connect.name,
                         color: connect.color | 0xff,
-                        position: Some((combat.x, combat.y)),
+                        position: Some(position),
                         team,
                         admin: is_admin_player,
                     },
@@ -705,10 +722,11 @@ pub async fn handle_tcp(
                     name: connect.name,
                     color: connect.color | 0xff,
                     last_snapshot: -1,
-                    x: combat.x,
-                    y: combat.y,
-                    mouse_x: spawn_x,
-                    mouse_y: spawn_y,
+                    viewport: [0.; 4],
+                    x: position.0,
+                    y: position.1,
+                    mouse_x: 0.,
+                    mouse_y: 0.,
                     rotation: 90.0,
                     velocity_x: 0.0,
                     velocity_y: 0.0,
@@ -730,7 +748,9 @@ pub async fn handle_tcp(
                     admin: is_admin_player,
                     chat_rate: crate::network::listener::ChatRateLimiter::new(),
                 };
+                joining::reserve_stream(&world, &session, team);
                 session_player = Some(session);
+                drop(registration);
                 send_world_stream(&mut writer, &world_stream).await?;
                 awaiting_confirm = true;
             }
@@ -747,33 +767,35 @@ pub async fn handle_tcp(
                 joined = true;
                 awaiting_confirm = false;
                 let refreshed = std::mem::take(&mut refreshing);
-                info!("Client {} finished loading the world", peer);
-                // A /sync clears the client's world without resetting its
-                // outgoing sequence, possession, unit or active builder.
+                // A direct /sync keeps its body. Both a new connection and
+                // a world change have a camera until this confirmation.
                 if let Some(player) = session_player.as_mut().filter(|_| !refreshed) {
-                    // WorldDataBegin (host hot-swap) reloads the client. Accept
-                    // the next ClientSnapshot even if lastSent restarted at 0.
-                    player.last_snapshot = -1;
-                    player.active_plans.clear();
-                    if let Some(profile) = world.player_profiles.get(&player.uuid) {
-                        player.unit_id = profile.unit_id;
-                        player.x = profile.x;
-                        player.y = profile.y;
-                    }
+                    joining::activate_profile(&world, player)?;
                 }
+                info!("Client {} finished loading the world", peer);
                 let player = session_player.as_ref().ok_or_else(|| {
                     Error::new(
                         ErrorKind::InvalidData,
                         "ConnectConfirm before ConnectPacket",
                     )
                 })?;
-                active.confirm(
+                let first = active.confirm(
                     &world.game_state.players_count,
                     &player.name,
                     &peer.ip().to_string(),
                     player.unit_id,
                 );
+                if first {
+                    presence::announce(&connections, &admin, player.id, &player.name, true);
+                }
+                crate::network::simulation::teams::assignment::confirmed(&world, player.id);
+                // A world transfer can outlive its spawn point. Never clear
+                // an existing pilot when a /sync refreshes the same session.
+                if !refreshed {
+                    crate::network::units::respawn::confirm_join(&world, player);
+                }
                 world.player_sessions.insert(player.unit_id, player.clone());
+                drop(turn);
                 if !refreshed {
                     send_player_spawn(&mut writer, player, &world).await?;
                 }
@@ -811,22 +833,42 @@ pub async fn handle_tcp(
                 for frame in node_frames {
                     writer.write_all(&frame).await?;
                 }
-                replay_active_projectiles(&mut writer, &world).await?;
+                {
+                    // A replacement connection may have claimed this UUID
+                    // during a long write. Do not revive the old recipient.
+                    let id = player.id;
+                    let Some(_turn) =
+                        input::lock_for_packet(&store, &world, session_player.as_mut(), true)
+                    else {
+                        continue;
+                    };
+                    snapshots.mark_unchanged();
+                    crate::network::wire::snapshots::block_replay_complete(&world, id);
+                }
                 // A client joining while the game is already over must see
                 // the game-over condition (the packet is only broadcast at
                 // the moment the game ends; without this re-send the client
                 // hangs on a frozen world with no game-over screen).
                 if world.game_state.game_over.load(Ordering::Relaxed) {
-                    let winner = world.wave_rules.read().wave_team;
-                    send_generated_packet(&mut writer, GAME_OVER_PACKET_ID, &[winner], false)
-                        .await?;
+                    let winner = *world.strategy.winner.lock();
+                    let winner = winner.unwrap_or_else(|| world.wave_rules.read().wave_team);
+                    send_generated_packet(
+                        &mut writer,
+                        UPDATE_GAME_OVER_PACKET_ID,
+                        &[winner],
+                        false,
+                    )
+                    .await?;
                 }
             }
             Ok(Packet::Unknown {
                 id: CLIENT_SNAPSHOT_PACKET_ID,
                 payload,
             }) => {
-                let snapshot = decode_client_snapshot(&payload)?;
+                let snapshot = crate::network::decoders::decode_client_snapshot_for_version(
+                    &payload,
+                    world.game_state.simulation_version,
+                )?;
                 let player = session_player.as_mut().ok_or_else(|| {
                     Error::new(ErrorKind::InvalidData, "snapshot before ConnectPacket")
                 })?;
@@ -843,16 +885,16 @@ pub async fn handle_tcp(
                     let alive = world
                         .players
                         .get(&player.unit_id)
-                        .is_none_or(|combat| !combat.dead);
+                        .is_some_and(|combat| !combat.dead);
                     // The control sample and build queue precede the unit-ID
                     // check. Ignore displacement when the client reports a
                     // different body, and keep range checks on the live one.
                     let now = std::time::Instant::now();
-                    let elapsed_ms = now
-                        .duration_since(last_client_snapshot_time)
-                        .as_millis()
-                        .min(1500) as u64;
-                    last_client_snapshot_time = now;
+                    let elapsed_ms = input::motion_budget(&mut last_client_snapshot_time, now);
+                    if !joined || new_round {
+                        joining::sample_camera(player, &snapshot);
+                        continue;
+                    }
                     if alive {
                         if let Some(combat) = world.players.get(&player.unit_id) {
                             player.x = combat.x;
@@ -861,12 +903,19 @@ pub async fn handle_tcp(
                         let motion = crate::network::wire::client_snapshot::client_snapshot_applies(
                             player, &snapshot,
                         );
-                        let strict = world.game_state.strict_mode.load(Ordering::Relaxed);
+                        // Position checks use the same persisted setting as UUID admission.
+                        // The world's content validation flag can differ on restart.
+                        let strict = admin.strict_connections();
                         // M3: a correction beyond the official 112-unit
                         // threshold returns the authoritative position to
                         // push back to this client via SetPosition(110).
                         let correction = apply_controlled_client_snapshot(
-                            player, &snapshot, &world, strict, elapsed_ms,
+                            player,
+                            &snapshot,
+                            &world,
+                            strict,
+                            elapsed_ms,
+                            Some(now),
                         );
                         if let Some((x, y)) = correction {
                             let mut payload = Vec::new();
@@ -890,14 +939,7 @@ pub async fn handle_tcp(
                             }
                         }
                     } else {
-                        player.last_snapshot = snapshot.snapshot_id;
-                        player.selection = snapshot.selection;
-                        player.building = false;
-                        player.shooting = false;
-                        player.weapon_aim = None;
-                        player.boosting = false;
-                        player.mouse_x = snapshot.mouse_x;
-                        player.mouse_y = snapshot.mouse_y;
+                        joining::sample_while_dead(&world, player, &snapshot);
                     }
                     crate::network::wire::client_snapshot::publish_input(&world, player);
                     if alive
@@ -956,6 +998,7 @@ pub async fn handle_tcp(
                     Ok(true) => {}
                     Ok(false) => continue,
                     Err(frame) => {
+                        drop(turn);
                         writer.write_all(&frame).await?;
                         return Err(Error::new(
                             ErrorKind::ConnectionAborted,
@@ -968,7 +1011,7 @@ pub async fn handle_tcp(
                 ) {
                     world.persistence_dirty.store(true, Ordering::Relaxed);
                 }
-                broadcast_except(
+                forward_call(
                     &connections,
                     connection_id,
                     encode_command_building_frame(player, &buildings, target_x, target_y)?,
@@ -997,6 +1040,7 @@ pub async fn handle_tcp(
                     Ok(true) => {}
                     Ok(false) => continue,
                     Err(frame) => {
+                        drop(turn);
                         writer.write_all(&frame).await?;
                         return Err(Error::new(
                             ErrorKind::ConnectionAborted,
@@ -1009,7 +1053,7 @@ pub async fn handle_tcp(
                 ) {
                     world.persistence_dirty.store(true, Ordering::Relaxed);
                 }
-                broadcast_except(
+                forward_call(
                     &connections,
                     connection_id,
                     encode_command_units_frame(player, &payload)?,
@@ -1030,7 +1074,7 @@ pub async fn handle_tcp(
                 if apply_set_unit_command_for_team(&world, actor_team, &unit_ids, command) {
                     world.persistence_dirty.store(true, Ordering::Relaxed);
                 }
-                broadcast_except(
+                forward_call(
                     &connections,
                     connection_id,
                     encode_set_unit_command_frame(player, &payload)?,
@@ -1048,7 +1092,7 @@ pub async fn handle_tcp(
                 if apply_set_unit_stance_for_team(&world, actor_team, &unit_ids, stance, enable) {
                     world.persistence_dirty.store(true, Ordering::Relaxed);
                 }
-                broadcast_except(
+                forward_call(
                     &connections,
                     connection_id,
                     encode_set_unit_stance_frame(player, &payload)?,
@@ -1058,43 +1102,7 @@ pub async fn handle_tcp(
                 id: REQUEST_BLOCK_SNAPSHOT_PACKET_ID,
                 payload,
             }) if joined => {
-                use crate::network::buildings::construction::apply_build_plans;
-                use crate::network::buildings::construction::encode_begin_break;
-                use crate::network::buildings::construction::encode_begin_place;
-                use crate::network::buildings::construction::remove_team_plan;
-                use crate::network::codec::{
-                    read_packet, write_tcp_packet, Reads, FRAMEWORK_MESSAGE_ID, MAX_PACKET_SIZE,
-                };
-                use crate::network::economy::compute_power_efficiency;
-                use crate::network::economy::payload::{
-                    apply_request_build_payload, apply_request_drop_payload,
-                    apply_request_unit_payload,
-                };
-                use crate::network::listener::apply_client_snapshot;
-                use crate::network::listener::apply_rotate_block;
-                use crate::network::listener::apply_tile_config;
-                use crate::network::listener::broadcast_except;
-                use crate::network::listener::broadcast_player_snapshot;
-                use crate::network::listener::broadcast_respawn;
-                use crate::network::listener::deposit_player_inventory;
-                use crate::network::listener::encode_block_snapshot;
-                use crate::network::listener::encode_construct_block_snapshot_with_previous;
-                use crate::network::listener::encode_construct_finish;
-                use crate::network::listener::encode_rotate_block_frame;
-                use crate::network::listener::encode_take_items_frame;
-                use crate::network::listener::encode_tile_config_frame;
-                use crate::network::listener::encode_transfer_item_to_frame;
-                use crate::network::listener::player_team;
-                use crate::network::listener::request_block_snapshot_target;
-                use crate::network::listener::respawn_session_player;
-                use crate::network::listener::unit_control_allowed;
-                use crate::network::listener::valid_client_noop_payload;
-                use crate::network::listener::withdraw_items_to_player;
-                use crate::network::listener::SnapshotTarget;
-                use crate::network::packets::Packet;
-                use crate::network::protocol::*;
-                use crate::network::world::core_position_for_team;
-                use tracing::{debug, info, warn};
+                drop(turn);
                 let mut input = std::io::Cursor::new(payload);
                 let position = input.read_i()?;
                 // Official NetServer.requestBlockSnapshot (158.1): the
@@ -1145,7 +1153,7 @@ pub async fn handle_tcp(
                                 cost,
                             )?
                         };
-                        writer.write_all(&frame).await?;
+                        send_response(&mut writer, &udp_socket, endpoint(), &frame).await?;
                     }
                     SnapshotTarget::PendingBreak(build) => {
                         let rotation = dynamic_at(&world, build.position)
@@ -1165,167 +1173,144 @@ pub async fn handle_tcp(
                             progress,
                             cost_mult,
                         )?;
-                        writer.write_all(&frame).await?;
+                        send_response(&mut writer, &udp_socket, endpoint(), &frame).await?;
                     }
                     SnapshotTarget::Building(tile) => {
                         let power = compute_power_efficiency(&world);
                         if let Some(frame) = encode_block_snapshot(&world, &tile, &power)? {
-                            writer.write_all(&frame).await?;
+                            send_response(&mut writer, &udp_socket, endpoint(), &frame).await?;
                         }
                     }
                     SnapshotTarget::None => {}
                 }
             }
             Ok(Packet::Unknown {
-                id: REQUEST_ITEM_PACKET_ID,
+                id: id @ (REQUEST_ITEM_PACKET_ID | TRANSFER_INVENTORY_PACKET_ID),
                 payload,
             }) if joined => {
+                use crate::network::wire::transfer::actions::{process, Action, Reply};
                 let player = session_player.as_mut().ok_or_else(|| {
-                    Error::new(ErrorKind::InvalidData, "RequestItem before ConnectPacket")
+                    Error::new(ErrorKind::InvalidData, "item action before ConnectPacket")
                 })?;
-                let (position, item, amount) = decode_request_item(&payload)?;
-                // Official InputHandler.withdrawItem runs
-                // `admins.allowAction(player, ActionType.withdrawItem)`.
-                match session_action_allowed(
-                    &admin,
+                let (position, action) = if id == REQUEST_ITEM_PACKET_ID {
+                    let (pos, item, amount) = decode_request_item(&payload)?;
+                    (pos, Action::Withdraw(item, amount))
+                } else {
+                    (
+                        decode_building_reference(&payload, "TransferInventory")?,
+                        Action::Deposit,
+                    )
+                };
+                match process(
+                    &world,
                     player,
-                    &connections,
-                    crate::state::administration::ActionType::WithdrawItem,
-                    Some(position),
-                    None,
-                    None,
-                ) {
-                    Ok(true) => {}
-                    Ok(false) => continue,
-                    Err(frame) => {
+                    position,
+                    action,
+                    &deposit_rate,
+                    std::time::Instant::now(),
+                    |actor, context| {
+                        if admin.allow_action(&context) {
+                            Ok(true)
+                        } else if let Some(kick) =
+                            rejected_action_aftermath(&admin, actor, &connections)
+                        {
+                            Err(kick)
+                        } else {
+                            Ok(false)
+                        }
+                    },
+                )? {
+                    Reply::Denied => continue,
+                    Reply::Kick(frame) => {
+                        drop(turn);
                         writer.write_all(&frame).await?;
                         return Err(Error::new(
                             ErrorKind::ConnectionAborted,
                             "kicked by anti-spam",
                         ));
                     }
-                }
-                if let Some((origin, taken)) =
-                    withdraw_items_to_player(player, &world, position, item, amount)
-                {
-                    world.player_sessions.insert(player.unit_id, player.clone());
-                    broadcast(
-                        &connections,
-                        encode_take_items_frame(
-                            origin,
-                            item,
-                            taken,
-                            player
-                                .controlled_unit
-                                .standard_id()
-                                .unwrap_or(player.unit_id),
-                        )?,
-                    );
-                    broadcast_player_snapshot(player, &world, &connections)?;
-                    let tile_snapshot = world.tiles.get(&origin).map(|t| t.clone());
-                    if let Some(tile) = tile_snapshot {
-                        let power = compute_power_efficiency(&world);
-                        if let Some(snapshot_frame) = encode_block_snapshot(&world, &tile, &power)?
-                        {
-                            broadcast(&connections, snapshot_frame);
+                    Reply::Forward {
+                        origin,
+                        echo,
+                        delivery,
+                        moved,
+                    } => {
+                        if moved > 0 {
+                            world.player_sessions.insert(player.unit_id, player.clone());
+                        }
+                        if let Some(frame) = delivery {
+                            broadcast(&connections, frame);
+                        }
+                        forward_call(&connections, connection_id, echo);
+                        if moved == 0 {
+                            continue;
+                        }
+                        world.persistence_dirty.store(true, Ordering::Relaxed);
+                        broadcast_player_snapshot(player, &world, &connections)?;
+                        if id == REQUEST_ITEM_PACKET_ID {
+                            let tile_snapshot = world.tiles.get(&origin).map(|t| t.clone());
+                            if let Some(tile) = tile_snapshot {
+                                let power = compute_power_efficiency(&world);
+                                if let Some(frame) = encode_block_snapshot(&world, &tile, &power)? {
+                                    broadcast(&connections, frame);
+                                }
+                            }
                         }
                     }
-                    world.persistence_dirty.store(true, Ordering::Relaxed);
                 }
             }
             Ok(Packet::Unknown {
-                id: ROTATE_BLOCK_PACKET_ID,
+                id: ROTATE_BLOCK_PACKET_ID | TILE_CONFIG_PACKET_ID,
                 payload,
             }) if joined => {
+                use crate::network::wire::tile_config::interaction::{process, Action, Reply};
                 let player = session_player.as_ref().ok_or_else(|| {
-                    Error::new(ErrorKind::InvalidData, "RotateBlock before ConnectPacket")
+                    Error::new(
+                        ErrorKind::InvalidData,
+                        "building action before ConnectPacket",
+                    )
                 })?;
-                let (position, direction) = decode_rotate_block(&payload)?;
-                // Official InputHandler.rotateBlock runs
-                // `admins.allowAction(player, ActionType.rotate)` before the
-                // rotation (SOL-002/004/P0-4).
-                match session_action_allowed(
-                    &admin,
-                    player,
-                    &connections,
-                    crate::state::administration::ActionType::Rotate,
-                    Some(position),
-                    None,
-                    None,
-                ) {
-                    Ok(true) => {
-                        if let Some(origin) =
-                            apply_rotate_block(player, &world, position, direction)
-                        {
-                            broadcast(
-                                &connections,
-                                encode_rotate_block_frame(player, origin, direction)?,
-                            );
+                let config;
+                let (position, action) = if id == ROTATE_BLOCK_PACKET_ID {
+                    let (position, direction) = decode_rotate_block(&payload)?;
+                    (position, Action::Rotate(direction))
+                } else {
+                    let Some((position, decoded)) = decode_tile_config(&payload)? else {
+                        continue;
+                    };
+                    config = decoded;
+                    (position, Action::Configure(&config))
+                };
+                match process(&world, player, position, action, |kind, origin| {
+                    session_action_allowed(
+                        &admin,
+                        player,
+                        &connections,
+                        kind,
+                        Some(origin),
+                        None,
+                        None,
+                    )
+                })? {
+                    Reply::Ignore => {}
+                    Reply::Undo(frame) => {
+                        drop(turn);
+                        writer.write_all(&frame).await?;
+                    }
+                    Reply::Forward { frame, changed } => {
+                        forward_call(&connections, connection_id, frame);
+                        if changed {
                             world.persistence_dirty.store(true, Ordering::Relaxed);
                         }
                     }
-                    Ok(false) => {}
-                    Err(frame) => {
+                    Reply::Kick(frame) => {
+                        drop(turn);
                         writer.write_all(&frame).await?;
                         return Err(Error::new(
                             ErrorKind::ConnectionAborted,
                             "kicked by anti-spam",
                         ));
                     }
-                }
-            }
-            Ok(Packet::Unknown {
-                id: TRANSFER_INVENTORY_PACKET_ID,
-                payload,
-            }) if joined => {
-                let player = session_player.as_mut().ok_or_else(|| {
-                    Error::new(
-                        ErrorKind::InvalidData,
-                        "TransferInventory before ConnectPacket",
-                    )
-                })?;
-                let position = decode_building_reference(&payload, "TransferInventory")?;
-                // Official InputHandler.depositItem runs
-                // `admins.allowAction(player, ActionType.depositItem)`.
-                match session_action_allowed(
-                    &admin,
-                    player,
-                    &connections,
-                    crate::state::administration::ActionType::DepositItem,
-                    Some(position),
-                    None,
-                    None,
-                ) {
-                    Ok(true) => {}
-                    Ok(false) => continue,
-                    Err(frame) => {
-                        writer.write_all(&frame).await?;
-                        return Err(Error::new(
-                            ErrorKind::ConnectionAborted,
-                            "kicked by anti-spam",
-                        ));
-                    }
-                }
-                if let Some((origin, item, transferred)) =
-                    deposit_player_inventory(player, &world, position, &mut deposit_rate)
-                {
-                    world.player_sessions.insert(player.unit_id, player.clone());
-                    broadcast(
-                        &connections,
-                        encode_transfer_item_to_frame(
-                            player
-                                .controlled_unit
-                                .standard_id()
-                                .unwrap_or(player.unit_id),
-                            item,
-                            transferred,
-                            player.x,
-                            player.y,
-                            origin,
-                        )?,
-                    );
-                    broadcast_player_snapshot(player, &world, &connections)?;
-                    world.persistence_dirty.store(true, Ordering::Relaxed);
                 }
             }
             Ok(Packet::Unknown {
@@ -1355,6 +1340,7 @@ pub async fn handle_tcp(
                     Ok(true) => {}
                     Ok(false) => continue,
                     Err(frame) => {
+                        drop(turn);
                         writer.write_all(&frame).await?;
                         return Err(Error::new(
                             ErrorKind::ConnectionAborted,
@@ -1362,9 +1348,13 @@ pub async fn handle_tcp(
                         ));
                     }
                 }
-                if let Some(old_unit_id) =
-                    crate::network::listener::unit_clear_session_player(player, &world)
-                {
+                let cleared = crate::network::listener::unit_clear_session_player(player, &world);
+                forward_call(
+                    &connections,
+                    connection_id,
+                    player_call(UNIT_CLEAR_PACKET_ID, player.id, &[])?,
+                );
+                if let Some(old_unit_id) = cleared {
                     broadcast_respawn(&connections, player, &world, Some(old_unit_id))?;
                     world.persistence_dirty.store(true, Ordering::Relaxed);
                 } else {
@@ -1373,58 +1363,14 @@ pub async fn handle_tcp(
                 }
             }
             Ok(Packet::Unknown {
-                id: TILE_CONFIG_PACKET_ID,
-                payload,
-            }) if joined => {
-                let player = session_player.as_ref().ok_or_else(|| {
-                    Error::new(ErrorKind::InvalidData, "TileConfig before ConnectPacket")
-                })?;
-                if let Some((position, config)) = decode_tile_config(&payload)? {
-                    debug!(
-                        "TileConfig from {}: pos={position} config={config:?}",
-                        player.name
-                    );
-                    // Official InputHandler.tapConfig runs
-                    // `admins.allowAction(player, ActionType.configure)`
-                    // before applying the config (P0-4).
-                    match session_action_allowed(
-                        &admin,
-                        player,
-                        &connections,
-                        crate::state::administration::ActionType::Configure,
-                        Some(position),
-                        None,
-                        None,
-                    ) {
-                        Ok(true) => {
-                            if apply_tile_config(player, &world, position, &config) {
-                                let frame = encode_tile_config_frame(player, position, &config)?;
-                                broadcast(&connections, frame);
-                                world.persistence_dirty.store(true, Ordering::Relaxed);
-                            }
-                        }
-                        Ok(false) => {}
-                        Err(frame) => {
-                            writer.write_all(&frame).await?;
-                            return Err(Error::new(
-                                ErrorKind::ConnectionAborted,
-                                "kicked by anti-spam",
-                            ));
-                        }
-                    }
-                }
-            }
-            Ok(Packet::Unknown {
                 id: PING_PACKET_ID,
                 payload,
             }) if payload.len() == 8 => {
-                // P1: ping responses go over UDP when the endpoint exists.
-                let udp_endpoint = connections
-                    .get(&connection_id)
-                    .and_then(|connection| *connection.udp_endpoint.read());
+                drop(turn);
+                // PingResponse is a reliable RPC in both registered profiles.
                 send_generated_packet_prefer_udp(
                     &udp_socket,
-                    udp_endpoint,
+                    endpoint(),
                     &mut writer,
                     PING_RESPONSE_PACKET_ID,
                     &payload,
@@ -1450,6 +1396,8 @@ pub async fn handle_tcp(
                 )? {
                     ChatAction::Handled => {}
                     ChatAction::Refresh => {
+                        crate::network::wire::snapshots::suspend_blocks(&world, player.id);
+                        drop(turn);
                         transferred = Some(
                             replay::refresh_world(&mut writer, &world, player, player.admin)
                                 .await?,
@@ -1468,6 +1416,7 @@ pub async fn handle_tcp(
                             admin.blacklist_flood(&ip);
                         }
                         admin.handle_kicked(&player.uuid, &ip, duration);
+                        drop(turn);
                         if let Some(frame) = warning {
                             writer.write_all(&frame).await?;
                         }
@@ -1487,7 +1436,6 @@ pub async fn handle_tcp(
                 // Official InputHandler.dropItem clears the carried stack; the
                 // dropped item lands as an effect for all clients.
                 if player.carried_item >= 0 && player.carried_amount > 0 {
-                    player.carried_item = -1;
                     player.carried_amount = 0;
                     crate::network::wire::transfer::store_controlled_stack(&world, player);
                     world.player_sessions.insert(player.unit_id, player.clone());
@@ -1521,6 +1469,7 @@ pub async fn handle_tcp(
                     Ok(true) => {}
                     Ok(false) => continue,
                     Err(frame) => {
+                        drop(turn);
                         writer.write_all(&frame).await?;
                         return Err(Error::new(
                             ErrorKind::ConnectionAborted,
@@ -1535,7 +1484,7 @@ pub async fn handle_tcp(
                     remove_team_plan(&world, team, (position >> 16) as i16, *position as i16);
                 }
                 let frame = encode_delete_plans_forward(player.id, &positions)?;
-                broadcast_except(&connections, player.id, frame);
+                forward_call(&connections, connection_id, frame);
             }
             Ok(Packet::Unknown {
                 id: PING_LOCATION_PACKET_ID,
@@ -1561,6 +1510,7 @@ pub async fn handle_tcp(
                     Ok(true) => {}
                     Ok(false) => continue,
                     Err(frame) => {
+                        drop(turn);
                         writer.write_all(&frame).await?;
                         return Err(Error::new(
                             ErrorKind::ConnectionAborted,
@@ -1569,7 +1519,7 @@ pub async fn handle_tcp(
                     }
                 }
                 let frame = encode_ping_location_forward(player.id, x, y, text.as_deref())?;
-                broadcast_except(&connections, player.id, frame);
+                forward_call(&connections, connection_id, frame);
             }
             Ok(Packet::Unknown {
                 id: UNIT_CONTROL_PACKET_ID,
@@ -1579,23 +1529,14 @@ pub async fn handle_tcp(
                     Error::new(ErrorKind::InvalidData, "UnitControl before ConnectPacket")
                 })?;
                 let (control_type, id) = decode_unit_control(&payload)?;
-                let valid = unit_control_allowed(&world, &admin, player, control_type, id);
-                if valid {
-                    let Some(previous) = apply_unit_control(&world, player, control_type, id)
-                    else {
-                        continue;
-                    };
-                    let controlled_id = match player.controlled_unit {
-                        crate::network::world::ControlledUnit::Building(position) => position,
-                        crate::network::world::ControlledUnit::Standard(unit_id) => unit_id,
-                        crate::network::world::ControlledUnit::Core => id,
-                    };
-                    if previous == crate::network::world::ControlledUnit::Core {
-                        broadcast(&connections, encode_unit_despawn_frame(player, previous)?);
+                use crate::network::wire::unit_control::possession;
+                if let Some(transfer) =
+                    possession::request(&world, &admin, player, control_type, id)?
+                {
+                    if let Some(frame) = transfer.retire {
+                        broadcast(&connections, frame);
                     }
-                    let frame =
-                        encode_unit_control_forward(player.id, control_type, controlled_id)?;
-                    broadcast_except(&connections, connection_id, frame);
+                    forward_call(&connections, connection_id, transfer.forward);
                     broadcast_player_snapshot(player, &world, &connections)?;
                     // The controlled unit's controller tag changes from
                     // CommandAI to Player immediately; do not wait for the
@@ -1603,32 +1544,32 @@ pub async fn handle_tcp(
                     use crate::network::wire::visibility::{emit, Scope};
                     emit(&world, &connections, Scope::Units)?;
                     world.persistence_dirty.store(true, Ordering::Relaxed);
+                } else if let Some(frame) = rejected_action_aftermath(&admin, player, &connections)
+                {
+                    drop(turn);
+                    writer.write_all(&frame).await?;
+                    return Err(Error::new(
+                        ErrorKind::ConnectionAborted,
+                        "kicked by anti-spam",
+                    ));
                 }
             }
             Ok(Packet::Unknown {
                 id: CLIENT_PLAN_SNAPSHOT_PACKET_ID,
                 payload,
             }) if joined => {
-                let player = session_player.as_mut().ok_or_else(|| {
+                let player = session_player.as_ref().ok_or_else(|| {
                     Error::new(
                         ErrorKind::InvalidData,
                         "ClientPlanSnapshot before ConnectPacket",
                     )
                 })?;
-                let (group_id, plans_raw) = decode_client_plan_snapshot(&payload)?;
-                player.preview_plan_group = group_id;
-                player.preview_plans = plans_raw;
-                let frame = encode_client_plan_snapshot_received(
+                crate::network::wire::previews::receive(
+                    &world,
                     player.id,
-                    group_id,
-                    &player.preview_plans,
+                    &payload,
+                    std::time::Instant::now(),
                 )?;
-                // Official forwarding is team-scoped (SOL-002): plan previews
-                // must not leak to enemy players in PvP/Attack. The sender's
-                // own team is resolved from the live authoritative player
-                // state, never from the packet.
-                let actor_team = player_team(&world, player);
-                broadcast_plan_snapshot_team(&world, &connections, player.id, actor_team, frame);
             }
             Ok(Packet::Unknown {
                 id: BUILDING_CONTROL_SELECT_PACKET_ID,
@@ -1640,58 +1581,49 @@ pub async fn handle_tcp(
                         "BuildingControlSelect before ConnectPacket",
                     )
                 })?;
-                // InputHandler.buildingControlSelect invokes the generated
-                // UnitBuildingControlSelect call (packet 140), then the
-                // building's onControlSelect. The core implementation clears
-                // the possessed unit and requests a fresh core unit.
+                use crate::network::wire::unit_control::select;
                 let build = decode_building_control_select(&payload)?;
-                match session_action_allowed(
-                    &admin,
-                    player,
-                    &connections,
-                    crate::state::administration::ActionType::BuildSelect,
-                    Some(build),
-                    None,
-                    None,
-                ) {
-                    Ok(true) if building_control_select_allowed(&world, player, build) => {
-                        let before = player.controlled_unit;
-                        broadcast(
-                            &connections,
-                            encode_unit_building_control_select_frame(player, before, build)?,
-                        );
-                        if let Some(old_unit_id) = respawn_session_player(player, &world) {
-                            broadcast_respawn(&connections, player, &world, Some(old_unit_id))?;
-                            world.persistence_dirty.store(true, Ordering::Relaxed);
+                if let Some(tile) = select::candidate(&world, player, build) {
+                    match session_action_allowed(
+                        &admin,
+                        player,
+                        &connections,
+                        crate::state::administration::ActionType::BuildSelect,
+                        Some(tile.position),
+                        None,
+                        None,
+                    ) {
+                        Ok(true) => {
+                            select::apply(&world, player, &tile, &connections)?;
                         }
-                    }
-                    Ok(true) => {}
-                    Ok(false) => {}
-                    Err(frame) => {
-                        writer.write_all(&frame).await?;
-                        return Err(Error::new(
-                            ErrorKind::ConnectionAborted,
-                            "kicked by anti-spam",
-                        ));
+                        Ok(false) => {}
+                        Err(frame) => {
+                            drop(turn);
+                            writer.write_all(&frame).await?;
+                            return Err(Error::new(
+                                ErrorKind::ConnectionAborted,
+                                "kicked by anti-spam",
+                            ));
+                        }
                     }
                 }
             }
-            // These generated client calls are present in desktop 158.1 but
-            // have no authoritative state to apply in this server. Consume
-            // their already-delimited payloads explicitly instead of falling
-            // through the generic Unknown arm. The fixed/variable lengths are
-            // verified from the corresponding JAR packet write methods.
+            // Vanilla tap and UI callbacks have no registered handlers.
             Ok(Packet::Unknown {
-                id: TILE_TAP_PACKET_ID,
+                id:
+                    TILE_TAP_PACKET_ID
+                    | MENU_BUILDER_CHOOSE_PACKET_ID
+                    | MENU_CHOOSE_PACKET_ID
+                    | TEXT_INPUT_RESULT_PACKET_ID,
                 payload,
             }) => {
-                if !valid_client_noop_payload(TILE_TAP_PACKET_ID, &payload) {
+                if !valid_client_noop_payload(id, &payload) {
                     return Err(Error::new(
                         ErrorKind::InvalidData,
-                        "TileTap payload must contain one packed tile position",
+                        format!("invalid callback {id}"),
                     ));
                 }
-                debug!("Ignoring TileTap from {} (no-op)", peer);
+                debug!("Ignoring callback {} from {} (no handler)", id, peer);
             }
             Ok(Packet::Unknown {
                 id: REQUEST_DEBUG_STATUS_PACKET_ID,
@@ -1703,14 +1635,13 @@ pub async fn handle_tcp(
                         "RequestDebugStatus payload must be empty",
                     ));
                 }
-                // NetServer.requestDebugStatus is a server-only diagnostic
-                // callback. It answers only after the connection has a Player;
-                // a pre-connect packet is consumed but cannot receive a reply.
+                // A map change removes Player from the world until confirmation,
+                // but keeps the connection and its snapshot counter. A /sync
+                // leaves the same player in the same world throughout.
                 let Some(player) = session_player.as_ref() else {
                     continue;
                 };
-                let flags = 8 // ConnectPacket has begun connecting
-                    | if joined { 2 | 4 } else { 0 }; // connected + Player.add()
+                let flags = status_flags(false, joined, joined && !new_round, true);
                 let reliable = encode_debug_status_client(
                     DEBUG_STATUS_CLIENT_PACKET_ID,
                     flags,
@@ -1721,40 +1652,10 @@ pub async fn handle_tcp(
                     flags,
                     player.last_snapshot,
                 )?;
+                drop(turn);
                 writer.write_all(&reliable).await?;
-                writer.write_all(&unreliable).await?;
+                send_response(&mut writer, &udp_socket, endpoint(), &unreliable).await?;
             }
-            Ok(Packet::Unknown {
-                id: MENU_CHOOSE_PACKET_ID,
-                payload,
-            }) => {
-                if !valid_client_noop_payload(MENU_CHOOSE_PACKET_ID, &payload) {
-                    return Err(Error::new(
-                        ErrorKind::InvalidData,
-                        "MenuChoose payload must contain menu id and option",
-                    ));
-                }
-                debug!("Ignoring MenuChoose from {} (no-op)", peer);
-            }
-            Ok(Packet::Unknown {
-                id: TEXT_INPUT_RESULT_PACKET_ID,
-                payload,
-            }) => {
-                if !valid_client_noop_payload(TEXT_INPUT_RESULT_PACKET_ID, &payload) {
-                    return Err(Error::new(
-                        ErrorKind::InvalidData,
-                        "TextInputResult payload has an invalid TypeIO string",
-                    ));
-                }
-                debug!("Ignoring TextInputResult from {} (no-op)", peer);
-            }
-            // -------------------------------------------------------------
-            // P0-3: the 11 C->S call packets that previously fell through to
-            // the generic Unknown arm. Each is decoded with its official
-            // 158.1 layout; AdminRequest and SetPlayerTeamEditor have real
-            // authority effects, the rest are validated no-ops matching the
-            // vanilla server (mod hooks with no registered handler).
-            // -------------------------------------------------------------
             Ok(Packet::Unknown {
                 id: ADMIN_REQUEST_PACKET_ID,
                 payload,
@@ -1762,122 +1663,7 @@ pub async fn handle_tcp(
                 let player = session_player.as_ref().ok_or_else(|| {
                     Error::new(ErrorKind::InvalidData, "AdminRequest before ConnectPacket")
                 })?;
-                let (target_id, action, params) = decode_admin_request(&payload)?;
-                // Official NetServer.adminRequest (158.1): only admins may
-                // act, and the target must exist and not be another admin.
-                if !login.as_ref().is_some_and(ClientLogin::is_admin) {
-                    warn!(
-                        "ACCESS DENIED: player {} attempted admin action {} without admin",
-                        player.name, action
-                    );
-                    continue;
-                }
-                let target_connection_id = connection_for_player(target_id);
-                // Release the connection map before sending or persisting.
-                let Some(target_connection) = connections
-                    .get(&target_connection_id)
-                    .map(|connection| connection.clone())
-                else {
-                    warn!(
-                        "Admin action {} on nonexistent player {}",
-                        action, target_id
-                    );
-                    continue;
-                };
-                let target_session = world
-                    .player_sessions
-                    .iter()
-                    .find(|session| session.id == target_id)
-                    .map(|entry| entry.value().clone());
-                let Some(target_session) = target_session else {
-                    warn!("Admin action {} on unknown session {}", action, target_id);
-                    continue;
-                };
-                if admin.connected_admin(&target_session.uuid) && target_session.uuid != player.uuid
-                {
-                    warn!("Admin action {} on another admin is denied", action);
-                    continue;
-                }
-                // AdminAction ordinals: 0 kick, 1 ban, 2 trace, 3 wave, 4 switchTeam.
-                match action {
-                    0 | 1 => {
-                        if action == 1 {
-                            admin.ban_uuid(&target_session.uuid);
-                            admin.ban_ip(&target_connection.ip.to_string());
-                        }
-                        let reason = if action == 1 {
-                            KickReason::Banned
-                        } else {
-                            KickReason::Kick
-                        };
-                        let duration = reason.cooldown();
-                        if target_connection.disconnect(reason) {
-                            admin.handle_kicked(
-                                &target_session.uuid,
-                                &target_connection.ip.to_string(),
-                                duration,
-                            );
-                        }
-                        info!(
-                            "Admin {} {} player {}",
-                            player.name,
-                            if action == 1 { "banned" } else { "kicked" },
-                            target_session.name
-                        );
-                    }
-                    2 => {
-                        // Trace: TraceInfoCallPacket (134) with entity + trace.
-                        let trace =
-                            encode_trace_info_frame(&target_session, &target_connection, &admin)?;
-                        if let Some(connection) = connections
-                            .get(&connection_for_player(player.id))
-                            .map(|connection| connection.clone())
-                        {
-                            enqueue_outbound(&connection, trace, false);
-                        }
-                    }
-                    3 => {
-                        // wave: admins may skip the wave (no verification).
-                        *world.game_state.wave_time.write() = 0.0;
-                        info!("Admin {} skipped the wave", player.name);
-                    }
-                    4 => {
-                        // switchTeam: the decoder already validated the
-                        // params as one TypeIO object and requires a Team.
-                        let crate::network::decoders::AdminRequestParams::Team(team) = params
-                        else {
-                            unreachable!("decoder validated the Team param");
-                        };
-                        if let Some(mut combat) = world.players.get_mut(&target_session.unit_id) {
-                            combat.team = team;
-                            let profile = combat.clone();
-                            drop(combat);
-                            world
-                                .player_profiles
-                                .insert(target_session.uuid.clone(), profile.clone());
-                        }
-                        // P0-05: a team change propagates to the unit the
-                        // player possesses — `PlayerComp.team(Team)` sets
-                        // `unit.team(team)` (PlayerComp.java:266-271) and
-                        // `PlayerComp.update` re-asserts it every tick while
-                        // possessed (PlayerComp.java:224-225). Possession
-                        // itself survives the change.
-                        if let crate::network::world::ControlledUnit::Standard(controlled_id) =
-                            target_session.controlled_unit
-                        {
-                            if let Some(mut unit) = world.enemies.get_mut(&controlled_id) {
-                                unit.team = team;
-                            }
-                        }
-                        broadcast_player_snapshot(&target_session, &world, &connections)?;
-                        world.persistence_dirty.store(true, Ordering::Relaxed);
-                        info!(
-                            "Admin {} switched {} to team {}",
-                            player.name, target_session.name, team
-                        );
-                    }
-                    _ => unreachable!("action ordinal validated by decoder"),
-                }
+                admin_request(&world, &connections, &admin, player, &payload)?;
             }
             Ok(Packet::Unknown {
                 id: SET_PLAYER_TEAM_EDITOR_PACKET_ID,
@@ -1889,16 +1675,12 @@ pub async fn handle_tcp(
                         "SetPlayerTeamEditor before ConnectPacket",
                     )
                 })?;
-                // Official handleServer: HudFragment.setPlayerTeamEditor +
-                // `setPlayerTeamEditor__forward(con, player, team)` — the
-                // editor team visualization is broadcast to other clients.
                 let team = decode_set_player_team_editor(&payload)?;
-                let mut forward = Vec::new();
-                forward.extend_from_slice(&player.id.to_be_bytes());
-                forward.push(team);
-                let frame =
-                    frame_generated_packet(SET_PLAYER_TEAM_EDITOR_PACKET_ID, &forward, false)?;
-                broadcast_except(&connections, player.id, frame);
+                if crate::network::wire::auth::editor_team(&world, player, team) {
+                    broadcast_player_snapshot(player, &world, &connections)?;
+                }
+                let frame = player_call(SET_PLAYER_TEAM_EDITOR_PACKET_ID, player.id, &[team])?;
+                forward_call(&connections, connection_id, frame);
             }
             Ok(Packet::Unknown {
                 id: CLIENT_LOGIC_DATA_RELIABLE_PACKET_ID | CLIENT_LOGIC_DATA_UNRELIABLE_PACKET_ID,
@@ -1941,6 +1723,7 @@ pub async fn handle_tcp(
                     Ok(true) => {}
                     Ok(false) => continue,
                     Err(frame) => {
+                        drop(turn);
                         writer.write_all(&frame).await?;
                         return Err(Error::new(
                             ErrorKind::ConnectionAborted,
@@ -1986,6 +1769,7 @@ pub async fn handle_tcp(
                     Ok(true) => {}
                     Ok(false) => continue,
                     Err(frame) => {
+                        drop(turn);
                         writer.write_all(&frame).await?;
                         return Err(Error::new(
                             ErrorKind::ConnectionAborted,
@@ -2042,34 +1826,23 @@ pub async fn handle_tcp(
                     packet_type, peer
                 );
             }
-            // RequestWorld finishes the pre-join asset handshake. Connected
-            // clients already have a world and use the rate-limited /sync.
+            // The vanilla handshake sends the world directly. The two
+            // asset-stage requests still have typed bodies, but no action
+            // applies outside an active asset negotiation.
             Ok(Packet::Unknown {
-                id: REQUEST_WORLD_PACKET_ID,
-                ..
-            }) if joined => {}
-            Ok(Packet::Unknown {
-                id: REQUEST_ASSETS_PACKET_ID,
-                ..
+                id: REQUEST_WORLD_PACKET_ID | REQUEST_ASSETS_PACKET_ID,
+                payload,
             }) => {
-                // Vanilla RequestAssets is the mod-asset catalog (NetworkIO.writeRequiredAssets).
-                // Oxide 0.1 has no mods (H20); an empty catalog (count=0) keeps official
-                // clients without kicking the session.
-                let payload = crate::network::session::replay::empty_asset_requirement_payload()?;
-                crate::network::session::replay::send_asset_requirement_stream(
-                    &mut writer,
-                    &payload,
-                )
-                .await?;
+                if !valid_client_noop_payload(id, &payload) {
+                    return Err(Error::new(
+                        ErrorKind::InvalidData,
+                        "invalid handshake request",
+                    ));
+                }
             }
             Ok(packet) => {
-                // PROTOCOL-RULES rule 9: unknown/unhandled packets are
-                // diagnosed (wire id, peer, phase, payload length) instead
-                // of being silently dropped. Deliberate deviation: the
-                // official server closes the connection on unknown ids
-                // (arc.net.Server -> Connection.close); we warn and keep
-                // the session alive so corrupt/modded/future clients do not
-                // kill the transport (documented in PROTOCOL-RULES rule 9).
+                // Relaxed endpoints retain the historical diagnostic and
+                // keep the connection open for an unregistered ID.
                 let (label, len) = packet_id_label(&packet);
                 warn!(
                     "Unhandled packet id {} from {} (phase: {}, {} bytes) — dropped",

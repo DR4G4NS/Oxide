@@ -28,9 +28,12 @@ tools/**/*.class
 .worktrees/
 
 admin-data.json
+/logs/
 
 # Runtime per-map saves (session-specific)
 /world-*.json
+/campaign-sectors/
+/match-bases/
 
 # dashmap_guard build artifacts
 /tools/dashmap_guard/target/

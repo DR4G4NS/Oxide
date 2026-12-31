@@ -192,8 +192,9 @@ pub(crate) fn encode_update_game_over_frame(winner: u8) -> std::io::Result<Vec<u
     frame_generated_packet(UPDATE_GAME_OVER_PACKET_ID, &payload, false)
 }
 
-pub(crate) fn encode_researched_frame(content_id: i16) -> std::io::Result<Vec<u8>> {
+pub(crate) fn encode_researched_frame(kind: u8, content_id: i16) -> std::io::Result<Vec<u8>> {
     let mut payload = Vec::new();
+    payload.write_b(kind)?;
     payload.write_s(content_id)?;
     frame_generated_packet(RESEARCHED_PACKET_ID, &payload, false)
 }

@@ -16,7 +16,6 @@ use crate::{
             unit_hit_size,
         },
         units::mining::heal_direct,
-        wire::encode_build_health_update_frame,
         world::{ControlledUnit, ProjectileHit},
     },
 };
@@ -142,7 +141,7 @@ fn targets(world: &DynamicWorld, u: &EnemyUnit, s: &FieldStats, at: (f32, f32)) 
     targets
 }
 
-fn heal(world: &DynamicWorld, out: &dyn FrameEmit, t: Hit, s: &FieldStats) -> bool {
+fn heal(world: &DynamicWorld, t: Hit, s: &FieldStats) -> bool {
     let amount = s.percent / 100. * t.max * if t.same_type { s.same_type } else { 1. };
     let apply = |health: &mut f32| {
         if *health <= 0. || *health >= t.max - 0.001 {
@@ -151,34 +150,30 @@ fn heal(world: &DynamicWorld, out: &dyn FrameEmit, t: Hit, s: &FieldStats) -> bo
         *health = (*health + amount).min(t.max);
         true
     };
-    let (pos, hp) = match t.key {
-        ProjectileHit::Unit(id) => {
-            return world
-                .enemies
-                .get_mut(&id)
-                .filter(|p| p.team == t.team)
-                .is_some_and(|mut u| apply(&mut u.health))
-        }
-        ProjectileHit::Player(id) => {
-            return world
-                .players
-                .get_mut(&id)
-                .filter(|p| p.team == t.team && !p.dead)
-                .is_some_and(|mut u| apply(&mut u.health))
-        }
-        ProjectileHit::Core(team, pos) => (pos, damage::heal_core_at(world, team, pos, amount)),
-        ProjectileHit::Building(pos) => (pos, heal_direct(world, pos, t.team, amount)),
-    };
-    let Some(hp) = hp else {
-        return false;
-    };
-    if let Ok(frame) = encode_build_health_update_frame(&[(pos, hp)]) {
-        out.broadcast(frame);
+    match t.key {
+        ProjectileHit::Unit(id) => world
+            .enemies
+            .get_mut(&id)
+            .filter(|p| p.team == t.team)
+            .is_some_and(|mut u| apply(&mut u.health)),
+        ProjectileHit::Player(id) => world
+            .players
+            .get_mut(&id)
+            .filter(|p| p.team == t.team && !p.dead)
+            .is_some_and(|mut u| apply(&mut u.health)),
+        ProjectileHit::Core(team, pos) => damage::heal_core_at(world, team, pos, amount).is_some(),
+        ProjectileHit::Building(pos) => heal_direct(world, pos, t.team, amount).is_some(),
     }
-    true
 }
 
-fn attack(world: &DynamicWorld, out: &dyn FrameEmit, t: Hit, s: &FieldStats, damage: f32) -> bool {
+fn attack(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    t: Hit,
+    s: &FieldStats,
+    source: u8,
+    damage: f32,
+) -> bool {
     match t.key {
         ProjectileHit::Unit(id) => {
             damage::damage_armored_unit(world, out, id, damage, 1., s.status, s.duration) > 0.
@@ -192,29 +187,42 @@ fn attack(world: &DynamicWorld, out: &dyn FrameEmit, t: Hit, s: &FieldStats, dam
         ProjectileHit::Building(pos) => {
             damage::apply_enemy_direct_damage(world, out, Some(pos), false, damage)
         }
-        ProjectileHit::Core(team, pos) => damage::damage_core_at(world, out, team, pos, damage),
+        ProjectileHit::Core(team, pos) => {
+            crate::network::combat::cores::strike(world, out, team, pos, Some(source), damage)
+        }
     }
 }
 
 pub fn advance(world: &DynamicWorld, out: &dyn FrameEmit, dt: f32) -> bool {
     let mut changed = false;
     for (u, s) in activations(world, ENERGY, dt.max(0.)) {
-        let at = center(&u, s);
-        let multiplier = {
-            let rules = world.wave_rules.read();
-            rules.unit_damage_multiplier * rules.team_rule(u.team).unit_damage_multiplier
+        changed |= pulse(world, out, &u, s);
+    }
+    changed
+}
+
+pub(super) fn pulse(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    u: &EnemyUnit,
+    s: &FieldStats,
+) -> bool {
+    let mut changed = false;
+    let at = center(u, s);
+    let multiplier = {
+        let rules = world.wave_rules.read();
+        rules.unit_damage_multiplier * rules.team_rule(u.team).unit_damage_multiplier
+    };
+    let damage = s.amount * multiplier * effective_unit_damage_multiplier(u);
+    for target in targets(world, u, s, at) {
+        let actual = damage::first_absorber(world, u.team, at, target.point)
+            .and_then(|pos| targeting::at_tile(world, pos))
+            .map_or(target, Hit::from);
+        changed |= if actual.team == u.team {
+            heal(world, actual, s)
+        } else {
+            attack(world, out, actual, s, u.team, damage)
         };
-        let damage = s.amount * multiplier * effective_unit_damage_multiplier(&u);
-        for target in targets(world, &u, s, at) {
-            let actual = damage::first_absorber(world, u.team, at, target.point)
-                .and_then(|pos| targeting::at_tile(world, pos))
-                .map_or(target, Hit::from);
-            changed |= if actual.team == u.team {
-                heal(world, out, actual, s)
-            } else {
-                attack(world, out, actual, s, damage)
-            };
-        }
     }
     changed
 }

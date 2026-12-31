@@ -1,28 +1,26 @@
 //! Adapter integration tests.
 
+mod admin_requests;
 mod client_chat;
+mod forwarding;
+mod input;
+mod interactions;
+mod interpolation;
+mod previews;
+mod registration;
+mod replication;
+mod rotation;
 
 use crate::network::buildings::plans::{assist_visual_plan, rebuild_plan};
 
 use super::*;
 
-/// Official vanilla campaign maps live under `third_party/mindustry-maps/`
-/// (GPLv3, Anuken). Tests skip only if that extract is missing.
-fn official_msav(name: &str) -> Option<Vec<u8>> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let candidates = [
-        root.join("third_party/mindustry-maps").join(name),
-        root.join(name),
-    ];
-    for path in &candidates {
-        if path.is_file() {
-            return Some(std::fs::read(path).unwrap_or_else(|err| {
-                panic!("read {}: {err}", path.display());
-            }));
-        }
-    }
-    eprintln!("skip: {name} not present (expected under third_party/mindustry-maps/)");
-    None
+/// These GPLv3 fixtures are checked in alongside the server.
+fn official_msav(name: &str) -> Vec<u8> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("third_party/mindustry-maps")
+        .join(name);
+    std::fs::read(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()))
 }
 
 #[test]
@@ -85,7 +83,7 @@ fn desktop_160_client_noop_call_ids_and_payload_guards_are_verified() {
 }
 
 #[test]
-fn debug_status_response_matches_desktop_158_call_layout() {
+fn debug_status_response_matches_both_supported_call_layouts() {
     use crate::network::codec::read_tcp_packet;
     use std::io::Cursor;
 
@@ -98,9 +96,7 @@ fn debug_status_response_matches_desktop_158_call_layout() {
         assert_eq!(packet[0], packet_id);
         assert_eq!(&packet[1..5], &expected_flags.to_be_bytes());
         assert_eq!(&packet[5..9], &42i32.to_be_bytes());
-        // DebugStatusClientCallPacket.snapshotsSent is left at its Java
-        // default (zero) by NetServer.requestDebugStatus.
-        assert_eq!(&packet[9..13], &0i32.to_be_bytes());
+        assert_eq!(packet.len(), 9);
     }
     assert!(encode_debug_status_client(REQUEST_DEBUG_STATUS_PACKET_ID, 0, 0).is_err());
 }
@@ -150,11 +146,14 @@ fn allied_multi_mount_timers_match_official_volleys() {
         missile_retarget: 0.0,
         missile_target: None,
         missile_shooter: None,
+        missile_intent: None,
         navanax_emp_reload: [0.0; 2],
         navanax_emp_side: [false; 2],
         navanax_lasers: Default::default(),
         missile_source_position: None,
         missile_source_generation: None,
+        spawned_by_core: false,
+        missile_clock: None,
         missile_time: 0.0,
         status_agg: None,
         mech_base_rotation: None,
@@ -162,6 +161,7 @@ fn allied_multi_mount_timers_match_official_volleys() {
         ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
+        restored_activity: None,
         stored_order: None,
     };
     let mut antumbra = make(1, ANTUMBRA, ANTUMBRA.health);
@@ -764,6 +764,7 @@ fn unit_item_stack_never_serializes_a_null_item_with_contents() {
     assert_eq!(valid_item_stack(0, 0), (0, 0));
     assert_eq!(valid_item_stack(0, 12), (0, 12));
     assert_eq!(valid_item_stack(1, 1), (1, 1));
+    assert_eq!(valid_item_stack(1, 0), (1, 0));
 }
 use crate::network::codec::{Reads, Writes};
 
@@ -1093,6 +1094,7 @@ fn tile_config_uses_exact_typeio_object_and_server_forward_layout() {
         name: "config".into(),
         color: 0,
         last_snapshot: 0,
+        viewport: [0.; 4],
         x: 360.0,
         y: 800.0,
         mouse_x: 360.0,
@@ -1192,6 +1194,7 @@ fn rotate_block_uses_exact_client_and_server_layout() {
         name: "rotate".into(),
         color: 0,
         last_snapshot: 0,
+        viewport: [0.; 4],
         x: 360.0,
         y: 800.0,
         mouse_x: 360.0,
@@ -1474,7 +1477,7 @@ fn item_transfer_packets_match_exact_desktop_158_layouts() {
 }
 
 #[test]
-#[ignore = "developer fixture exporter for tools/VerifyProtocol158.java"]
+#[ignore = "developer fixture exporter for tools/smoke/VerifyProtocol158.java"]
 fn export_desktop_158_post_join_fixtures() {
     use crate::engine::world_stream::personalize_desktop_158_with_state;
 
@@ -1510,6 +1513,21 @@ fn export_desktop_158_post_join_fixtures() {
             1,
             60.0,
             0.0,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        output.join("world-160.bin"),
+        crate::engine::world_stream::personalize_current_with_state_mode(
+            include_bytes!("../../dummy_world.dat"),
+            session.id,
+            &session.name,
+            session.color,
+            (session.x, session.y),
+            1,
+            60.,
+            0.,
         )
         .unwrap(),
     )
@@ -1552,11 +1570,14 @@ fn export_desktop_158_post_join_fixtures() {
             missile_retarget: 0.0,
             missile_target: None,
             missile_shooter: None,
+            missile_intent: None,
             navanax_emp_reload: [0.0; 2],
             navanax_emp_side: [false; 2],
             navanax_lasers: Default::default(),
             missile_source_position: None,
             missile_source_generation: None,
+            spawned_by_core: false,
+            missile_clock: None,
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
@@ -1564,6 +1585,7 @@ fn export_desktop_158_post_join_fixtures() {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         };
         if unit_type == 22 {
@@ -1601,11 +1623,14 @@ fn export_desktop_158_post_join_fixtures() {
                 missile_retarget: 0.0,
                 missile_target: None,
                 missile_shooter: None,
+                missile_intent: None,
                 navanax_emp_reload: [0.0; 2],
                 navanax_emp_side: [false; 2],
                 navanax_lasers: Default::default(),
                 missile_source_position: None,
                 missile_source_generation: None,
+                spawned_by_core: false,
+                missile_clock: None,
                 missile_time: 0.0,
                 status_agg: None,
                 mech_base_rotation: None,
@@ -1613,6 +1638,7 @@ fn export_desktop_158_post_join_fixtures() {
                 ability_runtime: None,
                 ability_data: Vec::new(),
                 drown_progress: 0.0,
+                restored_activity: None,
                 stored_order: None,
             }));
             let wall_position = (42 << 16) | 100;
@@ -1712,7 +1738,18 @@ fn export_desktop_158_post_join_fixtures() {
     driver.team = 1;
     driver.health = crate::game::content::block_health(402);
     driver.payload_rotation = 135.0;
-    driver.transport_progress = 45.0;
+    crate::network::buildings::payload::Motion {
+        launcher: Some(crate::network::buildings::payload::Launcher {
+            angle: 135.,
+            phase: crate::network::buildings::driver::SHOOTING,
+            charge: 45.,
+            loaded: true,
+            charging: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+    .store(&mut driver);
     driver.payload = conveyor.payload.clone();
     let mut driver_sync = Vec::new();
     encode_payload_mass_driver_sync(
@@ -1823,34 +1860,48 @@ fn export_desktop_158_post_join_fixtures() {
         373, 374, 386, 387, 388, 389, 390, 391, 427, 428, 434, 437, 441,
     ];
 
-    let mut large_codecs = Vec::new();
-    large_codecs
-        .write_s(i16::try_from(NEW_LARGE_CODEC_RECIPES.len()).unwrap())
-        .unwrap();
-    for block in NEW_LARGE_CODEC_RECIPES {
-        let position = ((70 + i32::from(*block)) << 16) | 100;
-        let mut tile = base_building_tombstone(&BaseBuildingState {
-            position,
-            block: *block,
-            team: 1,
-            health: crate::game::content::block_health(*block),
-            occupied: vec![position],
-            inventory: Vec::new(),
-        });
-        tile.block = *block;
-        tile.team = 1;
-        tile.health = crate::game::content::block_health(*block);
-        let mut sync = Vec::new();
-        encode_dynamic_tile_sync(&mut sync, &tile, &std::collections::HashMap::new(), None)
+    let dummy = crate::game::block_names::block_id_from_name("target-dummy").unwrap();
+    for (legacy, file) in [
+        (false, "large-constructor-codecs.bin"),
+        (true, "large-constructor-codecs-158.bin"),
+    ] {
+        let mut codecs = Vec::new();
+        codecs
+            .write_s(i16::try_from(NEW_LARGE_CODEC_RECIPES.len()).unwrap())
             .unwrap();
-        large_codecs.write_s(*block).unwrap();
-        large_codecs.write_b(build_payload_version(*block)).unwrap();
-        large_codecs
-            .write_i(i32::try_from(sync.len()).unwrap())
-            .unwrap();
-        large_codecs.extend_from_slice(&sync);
+        for &block in NEW_LARGE_CODEC_RECIPES {
+            assert_ne!(block, dummy);
+            let position = ((70 + i32::from(block)) << 16) | 100;
+            let tile = DynamicTile {
+                position,
+                block,
+                team: 1,
+                health: crate::game::content::block_health(block),
+                occupied: vec![position],
+                ..Default::default()
+            };
+            let mut sync = Vec::new();
+            let power = std::collections::HashMap::new();
+            let revision = if legacy && block == 434 {
+                use crate::network::buildings::{processor, snapshot};
+                snapshot::encode_basic_modules_sync(&mut sync, &tile, &power, false, false, true)
+                    .unwrap();
+                processor::write_tail_revision(&mut sync, &tile, 4).unwrap();
+                4
+            } else {
+                encode_dynamic_tile_sync(&mut sync, &tile, &power, None).unwrap();
+                build_payload_version(block)
+            };
+            // Build 158.1 predates target-dummy. This table indexes its live content.
+            codecs
+                .write_s(block - i16::from(legacy && block > dummy))
+                .unwrap();
+            codecs.write_b(revision).unwrap();
+            codecs.write_i(i32::try_from(sync.len()).unwrap()).unwrap();
+            codecs.extend_from_slice(&sync);
+        }
+        std::fs::write(output.join(file), codecs).unwrap();
     }
-    std::fs::write(output.join("large-constructor-codecs.bin"), large_codecs).unwrap();
     let command_frame =
         encode_command_building_frame(&session, &[tile_position], 512.5, 704.25).unwrap();
     let command_packet = read_packet(std::io::Cursor::new(&command_frame[2..])).unwrap();
@@ -2062,6 +2113,7 @@ fn player() -> SessionPlayer {
         name: "test".into(),
         color: 0,
         last_snapshot: -1,
+        viewport: [0.; 4],
         x: 0.0,
         y: 0.0,
         mouse_x: 0.0,
@@ -2332,8 +2384,9 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
     input.set_position(9);
     assert_eq!(input.read_s().unwrap(), 0);
     assert_eq!(input.read_f().unwrap(), 0.5);
-    assert_eq!(input.read_b().unwrap(), 255);
-    assert_eq!(input.read_b().unwrap(), 255);
+    // Neither charging nor placing a battery runs updateConsumption.
+    assert_eq!(input.read_b().unwrap(), 0);
+    assert_eq!(input.read_b().unwrap(), 0);
     assert_eq!(input.position() as usize, input.get_ref().len());
 
     let mender_position = (23 << 16) | 30;
@@ -3208,11 +3261,14 @@ fn dynamic_tiles_survive_a_save_and_load_cycle() {
             missile_retarget: 0.0,
             missile_target: None,
             missile_shooter: None,
+            missile_intent: None,
             navanax_emp_reload: [0.0; 2],
             navanax_emp_side: [false; 2],
             navanax_lasers: Default::default(),
             missile_source_position: None,
             missile_source_generation: None,
+            spawned_by_core: false,
+            missile_clock: None,
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
@@ -3220,6 +3276,7 @@ fn dynamic_tiles_survive_a_save_and_load_cycle() {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         },
     );
@@ -3417,15 +3474,12 @@ fn cave_survival_hosted_as_sandbox_overrides_map_rules() {
     // Survival-like map rules, then the explicit server mode is applied
     // AFTER map rules just like Gamemode.apply in the official server.
     // Prefer the user-reported cavesurvival.msav when present (gitignored);
-    // otherwise a local official-map extract if the operator has one.
+    // otherwise the tracked Ground Zero map.
     let cave = Path::new(env!("CARGO_MANIFEST_DIR")).join("cavesurvival.msav");
     let msav = if cave.is_file() {
         std::fs::read(&cave).unwrap()
     } else {
-        let Some(bytes) = official_msav("groundZero.msav") else {
-            return;
-        };
-        bytes
+        official_msav("groundZero.msav")
     };
     let template = crate::engine::world_stream::replace_map_from_msav(
         include_bytes!("../../dummy_world.dat"),
@@ -3715,6 +3769,7 @@ fn generated_packet_id(frame: &[u8]) -> u8 {
 
 fn snapshot_with_break(snapshot_id: i32, unit_id: i32, position: i32) -> ClientSnapshot {
     ClientSnapshot {
+        viewport: [0.; 4],
         selection: Default::default(),
         snapshot_id,
         unit_id,
@@ -3819,6 +3874,7 @@ fn mismatched_unit_snapshot_still_begins_a_survival_place() {
     builder.x = (position >> 16) as i16 as f32 * 8.0;
     builder.y = (position as i16 as f32) * 8.0;
     let snapshot = ClientSnapshot {
+        viewport: [0.; 4],
         selection: Default::default(),
         snapshot_id: 11,
         unit_id: 20_000_020,
@@ -4044,6 +4100,7 @@ fn dead_combat_state_still_applies_survival_build_plans() {
     actor.last_snapshot = 10;
     let position = (44 << 16) | 104;
     let snapshot = ClientSnapshot {
+        viewport: [0.; 4],
         selection: Default::default(),
         snapshot_id: 11,
         unit_id: actor.unit_id,
@@ -5264,25 +5321,20 @@ fn official_sharded_unit_cap_uses_rules_and_core_modifier() {
         enabled: true,
         extra_data: Vec::new(),
     };
-    assert_eq!(sharded_unit_cap("{}", std::slice::from_ref(&core)), 8);
-    assert_eq!(
+    let cap = |raw: &str| {
         sharded_unit_cap(
-            r#"{"unitCap":12,"unitCapVariable":true}"#,
-            std::slice::from_ref(&core)
-        ),
-        20
-    );
-    assert_eq!(
-        sharded_unit_cap(
-            r#"{"unitCap":12,"unitCapVariable":false}"#,
-            std::slice::from_ref(&core)
-        ),
-        12
-    );
-    assert_eq!(
-        sharded_unit_cap(r#"{"disableUnitCap":true}"#, std::slice::from_ref(&core)),
-        i32::MAX
-    );
+            &crate::network::units::parse_wave_rules(raw),
+            std::slice::from_ref(&core),
+        )
+    };
+    assert_eq!(cap("{}"), 8);
+    for (offset, expected) in [(-4, 4), (-10, 0)] {
+        let json = format!("{{unitCap:{offset}}}");
+        assert_eq!(cap(&json), expected);
+    }
+    assert_eq!(cap(r#"{"unitCap":12,"unitCapVariable":true}"#), 20);
+    assert_eq!(cap(r#"{"unitCap":12,"unitCapVariable":false}"#), 12);
+    assert_eq!(cap(r#"{"disableUnitCap":true}"#), i32::MAX);
 }
 
 #[test]
@@ -5317,8 +5369,8 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
         building_commands: DashMap::new(),
         unit_orders: DashMap::new(),
         next_player_unit_id: AtomicI32::new(2_500_000),
-        next_enemy_id: AtomicI32::new(3_000_000),
-        unit_group_order: parking_lot::Mutex::new(Vec::new()),
+        next_enemy_id: AtomicI32::new(3_000_000).into(),
+        unit_group_order: Default::default(),
         strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
@@ -5344,9 +5396,6 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
         logic_flags: DashMap::new(),
         logic_executors: DashMap::new(),
         logic_display_commands: DashMap::new(),
-        base_drill_progress: DashMap::new(),
-        base_factory_progress: DashMap::new(),
-        base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
             crate::network::units::WaveRules {
@@ -5524,11 +5573,14 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
             missile_retarget: 0.0,
             missile_target: None,
             missile_shooter: None,
+            missile_intent: None,
             navanax_emp_reload: [0.0; 2],
             navanax_emp_side: [false; 2],
             navanax_lasers: Default::default(),
             missile_source_position: None,
             missile_source_generation: None,
+            spawned_by_core: false,
+            missile_clock: None,
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
@@ -5536,6 +5588,7 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         },
     );
@@ -5711,6 +5764,13 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
             .stored_amount,
         1
     );
+    assert!(simulate_reconstructors(&world, &DashMap::new(), 1., &power));
+    {
+        let loaded = world.tiles.get(&reconstructor_position).unwrap();
+        assert!(loaded.modifiers.constructing);
+        assert_eq!(loaded.production_progress, 0.);
+        assert_eq!(loaded.modifiers.base_efficiency, Some(0.));
+    }
     assert!(simulate_reconstructors(
         &world,
         &DashMap::new(),
@@ -5824,11 +5884,26 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     assert!(crate::network::units::terrain::Landings::new(&world).occupied(&world, &nova_snapshot));
     assert!(!simulate_unit_elevation(&world, 13.0));
     assert_eq!(world.enemies.get(&nova.id).unwrap().elevation, 1.0);
+    // The Mace holds Nova up for the first turns. Once clear, the
+    // controller descends once per tick, including the final short step.
+    let mut height = 1.0_f32;
+    let mut descents = 0;
     for tick in 11..=32 {
         *world.game_state.simulation_time.write() = tick as f32;
         assert!(simulate_allied_units(&world, &DashMap::new(), 1.0));
+        let next = world.enemies.get(&nova.id).unwrap().elevation;
+        if tick == 11 {
+            assert_eq!(next, 1.);
+        }
+        if next < height {
+            descents += 1;
+        }
+        if next != 1. || height != 1. {
+            assert_eq!(next, (height - 0.08).max(0.));
+        }
+        height = next;
     }
-    assert!(simulate_unit_elevation(&world, 13.0));
+    assert_eq!(descents, 13);
     assert_eq!(world.enemies.get(&nova.id).unwrap().elevation, 0.0);
     *world.game_state.simulation_time.write() = 240.0;
     // A Nova field heals damaged units. Only a repair weapon can
@@ -5882,6 +5957,30 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     };
     update_builder(poly.id, 3, 1.);
     update_builder(poly.id, 3, 1.);
+    // A reservation without a working leader or a ConstructBlock is
+    // invisible to a new helper. Legacy saves can still carry a plan
+    // already copied by the unit. That physical queue contributes first.
+    assert!(assist_visual_plan(&world, &world.enemies.get(&poly.id).unwrap()).is_none());
+    assert_eq!(
+        world
+            .pending_builds
+            .get(&assist_position)
+            .unwrap()
+            .assist_progress,
+        0.
+    );
+    world
+        .enemies
+        .get_mut(&poly.id)
+        .unwrap()
+        .build_plans
+        .push(BuildPlan {
+            position: assist_position,
+            block: 216,
+            rotation: 0,
+            breaking: false,
+            config: vec![0],
+        });
     let visual = assist_visual_plan(&world, &world.enemies.get(&poly.id).unwrap()).unwrap();
     assert_eq!(visual.position, assist_position);
     assert_eq!(visual.block, 216);
@@ -5936,6 +6035,12 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     ));
     update_builder(assistant.id, 3, 1.);
     update_builder(assistant.id, 3, 1.);
+    let copied = assist_visual_plan(&world, &world.enemies.get(&assistant.id).unwrap()).unwrap();
+    assert_eq!(
+        (copied.position, copied.block, copied.rotation),
+        (wall_position, 216, 0)
+    );
+    assert_eq!(copied.config, vec![0]);
     let before = world.tiles.get(&wall_position).unwrap().production_progress;
     update_builder(poly.id, 2, 1.);
     update_builder(assistant.id, 3, 10.);
@@ -6045,7 +6150,8 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
         world.tiles.insert(position, tile);
     }
     let mut carried = world.enemies.get(&3_000_001).unwrap().clone();
-    carried.id = 3_000_030;
+    let passenger_id = 3_000_030;
+    carried.id = passenger_id;
     carried.unit_type = DAGGER.unit_type;
     carried.entity_class = DAGGER.entity_class;
     carried.team = 1;
@@ -6073,7 +6179,10 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     assert!(world.tiles.get(&conveyor_a).unwrap().payload.is_none());
     assert!(world.tiles.get(&conveyor_b).unwrap().payload.is_none());
     assert!(world.tiles.get(&conveyor_c).unwrap().payload.is_none());
-    let dumped = world.enemies.get(&next_id).unwrap();
+    // A conveyor discharge retains the passenger ID through all three holders.
+    assert_eq!(world.next_enemy_id.load(Ordering::Relaxed), next_id);
+    let dumped = world.enemies.get(&passenger_id).unwrap();
+    assert_eq!(dumped.id, passenger_id);
     assert_eq!(dumped.unit_type, DAGGER.unit_type);
     assert_eq!(dumped.team, 1);
     let mut driver_payload = dumped.clone();
@@ -6592,8 +6701,8 @@ fn live_team_plans_are_spliced_into_the_personalized_world_stream() {
         building_commands: DashMap::new(),
         unit_orders: DashMap::new(),
         next_player_unit_id: AtomicI32::new(2_500_000),
-        next_enemy_id: AtomicI32::new(3_000_000),
-        unit_group_order: parking_lot::Mutex::new(Vec::new()),
+        next_enemy_id: AtomicI32::new(3_000_000).into(),
+        unit_group_order: Default::default(),
         strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
@@ -6619,9 +6728,6 @@ fn live_team_plans_are_spliced_into_the_personalized_world_stream() {
         logic_flags: DashMap::new(),
         logic_executors: DashMap::new(),
         logic_display_commands: DashMap::new(),
-        base_drill_progress: DashMap::new(),
-        base_factory_progress: DashMap::new(),
-        base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
             crate::network::units::WaveRules {
@@ -6758,7 +6864,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     *state.wave_time.write() = 10_000.0;
     *state.simulation_time.write() = 240.0;
     let enemy_spawns = map.enemy_spawns();
-    let world = DynamicWorld {
+    let mut world = DynamicWorld {
         game_state: state,
         width: i32::from(map.width),
         height: i32::from(map.height),
@@ -6783,8 +6889,8 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         building_commands: DashMap::new(),
         unit_orders: DashMap::new(),
         next_player_unit_id: AtomicI32::new(2_500_000),
-        next_enemy_id: AtomicI32::new(3_000_100),
-        unit_group_order: parking_lot::Mutex::new(Vec::new()),
+        next_enemy_id: AtomicI32::new(3_000_100).into(),
+        unit_group_order: Default::default(),
         strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
@@ -6810,9 +6916,6 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         logic_flags: DashMap::new(),
         logic_executors: DashMap::new(),
         logic_display_commands: DashMap::new(),
-        base_drill_progress: DashMap::new(),
-        base_factory_progress: DashMap::new(),
-        base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
             crate::network::units::WaveRules {
@@ -6858,11 +6961,14 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         missile_retarget: 0.0,
         missile_target: None,
         missile_shooter: None,
+        missile_intent: None,
         navanax_emp_reload: [0.0; 2],
         navanax_emp_side: [false; 2],
         navanax_lasers: Default::default(),
         missile_source_position: None,
         missile_source_generation: None,
+        spawned_by_core: false,
+        missile_clock: None,
         missile_time: 0.0,
         status_agg: None,
         mech_base_rotation: None,
@@ -6870,6 +6976,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
+        restored_activity: None,
         stored_order: None,
     };
     let core_x = SPAWN_X as f32 * 8.0;
@@ -7016,6 +7123,8 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     session.id = 1_000_001;
     session.unit_id = 2_000_001;
     session.uuid = "horizon-target".into();
+    session.carried_item = 1;
+    session.carried_amount = 3;
     world.player_sessions.insert(session.unit_id, session);
     assert_eq!(encode_all_player_snapshots(&world).unwrap().len(), 1);
     assert!(fly_projectiles(&world, &connections, 31));
@@ -7098,6 +7207,18 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         let _elevation = snapshot.read_f().unwrap();
         let _flag = snapshot.read_l().unwrap();
         assert_eq!(snapshot.read_f().unwrap(), 0.0);
+        let _shooting = snapshot.read_bool().unwrap();
+        let _mine = snapshot.read_i().unwrap();
+        for _ in 0..snapshot.read_b().unwrap() {
+            let _flags = snapshot.read_b().unwrap();
+            let _aim = (snapshot.read_f().unwrap(), snapshot.read_f().unwrap());
+        }
+        assert_eq!(snapshot.read_i().unwrap(), 0); // no plans
+        let _rotation = snapshot.read_f().unwrap();
+        let _shield = snapshot.read_f().unwrap();
+        assert!(snapshot.read_bool().unwrap());
+        assert_eq!(snapshot.read_s().unwrap(), 1);
+        assert_eq!(snapshot.read_i().unwrap(), 3);
     }
     // The Alpha stays hittable until impact. Advance its fall during the
     // respawn wait so it cannot intercept the next encounter's shots.
@@ -7118,7 +7239,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     let final_sync = lifecycle_packets
         .iter()
         .position(|packet| *packet == ENTITY_SNAPSHOT_PACKET_ID)
-        .expect("a reliable final empty-stack sync must precede player death");
+        .expect("a reliable final body sync must precede player death");
     let death = lifecycle_packets
         .iter()
         .position(|packet| *packet == UNIT_DEATH_PACKET_ID)
@@ -7135,7 +7256,10 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     }
     assert!(!world.player_sessions.contains_key(&2_000_001));
     let (_, removed_session) = world.player_sessions.remove(&2_500_000).unwrap();
-    let disconnect_frames = encode_player_disconnect_frames(&removed_session).unwrap();
+    assert_eq!(removed_session.carried_item, -1);
+    assert_eq!(removed_session.carried_amount, 0);
+    let disconnect_frames =
+        crate::network::wire::encode_player_disconnect_frames(&removed_session, &world).unwrap();
     let disconnect_packet = read_packet(std::io::Cursor::new(&disconnect_frames[0][2..])).unwrap();
     let despawn_packet = read_packet(std::io::Cursor::new(&disconnect_frames[1][2..])).unwrap();
     assert_eq!(disconnect_packet[0], PLAYER_DISCONNECT_PACKET_ID);
@@ -7483,6 +7607,16 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     world.enemies.clear();
     world.projectiles.clear();
 
+    // The naval volleys need a channel. A boat spawned on the dry fixture
+    // would die before its first controller update.
+    for y in SPAWN_Y - 3..=SPAWN_Y + 3 {
+        for x in SPAWN_X + 4..=SPAWN_X + 54 {
+            let index = y as usize * world.width as usize + x as usize;
+            world.floors[index] = 22;
+            world.base_blocks[index] = 0;
+            world.base_centers[index] = false;
+        }
+    }
     world.enemies.insert(
         24,
         make_enemy(24, RISSO, core_x + 100.0, core_y, RISSO.health),
@@ -7970,9 +8104,9 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     ));
     assert_eq!(*world.game_state.core_health.read(), 5560.0);
     let emp_target = world.players.get(&2_700_200).unwrap();
-    // Direct impact and the independent EMP pulse are checked by CheckProjectileMotion.
+    // CheckWaveLive replays this shot in water against a three-tile core.
     assert!(
-        (emp_target.health - 159.09326).abs() < 0.001,
+        (emp_target.health - 157.4425).abs() < 0.001,
         "health={}",
         emp_target.health
     );
@@ -8019,22 +8153,34 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         7
     );
     world.projectiles.clear();
+    // Beach the target before testing the unmodified burning duration.
+    world.floors[SPAWN_Y as usize * world.width as usize + SPAWN_X as usize + 6] = 33;
     world.enemies.get_mut(&70).unwrap().health = 100.0;
-    spawn_allied_unit_projectile(
-        &world,
-        &connections,
-        0,
-        70,
-        None,
-        enemy_projectile_volley(31).unwrap(),
-        core_x,
-        core_y,
-        core_x + 50.0,
-        core_y,
-        0,
-    );
-    assert!(fly_projectiles(&world, &connections, 100));
-    crate::network::combat::advance_destruction(&world, &connections, 1.0);
+    // The Navanax volley left a damaged allied core at this muzzle.
+    // CheckCoreHealing covers bullet 53 against every core type. The
+    // first shot repairs 1.5% and only the next shot can pass a full core.
+    let fire_oxynoe = || {
+        spawn_allied_unit_projectile(
+            &world,
+            &connections,
+            0,
+            70,
+            None,
+            enemy_projectile_volley(31).unwrap(),
+            core_x,
+            core_y,
+            core_x + 50.0,
+            core_y,
+            0,
+        );
+        assert!(fly_projectiles(&world, &connections, 100));
+        crate::network::combat::advance_destruction(&world, &connections, 1.0);
+    };
+    fire_oxynoe();
+    assert_eq!(*world.game_state.core_health.read(), 5650.);
+    assert_eq!(world.enemies.get(&70).unwrap().health, 100.);
+    crate::network::combat::heal_core_at(&world, 1, world.core_position, 6000.).unwrap();
+    fire_oxynoe();
     let burning = world.enemies.get(&70).unwrap();
     assert_eq!(burning.health, 77.0);
     assert_eq!(burning.status_effect, 1);
@@ -8241,8 +8387,16 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         .lock()
         .rand
         .set_seed(1111);
+    // Request plasma explicitly through the compatibility API. An idle
+    // move command would keep both weapons silent around this ally.
     for _ in 0..8 {
-        assert!(simulate_allied_units(&world, &connections, 1.0));
+        let source = world.enemies.get(&84).unwrap().clone();
+        assert!(simulate_allied_oxynoe_repair(
+            &world,
+            &connections,
+            &source,
+            1.0
+        ));
     }
     // Alternating plasma mounts fire once each during this window.
     assert_eq!(
@@ -8641,8 +8795,8 @@ fn navanax_suppression_blocks_allied_healing() {
         building_commands: DashMap::new(),
         unit_orders: DashMap::new(),
         next_player_unit_id: AtomicI32::new(2_500_000),
-        next_enemy_id: AtomicI32::new(3_000_100),
-        unit_group_order: parking_lot::Mutex::new(Vec::new()),
+        next_enemy_id: AtomicI32::new(3_000_100).into(),
+        unit_group_order: Default::default(),
         strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
@@ -8668,9 +8822,6 @@ fn navanax_suppression_blocks_allied_healing() {
         logic_flags: DashMap::new(),
         logic_executors: DashMap::new(),
         logic_display_commands: DashMap::new(),
-        base_drill_progress: DashMap::new(),
-        base_factory_progress: DashMap::new(),
-        base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
             crate::network::units::WaveRules {
@@ -8717,11 +8868,14 @@ fn navanax_suppression_blocks_allied_healing() {
         missile_retarget: 0.0,
         missile_target: None,
         missile_shooter: None,
+        missile_intent: None,
         navanax_emp_reload: [0.0; 2],
         navanax_emp_side: [false; 2],
         navanax_lasers: Default::default(),
         missile_source_position: None,
         missile_source_generation: None,
+        spawned_by_core: false,
+        missile_clock: None,
         missile_time: 0.0,
         status_agg: None,
         mech_base_rotation: None,
@@ -8729,6 +8883,7 @@ fn navanax_suppression_blocks_allied_healing() {
         ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
+        restored_activity: None,
         stored_order: None,
     };
     let suppressible = |position: i32, block: i16, team: u8, health: f32| {
@@ -8825,8 +8980,8 @@ fn emp_bullet_heals_boosts_and_strikes_power_buildings() {
         building_commands: DashMap::new(),
         unit_orders: DashMap::new(),
         next_player_unit_id: AtomicI32::new(2_500_000),
-        next_enemy_id: AtomicI32::new(3_000_100),
-        unit_group_order: parking_lot::Mutex::new(Vec::new()),
+        next_enemy_id: AtomicI32::new(3_000_100).into(),
+        unit_group_order: Default::default(),
         strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
@@ -8852,9 +9007,6 @@ fn emp_bullet_heals_boosts_and_strikes_power_buildings() {
         logic_flags: DashMap::new(),
         logic_executors: DashMap::new(),
         logic_display_commands: DashMap::new(),
-        base_drill_progress: DashMap::new(),
-        base_factory_progress: DashMap::new(),
-        base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
             crate::network::units::WaveRules {
@@ -8987,8 +9139,8 @@ fn ground_enemies_damage_and_remove_route_buildings() {
         building_commands: DashMap::new(),
         unit_orders: DashMap::new(),
         next_player_unit_id: AtomicI32::new(2_500_000),
-        next_enemy_id: AtomicI32::new(3_000_100),
-        unit_group_order: parking_lot::Mutex::new(Vec::new()),
+        next_enemy_id: AtomicI32::new(3_000_100).into(),
+        unit_group_order: Default::default(),
         strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
@@ -9014,9 +9166,6 @@ fn ground_enemies_damage_and_remove_route_buildings() {
         logic_flags: DashMap::new(),
         logic_executors: DashMap::new(),
         logic_display_commands: DashMap::new(),
-        base_drill_progress: DashMap::new(),
-        base_factory_progress: DashMap::new(),
-        base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
             crate::network::units::WaveRules {
@@ -9127,11 +9276,14 @@ fn ground_enemies_damage_and_remove_route_buildings() {
             missile_retarget: 0.0,
             missile_target: None,
             missile_shooter: None,
+            missile_intent: None,
             navanax_emp_reload: [0.0; 2],
             navanax_emp_side: [false; 2],
             navanax_lasers: Default::default(),
             missile_source_position: None,
             missile_source_generation: None,
+            spawned_by_core: false,
+            missile_clock: None,
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
@@ -9139,6 +9291,7 @@ fn ground_enemies_damage_and_remove_route_buildings() {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         },
     );
@@ -9427,8 +9580,8 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
         building_commands: DashMap::new(),
         unit_orders: DashMap::new(),
         next_player_unit_id: AtomicI32::new(2_500_000),
-        next_enemy_id: AtomicI32::new(3_000_001),
-        unit_group_order: parking_lot::Mutex::new(Vec::new()),
+        next_enemy_id: AtomicI32::new(3_000_001).into(),
+        unit_group_order: Default::default(),
         strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
@@ -9454,9 +9607,6 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
         logic_flags: DashMap::new(),
         logic_executors: DashMap::new(),
         logic_display_commands: DashMap::new(),
-        base_drill_progress: DashMap::new(),
-        base_factory_progress: DashMap::new(),
-        base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
             crate::network::units::WaveRules {
@@ -9556,11 +9706,14 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
             missile_retarget: 0.0,
             missile_target: None,
             missile_shooter: None,
+            missile_intent: None,
             navanax_emp_reload: [0.0; 2],
             navanax_emp_side: [false; 2],
             navanax_lasers: Default::default(),
             missile_source_position: None,
             missile_source_generation: None,
+            spawned_by_core: false,
+            missile_clock: None,
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
@@ -9568,6 +9721,7 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         },
     );
@@ -9694,13 +9848,8 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
     assert!(lightning_count > 1);
     simulate_projectiles(&world, &connections, 1.0);
     assert_eq!(world.enemies.get(&enemy_id).unwrap().health, 88.0);
-    for _ in 0..lightning_count {
-        let frame = packet_rx.try_recv().unwrap();
-        assert_eq!(
-            read_packet(std::io::Cursor::new(&frame[2..])).unwrap()[0],
-            CREATE_BULLET_PACKET_ID
-        );
-    }
+    // The initialized arc produced both the parent and its segments.
+    // A standalone CreateBullet packet would repeat them on the client.
     assert!(packet_rx.try_recv().is_err());
     world.projectiles.clear();
 
@@ -9808,10 +9957,7 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
         world.enemies.get(&enemy_id).unwrap().health,
         5_000.0 - 49.0 * 78.0
     );
-    assert_eq!(
-        read_packet(std::io::Cursor::new(&packet_rx.try_recv().unwrap()[2..])).unwrap()[0],
-        CREATE_BULLET_PACKET_ID
-    );
+    // Continuous beams are reconstructed from their firing turret too.
     assert!(packet_rx.try_recv().is_err());
     cool();
     cancel_transient_world_actions(&world);
@@ -9851,8 +9997,8 @@ fn logistics_and_alpha_weapon_are_authoritative() {
         building_commands: DashMap::new(),
         unit_orders: DashMap::new(),
         next_player_unit_id: AtomicI32::new(2_500_000),
-        next_enemy_id: AtomicI32::new(3_000_000),
-        unit_group_order: parking_lot::Mutex::new(Vec::new()),
+        next_enemy_id: AtomicI32::new(3_000_000).into(),
+        unit_group_order: Default::default(),
         strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
@@ -9878,9 +10024,6 @@ fn logistics_and_alpha_weapon_are_authoritative() {
         logic_flags: DashMap::new(),
         logic_executors: DashMap::new(),
         logic_display_commands: DashMap::new(),
-        base_drill_progress: DashMap::new(),
-        base_factory_progress: DashMap::new(),
-        base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
             crate::network::units::WaveRules {
@@ -10010,7 +10153,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             unit_type: 0,
             entity_class: 4,
             team: 2,
-            x: SPAWN_X as f32 * 8.0,
+            x: SPAWN_X as f32 * 8.0 - 24.,
             y: SPAWN_Y as f32 * 8.0,
             rotation: 0.0,
             health: 150.0,
@@ -10039,11 +10182,14 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             missile_retarget: 0.0,
             missile_target: None,
             missile_shooter: None,
+            missile_intent: None,
             navanax_emp_reload: [0.0; 2],
             navanax_emp_side: [false; 2],
             navanax_lasers: Default::default(),
             missile_source_position: None,
             missile_source_generation: None,
+            spawned_by_core: false,
+            missile_clock: None,
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
@@ -10051,12 +10197,13 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         },
     );
     wave_launches(&world, &DashMap::new(), 26);
     assert_eq!(world.projectiles.len(), 2);
-    simulate_projectiles(&world, &DashMap::new(), 0.0);
+    assert!(fly_projectiles(&world, &DashMap::new(), 10));
     assert!(state.game_over.load(Ordering::Relaxed));
     world.enemies.remove(&3_000_001);
 
@@ -10369,6 +10516,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     // on tick 18 and the first bolt launches one update later.
     for _ in 0..18 {
         simulate_mass_drivers(&world, 1., &driver_power);
+        simulate_projectiles(&world, &crate::network::outbound::NOOP, 1.);
     }
     assert_eq!(
         inventory_total(&world.tiles.get(&driver_source).unwrap().inventory),
@@ -10376,21 +10524,22 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     );
     assert_eq!(
         world
-            .tiles
-            .get(&driver_target)
-            .unwrap()
-            .mass_driver_incoming
-            .len(),
+            .projectiles
+            .iter()
+            .filter(|p| p.bullet_id == 112)
+            .count(),
         1
     );
     for _ in 0..11 {
         simulate_mass_drivers(&world, 1., &driver_power);
+        simulate_projectiles(&world, &crate::network::outbound::NOOP, 1.);
     }
     assert_eq!(
         inventory_total(&world.tiles.get(&driver_target).unwrap().inventory),
         0
     );
     simulate_mass_drivers(&world, 1.0, &driver_power);
+    simulate_projectiles(&world, &crate::network::outbound::NOOP, 1.);
     assert_eq!(
         inventory_count(&world.tiles.get(&driver_target).unwrap().inventory, 0),
         12
@@ -10416,6 +10565,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     }
     for _ in 0..39 {
         simulate_mass_drivers(&world, 1., &driver_power);
+        simulate_projectiles(&world, &crate::network::outbound::NOOP, 1.);
     }
     assert_eq!(
         world.tiles.get(&driver_target).unwrap().mass_driver_waiting,
@@ -10423,12 +10573,10 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     );
     assert_eq!(
         world
-            .tiles
-            .get(&driver_target)
-            .unwrap()
-            .mass_driver_incoming
-            .first()
-            .map(|cargo| cargo.0),
+            .projectiles
+            .iter()
+            .find(|p| p.bullet_id == 112)
+            .and_then(|p| p.source_position),
         Some(queued_source_a)
     );
     assert_eq!(
@@ -10472,11 +10620,14 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             missile_retarget: 0.0,
             missile_target: None,
             missile_shooter: None,
+            missile_intent: None,
             navanax_emp_reload: [0.0; 2],
             navanax_emp_side: [false; 2],
             navanax_lasers: Default::default(),
             missile_source_position: None,
             missile_source_generation: None,
+            spawned_by_core: false,
+            missile_clock: None,
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
@@ -10484,6 +10635,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         },
     );
@@ -10531,7 +10683,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     while let Ok(frame) = death_rx.try_recv() {
         packet_ids.push(read_packet(std::io::Cursor::new(&frame[2..])).unwrap()[0]);
     }
-    assert!(packet_ids.contains(&CREATE_BULLET_PACKET_ID));
+    assert!(!packet_ids.contains(&CREATE_BULLET_PACKET_ID));
     assert!(packet_ids.contains(&UNIT_DEATH_PACKET_ID));
 
     world.enemies.insert(
@@ -10570,11 +10722,14 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             missile_retarget: 0.0,
             missile_target: None,
             missile_shooter: None,
+            missile_intent: None,
             navanax_emp_reload: [0.0; 2],
             navanax_emp_side: [false; 2],
             navanax_lasers: Default::default(),
             missile_source_position: None,
             missile_source_generation: None,
+            spawned_by_core: false,
+            missile_clock: None,
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
@@ -10582,6 +10737,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         },
     );
@@ -11008,11 +11164,14 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             missile_retarget: 0.0,
             missile_target: None,
             missile_shooter: None,
+            missile_intent: None,
             navanax_emp_reload: [0.0; 2],
             navanax_emp_side: [false; 2],
             navanax_lasers: Default::default(),
             missile_source_position: None,
             missile_source_generation: None,
+            spawned_by_core: false,
+            missile_clock: None,
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
@@ -11020,6 +11179,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         },
     );
@@ -11593,7 +11753,6 @@ fn aim_repair(world: &DynamicWorld, unit_id: i32, position: i32) -> bool {
     u.rotation = crate::game::arc_angle(aim.0 - u.x, aim.1 - u.y);
     crate::network::combat::mounts::repair::update(
         world,
-        &DashMap::new(),
         &u,
         Some(crate::state::weapons::Command {
             aim,
@@ -11845,8 +12004,8 @@ fn legacy_weapons_test_world() -> (DynamicWorld, DashMap<i32, PendingConnection>
         building_commands: DashMap::new(),
         unit_orders: DashMap::new(),
         next_player_unit_id: AtomicI32::new(2_500_000),
-        next_enemy_id: AtomicI32::new(3_000_100),
-        unit_group_order: parking_lot::Mutex::new(Vec::new()),
+        next_enemy_id: AtomicI32::new(3_000_100).into(),
+        unit_group_order: Default::default(),
         strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
@@ -11872,9 +12031,6 @@ fn legacy_weapons_test_world() -> (DynamicWorld, DashMap<i32, PendingConnection>
         logic_flags: DashMap::new(),
         logic_executors: DashMap::new(),
         logic_display_commands: DashMap::new(),
-        base_drill_progress: DashMap::new(),
-        base_factory_progress: DashMap::new(),
-        base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
             crate::network::units::WaveRules {
@@ -11923,11 +12079,14 @@ fn legacy_weapons_make_enemy(id: i32, spec: EnemySpec, x: f32, y: f32, health: f
         missile_retarget: 0.0,
         missile_target: None,
         missile_shooter: None,
+        missile_intent: None,
         navanax_emp_reload: [0.0; 2],
         navanax_emp_side: [false; 2],
         navanax_lasers: Default::default(),
         missile_source_position: None,
         missile_source_generation: None,
+        spawned_by_core: false,
+        missile_clock: None,
         missile_time: 0.0,
         status_agg: None,
         mech_base_rotation: None,
@@ -11935,6 +12094,7 @@ fn legacy_weapons_make_enemy(id: i32, spec: EnemySpec, x: f32, y: f32, health: f
         ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
+        restored_activity: None,
         stored_order: None,
     }
 }
@@ -12321,7 +12481,7 @@ fn weapon_mount_counts_match_v1605_jar() {
 }
 
 #[test]
-fn core_destruction_emits_game_over_call_packet_48_team_2() {
+fn core_destruction_emits_update_game_over_call_packet_167_team_2() {
     let (world, connections, core_x, core_y) = legacy_weapons_test_world();
     let (packet_tx, mut packet_rx) = tokio::sync::mpsc::channel(OUTBOUND_QUEUE_CAPACITY);
     connections.insert(
@@ -12345,7 +12505,7 @@ fn core_destruction_emits_game_over_call_packet_48_team_2() {
     *world.game_state.core_health.write() = 9.0;
     world.enemies.insert(
         3_000_200,
-        legacy_weapons_make_enemy(3_000_200, DAGGER, core_x, core_y, DAGGER.health),
+        legacy_weapons_make_enemy(3_000_200, DAGGER, core_x - 24., core_y, DAGGER.health),
     );
     assert!(!world.game_state.game_over.load(Ordering::Relaxed));
 
@@ -12353,17 +12513,17 @@ fn core_destruction_emits_game_over_call_packet_48_team_2() {
     // Both sides of the alternating pair fire over a full reload cycle.
     wave_launches(&world, &connections, 26);
     assert_eq!(world.projectiles.len(), 2);
-    assert!(simulate_projectiles(&world, &connections, 0.0));
+    assert!(fly_projectiles(&world, &connections, 10));
 
     assert!(world.game_state.game_over.load(Ordering::Relaxed));
     assert!(world.persistence_dirty.load(Ordering::Relaxed));
 
-    // The broadcast must contain exactly one GameOverCallPacket (48) with
+    // The broadcast must contain exactly one UpdateGameOverCallPacket (167) with
     // payload `b team` = 2 (waveTeam / crux, the enemy in survival).
     let mut game_over_frames = Vec::new();
     while let Ok(frame) = packet_rx.try_recv() {
         let packet = read_packet(std::io::Cursor::new(&frame[2..])).unwrap();
-        if packet[0] == GAME_OVER_PACKET_ID {
+        if packet[0] == UPDATE_GAME_OVER_PACKET_ID {
             game_over_frames.push(packet);
         }
     }
@@ -12389,7 +12549,7 @@ fn core_destruction_emits_game_over_call_packet_48_team_2() {
     assert!(
         extra.iter().all(|frame| {
             read_packet(std::io::Cursor::new(&frame[2..]))
-                .map(|packet| packet[0] != GAME_OVER_PACKET_ID)
+                .map(|packet| packet[0] != UPDATE_GAME_OVER_PACKET_ID)
                 .unwrap_or(true)
         }),
         "no duplicate GameOverCallPacket after the core is already dead"
@@ -12539,7 +12699,7 @@ fn enemy_splash_core_destruction_also_emits_game_over_call_packet() {
     let mut game_over_frames = Vec::new();
     while let Ok(frame) = packet_rx.try_recv() {
         let packet = read_packet(std::io::Cursor::new(&frame[2..])).unwrap();
-        if packet[0] == GAME_OVER_PACKET_ID {
+        if packet[0] == UPDATE_GAME_OVER_PACKET_ID {
             game_over_frames.push(packet);
         }
     }
@@ -13153,11 +13313,14 @@ fn unit_control_requires_friendly_alive_ai_unit_and_possession_rule() {
         missile_retarget: 0.0,
         missile_target: None,
         missile_shooter: None,
+        missile_intent: None,
         navanax_emp_reload: [0.0; 2],
         navanax_emp_side: [false; 2],
         navanax_lasers: Default::default(),
         missile_source_position: None,
         missile_source_generation: None,
+        spawned_by_core: false,
+        missile_clock: None,
         missile_time: 0.0,
         status_agg: None,
         mech_base_rotation: None,
@@ -13165,6 +13328,7 @@ fn unit_control_requires_friendly_alive_ai_unit_and_possession_rule() {
         ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
+        restored_activity: None,
         stored_order: None,
     };
     world.enemies.insert(ally.id, ally);
@@ -13213,8 +13377,8 @@ fn unit_control_requires_friendly_alive_ai_unit_and_possession_rule() {
         combat.dead = true;
     }
     assert!(
-        !unit_control_allowed(&world, &admin, &team5, 2, 3_000_042),
-        "dead players cannot control units"
+        unit_control_allowed(&world, &admin, &team5, 2, 3_000_042),
+        "a waiting player can take an available allied unit"
     );
     if let Some(mut combat) = world.players.get_mut(&team5.unit_id) {
         combat.dead = false;
@@ -13284,28 +13448,18 @@ fn unit_control_requires_friendly_alive_ai_unit_and_possession_rule() {
         turret_position
     ));
 
-    // BuildingControlSelect back to a friendly core requires the player unit
-    // (BlockUnit possession cannot core-respawn per official canControlSelect).
+    // A turret with a player controller is a player unit for CoreBuild.
+    // The team and the presence of the old building still matter.
     let core_position = (61 << 16) | 100;
     let mut core = erekir_like_tile(core_position, 339);
     core.team = 5;
     world.tiles.insert(core_position, core);
-    assert!(!building_control_select_allowed(
-        &world,
-        &team5,
-        core_position
-    ));
+    assert!(can_select_core(&world, &team5, core_position));
+    world.tiles.remove(&turret_position);
+    assert!(!can_select_core(&world, &team5, core_position));
     team5.controlled_unit = ControlledUnit::Core;
-    assert!(building_control_select_allowed(
-        &world,
-        &team5,
-        core_position
-    ));
-    assert!(!building_control_select_allowed(
-        &world,
-        &team1,
-        core_position
-    ));
+    assert!(can_select_core(&world, &team5, core_position));
+    assert!(!can_select_core(&world, &team1, core_position));
     let frame =
         encode_unit_building_control_select_frame(&team5, team5.controlled_unit, core_position)
             .unwrap();
@@ -13784,6 +13938,7 @@ fn pvp_command_authority_is_scoped_to_authenticated_actor_team() {
     // a request.
     let (world, _connections, _, _) = legacy_weapons_test_world();
     *world.game_state.mode.write() = GameMode::Pvp;
+    world.wave_rules.write().pvp = true;
 
     let combat = |id: i32, team: u8| PlayerCombatState {
         core_kind: None,
@@ -14179,68 +14334,6 @@ fn constructions_advance_only_while_builder_active() {
 }
 
 #[test]
-fn attack_mode_adds_enemy_cores_as_spawn_points() {
-    // SOL-006: in Attack the crux (team 2) cores are additional wave
-    // spawn points (official WaveSpawner).
-    let mut spawns = vec![(10, 10), (11, 10)];
-    let buildings = [
-        crate::engine::world_stream::NetworkBuilding {
-            modifiers: Default::default(),
-            revision: 0,
-            position: (40 << 16) | 100,
-            block: 341,
-            health: 6000.0,
-            rotation: 0,
-            team: 1,
-            inventory: Vec::new(),
-            power_links: Vec::new(),
-            power_status: 0.0,
-            liquids: Vec::new(),
-            enabled: true,
-            extra_data: Vec::new(),
-        },
-        crate::engine::world_stream::NetworkBuilding {
-            modifiers: Default::default(),
-            revision: 0,
-            position: (160 << 16) | 100,
-            block: 341,
-            health: 6000.0,
-            rotation: 0,
-            team: 2,
-            inventory: Vec::new(),
-            power_links: Vec::new(),
-            power_status: 0.0,
-            liquids: Vec::new(),
-            enabled: true,
-            extra_data: Vec::new(),
-        },
-        crate::engine::world_stream::NetworkBuilding {
-            modifiers: Default::default(),
-            revision: 0,
-            position: (90 << 16) | 100,
-            block: 350, // not a core
-            health: 500.0,
-            rotation: 0,
-            team: 2,
-            inventory: Vec::new(),
-            power_links: Vec::new(),
-            power_status: 0.0,
-            liquids: Vec::new(),
-            enabled: true,
-            extra_data: Vec::new(),
-        },
-    ];
-    extend_attack_spawns(&mut spawns, &buildings);
-    assert!(spawns.contains(&(160, 100)), "enemy core added");
-    assert!(!spawns.contains(&(40, 100)), "player core not added");
-    assert!(!spawns.contains(&(90, 100)), "non-core not added");
-    assert_eq!(spawns.len(), 3);
-    // Idempotent.
-    extend_attack_spawns(&mut spawns, &buildings);
-    assert_eq!(spawns.len(), 3);
-}
-
-#[test]
 fn attack_mode_suppresses_wave_count_victory_and_uses_last_team_standing() {
     let (world, connections, core_x, core_y) = legacy_weapons_test_world();
     world
@@ -14349,7 +14442,7 @@ fn simulation_delta_from_elapsed_matches_official_frame_delta() {
 }
 
 #[test]
-fn pvp_assign_team_alternates_sharded_blue() {
+fn pvp_assign_team_balances_confirmed_players_on_live_cores() {
     let (world, _connections, _, _) = legacy_weapons_test_world();
     // Register the teams the map actually owns (SOL-004): sharded (1),
     // blue (5) and a third core team (7) for the dynamic pool.
@@ -14389,29 +14482,30 @@ fn pvp_assign_team_alternates_sharded_blue() {
     // Non-PvP modes always use the rules default team (sharded).
     assert_eq!(assign_team_for_join(&world, "p1", 1), 1);
 
-    *world.game_state.mode.write() = GameMode::Pvp;
-    // With three registered cores the pool is [1, 5, 7]: players
-    // round-robin to the least populated team (ties -> lowest id).
-    assert_eq!(assign_team_for_join(&world, "p1", 1), 1);
-    world.players.insert(2_000_001, player(1, 1));
-    assert_eq!(assign_team_for_join(&world, "p2", 1), 5);
-    world.players.insert(2_000_002, player(2, 5));
-    assert_eq!(assign_team_for_join(&world, "p3", 1), 7);
-    world.players.insert(2_000_003, player(3, 7));
-    // All at count 1: the tie-break picks the lowest team id (sharded).
-    assert_eq!(assign_team_for_join(&world, "p4", 1), 1);
-    world.players.insert(2_000_004, player(4, 1));
-    // Counts 1:2, 5:1, 7:1 -> blue.
-    assert_eq!(assign_team_for_join(&world, "p5", 1), 5);
-    world.players.insert(2_000_005, player(5, 5));
-    // Counts 1:2, 5:2, 7:1 -> team 7.
-    assert_eq!(assign_team_for_join(&world, "p6", 1), 7);
-    // A dead core team leaves the pool: destroying team 5's core shrinks
-    // it to [1, 7]; the next player goes to the least populated (7:2,
-    // 1:2 -> tie -> lowest id 1).
-    world.cores.get_mut(&5).unwrap().health = 0.0;
-    world.players.insert(2_000_006, player(6, 7));
-    assert_eq!(assign_team_for_join(&world, "p7", 1), 1);
+    world.wave_rules.write().pvp = true;
+    let confirm = |id, team| {
+        let profile = player(id, team);
+        let mut session = self::player();
+        session.unit_id = profile.unit_id;
+        session.id = profile.player_id;
+        session.uuid = profile.uuid.clone();
+        world.players.insert(profile.unit_id, profile);
+        world.player_sessions.insert(session.unit_id, session);
+    };
+    for round in 0..2 {
+        let mut seen = std::collections::HashSet::new();
+        for slot in 1..=3 {
+            let team = assign_team_for_join(&world, "next", 1);
+            assert!(matches!(team, 1 | 5 | 7) && seen.insert(team));
+            confirm(round * 3 + slot, team);
+        }
+        assert_eq!(seen.len(), 3);
+    }
+    // A dead core leaves the pool. One more player on sharded makes
+    // team 7 the unique least populated team.
+    world.cores.get_mut(&5).unwrap().health = 0.;
+    confirm(7, 1);
+    assert_eq!(assign_team_for_join(&world, "next", 1), 7);
     // Team names parse like Team.get(id) in the official server.
     assert_eq!(parse_team_id("blue"), Some(5));
     assert_eq!(parse_team_id("sharded"), Some(1));
@@ -14423,6 +14517,7 @@ fn pvp_assign_team_alternates_sharded_blue() {
 fn pvp_two_joins_get_distinct_teams_when_two_cores() {
     let (world, _, _, _) = legacy_weapons_test_world();
     *world.game_state.mode.write() = GameMode::Pvp;
+    world.wave_rules.write().pvp = true;
     for (team, pos) in [(1u8, (30 << 16) | 30), (5u8, (40 << 16) | 40)] {
         world.cores.insert(
             team,
@@ -14456,6 +14551,11 @@ fn pvp_two_joins_get_distinct_teams_when_two_cores() {
             team: first,
         },
     );
+    let mut active = player();
+    active.unit_id = 2_000_100;
+    active.id = 1_000_100;
+    active.uuid = "join-a".into();
+    world.player_sessions.insert(active.unit_id, active);
     let second = assign_team_for_join(&world, "join-b", 1);
     assert_ne!(
         first, second,
@@ -14468,6 +14568,7 @@ fn pvp_two_joins_get_distinct_teams_when_two_cores() {
 fn pvp_state_snapshot_core_data_lists_every_core_team() {
     let (world, _, _, _) = legacy_weapons_test_world();
     *world.game_state.mode.write() = GameMode::Pvp;
+    world.wave_rules.write().pvp = true;
     for (team, pos) in [(1u8, (30 << 16) | 30), (5u8, (40 << 16) | 40)] {
         world.cores.insert(
             team,
@@ -14622,7 +14723,17 @@ fn survival_keeps_sharded_vs_crux() {
     assert_eq!(assign_team_for_join(&world, "surv", 1), 1);
     assert_eq!(world.wave_rules.read().default_team, 1);
     assert_eq!(world.wave_rules.read().wave_team, 2);
-    assert_eq!(spawn_enemy_units(&world, 0, 1, Some(12), Some(12)), 1);
+    assert_eq!(
+        spawn_enemy_units(
+            &world,
+            &crate::network::outbound::NOOP,
+            0,
+            1,
+            Some(12),
+            Some(12)
+        ),
+        1
+    );
     let enemy = world.enemies.iter().next().unwrap();
     assert_eq!(enemy.team, 2);
     drop(enemy);
@@ -14793,6 +14904,22 @@ fn pvp_projectiles_damage_players_of_other_teams_only() {
 fn pvp_auto_pause_waits_for_two_teams() {
     let (world, _connections, _, _) = legacy_weapons_test_world();
     *world.game_state.mode.write() = GameMode::Pvp;
+    world.wave_rules.write().pvp = true;
+    for team in [1, 5] {
+        world.cores.insert(
+            team,
+            TeamCore {
+                position: i32::from(team) << 16,
+                block: 341,
+                health: 6000.,
+                max_health: 6000.,
+            },
+        );
+    }
+    let session = |unit_id| SessionPlayer {
+        unit_id,
+        ..player()
+    };
     let player = |id: i32, team: u8| PlayerCombatState {
         core_kind: None,
         flag: 0.,
@@ -14817,8 +14944,30 @@ fn pvp_auto_pause_waits_for_two_teams() {
     update_pvp_auto_pause(&world);
     assert!(world.game_state.is_paused.load(Ordering::Relaxed));
     assert!(world.game_state.pvp_auto_paused.load(Ordering::Relaxed));
-    // A second team joins: the game resumes automatically.
+    world.player_sessions.insert(2_000_020, session(2_000_020));
+    // Pending players and confirmed players on inactive teams do not count.
     world.players.insert(2_000_021, player(21, 5));
+    update_pvp_auto_pause(&world);
+    assert!(world.game_state.is_paused.load(Ordering::Relaxed));
+    world.player_sessions.insert(2_000_021, session(2_000_021));
+    world.players.get_mut(&2_000_021).unwrap().team = 99;
+    update_pvp_auto_pause(&world);
+    assert!(world.game_state.is_paused.load(Ordering::Relaxed));
+    world.players.get_mut(&2_000_021).unwrap().team = 5;
+    for enabled in [false, true] {
+        let mut rules = world.wave_rules.write();
+        rules
+            .set_global_rule("pvpAutoPause", &serde_json::json!(enabled))
+            .unwrap();
+        rules.publish_settings(&world.game_state);
+        drop(rules);
+        update_pvp_auto_pause(&world);
+        assert_eq!(world.game_state.is_paused.load(Ordering::Relaxed), !enabled);
+        assert_eq!(
+            world.game_state.pvp_auto_paused.load(Ordering::Relaxed),
+            !enabled
+        );
+    }
     update_pvp_auto_pause(&world);
     assert!(!world.game_state.is_paused.load(Ordering::Relaxed));
     assert!(!world.game_state.pvp_auto_paused.load(Ordering::Relaxed));
@@ -14838,6 +14987,7 @@ fn attack_victory_when_last_enemy_core_falls() {
     // VICTORY for the player (winner 1), not a defeat (winner 2).
     let (world, connections, _, _) = legacy_weapons_test_world();
     *world.game_state.mode.write() = GameMode::Attack;
+    world.wave_rules.write().attack_mode = true;
     world.cores.insert(
         2,
         TeamCore {
@@ -14870,7 +15020,7 @@ fn attack_victory_when_last_enemy_core_falls() {
     let mut frames = Vec::new();
     while let Ok(frame) = packet_rx.try_recv() {
         let packet = read_packet(std::io::Cursor::new(&frame[2..])).unwrap();
-        if packet[0] == GAME_OVER_PACKET_ID {
+        if packet[0] == UPDATE_GAME_OVER_PACKET_ID {
             frames.push(packet);
         }
     }
@@ -14878,6 +15028,7 @@ fn attack_victory_when_last_enemy_core_falls() {
     // The player core path still ends in defeat (winner = enemy 2).
     let (world2, connections2, _, _) = legacy_weapons_test_world();
     *world2.game_state.mode.write() = GameMode::Attack;
+    world2.wave_rules.write().attack_mode = true;
     let (packet_tx2, mut packet_rx2) = tokio::sync::mpsc::channel(OUTBOUND_QUEUE_CAPACITY);
     connections2.insert(
         1,
@@ -14901,7 +15052,7 @@ fn attack_victory_when_last_enemy_core_falls() {
     let mut frames2 = Vec::new();
     while let Ok(frame) = packet_rx2.try_recv() {
         let packet = read_packet(std::io::Cursor::new(&frame[2..])).unwrap();
-        if packet[0] == GAME_OVER_PACKET_ID {
+        if packet[0] == UPDATE_GAME_OVER_PACKET_ID {
             frames2.push(packet);
         }
     }
@@ -14935,22 +15086,22 @@ fn attack_mode_waves_destroy_player_core_and_game_over() {
     *world.game_state.core_health.write() = 9.0;
     world.enemies.insert(
         3_000_300,
-        legacy_weapons_make_enemy(3_000_300, DAGGER, core_x, core_y, DAGGER.health),
+        legacy_weapons_make_enemy(3_000_300, DAGGER, core_x - 24., core_y, DAGGER.health),
     );
     assert!(!world.game_state.game_over.load(Ordering::Relaxed));
     // Waves are active in attack mode: the dagger fires its bolt at the
     // core (core_world target) and the impact destroys it.
     wave_launches(&world, &connections, 26);
     assert_eq!(world.projectiles.len(), 2);
-    assert!(simulate_projectiles(&world, &connections, 0.0));
+    assert!(fly_projectiles(&world, &connections, 10));
     assert!(world.game_state.game_over.load(Ordering::Relaxed));
     assert!(world.persistence_dirty.load(Ordering::Relaxed));
-    // GameOverCallPacket (48) with winner = waveTeam (crux, 2): the last
+    // UpdateGameOverCallPacket (167) with winner = waveTeam (crux, 2): the last
     // team standing when the player core falls in attack mode.
     let mut game_over_frames = Vec::new();
     while let Ok(frame) = packet_rx.try_recv() {
         let packet = read_packet(std::io::Cursor::new(&frame[2..])).unwrap();
-        if packet[0] == GAME_OVER_PACKET_ID {
+        if packet[0] == UPDATE_GAME_OVER_PACKET_ID {
             game_over_frames.push(packet);
         }
     }
@@ -14962,6 +15113,7 @@ fn attack_mode_waves_destroy_player_core_and_game_over() {
 fn pvp_snapshots_carry_real_teams_not_fixed_sharded() {
     let (world, _connections, _, _) = legacy_weapons_test_world();
     *world.game_state.mode.write() = GameMode::Pvp;
+    world.wave_rules.write().pvp = true;
     let pcs = |id: i32, team: u8| PlayerCombatState {
         core_kind: None,
         flag: 0.,
@@ -15371,11 +15523,14 @@ fn legacy_units_allied_volleys_match_official_tables() {
         missile_retarget: 0.0,
         missile_target: None,
         missile_shooter: None,
+        missile_intent: None,
         navanax_emp_reload: [0.0; 2],
         navanax_emp_side: [false; 2],
         navanax_lasers: Default::default(),
         missile_source_position: None,
         missile_source_generation: None,
+        spawned_by_core: false,
+        missile_clock: None,
         missile_time: 0.0,
         status_agg: None,
         mech_base_rotation: None,
@@ -15383,6 +15538,7 @@ fn legacy_units_allied_volleys_match_official_tables() {
         ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
+        restored_activity: None,
         stored_order: None,
     };
     let count = |fire: &[AlliedWeaponFire], bullet_id: i16| {
@@ -15601,11 +15757,14 @@ fn legacy_heal_bolts_repair_allied_buildings_and_quad_splash_heals_allies() {
             missile_retarget: 0.0,
             missile_target: None,
             missile_shooter: None,
+            missile_intent: None,
             navanax_emp_reload: [0.0; 2],
             navanax_emp_side: [false; 2],
             navanax_lasers: Default::default(),
             missile_source_position: None,
             missile_source_generation: None,
+            spawned_by_core: false,
+            missile_clock: None,
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
@@ -15613,6 +15772,7 @@ fn legacy_heal_bolts_repair_allied_buildings_and_quad_splash_heals_allies() {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         },
     );
@@ -16643,8 +16803,8 @@ fn item_bridge_transfers_across_linked_endpoints() {
         building_commands: DashMap::new(),
         unit_orders: DashMap::new(),
         next_player_unit_id: AtomicI32::new(2_500_000),
-        next_enemy_id: AtomicI32::new(3_000_000),
-        unit_group_order: parking_lot::Mutex::new(Vec::new()),
+        next_enemy_id: AtomicI32::new(3_000_000).into(),
+        unit_group_order: Default::default(),
         strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
@@ -16670,9 +16830,6 @@ fn item_bridge_transfers_across_linked_endpoints() {
         logic_flags: DashMap::new(),
         logic_executors: DashMap::new(),
         logic_display_commands: DashMap::new(),
-        base_drill_progress: DashMap::new(),
-        base_factory_progress: DashMap::new(),
-        base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
             crate::network::units::WaveRules {
@@ -16992,9 +17149,7 @@ fn msav_cores_are_registered_per_team_from_frontier() {
     // (105,183), both core-shard (339) with 1100 HP — and
     // fresh_world_from_template must register one core per team.
     use crate::engine::world_stream::replace_map_from_msav;
-    let Some(frontier) = official_msav("frontier.msav") else {
-        return;
-    };
+    let frontier = official_msav("frontier.msav");
     let stream = replace_map_from_msav(include_bytes!("../../dummy_world.dat"), &frontier).unwrap();
     let state = GameState::new();
     state.start_hosting("frontier".into(), GameMode::Attack);
@@ -17148,6 +17303,8 @@ fn pvp_game_over_is_per_team_elimination() {
     // that team is the reported winner.
     let (world, connections, core_x, core_y) = legacy_weapons_test_world();
     *world.game_state.mode.write() = GameMode::Pvp;
+    world.wave_rules.write().attack_mode = true;
+    world.wave_rules.write().pvp = true;
     let team_core = |x: f32| TeamCore {
         position: ((x / 8.0) as i32) << 16 | ((core_y / 8.0) as i32),
         block: 339,
@@ -17228,14 +17385,14 @@ fn pvp_game_over_is_per_team_elimination() {
     let mut game_over_frames = Vec::new();
     while let Ok(frame) = packet_rx.try_recv() {
         let packet = read_packet(std::io::Cursor::new(&frame[2..])).unwrap();
-        if packet[0] == GAME_OVER_PACKET_ID {
+        if packet[0] == UPDATE_GAME_OVER_PACKET_ID {
             game_over_frames.push(packet);
         }
     }
     assert_eq!(
         game_over_frames.len(),
         1,
-        "exactly one GameOverCallPacket for the PvP elimination"
+        "exactly one UpdateGameOverCallPacket for the PvP elimination"
     );
     assert_eq!(
         &game_over_frames[0][1..],
@@ -17252,6 +17409,8 @@ fn pvp_projectiles_destroy_the_enemy_team_core() {
     // when it is the last one standing.
     let (world, connections, core_x, core_y) = legacy_weapons_test_world();
     *world.game_state.mode.write() = GameMode::Pvp;
+    world.wave_rules.write().attack_mode = true;
+    world.wave_rules.write().pvp = true;
     *world.game_state.core_health.write() = 50.0;
     world.cores.insert(
         1,
@@ -17390,7 +17549,7 @@ fn maps_without_cores_fall_back_to_the_single_core() {
     let mut game_over_frames = Vec::new();
     while let Ok(frame) = packet_rx.try_recv() {
         let packet = read_packet(std::io::Cursor::new(&frame[2..])).unwrap();
-        if packet[0] == GAME_OVER_PACKET_ID {
+        if packet[0] == UPDATE_GAME_OVER_PACKET_ID {
             game_over_frames.push(packet);
         }
     }
@@ -17474,7 +17633,7 @@ fn maps_without_cores_fall_back_to_the_single_core() {
     let mut frames2 = Vec::new();
     while let Ok(frame) = packet_rx2.try_recv() {
         let packet = read_packet(std::io::Cursor::new(&frame[2..])).unwrap();
-        if packet[0] == GAME_OVER_PACKET_ID {
+        if packet[0] == UPDATE_GAME_OVER_PACKET_ID {
             frames2.push(packet);
         }
     }
@@ -17597,6 +17756,7 @@ fn state_snapshot_core_data_emits_per_team_items_byte_exact() {
     // (`s present; s itemId; i amount` in ascending item order).
     let (world, _, _, _) = legacy_weapons_test_world();
     *world.game_state.mode.write() = GameMode::Pvp;
+    world.wave_rules.write().pvp = true;
     // Team 1 (legacy core_items): copper 100 + lead 25.
     world.game_state.core_items.write()[0] = 100;
     world.game_state.core_items.write()[1] = 25;
@@ -17702,6 +17862,8 @@ fn team_items_survive_a_save_and_load_round_trip() {
         crate::state::game_state::GameStats::bump_block(&mut stats.placed_block_count, 98);
         crate::state::game_state::GameStats::bump_block(&mut stats.placed_block_count, 99);
     }
+    state.extras.logic_random(12.);
+    let saved_words = state.extras.rand_seeds();
     persist_tiles(
         &path,
         &tiles,
@@ -17759,6 +17921,13 @@ fn team_items_survive_a_save_and_load_round_trip() {
     // The world apply path restores the per-team map.
     let world = legacy_weapons_test_world().0;
     *world.game_state.core_items.write() = loaded.core_items.clone().unwrap();
+    assert_eq!(loaded.logic_random, Some(saved_words));
+    apply_loaded_wave_rules(&world, &loaded);
+    assert_eq!(world.game_state.extras.rand_seeds(), saved_words);
+    assert_eq!(
+        state.extras.logic_random(-3.5),
+        world.game_state.extras.logic_random(-3.5)
+    );
     apply_loaded_team_items(&world, &loaded);
     assert_eq!(items_for_team(&world, 1)[0], 123);
     assert_eq!(items_for_team(&world, 5)[0], 456);
@@ -17775,12 +17944,14 @@ fn team_items_survive_a_save_and_load_round_trip() {
     legacy.remove("team_items");
     legacy.remove("simulation_time");
     legacy.remove("logic_flags");
+    legacy.remove("logic_random");
     legacy.remove("game_stats");
     legacy.insert("version".into(), serde_json::json!(10));
     std::fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
     let loaded_legacy = load_tiles(&path, None).unwrap();
     assert_eq!(loaded_legacy.core_items.as_ref().unwrap()[0], 123);
     assert!(loaded_legacy.team_items.is_empty());
+    assert!(loaded_legacy.logic_random.is_none());
     std::fs::remove_file(&path).unwrap();
 }
 #[test]
@@ -17848,6 +18019,7 @@ fn sol002_runtime_core_raises_cap_and_last_core_eliminates_team() {
 fn sol002_join_assignment_uses_only_active_core_teams() {
     let (world, _, _, _) = legacy_weapons_test_world();
     *world.game_state.mode.write() = GameMode::Pvp;
+    world.wave_rules.write().pvp = true;
     crate::network::world::register_team_core(
         &world,
         5,
@@ -18423,15 +18595,21 @@ fn e01_controller_not_team_selects_simulation_path() {
     ally.elevation = 1.0;
     world.enemies.insert(3_100_040, ally);
     let snapshot = world.enemies.get(&3_100_040).unwrap().clone();
+    assert_eq!(
+        crate::network::units::default_unit_authority(&world, &snapshot),
+        UnitAuthority::DefaultAi,
+        "team 5 defaults to FlyingAI when waves are on (Team.isAI)"
+    );
     assert!(
-        !crate::network::units::unit_uses_command_ai(Some(&world), &snapshot),
-        "team 5 is GroundAI when waves are on (Team.isAI)"
+        crate::network::units::unit_uses_command_ai(Some(&world), &snapshot),
+        "an explicit CommandAI overrides the team's default"
     );
     world.wave_rules.write().waves_enabled = false;
     let snapshot = world.enemies.get(&3_100_040).unwrap().clone();
-    assert!(
-        crate::network::units::unit_uses_command_ai(Some(&world), &snapshot),
-        "team 5 is CommandAI when waves are off"
+    assert_eq!(
+        crate::network::units::default_unit_authority(&world, &snapshot),
+        UnitAuthority::Command,
+        "team 5 defaults to CommandAI when waves are off"
     );
     world.wave_rules.write().waves_enabled = true;
 
@@ -19152,6 +19330,8 @@ fn p03_admin_request_decoders_match_desktop_158_layouts() {
     assert_eq!(decode_request_unit_payload(&unit).unwrap(), (2, 3_000_042));
     // SetPlayerTeamEditor: b team.
     assert_eq!(decode_set_player_team_editor(&[7]).unwrap(), 7);
+    assert!(decode_set_player_team_editor(&[7, 0]).is_err());
+    assert!(decode_set_player_team_editor(&[]).is_err());
     // ServerPacket: two strings; ServerBinary: string + bytes.
     let mut sp = Vec::new();
     sp.write_typeio_string(Some("type")).unwrap();
@@ -19196,6 +19376,55 @@ fn p03_admin_request_decoders_match_desktop_158_layouts() {
 }
 
 #[test]
+fn changing_maps_invalidates_the_outgoing_worlds_queued_writes() {
+    let (mut world, connections, _, _) = legacy_weapons_test_world();
+    let path = std::path::PathBuf::from(format!("target/round-saves-{}.json", std::process::id()));
+    world.save_path = path.clone();
+    let (tx, _rx) = tokio::sync::mpsc::channel(1);
+    let client = handshake_pending("127.0.0.1", tx, tokio::sync::mpsc::unbounded_channel().0);
+    *client.player_name.write() = Some("loading".into());
+    let reason = client.disconnect.subscribe();
+    connections.insert(9, client);
+    let queued = PersistJob::capture(&world, path.clone());
+    let store = WorldStore::new(world);
+    crate::network::wire::bootstrap::host_map(&store, &connections, "maze", "sandbox", None)
+        .unwrap();
+    assert!(
+        matches!(&*reason.borrow(), Some(KickReason::Custom(message)) if message.contains("switched maps"))
+    );
+    // Finish an old snapshot *after* the new map has already been committed.
+    let (reply, done) = tokio::sync::oneshot::channel();
+    PersistenceWorker::spawn().finish(queued, reply);
+    let result = done.blocking_recv().unwrap();
+    let restored = load_tiles(&path, Some((300, 300))).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(restored.map_name.as_deref(), Some("maze"));
+    assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Interrupted);
+}
+
+#[test]
+fn a_failed_first_save_leaves_the_old_round_and_players_intact() {
+    let (mut world, connections, _, _) = legacy_weapons_test_world();
+    // An existing directory can never be atomically replaced by a file.
+    world.save_path = std::path::PathBuf::from("target");
+    let store = WorldStore::new(world);
+    let old = store.load();
+    assert!(crate::network::wire::bootstrap::host_map(
+        &store,
+        &connections,
+        "maze",
+        "sandbox",
+        None
+    )
+    .is_err());
+    let live = store.load();
+    assert!(std::sync::Arc::ptr_eq(&live, &old));
+    assert_eq!(&*live.game_state.map_name.read(), "legacy-weapons");
+    assert_eq!(*live.game_state.mode.read(), GameMode::Survival);
+    assert_eq!(live.game_state.host_map_events.load(Ordering::Relaxed), 0);
+}
+
+#[test]
 fn persistence_worker_saves_snapshots_durably_and_orders_writes() {
     // P0-8: snapshot + worker keep I/O off the tick; the worker writes
     // the last submitted snapshot last, and the durable path fsyncs the
@@ -19224,8 +19453,15 @@ fn persistence_worker_saves_snapshots_durably_and_orders_writes() {
     // Durable sync write works and produces a loadable file.
     let bytes_written = persist_world_sync(&path, &saved).unwrap();
     assert!(bytes_written > 0);
-    let loaded = std::fs::read_to_string(&path).unwrap();
-    assert!(loaded.contains("\"map_name\": \"legacy-weapons\""));
+    let read_snapshot = || {
+        let bytes = std::fs::read(&path).unwrap();
+        let world: crate::network::world::PersistedWorld = serde_json::from_slice(&bytes).unwrap();
+        (bytes.len() as u64, world.map_name)
+    };
+    assert_eq!(
+        read_snapshot(),
+        (bytes_written, "legacy-weapons".to_owned())
+    );
     // The worker thread persists submitted jobs (last wins).
     let worker = PersistenceWorker::spawn();
     let mut second = saved.clone();
@@ -19241,10 +19477,7 @@ fn persistence_worker_saves_snapshots_durably_and_orders_writes() {
     // Wait for the worker to drain (bounded retry loop).
     let mut ok = false;
     for _ in 0..100 {
-        if std::fs::read_to_string(&path)
-            .map(|text| text.contains("legacy-weapons-2"))
-            .unwrap_or(false)
-        {
+        if read_snapshot().1 == "legacy-weapons-2" {
             ok = true;
             break;
         }
@@ -19861,24 +20094,26 @@ fn handshake_pending(
 
 #[test]
 fn p011_register_tcp_connection_id_is_nonzero_and_unique() {
-    let connections = DashMap::new();
+    let (world, _, _, _) = legacy_weapons_test_world();
+    let registrations = crate::network::wire::registration::Registrations::default();
+    let mut leases = Vec::new();
     let mut ids = Vec::new();
     for _ in 0..16 {
-        let id = allocate_connection_id(&connections);
+        let lease = registrations.reserve(&world).unwrap();
+        let id = lease.wire;
+        assert_eq!(registrations.wire_id(lease.slot), Some(id));
+        assert_eq!(registrations.with_slot(id, |n| n), Some(lease.slot));
+        assert_ne!(id, lease.slot);
         assert_ne!(id, 0, "RegisterTCP connectionID must not be 0");
         assert_ne!(id, -1);
-        assert!(!matches!(player_id_for_connection(id), 0 | -1));
-        assert!(!matches!(initial_unit_for_connection(id), 0 | -1));
+        assert!(!matches!(player_id_for_connection(lease.slot), 0 | -1));
+        assert!(!matches!(initial_unit_for_connection(lease.slot), 0 | -1));
         let frame = framework_registration(REGISTER_TCP, id);
         assert_eq!(&frame[..2], &(FRAMEWORK_PACKET_LEN as u16).to_be_bytes());
         assert_eq!(frame[2] as i8, FRAMEWORK_MESSAGE_ID);
         assert_eq!(frame[3], REGISTER_TCP);
         assert_eq!(&frame[4..8], &id.to_be_bytes());
-        let (tx, _) = tokio::sync::mpsc::channel(1);
-        connections.insert(
-            id,
-            handshake_pending("127.0.0.1", tx, tokio::sync::mpsc::unbounded_channel().0),
-        );
+        leases.push(lease);
         ids.push(id);
     }
     ids.sort();
@@ -20078,13 +20313,23 @@ fn p108_snapshot_cadence_packing_and_health_coalesce() {
         );
     }
 
-    let mut pending = std::collections::HashMap::new();
-    coalesce_build_health(&mut pending, 10, 90.0);
-    coalesce_build_health(&mut pending, 10, 70.0);
-    coalesce_build_health(&mut pending, 11, 50.0);
-    let updates = take_coalesced_build_health(&mut pending);
+    let (world, _, _, _) = legacy_weapons_test_world();
+    for (pos, hp) in [(10, 90.0), (10, 70.0), (11, 50.0)] {
+        world.tiles.insert(
+            pos,
+            DynamicTile {
+                position: pos,
+                block: 216,
+                health: hp,
+                team: 1,
+                ..Default::default()
+            },
+        );
+        world.strategy.health.mark_building(pos);
+    }
+    let updates = crate::network::buildings::health::take_updates(&world);
     assert_eq!(updates, vec![(10, 70.0), (11, 50.0)]);
-    assert!(pending.is_empty());
+    assert!(!world.strategy.health.has_changes());
     let frame = encode_build_health_update_frame(&updates).unwrap();
     let packet = crate::network::codec::read_tcp_packet(std::io::Cursor::new(&frame)).unwrap();
     assert_eq!(packet[0], BUILD_HEALTH_UPDATE_PACKET_ID);
@@ -20136,11 +20381,12 @@ fn p109_arcnet_keepalive_timeout_and_dos_gates() {
         Some((0x1122_3344, true))
     );
 
-    assert!(!connection_limit_blocks_accept(0, 100));
-    assert!(!connection_limit_blocks_accept(1, 0));
+    use crate::network::wire::registration::capacity_reached;
+    assert!(!capacity_reached(0, 100));
+    assert!(!capacity_reached(1, 0));
     assert!(
-        connection_limit_blocks_accept(1, 1),
-        "playerLimit=1 rejects a second ArcNet TCP accept before world stream"
+        capacity_reached(1, 1),
+        "playerLimit=1 closes a second connection at RegisterUDP before the world stream"
     );
 
     let admin = test_admin();
@@ -20216,6 +20462,7 @@ fn p1_strict_anticheat_limits_client_movement_by_elapsed_time() {
     actor.x = 0.0;
     actor.y = 0.0;
     let snapshot = ClientSnapshot {
+        viewport: [0.; 4],
         selection: Default::default(),
         snapshot_id: 1,
         unit_id: actor.unit_id,
@@ -20272,6 +20519,7 @@ fn p1_strict_anticheat_limits_client_movement_by_elapsed_time() {
     near.x = 0.0;
     near.y = 0.0;
     let near_snapshot = ClientSnapshot {
+        viewport: [0.; 4],
         selection: Default::default(),
         snapshot_id: 3,
         unit_id: near.unit_id,
@@ -20303,6 +20551,7 @@ fn p1_strict_anticheat_limits_client_movement_by_elapsed_time() {
     let mut dead = player();
     dead.x = 5.0;
     let dead_snapshot = ClientSnapshot {
+        viewport: [0.; 4],
         selection: Default::default(),
         snapshot_id: 2,
         unit_id: dead.unit_id,
@@ -20882,9 +21131,7 @@ fn non_solid_mass_builds_do_not_invalidate_navigation() {
 #[test]
 fn map_wave_rules_parse_from_ground_zero_msav() {
     use crate::engine::world_stream::{inspect_metadata, replace_map_from_msav};
-    let Some(msav) = official_msav("groundZero.msav") else {
-        return;
-    };
+    let msav = official_msav("groundZero.msav");
     let template = include_bytes!("../../dummy_world.dat");
     let replaced = replace_map_from_msav(template, &msav).unwrap();
     let metadata = inspect_metadata(&replaced).unwrap();
@@ -20941,9 +21188,7 @@ fn map_wave_rules_parse_from_ground_zero_msav() {
 #[test]
 fn map_wave_spawns_use_loaded_rules_not_maze_table() {
     use crate::engine::world_stream::{inspect_metadata, replace_map_from_msav};
-    let Some(msav) = official_msav("groundZero.msav") else {
-        return;
-    };
+    let msav = official_msav("groundZero.msav");
     let template = include_bytes!("../../dummy_world.dat");
     let replaced = replace_map_from_msav(template, &msav).unwrap();
     let metadata = inspect_metadata(&replaced).unwrap();
@@ -21094,9 +21339,7 @@ fn spawn_group_amount_respects_map_max_not_fixed_40() {
 #[test]
 fn spawn_wave_uses_loaded_map_groups_and_applies_effects() {
     use crate::engine::world_stream::replace_map_from_msav;
-    let Some(msav) = official_msav("groundZero.msav") else {
-        return;
-    };
+    let msav = official_msav("groundZero.msav");
     let template = include_bytes!("../../dummy_world.dat");
     let replaced = replace_map_from_msav(template, &msav).unwrap();
     let state = GameState::new();
@@ -21173,9 +21416,7 @@ fn spawn_wave_uses_loaded_map_groups_and_applies_effects() {
 #[test]
 fn wave_spacing_after_spawn_uses_map_value() {
     use crate::engine::world_stream::replace_map_from_msav;
-    let Some(msav) = official_msav("frozenForest.msav") else {
-        return;
-    };
+    let msav = official_msav("frozenForest.msav");
     let template = include_bytes!("../../dummy_world.dat");
     let replaced = replace_map_from_msav(template, &msav).unwrap();
     let state = GameState::new();
@@ -21258,8 +21499,8 @@ fn ulocate_ore_finds_overlay_with_official_158_content_ids() {
         building_commands: DashMap::new(),
         unit_orders: DashMap::new(),
         next_player_unit_id: AtomicI32::new(2_500_000),
-        next_enemy_id: AtomicI32::new(3_000_001),
-        unit_group_order: parking_lot::Mutex::new(Vec::new()),
+        next_enemy_id: AtomicI32::new(3_000_001).into(),
+        unit_group_order: Default::default(),
         strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
@@ -21285,9 +21526,6 @@ fn ulocate_ore_finds_overlay_with_official_158_content_ids() {
         logic_flags: DashMap::new(),
         logic_executors: DashMap::new(),
         logic_display_commands: DashMap::new(),
-        base_drill_progress: DashMap::new(),
-        base_factory_progress: DashMap::new(),
-        base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
             crate::network::units::WaveRules {
@@ -21470,8 +21708,8 @@ fn enemy_projectile_collides_with_building_in_flight() {
         building_commands: DashMap::new(),
         unit_orders: DashMap::new(),
         next_player_unit_id: AtomicI32::new(2_500_000),
-        next_enemy_id: AtomicI32::new(3_000_001),
-        unit_group_order: parking_lot::Mutex::new(Vec::new()),
+        next_enemy_id: AtomicI32::new(3_000_001).into(),
+        unit_group_order: Default::default(),
         strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
@@ -21497,9 +21735,6 @@ fn enemy_projectile_collides_with_building_in_flight() {
         logic_flags: DashMap::new(),
         logic_executors: DashMap::new(),
         logic_display_commands: DashMap::new(),
-        base_drill_progress: DashMap::new(),
-        base_factory_progress: DashMap::new(),
-        base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
             crate::network::units::WaveRules {
@@ -21644,9 +21879,7 @@ fn wave_rules_parse_gameplay_multipliers_from_json() {
 fn hot_host_template_populates_authoritative_building_tiles_and_modules() {
     let state = GameState::new();
     state.start_hosting("frontier".into(), GameMode::Survival);
-    let Some(frontier) = official_msav("frontier.msav") else {
-        return;
-    };
+    let frontier = official_msav("frontier.msav");
     let network = crate::engine::world_stream::replace_map_from_msav(
         include_bytes!("../../dummy_world.dat"),
         &frontier,
@@ -21807,6 +22040,11 @@ fn best_core_equal_size_equal_distance_preserves_registration_order() {
     );
 }
 
+fn can_select_core(world: &DynamicWorld, player: &SessionPlayer, position: i32) -> bool {
+    crate::network::wire::unit_control::select::candidate(world, player, position)
+        .is_some_and(|tile| tile.team == player_team(world, player) && is_core_block(tile.block))
+}
+
 #[test]
 fn building_control_select_when_possession_disabled_accepts_only_best_core() {
     let (mut world, _, _, _) = legacy_weapons_test_world();
@@ -21817,8 +22055,8 @@ fn building_control_select_when_possession_disabled_accepts_only_best_core() {
     let mut player = player();
     player.x = 400.0;
     player.y = 400.0;
-    assert!(building_control_select_allowed(&world, &player, foundation));
-    assert!(!building_control_select_allowed(&world, &player, shard));
+    assert!(can_select_core(&world, &player, foundation));
+    assert!(!can_select_core(&world, &player, shard));
 }
 
 #[test]
@@ -21831,14 +22069,8 @@ fn building_control_select_rejects_non_best_core() {
     let mut player = player();
     player.x = 13.0;
     player.y = 13.0;
-    assert!(!building_control_select_allowed(
-        &world, &player, near_shard
-    ));
-    assert!(building_control_select_allowed(
-        &world,
-        &player,
-        far_nucleus
-    ));
+    assert!(!can_select_core(&world, &player, near_shard));
+    assert!(can_select_core(&world, &player, far_nucleus));
 }
 
 #[test]
@@ -21856,14 +22088,14 @@ fn best_core_multi_core_regression() {
     )
     .unwrap();
     assert_eq!(best, acropolis);
-    assert!(building_control_select_allowed(&world, &player, acropolis));
-    assert!(!building_control_select_allowed(&world, &player, citadel));
+    assert!(can_select_core(&world, &player, acropolis));
+    assert!(!can_select_core(&world, &player, citadel));
     world.wave_rules.write().possession_allowed = true;
-    assert!(building_control_select_allowed(&world, &player, citadel));
+    assert!(can_select_core(&world, &player, citadel));
 }
 
 #[test]
-fn building_control_select_rejects_block_unit_core_respawn() {
+fn building_control_select_rejects_missing_block_unit_core_respawn() {
     let (mut world, _, _, _) = legacy_weapons_test_world();
     world.wave_rules.write().possession_allowed = true;
     let core_position = core_tile_at(&mut world, 1, 40, 40, 340);
@@ -21871,17 +22103,9 @@ fn building_control_select_rejects_block_unit_core_respawn() {
     player.x = 320.0;
     player.y = 320.0;
     player.controlled_unit = ControlledUnit::Building((50 << 16) | 100);
-    assert!(!building_control_select_allowed(
-        &world,
-        &player,
-        core_position
-    ));
+    assert!(!can_select_core(&world, &player, core_position));
     player.controlled_unit = ControlledUnit::Core;
-    assert!(building_control_select_allowed(
-        &world,
-        &player,
-        core_position
-    ));
+    assert!(can_select_core(&world, &player, core_position));
 }
 
 #[test]
@@ -22337,22 +22561,40 @@ fn survival_construction_persisted_load_and_finish() {
 }
 
 #[test]
-fn pruebas01_save_restores_core_items_to_game_state() {
-    let path = std::path::Path::new("world-pruebas01.json");
-    if !path.exists() {
-        return;
-    }
-    let loaded = load_tiles(path, None).unwrap();
-    let items = loaded
-        .core_items
-        .expect("world-pruebas01.json must have core_items");
-    assert_eq!(items[0], 220); // copper
-    assert_eq!(items[6], 307); // titanium
+fn legacy_core_items_reach_game_state_through_normal_startup() {
+    use crate::network::wire::bootstrap::checkpoint::startup;
 
-    let (world, _, _, _) = legacy_weapons_test_world();
-    *world.game_state.core_items.write() = items.clone();
-    assert_eq!(world.game_state.core_items.read()[0], 220);
-    assert_eq!(world.game_state.core_items.read()[6], 307);
+    // Reproduce the reported inventory without a private operator save.
+    let mut items = vec![0; 22];
+    items[0] = 220;
+    items[6] = 307;
+    let path = PathBuf::from(format!("target/core-inventory-{}.json", std::process::id()));
+    for revision in 1..=15 {
+        let save =
+            serde_json::json!({"version":revision,"map_name":"maze","tiles":[],"core_items":items});
+        std::fs::write(&path, serde_json::to_vec(&save).unwrap()).unwrap();
+        assert_eq!(
+            load_tiles(&path, None).unwrap().core_items.as_ref(),
+            Some(&items)
+        );
+        let state = GameState::new();
+        state.start_hosting("maze".to_owned(), GameMode::Survival);
+        let world = startup(
+            &state,
+            crate::engine::world_stream::embedded_template().to_vec(),
+            "maze".to_owned(),
+            &path,
+            None,
+            &Administration::with_file(path.with_extension("admin")),
+        )
+        .unwrap();
+        assert_eq!(
+            *world.game_state.core_items.read(),
+            items,
+            "revision {revision}"
+        );
+    }
+    std::fs::remove_file(&path).unwrap();
 }
 
 #[test]
@@ -22753,6 +22995,7 @@ fn all_unit_classes_preserve_complete_save_and_sync_bodies() {
             entries.extend_from_slice(&(bytes.len() as i32).to_be_bytes());
             entries.extend_from_slice(&bytes);
         }
+        crate::network::units::unit_fields::check_empty_stack(unit, &mut entries);
     }
     if let Some(path) = std::env::var_os("OXIDE_CLIENT_FIXTURES") {
         std::fs::write(
@@ -22839,7 +23082,8 @@ fn possession_keeps_stacks_on_their_owners_and_respects_each_units_capacity() {
         deposit_player_inventory(&mut session, &world, pos, &mut ChatRateLimiter::new()),
         Some((pos, 1, 60))
     );
-    assert!(world.enemies.get(&3100002).unwrap().items.is_empty());
+    assert_eq!((session.carried_item, session.carried_amount), (1, 0));
+    assert_eq!(world.enemies.get(&3100002).unwrap().items, vec![(1, 0)]);
     assert_eq!(world.game_state.core_items.read()[1], 92);
     apply_unit_control(&world, &mut session, 2, 3100001).unwrap();
     assert_eq!((session.carried_item, session.carried_amount), (1, 20));
@@ -22866,7 +23110,7 @@ fn core_miner_rejects_hard_ore_and_keeps_accepted_ore_when_the_core_is_full() {
     (snapshot.x, snapshot.y) = (x, y);
     let id = session.unit_id;
     world.player_sessions.insert(id, session.clone());
-    apply_controlled_client_snapshot(&mut session, &snapshot, &world, false, 250);
+    apply_controlled_client_snapshot(&mut session, &snapshot, &world, false, 250, None);
     publish_input(&world, &mut session);
     simulate(&world, &out, 15.);
     let mut session = world.player_sessions.get(&id).unwrap().clone();
@@ -22877,7 +23121,7 @@ fn core_miner_rejects_hard_ore_and_keeps_accepted_ore_when_the_core_is_full() {
     let max = crate::network::core_inventory::core_item_capacity(&world, 1);
     *world.game_state.core_items.write() = vec![max; 22];
     for _ in 0..128 {
-        apply_controlled_client_snapshot(&mut session, &snapshot, &world, false, 250);
+        apply_controlled_client_snapshot(&mut session, &snapshot, &world, false, 250, None);
         publish_input(&world, &mut session);
     }
     assert_eq!(session.mining_progress, 0.);

@@ -86,7 +86,7 @@ fn set_timer(world: &DynamicWorld, actor: &SessionPlayer, progress: f32, stop: b
 }
 
 fn set_stack(actor: &mut SessionPlayer, item: i16, amount: i32) {
-    actor.carried_item = if amount > 0 { item } else { -1 };
+    actor.carried_item = item;
     actor.carried_amount = amount;
 }
 
@@ -149,24 +149,36 @@ pub(super) fn receive(world: &DynamicWorld, transfer: MinedItem) -> bool {
             old.saturating_add(1).min(stats.item_capacity),
         );
     } else {
-        let Some(mut unit) = world.enemies.get_mut(&id) else {
+        // The delayed callback still addresses a killed aircraft until
+        // impact. Receiving an item does not restore its controller.
+        let add = |unit: &mut EnemyUnit| {
+            let stats = unit_stats(unit.unit_type)?;
+            let old = unit
+                .items
+                .iter()
+                .find(|&&(held, _)| held == item)
+                .map_or(0, |entry| entry.1);
+            let amount = old.saturating_add(1).min(stats.item_capacity);
+            let owner = unit.authority;
+            unit.set_stack(item, amount);
+            Some((owner, amount))
+        };
+        let result = if let Some(mut unit) = world.enemies.get_mut(&id) {
+            add(&mut unit)
+        } else {
+            world
+                .game_state
+                .extras
+                .destruction
+                .lock()
+                .wrecks
+                .iter_mut()
+                .find(|w| w.unit.id == id)
+                .and_then(|w| add(&mut w.unit))
+        };
+        let Some((owner, amount)) = result else {
             return false;
         };
-        let Some(stats) = unit_stats(unit.unit_type) else {
-            return false;
-        };
-        let old = unit
-            .items
-            .iter()
-            .find(|&&(held, _)| held == item)
-            .map_or(0, |entry| entry.1);
-        let amount = old.saturating_add(1).min(stats.item_capacity);
-        let owner = unit.authority;
-        unit.items.clear();
-        if amount > 0 {
-            unit.items.push((item, amount));
-        }
-        drop(unit);
         if let UnitAuthority::Player { player_id } = owner {
             mirror_stack(world, id, player_id, item, amount);
         }
@@ -174,7 +186,12 @@ pub(super) fn receive(world: &DynamicWorld, transfer: MinedItem) -> bool {
     true
 }
 
-fn tick(world: &DynamicWorld, out: &dyn FrameEmit, s: &SessionPlayer, delta: f32) -> bool {
+pub(crate) fn tick(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    s: &SessionPlayer,
+    delta: f32,
+) -> bool {
     let Some(pos) = s.mining_position else {
         return false;
     };
@@ -204,33 +221,24 @@ fn tick(world: &DynamicWorld, out: &dyn FrameEmit, s: &SessionPlayer, delta: f32
     if !set_timer(world, s, if ready { 0. } else { progress }, false) {
         return false;
     }
-    // The mining effect and the two transfer coordinates share the
-    // simulation's random sequence even on a headless server.
-    let mut random = world.game_state.extras.destruction.lock();
-    let chance = 0.035 * added;
-    if chance >= 1. || random.rand.next_float() < chance {
-        random.rand.range(2.);
-        random.rand.range(2.);
-    }
-    drop(random);
+    super::sample_mining(world, added);
     if !ready {
         return false;
     }
+    crate::network::simulation::campaign::mined(world, u.team, item);
     let deposit = nearest_mining_core(world, &u)
         .filter(|&(_, cx, cy)| within(u.x, u.y, cx, cy, 220.))
-        .filter(|_| {
+        .filter(|&(pos, _, _)| {
             let _transaction = world.persistence_lock.lock();
-            crate::network::core_inventory::deposit_core_items(world, u.team, item, 1) == 1
+            crate::network::core_inventory::delivery::at_core(world, u.team, pos, item, 1, false)
+                == 1
         });
     let accepts =
         s.carried_amount == 0 || (s.carried_item == item && s.carried_amount < stats.item_capacity);
     if deposit.is_none() && !accepts {
         return set_timer(world, s, 0., true);
     }
-    let (sx, sy) = {
-        let mut random = world.game_state.extras.destruction.lock();
-        (x + random.rand.range(4.), y + random.rand.range(4.))
-    };
+    let (sx, sy) = super::transfer_origin(world, x, y);
     if let Some((core, _, _)) = deposit {
         // addItem clamps a full matching stack before transferItemTo
         // removes the delivered piece.
@@ -270,6 +278,8 @@ fn tick(world: &DynamicWorld, out: &dyn FrameEmit, s: &SessionPlayer, delta: f32
     true
 }
 
+/// Isolated mining comparisons without movement or a unit group.
+#[cfg(test)]
 pub(crate) fn simulate(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
     let mut players: Vec<_> = world
         .player_sessions

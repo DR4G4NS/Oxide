@@ -19,7 +19,7 @@ cd "$project_dir"
 echo "[$(now)] building release"
 cargo build --release
 mkdir -p "$class_dir"
-javac -d "$class_dir" -cp "$desktop_jar" tools/smoke/E2ELong158.java
+javac -d "$class_dir" -cp "$desktop_jar" tools/smoke/SpawnReference.java tools/smoke/E2ELong158.java
 
 run_dir="$(mktemp -d "$project_dir/target/e2e-long-158.XXXXXX")"
 phase1_dir="$run_dir/phase1"
@@ -114,7 +114,7 @@ accel_pid=$!
 # to the core (as an earlier draft did) legitimately destroyed the 6000 HP
 # core in seconds (crawler DPS ~200 each), which is correct game behavior but
 # not what this harness wants to demonstrate. The client observes combat RPCs
-# (CreateBullet/UnitDeath) as the Duo kills the trickling units.
+# (UnitDeath) as the Duo kills the trickling units.
 combat() {
     local fd="$1"
     sleep 8

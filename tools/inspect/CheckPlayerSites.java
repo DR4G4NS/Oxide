@@ -3,6 +3,7 @@ import java.io.*;
 import java.nio.file.*;
 import java.util.*;
 import mindustry.Vars;
+import mindustry.logic.LAccess;
 import mindustry.ai.BlockIndexer;
 import mindustry.content.*;
 import mindustry.core.*;
@@ -15,7 +16,7 @@ import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 
 /** Drive BuilderComp with a player queue without autonomous target selection. */
 public final class CheckPlayerSites {
-    static int cases,ticks,started,finished,snapshots;
+    static int cases,ticks,started,finished,snapshots,repriced;
     static String first;
     static Map<String,Integer> failures=new LinkedHashMap<>();
     static void compare(String field,float rust,float java){
@@ -30,17 +31,19 @@ public final class CheckPlayerSites {
         var body=new DataInputStream(new ByteArrayInputStream(in.readNBytes(length)));
         if(b==null||body.readUnsignedShort()!=1||body.readUnsignedShort()!=body.available()
             ||body.readInt()!=tile.pos()||body.readShort()!=tile.block().id)throw new AssertionError("site snapshot header");
-        float progress=b.progress, health=b.health;
-        var current=b.current;
-        var prior=b.previous;
-        var frac=((float[])CheckBuilderOrders.fraction.get(b)).clone();
-        var sum=((float[])CheckBuilderOrders.total.get(b)).clone();
-        var left=((int[])CheckBuilderOrders.left.get(b)).clone();
-        b.readSync(arc.util.io.Reads.get(body),b.version());
-        if(body.available()!=0||b.current!=current||b.previous!=prior||progress!=b.progress||health!=b.health||
-            !Arrays.equals(frac,(float[])CheckBuilderOrders.fraction.get(b))||
-            !Arrays.equals(sum,(float[])CheckBuilderOrders.total.get(b))||
-            !Arrays.equals(left,(int[])CheckBuilderOrders.left.get(b)))throw new AssertionError("site snapshot differs "+b);
+        // Read the network update into a client building. Decoding it
+        // into the server's own building would change its cached work time.
+        var copy=(ConstructBuild)tile.block().newBuilding().create(tile.block(),b.team);
+        copy.readSync(arc.util.io.Reads.get(body),copy.version());
+        if(body.available()!=0||copy.current!=b.current||copy.previous!=b.previous||
+            copy.progress!=b.progress||copy.health!=b.health||copy.team!=b.team||
+            !Arrays.equals((float[])CheckBuilderOrders.fraction.get(b),(float[])CheckBuilderOrders.fraction.get(copy))||
+            !Arrays.equals((float[])CheckBuilderOrders.total.get(b),(float[])CheckBuilderOrders.total.get(copy))||
+            !Arrays.equals((int[])CheckBuilderOrders.left.get(b),(int[])CheckBuilderOrders.left.get(copy))){
+            throw new AssertionError("site snapshot differs "+b+" progress="+copy.progress+"/"+b.progress+
+                " health="+copy.health+"/"+b.health+" cost="+copy.buildCost+"/"+b.buildCost+" first="+first);
+        }
+        if(copy.buildCost!=b.buildCost)repriced++;
         snapshots++;
     }
     static void check(DataInputStream in)throws Exception{
@@ -49,7 +52,7 @@ public final class CheckPlayerSites {
         mode&=127;
         boolean erekir=kind>=58&&kind<=60;
         int coreId=erekir?kind-58+342:kind>=35&&kind<=37?kind-35+339:339;
-        boolean mixed=mode==1||mode==2||mode==11||mode==12;
+        boolean mixed=mode==1||mode==2||mode==11||mode==12||mode==15||mode==16;
         var target=Vars.content.block(erekir?(mixed?239:236):(mixed?221:217));
         Groups.clear();
         Time.clear();
@@ -69,6 +72,8 @@ public final class CheckPlayerSites {
             r.buildSpeedMultiplier=1.25f;
             team.rules().buildSpeedMultiplier=0.75f;
         }
+        if(mode==14||mode==16)r.buildCostMultiplier=1.5f;
+        if(mode==16)r.buildSpeedMultiplier=0.25f;
         if(mode==10)r.buildSpeedMultiplier=1.75f;
         if(mode==12)r.buildSpeedMultiplier=30f;
         Vars.indexer=new BlockIndexer();
@@ -102,7 +107,36 @@ public final class CheckPlayerSites {
             if(t==61&&mode==9)body.updateBuilding=true;
             if(!breaking&&t==11&&mode==11)core.items.set(Vars.content.item(erekir?17:10),0);
             if(!breaking&&t==193&&(mode==5||mode==6||mode==11||mode==12))for(var item:Vars.content.items())core.items.set(item,500);
+            switch(mode){
+                case 13 -> { if(t==11)r.buildCostMultiplier=1.5f; }
+                case 14 -> {
+                    if(t==11)r.buildCostMultiplier=0.75f;
+                    if(t==63)r.buildCostMultiplier=1.25f;
+                    if(t==121)r.buildSpeedMultiplier=0.75f;
+                }
+                case 15 -> {
+                    if(t==13)r.buildCostMultiplier=2f;
+                    if(t==63)r.buildSpeedMultiplier=0f;
+                    if(t==65)r.buildCostMultiplier=1f;
+                    if(t==96)r.buildSpeedMultiplier=1.75f;
+                }
+                case 16 -> {
+                    if(t==181)r.buildCostMultiplier=0.5f;
+                    if(t==367)r.buildSpeedMultiplier=2f;
+                }
+                case 17 -> {
+                    if(t==9)r.buildCostMultiplier=0f;
+                    if(t==13)r.deconstructRefundMultiplier=0.75f;
+                    if(t==43)r.buildCostMultiplier=1f;
+                }
+            }
             body.updateBuildLogic();
+            compare("buildX",in.readInt(),(float)body.sense(LAccess.buildX));
+            compare("buildY",in.readInt(),(float)body.sense(LAccess.buildY));
+            for(var key:new LAccess[]{LAccess.building,LAccess.breaking}){
+                var obj=body.senseObject(key);
+                compare(key.name(),in.readInt(),obj instanceof mindustry.gen.Building b?b.pos():-1);
+            }
             if(t==1&&tile.block()!=(breaking?target:Blocks.air))started++;
             var b=tile.build instanceof ConstructBuild cb?cb:null;
             compare("block",in.readShort(),tile.block().id);
@@ -136,7 +170,7 @@ public final class CheckPlayerSites {
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"player-sites.bin"))))){
             while(in.available()>0)check(in);
         }
-        String summary="player sites build="+Version.buildString()+" cases="+cases+" ticks="+ticks+" started="+started+" finished="+finished+" snapshots="+snapshots;
+        String summary="player sites build="+Version.buildString()+" cases="+cases+" ticks="+ticks+" started="+started+" finished="+finished+" snapshots="+snapshots+" repriced="+repriced;
         if(!failures.isEmpty())throw new AssertionError(summary+" "+failures);
         System.out.println("OK "+summary);
     }

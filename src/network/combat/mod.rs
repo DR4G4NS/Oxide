@@ -1,11 +1,8 @@
 //! Combat simulation: turrets, projectiles, pierce/splash/rail damage,
 //! EMP effects, player combat and enemy kills.
 //!
-//! **P2-A1 bullet inventory:** every server-authoritative bullet id and
-//! whether direct/splash/pierce/status/frag/continuous/lightning/heal/point
-//! defense/spawnUnit/sticky is **IMPLEMENTED** or a **DOCUMENTED DEVIATION**
-//! lives in `src/game/bullet_inventory.tsv` with prose in
-//! `tools/BULLET_INVENTORY.md`.
+//! See `src/game/bullet_inventory.tsv` for the initialized consumers and
+//! mechanics per bullet. `navigation.md` lists the behavioural comparisons.
 
 use crate::network::buildings::construction::{dynamic_at, effective_building_team};
 use crate::network::buildings::snapshot::dynamic_tile_health;
@@ -19,8 +16,7 @@ use crate::network::units::*;
 use crate::network::wire::auth::player_team;
 use crate::network::wire::bootstrap::emit_game_over_packet_with_winner;
 use crate::network::wire::encode::{
-    encode_build_destroyed_frame, encode_build_health_update_frame, encode_enemy_entity_snapshots,
-    encode_initial_entity_snapshot, frame_generated_packet,
+    encode_build_destroyed_frame, encode_initial_entity_snapshot, frame_generated_packet,
 };
 use crate::network::world::*;
 use dashmap::DashMap;
@@ -29,18 +25,23 @@ use std::io::Error;
 use std::sync::atomic::Ordering;
 use tracing::{debug, info, warn};
 
+pub(crate) mod checkpoint;
 pub(crate) mod unit_combat;
 pub(crate) use unit_combat::{
-    boost_properties, collect_allied_weapon_fire, collect_allied_weapon_fire_tick,
-    collect_manual_weapon_fire, collision_position_passable, damaged_allied_building_target,
-    drain_weapon_timer, effective_unit_build_speed, effective_unit_damage_multiplier,
-    effective_unit_reload_delta, effective_unit_speed, effective_unit_speed_on_floor,
-    generic_unit_weapon_volley, invalidate_navigation_for_block, scaled_projectile_volley,
-    set_unit_weapon_timer, spawn_allied_weapon_fire, spawn_weapon_fire_for_team, terrain_drag,
-    terrain_speed, unit_can_shoot, unit_collision_layer, unit_hit_size, unit_weapon_timer,
+    boost_properties, collision_position_passable, damaged_allied_building_target,
+    effective_unit_build_speed, effective_unit_damage_multiplier, effective_unit_reload_delta,
+    effective_unit_speed, effective_unit_speed_on_floor, invalidate_navigation_for_block,
+    terrain_drag, terrain_speed, unit_can_shoot, unit_collision_layer, unit_hit_size,
+};
+#[cfg(test)]
+pub(crate) use unit_combat::{
+    collect_allied_weapon_fire, collect_allied_weapon_fire_tick, collect_manual_weapon_fire,
+    drain_weapon_timer, generic_unit_weapon_volley, scaled_projectile_volley,
+    set_unit_weapon_timer, spawn_allied_weapon_fire, spawn_weapon_fire_for_team, unit_weapon_timer,
     AlliedWeaponFire,
 };
 pub(crate) mod enemy;
+#[cfg(test)]
 pub(crate) use crate::network::units::terrain::simulate_drowning;
 pub(crate) use enemy::{
     apply_enemy_support_abilities, base_building_at, base_building_tombstone,
@@ -54,18 +55,23 @@ pub(crate) mod rts;
 mod targeting;
 mod turrets;
 pub(crate) use turrets::{
-    damaged_allied_building_on_ray, defense_driver, projectile_direct_heal_percent,
-    projectile_splash_heal_percent, resolve_manual_aim, simulate_base_menders, simulate_turrets,
-    ManualAim,
+    carried_defense, carried_turret, defense_driver, projectile_direct_heal_percent,
+    projectile_splash_heal_percent, relocate_turret, simulate_turrets,
 };
 pub(crate) mod abilities;
 pub(crate) mod aim;
 pub(crate) mod avatar;
 mod beams;
+pub(crate) mod bolts;
 mod contact;
 pub(crate) mod contacts;
+mod flight_index;
+#[cfg(test)]
+pub(crate) use flight_index::assert_registered;
+pub(crate) use flight_index::initialize_targets;
 mod flight_order;
 pub(crate) mod force;
+pub(crate) mod guidance;
 mod homing;
 #[cfg(test)]
 mod lift_tests;
@@ -76,20 +82,24 @@ pub(crate) mod mounts;
 mod projectiles;
 pub(crate) mod shockwave;
 pub(crate) use projectiles::{
-    encode_create_bullet_payload, encode_projectile_replay_payload, enemy_projectile_volley,
-    naval_weapon_volleys, projectile_armor_multiplier, projectile_building_damage_multiplier,
-    projectile_maximum_travel, retusa_mine_shots_between, sap_strength, simulate_projectiles,
-    spawn_allied_unit_projectile, spawn_allied_unit_projectile_lateral,
-    spawn_continuous_projectile, spawn_continuous_projectile_for_team, spawn_enemy_horizon_bomb,
-    spawn_enemy_projectile, spawn_enemy_volley, spawn_projectile, spawn_projectile_for_team,
-    spawn_unit_bullet_payload, spawn_unit_frag_carrier, spawn_unit_projectile_for_team,
-    unit_weapon_beam_length, volley_mount_count, volley_mount_lateral, volley_shot_delay,
-    volley_with_mount_offset, EnemyProjectileVolley, AEGIRES_PD, ANTUMBRA_CANNON, ANTUMBRA_MISSILE,
-    ARKYID_ARTILLERY, ARKYID_SAP, ATRAX_SLAG, BRYDE_ARTILLERY, BRYDE_MISSILES, CORVUS_LASER,
-    ECLIPSE_FLAK, ECLIPSE_LASER, FLARE_BOLT, MEGA_HEAL_A, MEGA_HEAL_B, MINKE_ARTILLERY, MINKE_GUN,
-    OMURA_RAIL, POLY_MISSILE, QUAD_BOMB, RETUSA_BOLT, RETUSA_MINE, RISSO_GUN, RISSO_MISSILE,
-    SCEPTER_BOLT, SCEPTER_MOUNT, SEI_CANNON, SEI_LAUNCHER, SPIROCT_SAP, SPIROCT_SAP_MOUNT,
-    TOXOPID_CANNON, TOXOPID_SHRAPNEL, VELA_BEAM,
+    encode_create_bullet_payload, projectile_armor_multiplier,
+    projectile_building_damage_multiplier, sap_strength, simulate_projectiles,
+    spawn_unit_bullet_payload, volley_shot_delay,
+};
+#[cfg(test)]
+pub(crate) use projectiles::{
+    encode_projectile_replay_payload, enemy_projectile_volley, naval_weapon_volleys,
+    projectile_maximum_travel, retusa_mine_shots_between, spawn_allied_unit_projectile,
+    spawn_allied_unit_projectile_lateral, spawn_continuous_projectile,
+    spawn_continuous_projectile_for_team, spawn_enemy_horizon_bomb, spawn_enemy_projectile,
+    spawn_enemy_volley, spawn_projectile, spawn_projectile_for_team, spawn_unit_frag_carrier,
+    spawn_unit_projectile_for_team, unit_weapon_beam_length, volley_mount_count,
+    volley_mount_lateral, volley_with_mount_offset, EnemyProjectileVolley, AEGIRES_PD,
+    ANTUMBRA_CANNON, ANTUMBRA_MISSILE, ARKYID_ARTILLERY, ARKYID_SAP, ATRAX_SLAG, BRYDE_ARTILLERY,
+    BRYDE_MISSILES, CORVUS_LASER, ECLIPSE_FLAK, ECLIPSE_LASER, FLARE_BOLT, MEGA_HEAL_A,
+    MEGA_HEAL_B, MINKE_ARTILLERY, MINKE_GUN, OMURA_RAIL, POLY_MISSILE, QUAD_BOMB, RETUSA_BOLT,
+    RETUSA_MINE, RISSO_GUN, RISSO_MISSILE, SCEPTER_BOLT, SCEPTER_MOUNT, SEI_CANNON, SEI_LAUNCHER,
+    SPIROCT_SAP, SPIROCT_SAP_MOUNT, TOXOPID_CANNON, TOXOPID_SHRAPNEL, VELA_BEAM,
 };
 mod lightning;
 mod liquid_rounds;
@@ -99,8 +109,10 @@ pub(crate) use lightning::{
     LightningTarget, LIGHTNING_BULLET_AIR, LIGHTNING_BULLET_ALL, LIGHTNING_BULLET_GROUND,
 };
 
+pub(crate) mod cores;
 mod damage;
 mod destruction;
+pub(crate) mod limits;
 mod sweep;
 pub(crate) use damage::{
     apply_allied_pierce_damage, apply_allied_pierce_damage_for_team, apply_allied_splash_damage,
@@ -108,13 +120,18 @@ pub(crate) use damage::{
     apply_enemy_pierce_building_damage, apply_enemy_pierce_player_damage, apply_enemy_rail_damage,
     apply_enemy_shared_pierce_damage, apply_enemy_splash_damage, apply_incoming_unit_damage,
     apply_incoming_unit_damage_in_world, apply_quad_bomb_heal, apply_quad_bomb_heal_for_team,
-    apply_splash_building_heal_for_team, apply_unit_armor, attack_elimination_winner,
-    building_exists, damage_player, damage_team_core, enemy_armor, heal_core_at, heal_team_core,
-    kill_enemy, nearest_player_building_in_range, point_hits_segment, point_segment_distance,
-    simulate_player_combat, unit_effective_armor, unit_health_rule, unit_immune_to_status,
-    AlliedPierceTarget, AreaDamage, EnemyPierceTarget, EnemyRailTarget,
+    apply_splash_building_heal_for_team, apply_unit_armor, building_exists, damage_player,
+    damage_team_core, enemy_armor, finish_enemy_death, finish_player_combat, heal_core_at,
+    heal_team_core, kill_enemy, nearest_player_building_in_range, point_hits_segment,
+    point_segment_distance, simulate_player_combat, unit_effective_armor, unit_health_rule,
+    unit_immune_to_status, AlliedPierceTarget, AreaDamage, EnemyPierceTarget, EnemyRailTarget,
 };
-pub(crate) use destruction::{advance_destruction, crush, fireball, footfall};
+#[cfg(test)]
+pub(crate) use destruction::advance_destruction;
+pub(crate) use destruction::{
+    begin_unit_frame, crush, fireball, footfall, retire_team,
+    wrecks::{finish_fatal_turn, restore_falls, saved_bodies, update_unit_group},
+};
 pub(crate) fn unit_damage_rule(world: &crate::network::world::DynamicWorld, team: u8) -> f32 {
     projectiles::fire_damage_rule(world, team, false)
 }
@@ -155,8 +172,8 @@ mod tests {
             building_commands: DashMap::new(),
             unit_orders: DashMap::new(),
             next_player_unit_id: std::sync::atomic::AtomicI32::new(2_500_000),
-            next_enemy_id: std::sync::atomic::AtomicI32::new(3_000_100),
-            unit_group_order: parking_lot::Mutex::new(Vec::new()),
+            next_enemy_id: std::sync::atomic::AtomicI32::new(3_000_100).into(),
+            unit_group_order: Default::default(),
             strategy: Default::default(),
             projectiles: DashMap::new(),
             pending_projectiles: Default::default(),
@@ -182,9 +199,6 @@ mod tests {
             logic_flags: DashMap::new(),
             logic_executors: DashMap::new(),
             logic_display_commands: DashMap::new(),
-            base_drill_progress: DashMap::new(),
-            base_factory_progress: DashMap::new(),
-            base_mender_progress: DashMap::new(),
             team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
             wave_rules: parking_lot::RwLock::new(crate::network::units::WaveRules::default()),
             puddles: crate::network::buildings::puddles::PuddleSystem::new(),
@@ -228,11 +242,14 @@ mod tests {
             missile_retarget: 0.0,
             missile_target: None,
             missile_shooter: None,
+            missile_intent: None,
             navanax_emp_reload: [0.0; 2],
             navanax_emp_side: [false; 2],
             navanax_lasers: Default::default(),
             missile_source_position: None,
             missile_source_generation: None,
+            spawned_by_core: false,
+            missile_clock: None,
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
@@ -240,6 +257,7 @@ mod tests {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         }
     }
@@ -1329,21 +1347,14 @@ mod tests {
             "wave-team units are not CommandAI and ignore the queue"
         );
     }
-    /// Captured CreateBullet payloads from a single-connection registry.
-    use crate::network::codec::Reads;
-    fn capture_create_bullet_payloads(rx: &mut tokio::sync::mpsc::Receiver<Vec<u8>>) -> Vec<i16> {
-        let mut ids = Vec::new();
-        while let Ok(frame) = rx.try_recv() {
-            // Frame layout: [u16 BE tcp_len][packet...]; the packet body may
-            // be compressed, so decode it through the codec.
-            let packet =
-                crate::network::codec::read_packet(std::io::Cursor::new(&frame[2..])).unwrap();
-            assert_eq!(packet[0], CREATE_BULLET_PACKET_ID, "CreateBullet frame");
-            let mut cursor = std::io::Cursor::new(&packet[1..]);
-            let bullet_id = cursor.read_s().unwrap();
-            ids.push(bullet_id);
-        }
-        ids
+    /// Count the actual lightning rounds. These are predicted by the
+    /// remote weapon owner and never duplicated as free network shots.
+    fn lightning_rounds(
+        world: &DynamicWorld,
+        rx: &mut tokio::sync::mpsc::Receiver<Vec<u8>>,
+    ) -> Vec<i16> {
+        assert!(rx.try_recv().is_err(), "duplicate creation packet");
+        world.projectiles.iter().map(|p| p.bullet_id).collect()
     }
 
     fn recording_connections() -> (
@@ -1754,8 +1765,8 @@ mod tests {
     }
     #[test]
     fn timed_kill_missiles_self_expire_like_timedkillunit() {
-        // The simulation counts down to zero. TimedKillComp on the client
-        // receives the corresponding elapsed time up to lifetime.
+        // A countdown from an older checkpoint seeds the elapsed clock.
+        // The legacy field still decreases until the missile expires.
         let (world, connections) = test_world();
         let mut missile = enemy_unit(1);
         missile.unit_type = 46; // anthicus-missile
@@ -1947,7 +1958,7 @@ mod tests {
     #[test]
     fn scepter_impact_spawns_authoritative_lightning_chains_deterministically() {
         // Scepter main bolt (10): lightning = 2 roots x length 6 → 3 segments each,
-        // 20 dmg per segment, emitted as free wire id 1 (damageLightning).
+        // 20 dmg per segment, registered as type 1 (damageLightning).
         let run = || {
             let (world, _) = test_world();
             let (connections, mut rx) = recording_connections();
@@ -1958,20 +1969,28 @@ mod tests {
             world
                 .projectiles
                 .insert(7, lightning_test_projectile(7, 10, 100.0));
+            let next = || {
+                world
+                    .next_projectile_id
+                    .load(std::sync::atomic::Ordering::Relaxed)
+            };
+            let first = next();
             simulate_projectiles(&world, &connections, 1.0);
+            assert_eq!(next() - first, 6, "2 roots x 3 lightning segments");
+            let rounds = lightning_rounds(&world, &mut rx);
+            assert_eq!(
+                rounds.len(),
+                4,
+                "one segment from each root struck the unit"
+            );
             simulate_projectiles(&world, &connections, 1.0);
             let healths: Vec<f32> = world.enemies.iter().map(|u| u.health).collect();
-            (healths, capture_create_bullet_payloads(&mut rx))
+            (healths, rounds)
         };
-        let (healths_a, frames_a) = run();
-        let (healths_b, _frames_b) = run();
-
-        assert_eq!(frames_a.len(), 6, "2 roots x 3 segments of CreateBullet");
-        assert!(
-            frames_a.iter().all(|id| *id == LIGHTNING_BULLET_ALL),
-            "every chain segment uses the free all-target lightning id, got {:?}",
-            frames_a
-        );
+        let (healths_a, rounds_a) = run();
+        let (healths_b, rounds_b) = run();
+        assert_eq!(rounds_a, rounds_b);
+        assert!(rounds_a.iter().all(|id| *id == LIGHTNING_BULLET_ALL));
         assert_eq!(healths_a, healths_b, "chains are deterministic per seed");
         assert!(
             healths_a[0] < 100.0,
@@ -1990,14 +2009,14 @@ mod tests {
             .projectiles
             .insert(11, lightning_test_projectile(11, 15, 90.0));
         simulate_projectiles(&world, &connections, 1.0);
-        let pulsar_frames = capture_create_bullet_payloads(&mut rx);
+        let pulsar_rounds = lightning_rounds(&world, &mut rx);
         assert!(
-            (4..=7).contains(&pulsar_frames.len()),
+            (4..=7).contains(&pulsar_rounds.len()),
             "pulsar chain walks length/2 segments, got {}",
-            pulsar_frames.len()
+            pulsar_rounds.len()
         );
         assert!(
-            pulsar_frames.iter().all(|id| *id == 16),
+            pulsar_rounds.iter().all(|id| *id == 16),
             "Pulsar uses its own healing lightning type"
         );
 
@@ -2009,10 +2028,10 @@ mod tests {
             .projectiles
             .insert(12, lightning_test_projectile(12, 26, 90.0));
         simulate_projectiles(&world, &connections, 1.0);
-        let arkyid_frames = capture_create_bullet_payloads(&mut rx);
-        assert_eq!(arkyid_frames.len(), 15, "3 roots x 5 segments");
+        let arkyid_rounds = lightning_rounds(&world, &mut rx);
+        assert_eq!(arkyid_rounds.len(), 15, "3 roots x 5 segments");
         assert!(
-            arkyid_frames
+            arkyid_rounds
                 .iter()
                 .all(|id| *id == LIGHTNING_BULLET_GROUND),
             "Arkyid chains use the ground lightning id"
@@ -2062,13 +2081,16 @@ mod tests {
             100.0,
             "ground-only chain never visits a flying unit"
         );
-        let ground_frames = capture_create_bullet_payloads(&mut rx);
-        assert!(!ground_frames.is_empty(), "segments are still emitted");
+        let ground_rounds = lightning_rounds(&world, &mut rx);
         assert!(
-            ground_frames
+            !ground_rounds.is_empty(),
+            "segments remain in the projectile group"
+        );
+        assert!(
+            ground_rounds
                 .iter()
                 .all(|id| *id == LIGHTNING_BULLET_GROUND),
-            "ground-only chains use free wire id 2"
+            "ground-only chains use lightning type 2"
         );
 
         let (world, _) = test_world();
@@ -2085,10 +2107,10 @@ mod tests {
             100.0,
             "air-only chain never visits a grounded unit"
         );
-        let air_frames = capture_create_bullet_payloads(&mut rx);
+        let air_rounds = lightning_rounds(&world, &mut rx);
         assert!(
-            air_frames.iter().all(|id| *id == LIGHTNING_BULLET_AIR),
-            "air-only chains use free wire id 3"
+            air_rounds.iter().all(|id| *id == LIGHTNING_BULLET_AIR),
+            "air-only chains use lightning type 3"
         );
     }
 
@@ -2240,6 +2262,8 @@ mod secondary_tests;
 mod beam_tests;
 #[cfg(test)]
 mod dummy_tests;
+#[cfg(test)]
+mod impact_tests;
 #[cfg(test)]
 mod mount_tests;
 #[cfg(test)]

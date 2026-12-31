@@ -1,6 +1,7 @@
 //! Block rotation / tile-config / factory-command wire application. The
 //! listener adapter re-exports these through crate::network::listener::*.
 
+pub(crate) mod interaction;
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 
@@ -17,6 +18,13 @@ use crate::network::protocol::*;
 use crate::network::wire::auth::player_team;
 use crate::network::wire::encode::frame_generated_packet;
 
+/// Units.canInteract permits an unowned building or an editor action.
+/// The player team is independent of the currently controlled body.
+fn can_interact(player: &SessionPlayer, w: &DynamicWorld, tile: &DynamicTile) -> bool {
+    tile.block != 0
+        && (tile.team == 0 || tile.team == player_team(w, player) || w.wave_rules.read().editor)
+}
+
 pub(crate) fn apply_rotate_block(
     player: &SessionPlayer,
     world: &DynamicWorld,
@@ -24,25 +32,29 @@ pub(crate) fn apply_rotate_block(
     direction: bool,
 ) -> Option<i32> {
     let tile = dynamic_at(world, requested_position)?;
-    // Official InputHandler.rotateBlock: the server gate is team ownership
-    // (Units.canInteract) + allowAction; there is NO server-side range check
-    // (the client enforces its interact range). The legacy port added a
-    // BUILD_RANGE gate that wrongly rejected legal rotations beyond it.
-    if tile.block == 0
-        || tile.team != player_team(world, player)
-        || world
-            .players
-            .get(&player.unit_id)
-            .is_some_and(|combat| combat.dead)
-    {
+    if !can_interact(player, world, &tile) {
         return None;
     }
-    let mut live = world.tiles.get_mut(&tile.position)?;
+    rotate_authorized(world, &tile, direction)
+}
+
+pub(crate) fn rotate_authorized(
+    world: &DynamicWorld,
+    tile: &DynamicTile,
+    direction: bool,
+) -> Option<i32> {
+    let mut live = world.tiles.get_mut(&tile.position).filter(|current| {
+        current.identity() == tile.identity()
+            && current.team == tile.team
+            && current.block == tile.block
+    })?;
     live.rotation = if direction {
-        (live.rotation + 1) % 4
+        live.rotation.wrapping_add(1) % 4
     } else {
-        (live.rotation + 3) % 4
+        live.rotation.wrapping_add(3) % 4
     };
+    drop(live);
+    building_placement::after_rotation(world, tile);
     Some(tile.position)
 }
 
@@ -84,14 +96,11 @@ pub(crate) fn valid_tile_config(block: i16, config: &[u8]) -> bool {
                         if (0..22).contains(&i16::from_be_bytes([*high, *low]))
                 )
         }
-        // Power nodes accept a TypeIO Integer toggle (tag 1, absolute packed
-        // position), a single Point2 (tag 7) or a Point2[] link set (tag 8).
-        // The official client sends tag 1 when the player taps a link target
-        // (PowerNodeBuild.onConfigureBuildTapped -> configure(other.pos()),
-        // PowerNode.java:419-428) and tag 8 when auto-linking or clearing
-        // (PowerNode.java:429-438); TypeIO tags verified against
-        // TypeIO.writeObject (TypeIO.java:45-80).
-        302..=304 | 410 => power_nodes::valid_configuration(config),
+        // PowerNode registers Integer and Point2[]. The older single
+        // Point2 form remains readable by Oxide's saved-state importer.
+        id if power_nodes::is_power_node(id) => {
+            config.first() != Some(&7) && power_nodes::valid_configuration(config)
+        }
         // Item/liquid bridges and Mass Driver accept an absolute integer or relative Point2.
         262 | 263 | 271 | 293 | 294 | 402 | 403 => {
             matches!(config, [1, _, _, _, _] | [7, _, _, _, _, _, _, _, _])
@@ -227,18 +236,66 @@ pub(crate) fn apply_tile_config(
     let Some(tile) = dynamic_at(world, requested_position) else {
         return false;
     };
-    // Official InputHandler.tileConfig: the server gate is team ownership
-    // (Units.canInteract) + allowAction + valid config; there is NO
-    // server-side range check (the client enforces its interact range).
-    if tile.team != player_team(world, player)
-        || world
-            .players
-            .get(&player.unit_id)
-            .is_some_and(|combat| combat.dead)
-    {
+    if !can_interact(player, world, &tile) {
         return false;
     }
     apply_authorized_config(world, &tile, config)
+}
+
+/// Network and processor requests can name a valid UnitType that has no
+/// recipe here, or an out-of-range integer. The saved selection is -1 in
+/// both cases. Keep the original request until the order is resolved.
+pub(crate) fn apply_live_config(world: &DynamicWorld, tile: &DynamicTile, input: &[u8]) -> bool {
+    let foreign_plan = matches!(tile.block, 377..=379)
+        && unit_factory_plan(tile.block, input).is_none()
+        && match input {
+            [1, _, _, _, _] => true,
+            [5, 6, hi, lo] => {
+                crate::game::content::valid_content_id(6, i16::from_be_bytes([*hi, *lo]))
+            }
+            _ => false,
+        };
+    if foreign_plan {
+        configure(world, tile, &factory_plan_config(-1), input)
+    } else {
+        apply_authorized_config(world, tile, input)
+    }
+}
+
+fn select_plan(tile: &mut DynamicTile, config: &[u8], input: &[u8]) -> bool {
+    let previous = resolved_unit_factory_plan(tile.block, &tile.config);
+    let next = unit_factory_plan(tile.block, config);
+    let prior = configured_unit_command(tile);
+    let mut changed = tile.config != config;
+    // The integer overload compares the original index. The UnitType
+    // overload checks the resolved index and the requested unit's orders.
+    let reset = match input {
+        [1, a, b, c, d] => {
+            i32::from_be_bytes([*a, *b, *c, *d])
+                != previous.map_or(-1, |(index, _)| i32::from(index))
+        }
+        _ => previous != next,
+    };
+    let command = if reset {
+        let unit = match input {
+            [5, 6, hi, lo] => Some(i16::from_be_bytes([*hi, *lo])),
+            _ => next.map(|(_, kind)| kind),
+        };
+        changed |= tile.production_progress != 0.;
+        tile.production_progress = 0.;
+        prior.filter(|cmd| {
+            unit.and_then(crate::game::unit_types::unit_stats)
+                .is_some_and(|s| *cmd < 32 && s.commands & (1 << *cmd) != 0)
+        })
+    } else {
+        prior
+    };
+    tile.factory_command = command;
+    if changed {
+        tile.config.clear();
+        tile.config.extend_from_slice(config);
+    }
+    changed || command != prior
 }
 
 /// Called after the player interaction gate or a processor link check.
@@ -248,6 +305,10 @@ pub(crate) fn apply_authorized_config(
     tile: &DynamicTile,
     config: &[u8],
 ) -> bool {
+    configure(world, tile, config, config)
+}
+
+fn configure(world: &DynamicWorld, tile: &DynamicTile, config: &[u8], input: &[u8]) -> bool {
     if !valid_tile_config(tile.block, config) {
         return false;
     }
@@ -308,12 +369,17 @@ pub(crate) fn apply_authorized_config(
             return true;
         }
     }
-    // A power-node toggle (Integer/Point2) is stateful: the SAME bytes toggle
-    // the link back OFF, so the config-equality no-op check cannot apply
-    // (PowerNode.java:60-75 Integer handler). Point2[] replacements are
-    // idempotent and keep the check.
-    let power_toggle = power_node && matches!(config, [1, ..] | [7, ..]);
-    if !power_toggle && live.config == config {
+    if power_node {
+        // A valid request can name an absent or unreachable peer. Accept
+        // and relay it, but only persist the links the node actually made.
+        let submitted = live.config != config;
+        drop(live);
+        return power_nodes::apply_configuration(world, tile.position, config) || submitted;
+    }
+    if matches!(live.block, 377..=379) {
+        return select_plan(&mut live, config, input);
+    }
+    if live.config == config {
         return false;
     }
     if live.block == 420 {
@@ -328,21 +394,6 @@ pub(crate) fn apply_authorized_config(
     if matches!(live.block, 406 | 407) && config != [0] {
         live.production_progress = 0.0;
     }
-    if matches!(live.block, 377..=379) {
-        let previous = resolved_unit_factory_plan(live.block, &live.config);
-        let next = unit_factory_plan(live.block, config);
-        let mut command = configured_unit_command(&live);
-        if previous != next {
-            live.production_progress = 0.;
-            command = command.filter(|cmd| {
-                next.is_some_and(|(_, kind)| {
-                    crate::game::unit_types::unit_stats(kind)
-                        .is_some_and(|s| *cmd < 32 && s.commands & (1 << *cmd) != 0)
-                })
-            });
-        }
-        live.factory_command = command;
-    }
     if matches!(live.block, 431 | 446) {
         match config {
             [1, value] | [10, value] => live.enabled = *value != 0,
@@ -354,13 +405,6 @@ pub(crate) fn apply_authorized_config(
     }
     live.config.clear();
     live.config.extend_from_slice(config);
-    drop(live);
-    if power_node {
-        // The domain service performs both sides without retaining a tile
-        // guard, so packet handling cannot reintroduce the old DashMap lock
-        // inversion while adding/removing reverse links.
-        power_nodes::apply_configuration(world, tile.position, config);
-    }
     true
 }
 
@@ -560,6 +604,8 @@ fn apply_manual_door_config(world: &DynamicWorld, origin: i32, config: &[u8]) ->
             live.door_open = open;
             live.config.clear();
             live.config.extend_from_slice(config);
+            drop(live);
+            crate::network::buildings::placement::repack_door(world, position, block, open);
             changed = true;
         }
     }

@@ -1,151 +1,21 @@
-//! Projectile spawn/volley/fragments and simulate_projectiles.
+//! Live projectile integration, contacts, delayed emission and fragments.
+
+#[cfg(test)]
+mod legacy;
+#[cfg(test)]
+pub(crate) use legacy::*;
 
 use crate::network::buildings::construction::effective_building_team;
 use crate::network::combat::enemy::{
     apply_enemy_support_abilities, damage_building, enemy_max_health,
 };
-use crate::network::combat::unit_combat::collect_allied_weapon_fire;
 use crate::network::simulation::{simulate_enemy_point_defense, simulate_enemy_statuses};
 use crate::network::units::mining::heal_building_for_team;
-use crate::network::wire::encode::{
-    encode_build_destroyed_frame, encode_build_health_update_frame, frame_generated_packet,
-};
+use crate::network::wire::encode::encode_build_destroyed_frame;
 use crate::network::world::*;
 use dashmap::DashMap;
 
 use super::*;
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_projectile(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    source_position: Option<i32>,
-    target_id: i32,
-    bullet_id: i16,
-    source_x: f32,
-    source_y: f32,
-    target_x: f32,
-    target_y: f32,
-    damage: f32,
-    speed: f32,
-    distance: f32,
-    lifetime_scale: f32,
-) -> i32 {
-    spawn_projectile_for_team(
-        world,
-        out,
-        source_position,
-        target_id,
-        bullet_id,
-        source_x,
-        source_y,
-        target_x,
-        target_y,
-        damage,
-        speed,
-        distance,
-        lifetime_scale,
-        1,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_projectile_for_team(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    source_position: Option<i32>,
-    target_id: i32,
-    bullet_id: i16,
-    source_x: f32,
-    source_y: f32,
-    target_x: f32,
-    target_y: f32,
-    damage: f32,
-    speed: f32,
-    distance: f32,
-    lifetime_scale: f32,
-    team: u8,
-) -> i32 {
-    if let Some(owner) = source_position.map(|p| (true, p)) {
-        world.weapon_aims.insert(owner, (target_x, target_y));
-    }
-    let angle = (target_y - source_y)
-        .atan2(target_x - source_x)
-        .to_degrees();
-    if let Some(id) = spawn_launcher_unit(
-        world,
-        bullet_id,
-        team,
-        None,
-        source_position,
-        source_x,
-        source_y,
-        angle,
-    ) {
-        return id;
-    }
-    let total_ticks = if speed <= 0.0 { 0.0 } else { distance / speed };
-    let projectile_id = world.next_projectile_id.fetch_add(1, Ordering::Relaxed);
-    // C2: uninventoried ids must not silently degrade to plain direct damage.
-    // ASTRA R03: freeze Rules.unitDamage / blockDamage at fire, not impact.
-    let damage = crate::game::bullet_catalog::inventoried_damage(bullet_id, damage)
-        * fire_damage_rule(world, team, source_position.is_some());
-    world.projectiles.insert(
-        projectile_id,
-        Projectile {
-            target_id,
-            shooter_id: -1,
-            team,
-            bullet_id,
-            damage,
-            splash_damage: 0.0,
-            splash_radius: 0.0,
-            status_effect: -1,
-            status_duration: 0.0,
-            pierce_units: 0,
-            pierce_buildings: 0,
-            homing_range: 0.0,
-            homing_power: 0.0,
-            homing_delay: -1.0,
-            collides_air: true,
-            collides_ground: true,
-            heals: false,
-            enemy_target_position: None,
-            enemy_target_core: false,
-            apply_direct_on_impact: false,
-            armor_multiplier: projectile_armor_multiplier(bullet_id),
-            remaining_ticks: total_ticks,
-            total_ticks,
-            source_x,
-            source_y,
-            target_x,
-            target_y,
-            lifetime_scale,
-            source_position,
-            damage_interval: None,
-            damage_timer: 0.0,
-            motion: None,
-            collided: Vec::new(),
-            aim_x: target_x,
-            aim_y: target_y,
-        },
-    );
-    if let Ok(payload) = encode_create_bullet_payload(
-        bullet_id,
-        team,
-        source_x,
-        source_y,
-        angle,
-        damage,
-        1.0,
-        lifetime_scale,
-    ) {
-        if let Ok(frame) = frame_generated_packet(CREATE_BULLET_PACKET_ID, &payload, false) {
-            out.broadcast(frame);
-        }
-    }
-    projectile_id
-}
 
 pub(super) fn fire_damage_rule(world: &DynamicWorld, team: u8, from_building: bool) -> f32 {
     let rules = world.wave_rules.read();
@@ -161,1029 +31,6 @@ fn inventoried_hit(bullet_id: i16, damage: f32, splash: f32) -> (f32, f32) {
         (damage, splash)
     } else {
         (0.0, 0.0)
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_enemy_horizon_bomb(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    source_id: i32,
-    damage_multiplier: f32,
-    source_x: f32,
-    source_y: f32,
-    target_x: f32,
-    target_y: f32,
-) -> i32 {
-    const BULLET_ID: i16 = 31;
-    const SPEED: f32 = 0.7;
-    const LIFETIME: f32 = 30.0;
-    const DIRECT_DAMAGE: f32 = 13.5;
-    const SPLASH_DAMAGE: f32 = 27.0;
-    const SPLASH_RADIUS: f32 = 25.0;
-
-    let dx = target_x - source_x;
-    let dy = target_y - source_y;
-    let distance = dx.hypot(dy);
-    let travel = (SPEED * LIFETIME).min(distance);
-    let (impact_x, impact_y) = if distance > 0.001 {
-        (
-            source_x + dx / distance * travel,
-            source_y + dy / distance * travel,
-        )
-    } else {
-        (source_x, source_y)
-    };
-    let angle = dy.atan2(dx).to_degrees();
-    let projectile_id = world.next_projectile_id.fetch_add(1, Ordering::Relaxed);
-    world.projectiles.insert(
-        projectile_id,
-        Projectile {
-            target_id: source_id,
-            shooter_id: source_id,
-            team: 2,
-            bullet_id: BULLET_ID,
-            damage: DIRECT_DAMAGE * damage_multiplier,
-            splash_damage: SPLASH_DAMAGE * damage_multiplier,
-            splash_radius: SPLASH_RADIUS,
-            status_effect: 18,
-            status_duration: 60.0,
-            pierce_units: 0,
-            pierce_buildings: 0,
-            homing_range: 0.0,
-            homing_power: 0.0,
-            homing_delay: -1.0,
-            collides_air: true,
-            collides_ground: true,
-            heals: false,
-            enemy_target_position: None,
-            enemy_target_core: false,
-            apply_direct_on_impact: false,
-            armor_multiplier: 1.0,
-            remaining_ticks: LIFETIME,
-            total_ticks: LIFETIME,
-            source_x,
-            source_y,
-            target_x: impact_x,
-            target_y: impact_y,
-            lifetime_scale: 1.0,
-            source_position: None,
-            damage_interval: None,
-            damage_timer: 0.0,
-            motion: None,
-            collided: Vec::new(),
-            aim_x: -1.0,
-            aim_y: -1.0,
-        },
-    );
-    if let Ok(payload) = encode_create_bullet_payload(
-        BULLET_ID,
-        2,
-        source_x,
-        source_y,
-        angle,
-        DIRECT_DAMAGE * damage_multiplier,
-        1.0,
-        1.0,
-    ) {
-        if let Ok(frame) = frame_generated_packet(CREATE_BULLET_PACKET_ID, &payload, false) {
-            out.broadcast(frame);
-        }
-    }
-    projectile_id
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct EnemyProjectileVolley {
-    pub(crate) bullet_id: i16,
-    pub(crate) shots: u8,
-    pub(crate) direct_damage: f32,
-    pub(crate) splash_damage: f32,
-    pub(crate) splash_radius: f32,
-    pub(crate) speed: f32,
-    pub(crate) lifetime: f32,
-    pub(crate) inaccuracy: f32,
-    pub(crate) velocity_random: f32,
-    pub(crate) homing_range: f32,
-    /// Vanilla turn-rate cap = homingPower * 50 degrees per tick
-    /// (BulletType.updateHoming: Angles.moveToward(rotation, angleTo, ...)).
-    pub(crate) homing_power: f32,
-    /// Vanilla BulletType.homingDelay (JAR constructor default -1f; no
-    /// content class overrides it): updateHoming does nothing before
-    /// bullet.time >= homingDelay.
-    pub(crate) homing_delay: f32,
-    /// Vanilla Weapon.mirror (default TRUE): UnitType.init appends a flipped
-    /// copy of every mirrored weapon (local muzzle x negated) and both mounts
-    /// fire the full shot pattern on their own reload.
-    /// 1 = single mount, 2 = mirrored pair.
-    pub(crate) mirrored_mounts: u8,
-    /// Vanilla Weapon.x of the primary mount (desktop.jar probe dump); the
-    /// flipped copy fires from -mount_x.
-    pub(crate) mount_offset: f32,
-    pub(crate) collides_air: bool,
-    pub(crate) collides_ground: bool,
-    pub(crate) heals: bool,
-    pub(crate) status_effect: i16,
-    pub(crate) status_duration: f32,
-    pub(crate) pierce_units: u8,
-    pub(crate) pierce_buildings: u8,
-}
-
-pub(crate) fn building_target_priority(block: i16) -> i8 {
-    crate::game::content::block_stats(block).target_priority as i8
-}
-
-pub(crate) const RISSO_GUN: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 41,
-    shots: 1,
-    direct_damage: 9.0,
-    splash_damage: 0.0,
-    splash_radius: 0.0,
-    speed: 2.5,
-    lifetime: 60.0,
-    inaccuracy: 0.0,
-    velocity_random: 0.0,
-    homing_range: 0.0,
-    homing_power: 0.0,
-    collides_air: true,
-    collides_ground: true,
-    heals: false,
-    status_effect: -1,
-    status_duration: 0.0,
-    pierce_units: 0,
-    pierce_buildings: 0,
-    mirrored_mounts: 2,
-    mount_offset: 4.0,
-    homing_delay: -1.0,
-};
-
-pub(crate) const RISSO_MISSILE: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 42,
-    shots: 1,
-    direct_damage: 12.0,
-    splash_damage: 10.0,
-    splash_radius: 25.0,
-    speed: 2.7,
-    lifetime: 65.0,
-    inaccuracy: 0.0,
-    velocity_random: 0.0,
-    homing_range: 60.0,
-    homing_power: 0.08,
-    collides_air: true,
-    collides_ground: true,
-    heals: false,
-    status_effect: -1,
-    status_duration: 0.0,
-    pierce_units: 0,
-    pierce_buildings: 0,
-    mirrored_mounts: 1,
-    mount_offset: 0.0,
-    homing_delay: -1.0,
-};
-
-pub(crate) const MINKE_GUN: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 43,
-    shots: 1,
-    direct_damage: 3.0,
-    splash_damage: 40.5,
-    splash_radius: 15.0,
-    speed: 4.2,
-    lifetime: 52.5,
-    inaccuracy: 8.0,
-    velocity_random: 0.0,
-    homing_range: 0.0,
-    homing_power: 0.0,
-    collides_air: true,
-    collides_ground: true,
-    heals: false,
-    status_effect: -1,
-    status_duration: 0.0,
-    pierce_units: 0,
-    pierce_buildings: 0,
-    mirrored_mounts: 2,
-    mount_offset: 5.0,
-    homing_delay: -1.0,
-};
-
-pub(crate) const MINKE_ARTILLERY: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 44,
-    shots: 1,
-    direct_damage: 20.0,
-    splash_damage: 40.0,
-    splash_radius: 22.5,
-    speed: 3.0,
-    lifetime: 73.5,
-    inaccuracy: 2.0,
-    velocity_random: 0.0,
-    homing_range: 0.0,
-    homing_power: 0.0,
-    collides_air: true,
-    collides_ground: true,
-    heals: false,
-    status_effect: -1,
-    status_duration: 0.0,
-    pierce_units: 0,
-    pierce_buildings: 0,
-    mirrored_mounts: 2,
-    mount_offset: 5.0,
-    homing_delay: -1.0,
-};
-
-pub(crate) const BRYDE_ARTILLERY: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 45,
-    shots: 1,
-    direct_damage: 15.0,
-    splash_damage: 70.0,
-    splash_radius: 40.0,
-    speed: 3.2,
-    lifetime: 84.0,
-    inaccuracy: 3.0,
-    velocity_random: 0.0,
-    homing_range: 0.0,
-    homing_power: 0.0,
-    collides_air: true,
-    collides_ground: true,
-    heals: false,
-    status_effect: 18,
-    status_duration: 60.0,
-    pierce_units: 0,
-    pierce_buildings: 0,
-    mirrored_mounts: 1,
-    mount_offset: 0.0,
-    homing_delay: -1.0,
-};
-
-pub(crate) const BRYDE_MISSILES: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 46,
-    shots: 2,
-    direct_damage: 12.0,
-    splash_damage: 10.0,
-    splash_radius: 25.0,
-    speed: 2.7,
-    lifetime: 70.0,
-    inaccuracy: 5.0,
-    velocity_random: 0.1,
-    homing_range: 60.0,
-    homing_power: 0.08,
-    collides_air: true,
-    collides_ground: true,
-    heals: false,
-    status_effect: -1,
-    status_duration: 0.0,
-    pierce_units: 0,
-    pierce_buildings: 0,
-    mirrored_mounts: 2,
-    mount_offset: 8.5,
-    homing_delay: -1.0,
-};
-
-pub(crate) const SEI_LAUNCHER: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 47,
-    shots: 6,
-    direct_damage: 42.0,
-    splash_damage: 45.0,
-    splash_radius: 35.0,
-    speed: 4.2,
-    lifetime: 62.0,
-    inaccuracy: 7.0,
-    velocity_random: 0.4,
-    homing_range: 80.0,
-    homing_power: 0.12,
-    collides_air: true,
-    collides_ground: true,
-    heals: false,
-    status_effect: -1,
-    status_duration: 0.0,
-    pierce_units: 0,
-    pierce_buildings: 0,
-    mirrored_mounts: 1,
-    mount_offset: 0.0,
-    homing_delay: -1.0,
-};
-
-pub(crate) const SEI_CANNON: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 48,
-    shots: 3,
-    direct_damage: 57.0,
-    splash_damage: 0.0,
-    splash_radius: 0.0,
-    speed: 7.0,
-    lifetime: 35.0,
-    inaccuracy: 1.0,
-    velocity_random: 0.0,
-    homing_range: 0.0,
-    homing_power: 0.0,
-    collides_air: true,
-    collides_ground: true,
-    heals: false,
-    status_effect: -1,
-    status_duration: 0.0,
-    pierce_units: 0,
-    pierce_buildings: 0,
-    mirrored_mounts: 2,
-    mount_offset: 17.5,
-    homing_delay: -1.0,
-};
-
-pub(crate) const RETUSA_BOLT: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 51,
-    shots: 1,
-    direct_damage: 12.0,
-    splash_damage: 0.0,
-    splash_radius: 0.0,
-    speed: 5.2,
-    lifetime: 30.0,
-    inaccuracy: 0.0,
-    velocity_random: 0.0,
-    homing_range: 0.0,
-    homing_power: 0.0,
-    collides_air: true,
-    collides_ground: true,
-    heals: false,
-    status_effect: -1,
-    status_duration: 0.0,
-    pierce_units: 0,
-    pierce_buildings: 0,
-    mirrored_mounts: 2,
-    mount_offset: 4.5,
-    homing_delay: -1.0,
-};
-
-pub(crate) const RETUSA_MINE: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 52,
-    shots: 1,
-    direct_damage: 1.0,
-    splash_damage: 40.0,
-    splash_radius: 32.0,
-    speed: 0.7,
-    lifetime: 87.0,
-    inaccuracy: 2.0,
-    velocity_random: 0.0,
-    homing_range: 50.0,
-    homing_power: 0.05,
-    collides_air: false, // JAR probe: retusa mine cannot track flyers
-    collides_ground: true,
-    heals: true, // healPercent 4
-    status_effect: -1,
-    status_duration: 0.0,
-    pierce_units: 0,
-    pierce_buildings: 0,
-    mirrored_mounts: 1,
-    mount_offset: 0.0,
-    homing_delay: -1.0,
-};
-
-pub(crate) const OMURA_RAIL: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 49,
-    shots: 1,
-    direct_damage: 1250.0,
-    splash_damage: 0.0,
-    splash_radius: 0.0,
-    speed: 0.0,
-    lifetime: 1.0,
-    inaccuracy: 0.0,
-    velocity_random: 0.0,
-    homing_range: 0.0,
-    homing_power: 0.0,
-    collides_air: true,
-    collides_ground: true,
-    heals: false,
-    status_effect: -1,
-    status_duration: 0.0,
-    pierce_units: u8::MAX,
-    pierce_buildings: u8::MAX,
-    mirrored_mounts: 1,
-    mount_offset: 0.0,
-    homing_delay: -1.0,
-};
-
-pub(crate) const ANTUMBRA_MISSILE: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 33,
-    shots: 1,
-    direct_damage: 18.0,
-    splash_damage: 37.0,
-    splash_radius: 20.0,
-    speed: 2.7,
-    lifetime: 50.0,
-    inaccuracy: 0.0,
-    velocity_random: 0.0,
-    homing_range: 50.0,
-    homing_power: 0.08,
-    collides_air: true,
-    collides_ground: true,
-    heals: false,
-    status_effect: 18,
-    status_duration: 60.0,
-    pierce_units: 0,
-    pierce_buildings: 0,
-    mirrored_mounts: 2,
-    mount_offset: 17.0,
-    homing_delay: -1.0,
-};
-
-pub(crate) const ANTUMBRA_CANNON: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 34,
-    shots: 1,
-    direct_damage: 55.0,
-    splash_damage: 0.0,
-    splash_radius: 0.0,
-    speed: 7.0,
-    lifetime: 25.0,
-    inaccuracy: 0.0,
-    velocity_random: 0.0,
-    homing_range: 0.0,
-    homing_power: 0.0,
-    collides_air: true,
-    collides_ground: true,
-    heals: false,
-    status_effect: -1,
-    status_duration: 0.0,
-    pierce_units: 0,
-    pierce_buildings: 0,
-    mirrored_mounts: 2,
-    mount_offset: 10.0,
-    homing_delay: -1.0,
-};
-
-// Legacy ground/air units ported to authoritative projectiles (see
-// tools/TASK_LEGACY_WEAPONS.md). The tsv in src/game/unit_weapons.tsv is the
-// source of truth for bullet ids and fields; beam/sap lengths come from
-// UnitTypes.java. Deviations are documented next to each constant.
-pub(crate) const SCEPTER_BOLT: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 10,
-    shots: 3,
-    direct_damage: 70.0,
-    splash_damage: 0.0,
-    splash_radius: 0.0,
-    speed: 8.0,
-    lifetime: 27.0,
-    inaccuracy: 3.0,
-    velocity_random: 0.0,
-    homing_range: 0.0,
-    homing_power: 0.0,
-    collides_air: true,
-    collides_ground: true,
-    heals: false,
-    status_effect: -1,
-    status_duration: 0.0,
-    pierce_units: 0,
-    pierce_buildings: 0,
-    mirrored_mounts: 2,
-    mount_offset: 16.0,
-    homing_delay: -1.0,
-};
-
-pub(crate) const SCEPTER_MOUNT: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 9,
-    shots: 1,
-    direct_damage: 20.0,
-    splash_damage: 0.0,
-    splash_radius: 0.0,
-    speed: 12.0,
-    lifetime: 17.333334,
-    inaccuracy: 0.0,
-    velocity_random: 0.0,
-    homing_range: 0.0,
-    homing_power: 0.0,
-    collides_air: true,
-    collides_ground: true,
-    heals: false,
-    status_effect: -1,
-    status_duration: 0.0,
-    pierce_units: 0,
-    pierce_buildings: 0,
-    mirrored_mounts: 2,
-    mount_offset: 8.5,
-    homing_delay: -1.0,
-};
-
-// Scepter shotDelay (4 ticks between the 3 burst shots) is modeled by
-// staggering each shot's remaining_ticks in the spawn helpers
-// (volley_shot_delay). Lightning (2 hits of 20) and interval lightning (5)
-// are still approximated as plain direct damage.
-pub(crate) const VELA_BEAM: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 18,
-    shots: 1,
-    direct_damage: 35.0,
-    splash_damage: 0.0,
-    splash_radius: 0.0,
-    speed: 0.0,
-    lifetime: 160.0,
-    inaccuracy: 0.0,
-    velocity_random: 0.0,
-    homing_range: 0.0,
-    homing_power: 0.0,
-    collides_air: true,
-    collides_ground: true,
-    heals: false,
-    status_effect: -1,
-    status_duration: 0.0,
-    pierce_units: u8::MAX,
-    pierce_buildings: 0,
-    mirrored_mounts: 1,
-    mount_offset: 0.0,
-    homing_delay: -1.0,
-};
-
-// JAR class probe: vela (18) is a ContinuousLaserBulletType - 35 damage every
-// damageInterval (5 ticks) along its beam; corvus (20) is a plain
-// LaserBulletType - ONE 560-damage line impact, no per-interval ticking. The
-// corvus healPercent 25 + collidesTeam heal side is applied on impact for
-// team-1 projectiles.
-pub(crate) const CORVUS_LASER: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 20,
-    shots: 1,
-    direct_damage: 560.0,
-    splash_damage: 0.0,
-    splash_radius: 0.0,
-    speed: 0.0,
-    lifetime: 65.0,
-    inaccuracy: 0.0,
-    velocity_random: 0.0,
-    homing_range: 0.0,
-    homing_power: 0.0,
-    collides_air: true,
-    collides_ground: true,
-    heals: false,
-    status_effect: -1,
-    status_duration: 0.0,
-    pierce_units: u8::MAX,
-    pierce_buildings: 0,
-    mirrored_mounts: 1,
-    mount_offset: 0.0,
-    homing_delay: -1.0,
-};
-
-// Deviation: corvus LaserBulletType heals same-team damaged buildings
-// (healPercent 25, collidesTeam) along the beam; the server applies the heal
-// on impact for team-1 projectiles (allied units are never healed: official
-// collideLine only damages enemies and heals tiles).
-pub(crate) const ATRAX_SLAG: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 22,
-    shots: 1,
-    direct_damage: 13.0,
-    splash_damage: 0.0,
-    splash_radius: 0.0,
-    speed: 2.5,
-    lifetime: 57.0,
-    inaccuracy: 0.0,
-    velocity_random: 0.0,
-    homing_range: 0.0,
-    homing_power: 0.0,
-    collides_air: true,
-    collides_ground: true,
-    heals: false,
-    status_effect: 8,
-    status_duration: 120.0,
-    pierce_units: 0,
-    pierce_buildings: 0,
-    mirrored_mounts: 2,
-    mount_offset: 7.0,
-    homing_delay: -1.0,
-};
-
-// Atrax is immune to burning(1) and melting(8): unit_immune_to_status
-// blocks those statuses on every EnemyUnit application site.
-pub(crate) const SPIROCT_SAP: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 23,
-    shots: 1,
-    direct_damage: 23.0,
-    splash_damage: 0.0,
-    splash_radius: 0.0,
-    speed: 0.0,
-    lifetime: 35.0,
-    inaccuracy: 0.0,
-    velocity_random: 0.0,
-    homing_range: 0.0,
-    homing_power: 0.0,
-    collides_air: true,
-    collides_ground: true,
-    heals: false,
-    status_effect: 9,
-    status_duration: 180.0,
-    pierce_units: u8::MAX,
-    pierce_buildings: 0,
-    mirrored_mounts: 2,
-    mount_offset: 8.5,
-    homing_delay: -1.0,
-};
-
-pub(crate) const SPIROCT_SAP_MOUNT: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 24,
-    shots: 1,
-    direct_damage: 18.0,
-    splash_damage: 0.0,
-    splash_radius: 0.0,
-    speed: 0.0,
-    lifetime: 25.0,
-    inaccuracy: 0.0,
-    velocity_random: 0.0,
-    homing_range: 0.0,
-    homing_power: 0.0,
-    collides_air: true,
-    collides_ground: true,
-    heals: false,
-    status_effect: 9,
-    status_duration: 180.0,
-    pierce_units: u8::MAX,
-    pierce_buildings: 0,
-    mirrored_mounts: 2,
-    mount_offset: 4.0,
-    homing_delay: -1.0,
-};
-
-pub(crate) const ARKYID_SAP: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 25,
-    shots: 1,
-    direct_damage: 40.0,
-    splash_damage: 0.0,
-    splash_radius: 0.0,
-    speed: 0.0,
-    lifetime: 30.0,
-    inaccuracy: 0.0,
-    velocity_random: 0.0,
-    homing_range: 0.0,
-    homing_power: 0.0,
-    collides_air: true,
-    collides_ground: true,
-    heals: false,
-    status_effect: 9,
-    status_duration: 180.0,
-    pierce_units: u8::MAX,
-    pierce_buildings: 0,
-    mirrored_mounts: 2,
-    mount_offset: 0.0,
-    homing_delay: -1.0,
-};
-
-pub(crate) const ARKYID_ARTILLERY: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 26,
-    shots: 1,
-    direct_damage: 12.0,
-    splash_damage: 65.0,
-    splash_radius: 70.0,
-    speed: 2.0,
-    lifetime: 70.0,
-    inaccuracy: 0.0,
-    velocity_random: 0.0,
-    homing_range: 0.0,
-    homing_power: 0.0,
-    collides_air: true,
-    collides_ground: true,
-    heals: false,
-    status_effect: 9,
-    status_duration: 600.0,
-    pierce_units: 0,
-    pierce_buildings: 0,
-    mirrored_mounts: 2,
-    mount_offset: 9.0,
-    homing_delay: -1.0,
-};
-
-// Deviation: arkyid large-purple-mount lightning (3) is approximated as plain
-// direct + splash damage.
-pub(crate) const TOXOPID_SHRAPNEL: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 27,
-    shots: 2,
-    direct_damage: 110.0,
-    splash_damage: 0.0,
-    splash_radius: 0.0,
-    speed: 0.0,
-    lifetime: 10.0,
-    inaccuracy: 17.0,
-    velocity_random: 0.0,
-    homing_range: 0.0,
-    homing_power: 0.0,
-    collides_air: true,
-    collides_ground: true,
-    heals: false,
-    status_effect: -1,
-    status_duration: 0.0,
-    pierce_units: u8::MAX,
-    pierce_buildings: 0,
-    mirrored_mounts: 2,
-    mount_offset: 11.0,
-    homing_delay: -1.0,
-};
-
-pub(crate) const TOXOPID_CANNON: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 28,
-    shots: 1,
-    direct_damage: 50.0,
-    splash_damage: 75.0,
-    splash_radius: 80.0,
-    speed: 3.0,
-    lifetime: 80.0,
-    inaccuracy: 0.0,
-    velocity_random: 0.0,
-    homing_range: 0.0,
-    homing_power: 0.0,
-    collides_air: true,
-    collides_ground: true,
-    heals: false,
-    status_effect: 9,
-    status_duration: 600.0,
-    pierce_units: 0,
-    pierce_buildings: 0,
-    mirrored_mounts: 1,
-    mount_offset: 0.0,
-    homing_delay: -1.0,
-};
-
-// Deviation: toxopid-cannon fragBullets (9 x 30 dmg, spread ±180 with
-// random velocity 0.2..1.0 and life 0.3..1.0) are spawned deterministically
-// in a full-circle spread by spawn_toxopid_fragments; lightning (5) is not
-// modeled.
-pub(crate) const FLARE_BOLT: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 30,
-    shots: 3,
-    direct_damage: 9.0,
-    splash_damage: 0.0,
-    splash_radius: 0.0,
-    speed: 2.5,
-    lifetime: 32.0,
-    inaccuracy: 4.0,
-    velocity_random: 0.0,
-    homing_range: 0.0,
-    homing_power: 0.0,
-    collides_air: true,
-    collides_ground: true,
-    heals: false,
-    status_effect: -1,
-    status_duration: 0.0,
-    pierce_units: 0,
-    pierce_buildings: 0,
-    mirrored_mounts: 1,
-    mount_offset: 0.0,
-    homing_delay: -1.0,
-};
-
-// Deviation: flare shotDelay 3 is modeled via volley_shot_delay (same
-// staggering as the scepter burst).
-pub(crate) const ECLIPSE_LASER: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 36,
-    shots: 1,
-    direct_damage: 115.0,
-    splash_damage: 0.0,
-    splash_radius: 0.0,
-    speed: 0.0,
-    lifetime: 16.0,
-    inaccuracy: 0.0,
-    velocity_random: 0.0,
-    homing_range: 0.0,
-    homing_power: 0.0,
-    collides_air: true,
-    collides_ground: true,
-    heals: false,
-    status_effect: -1,
-    status_duration: 0.0,
-    pierce_units: u8::MAX,
-    pierce_buildings: 0,
-    mirrored_mounts: 2,
-    mount_offset: 18.0,
-    homing_delay: -1.0,
-};
-
-pub(crate) const ECLIPSE_FLAK: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 35,
-    shots: 1,
-    direct_damage: 15.0,
-    splash_damage: 65.0,
-    splash_radius: 25.0,
-    speed: 4.0,
-    lifetime: 47.0,
-    inaccuracy: 0.0,
-    velocity_random: 0.0,
-    homing_range: 0.0,
-    homing_power: 0.0,
-    collides_air: true,
-    collides_ground: true,
-    heals: false,
-    status_effect: 18,
-    status_duration: 60.0,
-    pierce_units: 0,
-    pierce_buildings: 0,
-    mirrored_mounts: 2,
-    mount_offset: 0.0,
-    homing_delay: -1.0,
-};
-
-// Deviation: eclipse laser side beams (sideAngle 20, sideLength 80) are not
-// modeled; the main beam is approximated as a piercing beam projectile.
-pub(crate) const POLY_MISSILE: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 37,
-    shots: 1,
-    direct_damage: 12.0,
-    splash_damage: 0.0,
-    splash_radius: 0.0,
-    speed: 4.0,
-    lifetime: 50.0,
-    inaccuracy: 15.0,
-    velocity_random: 0.5,
-    homing_range: 50.0,
-    homing_power: 0.08,
-    collides_air: true,
-    collides_ground: true,
-    heals: true, // healPercent 5.5
-    status_effect: -1,
-    status_duration: 0.0,
-    pierce_units: 0,
-    pierce_buildings: 0,
-    mirrored_mounts: 2,
-    mount_offset: 3.75,
-    homing_delay: -1.0,
-};
-
-// Poly missile homes per the JAR (homingPower 0.08, range 50); healing
-// allies (healPercent 5.5) is applied on impact for team-1 projectiles.
-pub(crate) const MEGA_HEAL_A: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 38,
-    shots: 1,
-    direct_damage: 10.0,
-    splash_damage: 0.0,
-    splash_radius: 0.0,
-    speed: 5.2,
-    lifetime: 35.0,
-    inaccuracy: 0.0,
-    velocity_random: 0.0,
-    homing_range: 0.0,
-    homing_power: 0.0,
-    collides_air: true,
-    collides_ground: true,
-    heals: true,
-    status_effect: -1,
-    status_duration: 0.0,
-    pierce_units: 0,
-    pierce_buildings: 0,
-    mirrored_mounts: 2,
-    mount_offset: 8.0,
-    homing_delay: -1.0,
-};
-
-pub(crate) const MEGA_HEAL_B: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 39,
-    shots: 1,
-    direct_damage: 8.0,
-    splash_damage: 0.0,
-    splash_radius: 0.0,
-    speed: 5.2,
-    lifetime: 35.0,
-    inaccuracy: 0.0,
-    velocity_random: 0.0,
-    homing_range: 0.0,
-    homing_power: 0.0,
-    collides_air: true,
-    collides_ground: true,
-    heals: true,
-    status_effect: -1,
-    status_duration: 0.0,
-    pierce_units: 0,
-    pierce_buildings: 0,
-    mirrored_mounts: 2,
-    mount_offset: 4.0,
-    homing_delay: -1.0,
-};
-
-pub(crate) const QUAD_BOMB: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 40,
-    shots: 1,
-    direct_damage: 154.0,
-    splash_damage: 220.0,
-    splash_radius: 80.0,
-    speed: 0.0,
-    lifetime: 70.0,
-    inaccuracy: 0.0,
-    velocity_random: 0.0,
-    homing_range: 0.0,
-    homing_power: 0.0,
-    collides_air: true,
-    collides_ground: true,
-    heals: false,
-    status_effect: -1,
-    status_duration: 0.0,
-    pierce_units: 0,
-    pierce_buildings: 0,
-    mirrored_mounts: 1,
-    mount_offset: 0.0,
-    homing_delay: -1.0,
-};
-
-// Deviation: quad bomb drops (autoDropBombs, maxRange 30) are approximated by
-// a 30-tile maximum travel; the 15% max-health heal for allies is applied on
-// splash for team-1 projectiles.
-
-// Unit shields and repair pulses update with the holder's abilities.
-// Vela (8) also fires its primary beam via the volley table.
-
-// Aegires (33) has no standard projectile weapon: its two point-defense mounts
-// (bullets 58/59, 30 damage) only intercept hostile bullets
-// (simulate_enemy_point_defense) and its EnergyFieldAbility is simulated
-// separately. This entry approximates the primary point-defense bolt for the
-// generic attack fallback so aegires units use their official bullet id
-// instead of invisible instant damage (documented deviation).
-pub(crate) const AEGIRES_PD: EnemyProjectileVolley = EnemyProjectileVolley {
-    bullet_id: 58,
-    shots: 1,
-    direct_damage: 30.0,
-    splash_damage: 0.0,
-    splash_radius: 0.0,
-    speed: 1.0,
-    lifetime: 40.0,
-    inaccuracy: 0.0,
-    velocity_random: 0.0,
-    homing_range: 0.0,
-    homing_power: 0.0,
-    collides_air: true,
-    collides_ground: true,
-    heals: false,
-    status_effect: -1,
-    status_duration: 0.0,
-    pierce_units: 0,
-    pierce_buildings: 0,
-    mirrored_mounts: 1,
-    mount_offset: 0.0,
-    homing_delay: -1.0,
-};
-
-pub(crate) fn retusa_mine_shots_between(previous: f32, current: f32) -> usize {
-    if !previous.is_finite() || !current.is_finite() || current <= previous {
-        return 0;
-    }
-    let first_cycle = (((previous - 14.0).max(0.0) / 90.0).floor() as i32).max(1);
-    let last_cycle = (current / 90.0).floor() as i32 + 1;
-    let mut shots = 0;
-    for cycle in first_cycle..=last_cycle {
-        for delay in [0.0, 7.0, 14.0] {
-            let event = cycle as f32 * 90.0 + delay;
-            if event > previous && event <= current {
-                shots += 1;
-            }
-        }
-    }
-    shots
-}
-
-pub(crate) fn naval_weapon_volleys(
-    unit_type: i16,
-) -> Option<((f32, EnemyProjectileVolley), (f32, EnemyProjectileVolley))> {
-    // Cycle lengths are the vanilla per-mount fire period: UnitType.init
-    // doubles Weapon.reload when it appends the flipped mirror copy, so a
-    // mirrored volley fires BOTH mounts every declared*2 ticks. Mount counts
-    // come from volley_mount_count so the table stays tsv-driven.
-    fn cycle(reload: f32, volley: EnemyProjectileVolley) -> f32 {
-        reload * f32::from(volley_mount_count(volley))
-    }
-    match unit_type {
-        // Legacy dual-mount units now also use this primary/secondary table:
-        // spiroct (sap + sap mount), toxopid (shrapnel + cannon), mega
-        // (heal-weapon-mount pair). Declared reloads match
-        // src/game/unit_weapons.tsv.
-        12 => Some((
-            (cycle(14.0, SPIROCT_SAP), SPIROCT_SAP),
-            (cycle(18.0, SPIROCT_SAP_MOUNT), SPIROCT_SAP_MOUNT),
-        )),
-        14 => Some((
-            (cycle(30.0, TOXOPID_SHRAPNEL), TOXOPID_SHRAPNEL),
-            (cycle(210.0, TOXOPID_CANNON), TOXOPID_CANNON),
-        )),
-        22 => Some((
-            (cycle(24.0, MEGA_HEAL_A), MEGA_HEAL_A),
-            (cycle(15.0, MEGA_HEAL_B), MEGA_HEAL_B),
-        )),
-        25 => Some((
-            (cycle(13.0, RISSO_GUN), RISSO_GUN),
-            (cycle(25.0, RISSO_MISSILE), RISSO_MISSILE),
-        )),
-        26 => Some((
-            (cycle(10.0, MINKE_GUN), MINKE_GUN),
-            (cycle(30.0, MINKE_ARTILLERY), MINKE_ARTILLERY),
-        )),
-        27 => Some((
-            (cycle(65.0, BRYDE_ARTILLERY), BRYDE_ARTILLERY),
-            (cycle(20.0, BRYDE_MISSILES), BRYDE_MISSILES),
-        )),
-        28 => Some((
-            (cycle(45.0, SEI_LAUNCHER), SEI_LAUNCHER),
-            (cycle(60.0, SEI_CANNON), SEI_CANNON),
-        )),
-        _ => None,
-    }
-}
-
-/// Beam/sap/shrapnel lengths for speed-0 unit bullets, in world units
-/// (pixels). Sources: UnitTypes.java weapon definitions (LaserBulletType.length,
-/// SapBulletType.length, ShrapnelBulletType.length, quad bomb maxRange).
-pub(crate) fn unit_weapon_beam_length(bullet_id: i16) -> Option<f32> {
-    match bullet_id {
-        18 => Some(180.0), // vela continuous laser
-        20 => Some(460.0), // corvus laser
-        23 => Some(75.0),  // spiroct sap
-        24 => Some(40.0),  // spiroct mount-purple-weapon sap
-        25 => Some(55.0),  // arkyid sap
-        27 => Some(90.0),  // toxopid shrapnel
-        36 => Some(230.0), // eclipse laser
-        40 => Some(30.0),  // quad bomb maxRange
-        _ => None,
     }
 }
 
@@ -1204,596 +51,6 @@ pub(crate) fn volley_shot_delay(bullet_id: i16) -> f32 {
     }
 }
 
-pub(crate) fn projectile_maximum_travel(volley: EnemyProjectileVolley, velocity_scale: f32) -> f32 {
-    unit_weapon_beam_length(volley.bullet_id).unwrap_or(if volley.bullet_id == 49 {
-        500.0 // RailBulletType.length
-    } else {
-        volley.speed * velocity_scale * volley.lifetime
-    })
-}
-
-pub(crate) fn enemy_projectile_volley(unit_type: i16) -> Option<EnemyProjectileVolley> {
-    match unit_type {
-        0 => Some(EnemyProjectileVolley {
-            bullet_id: 6,
-            shots: 1,
-            direct_damage: 9.0,
-            splash_damage: 0.0,
-            splash_radius: 0.0,
-            speed: 2.5,
-            lifetime: 60.0,
-            inaccuracy: 0.0,
-            velocity_random: 0.0,
-            homing_range: 0.0,
-            homing_power: 0.0,
-            collides_air: true,
-            collides_ground: true,
-            heals: false,
-            status_effect: -1,
-            status_duration: 0.0,
-            pierce_units: 0,
-            pierce_buildings: 0,
-            mirrored_mounts: 2,
-            mount_offset: 4.0,
-            homing_delay: -1.0,
-        }),
-        1 => Some(EnemyProjectileVolley {
-            bullet_id: 7,
-            shots: 1,
-            direct_damage: 74.0,
-            splash_damage: 0.0,
-            splash_radius: 0.0,
-            speed: 4.2,
-            lifetime: 13.0,
-            inaccuracy: 0.0,
-            velocity_random: 0.0,
-            homing_range: 0.0,
-            homing_power: 0.0,
-            collides_air: true,
-            collides_ground: true,
-            heals: false,
-            status_effect: 1,
-            status_duration: 300.0,
-            pierce_units: 2,
-            pierce_buildings: 2,
-            mirrored_mounts: 2,
-            mount_offset: 5.0,
-            homing_delay: -1.0,
-        }),
-        2 => Some(EnemyProjectileVolley {
-            bullet_id: 8,
-            shots: 1,
-            direct_damage: 20.0,
-            splash_damage: 80.0,
-            splash_radius: 35.0,
-            speed: 2.0,
-            lifetime: 106.5,
-            inaccuracy: 0.0,
-            velocity_random: 0.0,
-            homing_range: 0.0,
-            homing_power: 0.0,
-            collides_air: true,
-            collides_ground: true,
-            heals: false,
-            status_effect: -1,
-            status_duration: 0.0,
-            pierce_units: 0,
-            pierce_buildings: 0,
-            mirrored_mounts: 2,
-            mount_offset: 9.0,
-            homing_delay: -1.0,
-        }),
-        4 => Some(EnemyProjectileVolley {
-            bullet_id: 12,
-            shots: 1,
-            direct_damage: 80.0,
-            splash_damage: 18.0,
-            splash_radius: 13.0,
-            speed: 13.0,
-            lifetime: 15.0,
-            inaccuracy: 0.0,
-            velocity_random: 0.0,
-            homing_range: 0.0,
-            homing_power: 0.0,
-            collides_air: true,
-            collides_ground: true,
-            heals: false,
-            status_effect: -1,
-            status_duration: 0.0,
-            pierce_units: 10,
-            pierce_buildings: 0,
-            mirrored_mounts: 2,
-            mount_offset: 21.5,
-            homing_delay: -1.0,
-        }),
-        17 => Some(EnemyProjectileVolley {
-            bullet_id: 32,
-            shots: 2,
-            direct_damage: 14.0,
-            splash_damage: 15.0,
-            splash_radius: 25.0,
-            speed: 3.0,
-            lifetime: 50.0,
-            inaccuracy: 5.0,
-            velocity_random: 0.2,
-            homing_range: 60.0,
-            homing_power: 0.08,
-            collides_air: true,
-            collides_ground: true,
-            heals: false,
-            status_effect: -1,
-            status_duration: 0.0,
-            pierce_units: 0,
-            pierce_buildings: 0,
-            mirrored_mounts: 2,
-            mount_offset: 7.0,
-            homing_delay: -1.0,
-        }),
-        29 => Some(OMURA_RAIL),
-        31 => Some(EnemyProjectileVolley {
-            bullet_id: 53,
-            shots: 1,
-            direct_damage: 23.0,
-            splash_damage: 0.0,
-            splash_radius: 0.0,
-            speed: 3.4,
-            lifetime: 18.0,
-            inaccuracy: 10.0,
-            velocity_random: 0.0,
-            homing_range: 0.0,
-            homing_power: 0.0,
-            collides_air: true,
-            collides_ground: true,
-            heals: false,
-            status_effect: 1,
-            status_duration: 240.0,
-            pierce_units: u8::MAX,
-            pierce_buildings: 0,
-            mirrored_mounts: 2,
-            mount_offset: 4.5,
-            homing_delay: -1.0,
-        }),
-        32 => Some(EnemyProjectileVolley {
-            bullet_id: 56,
-            shots: 1,
-            direct_damage: 25.0,
-            splash_damage: 25.0,
-            splash_radius: 30.0,
-            speed: 2.5,
-            lifetime: 80.0,
-            inaccuracy: 1.0,
-            velocity_random: 0.1,
-            homing_range: 0.0,
-            homing_power: 0.0,
-            collides_air: true,
-            collides_ground: true,
-            heals: false,
-            status_effect: -1,
-            status_duration: 0.0,
-            pierce_units: 0,
-            pierce_buildings: 0,
-            mirrored_mounts: 2,
-            mount_offset: 9.0,
-            homing_delay: -1.0,
-        }),
-        34 => {
-            let b = crate::game::bullet_catalog::bullet_stats(60)?;
-            Some(EnemyProjectileVolley {
-                bullet_id: 60,
-                shots: 1,
-                direct_damage: b.damage,
-                splash_damage: b.splash_damage,
-                splash_radius: b.splash_damage_radius,
-                speed: 5.0,
-                lifetime: 60.0,
-                inaccuracy: 0.0,
-                velocity_random: 0.0,
-                homing_range: 0.0,
-                homing_power: 0.0,
-                collides_air: true,
-                collides_ground: true,
-                heals: true,
-                status_effect: b.status,
-                status_duration: b.status_duration,
-                pierce_units: 0,
-                pierce_buildings: 0,
-                mirrored_mounts: 2,
-                mount_offset: 17.5,
-                homing_delay: -1.0,
-            })
-        }
-        8 => Some(VELA_BEAM),
-        9 => Some(CORVUS_LASER),
-        11 => Some(ATRAX_SLAG),
-        15 => Some(FLARE_BOLT),
-        21 => Some(POLY_MISSILE),
-        23 => Some(QUAD_BOMB),
-        // Legacy units whose primary weapon resolves through this table.
-        // Values follow src/game/unit_weapons.tsv and UnitTypes.java; the
-        // secondary mounts stay in the dedicated enemy branches and in
-        // collect_allied_weapon_fire / naval_weapon_volleys (documented).
-        3 => Some(SCEPTER_BOLT), // scepter-weapon: bullet 10, 70 dmg, 3-shot burst, reload 45
-        12 => Some(SPIROCT_SAP), // spiroct-weapon: bullet 23, 23 dmg sap, reload 14
-        13 => Some(ARKYID_ARTILLERY), // large-purple-mount: bullet 26, 12 dmg + 65/70 splash, reload 45; the three spiroct-weapons (25) fire on secondary timers
-        14 => Some(TOXOPID_SHRAPNEL), // large-purple-mount: bullet 27, 110 dmg, 2 shots, reload 30
-        19 => Some(ECLIPSE_LASER),    // large-laser-mount: bullet 36, 115 dmg, reload 45
-        22 => Some(MEGA_HEAL_A), // heal-weapon-mount: bullet 38, reload 24 (damage/heal bolt, 5.5% max)
-        30 => Some(RETUSA_BOLT), // retusa-weapon: bullet 51, 12 dmg, reload 22
-        33 => Some(AEGIRES_PD), // point-defense-mount: bullet 58, 30 dmg (approximation, see AEGIRES_PD)
-        _ => None,
-    }
-}
-
-/// Number of mounts that fire one weapon definition per reload. Vanilla
-/// `Weapon.mirror` defaults to TRUE: `UnitType.init` appends a flipped copy of
-/// every mirrored weapon (local muzzle x negated) and WeaponsComp fires every
-/// mount with its own reload timer and the full shot pattern.
-pub(crate) fn volley_mount_count(volley: EnemyProjectileVolley) -> u8 {
-    volley.mirrored_mounts.clamp(1, 2)
-}
-
-/// Copy of `volley` with an explicit lateral muzzle offset. Shared volley
-/// consts (one weapon definition fired by several reload timers) need the
-/// per-mount Weapon.x of each timer group, e.g. arkyid's three spiroct-weapons
-/// mounts at x=4/9/14 and eclipse's two large-artillery mounts at x=11/20.
-pub(crate) fn volley_with_mount_offset(
-    volley: EnemyProjectileVolley,
-    mount_offset: f32,
-) -> EnemyProjectileVolley {
-    let mut adjusted = volley;
-    adjusted.mount_offset = mount_offset;
-    adjusted
-}
-
-/// Lateral muzzle offset of `mount` in world units, perpendicular to the aim
-/// line (vanilla Weapon.x of the primary mount; the flipped copy negates it).
-pub(crate) fn volley_mount_lateral(volley: EnemyProjectileVolley, mount: u8) -> f32 {
-    if mount == 0 {
-        volley.mount_offset
-    } else {
-        -volley.mount_offset
-    }
-}
-
-/// Fire one weapon definition the way vanilla does: once per mount (mirrored
-/// weapons fire their full shot pattern from both mounts), each shot through
-/// [`spawn_enemy_projectile`].
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_enemy_volley(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    source_id: i32,
-    target_position: Option<i32>,
-    target_core: bool,
-    volley: EnemyProjectileVolley,
-    source_x: f32,
-    source_y: f32,
-    target_x: f32,
-    target_y: f32,
-) {
-    for mount in 0..volley_mount_count(volley) {
-        let lateral = volley_mount_lateral(volley, mount);
-        for shot_index in 0..volley.shots {
-            spawn_enemy_projectile(
-                world,
-                out,
-                source_id,
-                target_position,
-                target_core,
-                volley,
-                source_x,
-                source_y,
-                target_x,
-                target_y,
-                lateral,
-                shot_index,
-            );
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_allied_unit_projectile(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    shooter_id: i32,
-    target_id: i32,
-    target_position: Option<i32>,
-    volley: EnemyProjectileVolley,
-    source_x: f32,
-    source_y: f32,
-    target_x: f32,
-    target_y: f32,
-    shot_index: u8,
-) -> i32 {
-    spawn_allied_unit_projectile_lateral(
-        world,
-        out,
-        shooter_id,
-        target_id,
-        target_position,
-        volley,
-        source_x,
-        source_y,
-        target_x,
-        target_y,
-        0.0,
-        shot_index,
-        1,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_allied_unit_projectile_lateral(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    shooter_id: i32,
-    target_id: i32,
-    target_position: Option<i32>,
-    volley: EnemyProjectileVolley,
-    source_x: f32,
-    source_y: f32,
-    target_x: f32,
-    target_y: f32,
-    mount_lateral: f32,
-    shot_index: u8,
-    team: u8,
-) -> i32 {
-    spawn_unit_projectile_for_team(
-        world,
-        out,
-        shooter_id,
-        target_id,
-        target_position,
-        volley,
-        source_x,
-        source_y,
-        target_x,
-        target_y,
-        mount_lateral,
-        shot_index,
-        team,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_unit_projectile_for_team(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    shooter_id: i32,
-    target_id: i32,
-    target_position: Option<i32>,
-    volley: EnemyProjectileVolley,
-    source_x: f32,
-    source_y: f32,
-    target_x: f32,
-    target_y: f32,
-    mount_lateral: f32,
-    shot_index: u8,
-    team: u8,
-) -> i32 {
-    spawn_weapon_round(
-        world,
-        out,
-        shooter_id,
-        target_id,
-        target_position,
-        volley,
-        source_x,
-        source_y,
-        target_x,
-        target_y,
-        mount_lateral,
-        shot_index,
-        team,
-        None,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_enemy_projectile(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    source_id: i32,
-    target_position: Option<i32>,
-    target_core: bool,
-    volley: EnemyProjectileVolley,
-    source_x: f32,
-    source_y: f32,
-    target_x: f32,
-    target_y: f32,
-    mount_lateral: f32,
-    shot_index: u8,
-) -> i32 {
-    spawn_weapon_round(
-        world,
-        out,
-        source_id,
-        source_id,
-        target_position,
-        volley,
-        source_x,
-        source_y,
-        target_x,
-        target_y,
-        mount_lateral,
-        shot_index,
-        2,
-        Some(target_core),
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn spawn_weapon_round(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    shooter_id: i32,
-    target_id: i32,
-    target_position: Option<i32>,
-    volley: EnemyProjectileVolley,
-    source_x: f32,
-    source_y: f32,
-    target_x: f32,
-    target_y: f32,
-    mount_lateral: f32,
-    shot_index: u8,
-    team: u8,
-    wave_target_core: Option<bool>,
-) -> i32 {
-    world
-        .weapon_aims
-        .insert((false, shooter_id), (target_x, target_y));
-    let dx = target_x - source_x;
-    let dy = target_y - source_y;
-    let distance = dx.hypot(dy);
-    // Mirror geometry (WeaponsComp): the muzzle sits at local (weapon.x * side,
-    // weapon.y) rotated by unit.rotation - 90. With facing ~ aim direction the
-    // offset is perpendicular to the aim line: mount_lateral * (sin, -cos).
-    // The aim vector is computed FROM THE ACTUAL MUZZLE so every mount's shot
-    // converges on the target point, like vanilla bullets fired at a target.
-    let (source_x, source_y) = if mount_lateral != 0.0 && distance > 0.001 {
-        (
-            source_x + mount_lateral * dy / distance,
-            source_y - mount_lateral * dx / distance,
-        )
-    } else {
-        (source_x, source_y)
-    };
-    let dx = target_x - source_x;
-    let dy = target_y - source_y;
-    let distance = dx.hypot(dy);
-    let shot_fraction = if volley.shots <= 1 {
-        0.5
-    } else {
-        f32::from(shot_index) / f32::from(volley.shots - 1)
-    };
-    let angle_offset = (shot_fraction - 0.5) * volley.inaccuracy;
-    let velocity_scale = 1.0 + (shot_fraction * 2.0 - 1.0) * volley.velocity_random;
-    let maximum_travel = projectile_maximum_travel(volley, velocity_scale);
-    let collision = crate::game::bullet_catalog::bullet_collision(volley.bullet_id);
-    let physical = collision.collides
-        && unit_weapon_beam_length(volley.bullet_id).is_none()
-        && spawn_unit_bullet_payload(volley.bullet_id).is_none();
-    let travel = if physical && !collision.scale_life {
-        maximum_travel
-    } else {
-        distance.min(maximum_travel)
-    };
-    let heading = if physical {
-        crate::game::arc_angle(dx, dy)
-    } else {
-        dy.atan2(dx).to_degrees()
-    };
-    let angle = heading + angle_offset;
-    let (sin, cos) = angle.to_radians().sin_cos();
-    let (impact_x, impact_y) = (source_x + cos * travel, source_y + sin * travel);
-    let adjusted_speed = volley.speed * velocity_scale;
-    let total_ticks = if adjusted_speed > 0.0 {
-        travel / adjusted_speed
-    } else {
-        volley.lifetime
-    };
-    let lifetime_scale = if physical && collision.scale_life {
-        crate::game::bullet_catalog::bullet_stats(volley.bullet_id)
-            .map_or(1.0, |b| (distance / b.range.max(0.0001)).clamp(0.0, 1.0))
-    } else {
-        1.0
-    };
-    let delay = volley_shot_delay(volley.bullet_id) * f32::from(shot_index);
-    if let Some(id) = spawn_launcher_unit(
-        world,
-        volley.bullet_id,
-        team,
-        Some(shooter_id),
-        None,
-        source_x,
-        source_y,
-        angle,
-    ) {
-        return id;
-    }
-    let projectile_id = world.next_projectile_id.fetch_add(1, Ordering::Relaxed);
-    let rule = fire_damage_rule(world, team, false);
-    let mut projectile = Projectile {
-        target_id,
-        shooter_id,
-        team,
-        bullet_id: volley.bullet_id,
-        damage: volley.direct_damage * rule,
-        splash_damage: volley.splash_damage * rule,
-        splash_radius: volley.splash_radius,
-        status_effect: volley.status_effect,
-        status_duration: volley.status_duration,
-        pierce_units: volley.pierce_units,
-        pierce_buildings: volley.pierce_buildings,
-        homing_range: volley.homing_range,
-        homing_power: volley.homing_power,
-        homing_delay: volley.homing_delay,
-        collides_air: volley.collides_air,
-        collides_ground: volley.collides_ground,
-        heals: volley.heals,
-        enemy_target_position: target_position,
-        enemy_target_core: wave_target_core.unwrap_or(false),
-        apply_direct_on_impact: wave_target_core.is_none_or(|core| {
-            distance <= maximum_travel + 0.001 && (volley.pierce_buildings == 0 || core)
-        }),
-        armor_multiplier: projectile_armor_multiplier(volley.bullet_id),
-        remaining_ticks: total_ticks,
-        total_ticks,
-        source_x,
-        source_y,
-        target_x: impact_x,
-        target_y: impact_y,
-        lifetime_scale,
-        source_position: None,
-        damage_interval: continuous_damage_interval(volley.bullet_id),
-        damage_timer: 0.0,
-        motion: None,
-        collided: Vec::new(),
-        aim_x: target_x,
-        aim_y: target_y,
-    };
-    let mut emitted_angle = angle;
-    let mut emitted_speed = velocity_scale;
-    let mut emitted_life = lifetime_scale;
-    if delay <= 0.0 && physical {
-        let owner = world
-            .enemies
-            .get(&shooter_id)
-            .map(|u| (u.velocity_x, u.velocity_y))
-            .unwrap_or_default();
-        projectile.launch_motion(world, projectile_id, angle, velocity_scale, owner);
-        if let Some((a, speed)) = projectile.emission() {
-            emitted_angle = a;
-            emitted_speed = speed;
-            emitted_life = projectile.lifetime_scale;
-        }
-    }
-    world.projectiles.insert(projectile_id, projectile);
-    if let Ok(payload) = encode_create_bullet_payload(
-        volley.bullet_id,
-        team,
-        source_x,
-        source_y,
-        emitted_angle,
-        volley.direct_damage * rule,
-        emitted_speed,
-        emitted_life,
-    ) {
-        if let Ok(frame) = frame_generated_packet(CREATE_BULLET_PACKET_ID, &payload, false) {
-            launch_or_schedule_projectile(
-                world,
-                out,
-                projectile_id,
-                delay,
-                frame,
-                [mount_lateral, angle_offset, velocity_scale],
-            );
-        }
-    }
-    projectile_id
-}
-
 /// Beam-class bullets routed through the line-damage path
 /// (`Damage.collideLine`) instead of the single-target impact path:
 /// vela 18 and corvus 20. Only vela is a real `ContinuousLaserBulletType`;
@@ -1805,22 +62,7 @@ pub(crate) fn is_continuous_laser(bullet_id: i16) -> bool {
     bullet_id == 18
 }
 
-/// Per-interval damage (official `ContinuousBulletType.damageInterval` = 5):
-/// only the `ContinuousLaserBulletType` beams re-apply damage every interval
-/// over their lifetime (vela-weapon, UnitTypes.java: damage 35, lifetime 160).
-/// The corvus-weapon is a plain `LaserBulletType` (extends BulletType, NOT
-/// ContinuousBulletType): it applies its full 560 damage exactly once along
-/// the beam, then keeps drawing until its 65-tick lifetime ends - no
-/// per-interval repetition.
-fn continuous_damage_interval(bullet_id: i16) -> Option<f32> {
-    match bullet_id {
-        18 => Some(5.0),
-        _ => None,
-    }
-}
-
-/// Bridge from the projectile impact path to the authoritative lightning
-/// chains (`Lightning.create`). No-op for bullets without a lightning spec.
+/// Armor scaling for direct and secondary projectile contacts.
 pub(crate) fn projectile_armor_multiplier(bullet_id: i16) -> f32 {
     crate::game::bullet_catalog::bullet_stats(bullet_id).map_or(1.0, |b| {
         if b.pierce_armor {
@@ -1862,6 +104,8 @@ pub(crate) fn encode_create_bullet_payload(
     Ok(payload)
 }
 
+// Keep the legacy single-round encoding covered independently of live joins.
+#[cfg(test)]
 pub(crate) fn encode_projectile_replay_payload(
     projectile: &Projectile,
     current_target: Option<(f32, f32)>,
@@ -1900,77 +144,6 @@ pub(crate) fn encode_projectile_replay_payload(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_continuous_projectile(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    source_position: i32,
-    target_id: i32,
-    bullet_id: i16,
-    source_x: f32,
-    source_y: f32,
-    target_x: f32,
-    target_y: f32,
-    damage: f32,
-    duration: f32,
-    damage_interval: f32,
-) {
-    spawn_continuous_projectile_for_team(
-        world,
-        out,
-        source_position,
-        target_id,
-        bullet_id,
-        source_x,
-        source_y,
-        target_x,
-        target_y,
-        damage,
-        duration,
-        damage_interval,
-        1,
-    );
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_continuous_projectile_for_team(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    source_position: i32,
-    target_id: i32,
-    bullet_id: i16,
-    source_x: f32,
-    source_y: f32,
-    target_x: f32,
-    target_y: f32,
-    damage: f32,
-    duration: f32,
-    damage_interval: f32,
-    team: u8,
-) {
-    let projectile_id = spawn_projectile_for_team(
-        world,
-        out,
-        Some(source_position),
-        target_id,
-        bullet_id,
-        source_x,
-        source_y,
-        target_x,
-        target_y,
-        damage,
-        0.0,
-        0.0,
-        duration / 16.0,
-        team,
-    );
-    if let Some(mut projectile) = world.projectiles.get_mut(&projectile_id) {
-        projectile.remaining_ticks = duration;
-        projectile.total_ticks = duration;
-        projectile.damage_interval = Some(damage_interval);
-    }
-}
-
 /// Official 160.5 `BulletType.spawnUnit` payloads. Direct carriers spawn a
 /// missile at the muzzle instead of becoming a bullet. Quell103 first flies
 /// as a real bullet and its104 fragment carrier spawns on termination.
@@ -1979,18 +152,15 @@ pub(crate) fn spawn_unit_bullet_payload(bullet_id: i16) -> Option<i16> {
     (kind >= 0).then_some(kind)
 }
 
-pub(crate) fn spawn_unit_frag_carrier(bullet_id: i16) -> i16 {
-    crate::game::bullet_catalog::bullet_stats(bullet_id)
-        .map(|s| s.frag_bullet)
-        .filter(|&child| spawn_unit_bullet_payload(child).is_some())
-        .unwrap_or(bullet_id)
-}
-
 /// Bullet.update runs building raycasts and expiry. Groups.bullet.collide
 /// then checks the survivors, including the newly created children, against
 /// unit bodies. Keep the pre-update point until the second pass completes.
 enum Step<'a> {
-    Update(f32, Option<(f32, f32)>),
+    Update(
+        f32,
+        Option<(f32, f32)>,
+        &'a super::flight_index::FlightIndex,
+    ),
     Units((f32, f32), &'a super::sweep::Frame),
 }
 
@@ -2010,7 +180,7 @@ fn simulate_ballistic_projectile(
     let mut changed = false;
     let (from, mut to) = match step {
         Step::Units(from, _) => (from, projectile.segment(0.0).0),
-        Step::Update(delta, aim) => {
+        Step::Update(delta, aim, _) => {
             let (from, to) = projectile.segment(delta);
             if physical {
                 if let Some(beam) = crate::game::bullet_catalog::bullet_stats(projectile.bullet_id)
@@ -2022,6 +192,15 @@ fn simulate_ballistic_projectile(
                 if projectile.advance_motion(world, delta.max(0.0), aim) {
                     super::secondary::interval(world, out, &projectile, to);
                 }
+                if projectile.bullet_id == super::bolts::ID
+                    && super::bolts::receive(world, &mut projectile)
+                {
+                    slot.removing(world);
+                    despawn(world, out, &projectile, to);
+                    projectile.retire(world, id);
+                    slot.remove(world);
+                    return true;
+                }
                 if projectile.bullet_id == crate::network::buildings::puddles::FIRE_BALL_BULLET_ID {
                     changed |= super::destruction::tick_fireball(world, to, delta);
                 }
@@ -2031,8 +210,8 @@ fn simulate_ballistic_projectile(
                             && super::liquid_rounds::consumed(world, out, b, to, id, age, delta)
                     },
                 ) {
-                    projectile.motion.unwrap().retire(world);
-                    world.projectiles.remove(&id);
+                    projectile.retire(world, id);
+                    slot.remove(world);
                     return true;
                 }
             } else {
@@ -2046,9 +225,20 @@ fn simulate_ballistic_projectile(
         Vec::new()
     } else if let Step::Units(_, bodies) = step {
         bodies.contacts(projectile.team, from, to, collision)
+    } else if collision.ground
+        && collision.tiles
+        && (collision.collide_floor || collision.collide_terrain)
+        && super::contact::terrain_contact(world, from, to, collision)
+    {
+        // Removal precedes the hit flag. Reuse expiry so splash, pitch
+        // and secondary effects run once at the end of the movement step.
+        projectile.remaining_ticks = 0.;
+        Vec::new()
     } else {
-        let mut targets =
-            super::damage::projectile_line_targets(world, projectile.team, from, to, collision);
+        let Step::Update(_, _, view) = step else {
+            unreachable!()
+        };
+        let mut targets = view.line(world, projectile.team, from, to, collision);
         if !physical {
             targets.extend(super::damage::unit_line_targets(
                 world,
@@ -2067,6 +257,16 @@ fn simulate_ballistic_projectile(
             })
             .collect()
     };
+    // A surviving round has already advanced during the tile pass. An
+    // empty unit sweep leaves that exact record in place. New children
+    // still go through the inventory filter and lifetime checks.
+    if units
+        && hits.is_empty()
+        && projectile.remaining_ticks > 0.0
+        && crate::game::bullet_catalog::bullet_is_inventoried(projectile.bullet_id)
+    {
+        return false;
+    }
     (projectile.damage, projectile.splash_damage) = inventoried_hit(
         projectile.bullet_id,
         projectile.damage,
@@ -2142,10 +342,8 @@ fn simulate_ballistic_projectile(
     }
     if removed {
         changed |= super::secondary::on_remove(world, out, &projectile, to, false);
-        if let Some(motion) = projectile.motion {
-            motion.retire(world);
-        }
-        world.projectiles.remove(&id);
+        projectile.retire(world, id);
+        slot.remove(world);
     } else {
         world.projectiles.insert(id, projectile);
     }
@@ -2163,6 +361,9 @@ pub(super) fn despawn(
     let changed = crate::game::bullet_catalog::bullet_collision(p.bullet_id).despawn_hit
         && impact(world, out, p, at, Impact::Despawn);
     world.game_state.extras.destruction.lock().rand.next_float(); // despawn pitch
+    if p.bullet_id == super::bolts::ID {
+        super::bolts::scatter(world, p, false);
+    }
     changed
 }
 
@@ -2195,6 +396,9 @@ pub(super) fn absorb(
         impact(world, out, p, at, Impact::Absorbed);
     }
     world.game_state.extras.destruction.lock().rand.next_float();
+    if p.bullet_id == super::bolts::ID {
+        super::bolts::scatter(world, p, false);
+    }
     super::secondary::on_remove(world, out, p, at, true);
 }
 
@@ -2214,6 +418,10 @@ fn impact(
     }
     // The hit sound samples its pitch even in a headless world.
     world.game_state.extras.destruction.lock().rand.next_float();
+    if direct && p.bullet_id == super::bolts::ID {
+        super::bolts::scatter(world, p, true);
+        return true;
+    }
     let mut changed = false;
     if let Some(b) = stats.filter(|b| {
         direct
@@ -2259,7 +467,11 @@ fn impact(
             .map_or(p.splash_damage, |b| {
                 b.splash_damage * owner.multiplier(world)
             });
-        if splash > 0.0 && p.splash_radius > 0.0 {
+        // Malign has a positive splash radius and zero base splash
+        // damage. Units in range still receive the radial impulse.
+        if p.splash_radius > 0.0
+            && (splash > 0.0 || stats.is_some_and(|b| b.splash_damage_radius > 0.))
+        {
             let collision = crate::game::bullet_catalog::bullet_collision(p.bullet_id);
             changed |= super::damage::apply_splash_damage_filtered(
                 world,
@@ -2296,9 +508,16 @@ fn impact(
                 apply_emp_bullet_effects(world, out, p.team, x, y, emp.emp_radius, emp.damage);
         }
     }
-    if let Some(b) = stats.filter(|b| b.lightning > 0) {
+    if stats.is_some_and(|b| b.lightning > 0) {
         let center = p.motion.map_or(at, |m| (m.x, m.y));
-        super::lightning::strike(world, out, super::secondary::Owner::of(p), b, center, angle);
+        super::lightning::strike(
+            world,
+            out,
+            super::secondary::Owner::of(p),
+            p.bullet_id,
+            center,
+            angle,
+        );
         changed = true;
     }
     changed
@@ -2312,22 +531,26 @@ pub(crate) fn simulate_projectiles(
     super::contacts::end(world);
     prune_weapon_aims(world);
     let mut world_changed = super::mounts::plasma::update(world, out, delta_ticks);
-    let newly_launched = advance_pending_projectiles(world, out, delta_ticks);
+    let newly_launched = advance_pending_projectiles(world, delta_ticks);
+    let mut view = super::flight_index::FlightIndex::default();
     let mut group = super::flight_order::Group::begin(world);
     while let Some(slot) = group.next(world) {
         let id = slot.id;
-        let delta_ticks = newly_launched.get(&id).copied().unwrap_or(delta_ticks);
-        if newly_launched.contains_key(&id) && delta_ticks <= 0.0 {
-            continue;
-        }
-        let candidate = world
+        let delta_ticks = match newly_launched.get(&id) {
+            Some(&dt) if dt <= 0. => continue,
+            Some(&dt) => dt,
+            None => delta_ticks,
+        };
+        // Sample the moving body once for guidance and flight. Release
+        // the map guard before querying any target or applying damage.
+        let mut candidate = world
             .projectiles
             .get(&id)
-            .filter(|p| p.homing_range > 0.0 && p.homing_power > 0.0001)
+            .filter(|p| p.damage_interval.is_none())
             .map(|p| p.clone());
         let homing_aim = candidate
             .as_ref()
-            .and_then(|p| super::homing::aim(world, p, delta_ticks));
+            .and_then(|p| super::homing::aim(world, &view, p, delta_ticks));
         if let Some((tx, ty)) =
             homing_aim.filter(|_| candidate.as_ref().is_some_and(|p| p.motion.is_none()))
         {
@@ -2374,40 +597,42 @@ pub(crate) fn simulate_projectiles(
                         }
                     }
                 }
-                // turn_rate <= 0 cannot happen here (gate above), and even if
-                // it could, vanilla would keep the bullet ballistic instead
-                // of snapping onto the aim point.
+                // Legacy endpoints turn in place before the swept pass.
+                candidate = Some(projectile.clone());
+            } else {
+                continue;
             }
         }
         // LightningBulletType and spawnUnit carriers execute an immediate
         // effect/creation path; their default collides flag does not make
         // them moving bullet entities.
-        let ballistic = world
-            .projectiles
-            .get(&id)
-            .filter(|p| {
-                p.damage_interval.is_none()
-                    && (p.motion.is_some()
-                        || (p.bullet_id != 15
-                            && spawn_unit_bullet_payload(p.bullet_id).is_none()
-                            && crate::game::bullet_catalog::bullet_collision(p.bullet_id).collides))
-            })
-            .map(|p| p.clone());
+        let ballistic = candidate.filter(|p| {
+            p.motion.is_some()
+                || (p.bullet_id != 15
+                    && spawn_unit_bullet_payload(p.bullet_id).is_none()
+                    && crate::game::bullet_catalog::bullet_collision(p.bullet_id).collides)
+        });
         if let Some(projectile) = ballistic {
             if let Some(m) = projectile.motion {
                 if crate::game::bullet_catalog::bullet_collision(projectile.bullet_id).collides {
                     slot.from = Some((m.x, m.y));
                 }
             }
-            world_changed |= simulate_ballistic_projectile(
+            let touched = simulate_ballistic_projectile(
                 world,
                 out,
                 slot,
                 projectile,
-                Step::Update(delta_ticks, homing_aim),
+                Step::Update(delta_ticks, homing_aim, &view),
             );
+            if touched {
+                world_changed = true;
+                view = Default::default();
+            }
             continue;
         }
+        // Legacy endpoint and beam effects can change either group.
+        view = Default::default();
         let impact = if let Some(mut projectile) = world.projectiles.get_mut(&id) {
             if let Some(interval) = projectile.damage_interval {
                 let elapsed = delta_ticks.max(0.0).min(projectile.remaining_ticks);
@@ -2715,7 +940,7 @@ pub(crate) fn simulate_projectiles(
             if expired {
                 world_changed |=
                     super::secondary::at_endpoint(world, out, id, (impact_x, impact_y));
-                world.projectiles.remove(&id);
+                slot.remove(world);
             }
             continue;
         }
@@ -2792,26 +1017,13 @@ pub(crate) fn simulate_projectiles(
                 && projectile_direct_heal_percent(bullet_id).is_some()
             {
                 let heal_percent = projectile_direct_heal_percent(bullet_id).unwrap();
-                if let Some(health) =
-                    heal_building_for_team(world, position, team, heal_percent, 0.0)
-                {
-                    if let Ok(frame) = encode_build_health_update_frame(&[(position, health)]) {
-                        out.broadcast(frame);
-                    }
-                    true
-                } else {
-                    false
-                }
+                heal_building_for_team(world, position, team, heal_percent, 0.0).is_some()
             } else if reached {
-                if let Some((destroyed, health)) = damage_building(world, position, damage) {
+                if let Some((destroyed, _)) = damage_building(world, position, damage) {
                     if destroyed {
                         if let Ok(frame) = encode_build_destroyed_frame(position) {
                             out.broadcast(frame);
                         }
-                    } else if let Ok(frame) =
-                        encode_build_health_update_frame(&[(position, health)])
-                    {
-                        out.broadcast(frame);
                     }
                     true
                 } else {
@@ -2884,14 +1096,13 @@ pub(crate) fn simulate_projectiles(
             .get(&id)
             .is_some_and(|p| p.damage_interval.is_some());
         if expired || (!persistent_beam && (dead || !world.enemies.contains_key(&target_id))) {
-            world.projectiles.remove(&id);
+            slot.remove(world);
         }
         if dead {
             kill_enemy(world, out, target_id);
         }
     }
     group.collide();
-    let mut bodies = None;
     while let Some(slot) = group.next(world) {
         let Some(from) = slot.from else { continue };
         let id = slot.id;
@@ -2901,10 +1112,7 @@ pub(crate) fn simulate_projectiles(
                 out,
                 slot,
                 p,
-                Step::Units(
-                    from,
-                    bodies.get_or_insert_with(|| super::sweep::Frame::new(world)),
-                ),
+                Step::Units(from, view.units(world)),
             );
         }
     }
@@ -2912,36 +1120,10 @@ pub(crate) fn simulate_projectiles(
     world_changed
 }
 
-fn launch_or_schedule_projectile(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    id: i32,
-    delay: f32,
-    frame: Vec<u8>,
-    pattern: [f32; 3],
-) {
-    if delay > 0.0 {
-        if let Some((_, projectile)) = world.projectiles.remove(&id) {
-            world.pending_projectiles.insert(
-                id,
-                PendingProjectile {
-                    remaining_ticks: delay,
-                    projectile,
-                    frame,
-                    pattern,
-                },
-            );
-        }
-    } else {
-        out.broadcast(frame);
+fn advance_pending_projectiles(world: &DynamicWorld, delta: f32) -> HashMap<i32, f32> {
+    if world.pending_projectiles.is_empty() {
+        return HashMap::new();
     }
-}
-
-fn advance_pending_projectiles(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    delta: f32,
-) -> HashMap<i32, f32> {
     let mut ids: Vec<_> = world.pending_projectiles.iter().map(|p| *p.key()).collect();
     ids.sort_unstable();
     let mut launched = HashMap::new();
@@ -2958,7 +1140,7 @@ fn advance_pending_projectiles(
                 PendingProjectile {
                     remaining_ticks: remaining,
                     mut projectile,
-                    mut frame,
+                    angle,
                     pattern,
                 },
             )) = world.pending_projectiles.remove(&id)
@@ -2992,34 +1174,10 @@ fn advance_pending_projectiles(
                         pattern[2],
                         (shooter.velocity_x, shooter.velocity_y),
                     );
-                    let (angle, velocity_scale) = projectile
-                        .emission()
-                        .unwrap_or((heading.to_degrees(), pattern[2]));
-                    if let Ok(payload) = encode_create_bullet_payload(
-                        projectile.bullet_id,
-                        projectile.team,
-                        source_x,
-                        source_y,
-                        angle,
-                        projectile.damage,
-                        velocity_scale,
-                        projectile.lifetime_scale,
-                    ) {
-                        if let Ok(updated) =
-                            frame_generated_packet(CREATE_BULLET_PACKET_ID, &payload, false)
-                        {
-                            frame = updated;
-                        }
-                    }
-                }
-                if projectile.shooter_id < 0 {
-                    let angle = (projectile.target_y - projectile.source_y)
-                        .atan2(projectile.target_x - projectile.source_x)
-                        .to_degrees();
+                } else if projectile.shooter_id < 0 {
                     projectile.launch_motion(world, id, angle, pattern[2], (0.0, 0.0));
                 }
                 world.projectiles.insert(id, projectile);
-                out.broadcast(frame);
                 launched.insert(id, -remaining);
             }
         }
@@ -3066,42 +1224,6 @@ pub(super) fn spawn_launcher_unit(
     Some(id)
 }
 
-pub(crate) fn weapon_target_position(
-    world: &DynamicWorld,
-    target: ProjectileHit,
-    team: u8,
-) -> Option<(f32, f32)> {
-    match target {
-        ProjectileHit::Unit(id) => world
-            .enemies
-            .get(&id)
-            .filter(|u| u.team != team && u.health > 0.0)
-            .map(|u| (u.x, u.y)),
-        ProjectileHit::Player(id) => world
-            .players
-            .get(&id)
-            .filter(|u| u.team != team && !u.dead)
-            .map(|u| (u.x, u.y)),
-        ProjectileHit::Building(position) | ProjectileHit::Core(_, position) => {
-            let hostile = world
-                .tiles
-                .get(&position)
-                .map(|t| t.team != team && t.health > 0.0)
-                .or_else(|| {
-                    world
-                        .base_buildings
-                        .get(&position)
-                        .map(|b| b.team != team && b.health > 0.0)
-                })
-                .unwrap_or(false);
-            hostile.then_some((
-                (position >> 16) as i16 as f32 * 8.0,
-                position as i16 as f32 * 8.0,
-            ))
-        }
-    }
-}
-
 pub(crate) fn current_unit_weapon_aim(
     world: &DynamicWorld,
     shooter: &EnemyUnit,
@@ -3119,6 +1241,9 @@ pub(crate) fn current_unit_weapon_aim(
 }
 
 fn prune_weapon_aims(world: &DynamicWorld) {
+    if world.weapon_aims.is_empty() {
+        return;
+    }
     let owners: Vec<_> = world.weapon_aims.iter().map(|entry| *entry.key()).collect();
     for owner in owners {
         let alive = if owner.0 {
@@ -3131,29 +1256,10 @@ fn prune_weapon_aims(world: &DynamicWorld) {
                     .get(&owner.1)
                     .is_some_and(|b| b.health > 0.0)
         } else {
-            world.enemies.contains_key(&owner.1)
+            world.enemies.contains_key(&owner.1) || world.has_falling_unit(owner.1)
         };
         if !alive {
             world.weapon_aims.remove(&owner);
         }
     }
-}
-
-pub(crate) fn current_building_weapon_aim(
-    world: &DynamicWorld,
-    position: i32,
-) -> Option<(f32, f32)> {
-    if let Some(session) = crate::network::units::controlling_session_for_building(world, position)
-    {
-        return Some((session.mouse_x, session.mouse_y));
-    }
-    let logic = world.tiles.get(&position).and_then(|t| t.logic_control);
-    if let Some((x, y, _, target_id)) = logic {
-        return world
-            .enemies
-            .get(&target_id)
-            .map(|u| (u.x, u.y))
-            .or(Some((x, y)));
-    }
-    world.weapon_aims.get(&(true, position)).map(|a| *a)
 }

@@ -23,48 +23,61 @@ pub(crate) fn unit_control_allowed(
     control_type: u8,
     id: i32,
 ) -> bool {
+    if !world.wave_rules.read().possession_allowed {
+        return false;
+    }
     let actor_team = player_team(world, player);
-    let possession_allowed = world.wave_rules.read().possession_allowed;
-    let action_allowed = admin.allow_action(
-        &crate::state::administration::PlayerAction::new(
-            player.uuid.clone(),
-            player.admin,
-            crate::state::administration::ActionType::Control,
-        )
-        .with_unit(id),
-    );
-    if !possession_allowed
-        || !action_allowed
-        || crate::network::economy::player_is_dead(world, player)
-    {
+    if !crate::network::wire::auth::actor_action_allowed(
+        admin,
+        player,
+        crate::state::administration::ActionType::Control,
+        None,
+        None,
+        (control_type != 0).then_some(id),
+    ) {
         return false;
     }
     match control_type {
+        0 => true,
         1 => {
             resolve_controllable_building(world, id, actor_team).is_some()
                 && controlling_player_for_building(world, id).is_none()
                 && player.controlled_unit != ControlledUnit::Building(id)
         }
         2 => {
-            world.enemies.get(&id).is_some_and(|unit| {
-                unit.team == actor_team
-                    && unit.health > 0.0
-                    && unit_player_controllable(unit.unit_type)
-                // ASTRA C02: LogicAI is still isAI/playerControllable. Possession
-                // replaces that controller; switch_player_unit drops the lease.
-            }) && unit_possessed_by(world, id).is_none()
+            let authority = world
+                .enemies
+                .get(&id)
+                .filter(|unit| {
+                    unit.team == actor_team
+                        && unit.health > 0.0
+                        && unit_player_controllable(unit.unit_type)
+                })
+                .map(|unit| unit.authority);
+            authority.is_some_and(|a| !possession::protected(world, a))
+                && unit_possessed_by(world, id).is_none()
                 && player.controlled_unit != ControlledUnit::Standard(id)
         }
         _ => false,
     }
 }
 
+pub(crate) mod possession;
+
+/// Blocks implementing ControlBlock. The distributor hides its control
+/// button, but still has a proxy unit in TypeIO and the server handler.
 pub(crate) fn is_controllable_block(block: i16) -> bool {
-    // BuildTurret, the one-cell Router ControlBlock and actual Turret
-    // subclasses. Parallax (TractorBeamTurret) and Segment
-    // (PointDefenseTurret) do not implement ControlBlock; Distributor is a
-    // Router subclass but explicitly rejects control when size != 1.
-    matches!(block, 252 | 266 | 349..=355 | 357 | 358 | 360..=376)
+    matches!(block, 252 | 266 | 267 | 349..=355 | 357 | 358 | 360..=376)
+}
+
+fn control_block(world: &DynamicWorld, position: i32) -> Option<(i32, i16, u8)> {
+    let (pos, block, team, health) = if let Some(t) = dynamic_at(world, position) {
+        (t.position, t.block, t.team, t.health)
+    } else {
+        let b = base_building_at(world, position)?;
+        (b.position, b.block, b.team, b.health)
+    };
+    (health > 0. && is_controllable_block(block)).then_some((pos, block, team))
 }
 
 pub(crate) fn resolve_controllable_building(
@@ -72,28 +85,12 @@ pub(crate) fn resolve_controllable_building(
     position: i32,
     actor_team: u8,
 ) -> Option<(i32, f32, f32)> {
-    if let Some(tile) = dynamic_at(world, position).filter(|tile| {
-        tile.team == actor_team && tile.block != 0 && is_controllable_block(tile.block)
-    }) {
-        let (x, y) = crate::network::buildings::construction::building_world_center(
-            tile.position,
-            tile.block,
-        );
-        return Some((tile.position, x, y));
+    let (pos, block, team) = control_block(world, position)?;
+    if team != actor_team {
+        return None;
     }
-    base_building_at(world, position)
-        .filter(|building| {
-            building.team == actor_team
-                && building.health > 0.0
-                && is_controllable_block(building.block)
-        })
-        .map(|building| {
-            let (x, y) = crate::network::buildings::construction::building_world_center(
-                building.position,
-                building.block,
-            );
-            (building.position, x, y)
-        })
+    let (x, y) = crate::network::buildings::construction::building_world_center(pos, block);
+    Some((pos, x, y))
 }
 
 /// Applies the state transition performed by `InputHandler.unitControl` after
@@ -128,9 +125,14 @@ pub(crate) fn apply_unit_control(
             // Validation and application can run on different sides of a
             // simulation tick. Check liveness and claim ownership under one
             // guard, then drop it before touching another unit or order.
+            let authority = world.enemies.get(&id)?.authority;
+            if possession::protected(world, authority) {
+                return None;
+            }
             let incoming = {
                 let mut unit = world.enemies.get_mut(&id)?;
                 if unit.team != team
+                    || unit.authority != authority
                     || unit.health <= 0.0
                     || !unit_player_controllable(unit.unit_type)
                     || matches!(unit.authority, UnitAuthority::Player { .. })
@@ -144,11 +146,6 @@ pub(crate) fn apply_unit_control(
                 };
                 snapshot
             };
-            if previous == ControlledUnit::Core {
-                player.docked_type = Some(crate::network::combat::avatar::session_kind(
-                    world, player, team,
-                ));
-            }
             player.x = incoming.x;
             player.y = incoming.y;
             player.rotation = incoming.rotation;
@@ -156,7 +153,14 @@ pub(crate) fn apply_unit_control(
         }
         _ => return None,
     }
-    if previous == ControlledUnit::Core {
+    if crate::network::economy::player_is_dead(world, player) {
+        player.docked_type = None;
+        crate::network::units::respawn::take_control(world, player);
+    } else if previous == ControlledUnit::Core {
+        world.release_unit_slot(player.unit_id);
+        player.docked_type = Some(crate::network::combat::avatar::session_kind(
+            world, player, team,
+        ));
         // The old core unit despawns on transfer. Its cargo cannot be
         // recovered by returning to the core or reconnecting later.
         let saved = world.players.get_mut(&player.unit_id).and_then(|mut p| {
@@ -172,11 +176,16 @@ pub(crate) fn apply_unit_control(
                 .persistence_dirty
                 .store(true, std::sync::atomic::Ordering::Relaxed);
         }
+    } else {
+        player.docked_type = player
+            .docked_type
+            .filter(|&kind| crate::game::unit_types::core_unit_dock(kind));
     }
     player.shooting = false;
     player.weapon_aim = None;
     player.boosting = false;
 
+    crate::network::units::interpolation::reset(world, player, std::time::Instant::now());
     world.player_sessions.insert(player.unit_id, player.clone());
     Some(previous)
 }
@@ -213,41 +222,7 @@ pub(crate) fn encode_unit_despawn_frame(
     frame_generated_packet(UNIT_DESPAWN_PACKET_ID, &payload, false)
 }
 
-pub(crate) fn building_control_select_allowed(
-    world: &DynamicWorld,
-    player: &SessionPlayer,
-    position: i32,
-) -> bool {
-    let team = player_team(world, player);
-    let (origin, block) = if let Some(tile) = dynamic_at(world, position).filter(|tile| {
-        tile.team == team
-            && tile.block != 0
-            && (is_core_block(tile.block) || is_controllable_block(tile.block))
-    }) {
-        (tile.position, tile.block)
-    } else if let Some(building) = base_building_at(world, position).filter(|building| {
-        building.team == team
-            && building.health > 0.0
-            && (is_core_block(building.block) || is_controllable_block(building.block))
-    }) {
-        (building.position, building.block)
-    } else {
-        return false;
-    };
-    // Official Build.canControlSelect: CoreBlock requires unit.isPlayer().
-    if is_core_block(block) && player.controlled_unit != ControlledUnit::Core {
-        return false;
-    }
-    let possession_allowed = world.wave_rules.read().possession_allowed;
-    if possession_allowed {
-        return true;
-    }
-    let best_core_pos = best_core_position_for_team(world, team, player.x, player.y);
-    match best_core_pos {
-        Some(pos) => pos == origin,
-        None => false,
-    }
-}
+pub(crate) mod select;
 
 pub(crate) fn best_core_position_for_team(
     world: &DynamicWorld,

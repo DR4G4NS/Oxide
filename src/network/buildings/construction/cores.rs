@@ -91,11 +91,7 @@ pub(super) fn upgrade(
     *items_for_team_mut(world, team) = paid;
     super::super::plans::placed(world, team, position, block);
     invalidate_navigation_for_block(world, block);
-    {
-        let mut stats = world.game_state.game_stats.write();
-        stats.buildings_built += 1;
-        crate::state::game_state::GameStats::bump_block(&mut stats.placed_block_count, block);
-    }
+    build_end(world, unit, team, block, false);
     world.persistence_dirty.store(true, Ordering::Relaxed);
     let payload = encode_begin_place_for_unit(unit, position, block, rotation, team, &[0])?;
     out.broadcast_critical(frame_generated_packet(

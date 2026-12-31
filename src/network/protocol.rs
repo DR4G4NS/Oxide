@@ -3,8 +3,8 @@
 //! Verified against official Mindustry v8 Build 160.9 desktop JAR bytecode
 //! and the Call.registerPackets generated registry.
 
-// ArcNet generates signed connection IDs across the entire i32 range.
-// Preserve the same mapping on either side of the signed boundary.
+// Connections use local slots. Signed values from older callers still
+// round-trip across the i32 boundary. ArcNet wire IDs stay in registration.
 pub(crate) const fn player_id_for_connection(connection: i32) -> i32 {
     connection.wrapping_add(1_000_000)
 }
@@ -24,6 +24,7 @@ pub(crate) const DISCOVER_HOST: u8 = 1;
 pub(crate) const FRAMEWORK_PACKET_LEN: usize = 6;
 
 /// Packet ID from the generated registry bundled with desktop build 160.9.
+pub(crate) const CONNECT_PACKET_ID: u8 = 3;
 pub const CONNECT_CONFIRM_PACKET_ID: u8 = 34;
 
 pub(crate) const ADMIN_REQUEST_PACKET_ID: u8 = 7;
@@ -54,6 +55,7 @@ pub(crate) const SEND_CHAT_PACKET_ID: u8 = 105;
 pub(crate) const SEND_MESSAGE_PACKET_ID: u8 = 106;
 pub(crate) const DEBUG_STATUS_CLIENT_PACKET_ID: u8 = 40;
 pub(crate) const DEBUG_STATUS_CLIENT_UNRELIABLE_PACKET_ID: u8 = 41;
+pub(crate) const MENU_BUILDER_CHOOSE_PACKET_ID: u8 = 77;
 pub(crate) const MENU_CHOOSE_PACKET_ID: u8 = 79;
 pub(crate) const REQUEST_DEBUG_STATUS_PACKET_ID: u8 = 97;
 pub(crate) const TEXT_INPUT_RESULT_PACKET_ID: u8 = 146;
@@ -67,6 +69,8 @@ pub(crate) const HIDDEN_SNAPSHOT_PACKET_ID: u8 = 55;
 pub(crate) const CREATE_BULLET_PACKET_ID: u8 = 37;
 pub(crate) const UNIT_DEATH_PACKET_ID: u8 = 159;
 pub(crate) const UNIT_DESPAWN_PACKET_ID: u8 = 160;
+pub(crate) const UNIT_CAP_DEATH_PACKET_ID: u8 = 156;
+pub(crate) const UNIT_ENV_DEATH_PACKET_ID: u8 = 163;
 pub(crate) const UNIT_DESTROY_PACKET_ID: u8 = 161;
 pub(crate) const UNIT_CLEAR_PACKET_ID: u8 = 157;
 pub(crate) const UNIT_BLOCK_SPAWN_PACKET_ID: u8 = 154;
@@ -166,25 +170,62 @@ pub(crate) const MAP_HEIGHT: i32 = 300;
 pub(crate) const BUILD_RANGE: f32 = 220.0;
 pub(crate) const FACTORY_COMMAND_MARKER: u8 = 254;
 
-/// Packets annotated `unreliable = true` in desktop 160.9 that this server
-/// emits or accepts.
+/// Transport at the generated Call send sites. Both profiles use the
+/// same IDs, including overloaded packets such as Effect and Label.
 pub(crate) fn packet_unreliable(packet_id: u8) -> bool {
     matches!(
         packet_id,
-        ENTITY_SNAPSHOT_PACKET_ID
-            | HIDDEN_SNAPSHOT_PACKET_ID
-            | STATE_SNAPSHOT_PACKET_ID
-            | BLOCK_SNAPSHOT_PACKET_ID
-            | CREATE_BULLET_PACKET_ID
-            | UNIT_SPAWN_PACKET_ID
-            | SPAWN_EFFECT_PACKET_ID
-            | TAKE_ITEMS_PACKET_ID
-            | TRANSFER_ITEM_TO_PACKET_ID
-            | CLIENT_SNAPSHOT_PACKET_ID
+        BLOCK_SNAPSHOT_PACKET_ID
+            | CLEAR_ITEMS_PACKET_ID
+            | CLEAR_LIQUIDS_PACKET_ID
+            | 22 // ClientBinaryPacketUnreliable
+            | CLIENT_LOGIC_DATA_UNRELIABLE_PACKET_ID
+            | 26 // ClientPacketUnreliable
             | CLIENT_PLAN_SNAPSHOT_PACKET_ID
-            | REQUEST_BLOCK_SNAPSHOT_PACKET_ID
-            | TILE_TAP_PACKET_ID
+            | CLIENT_PLAN_SNAPSHOT_RECEIVED_PACKET_ID
+            | CLIENT_SNAPSHOT_PACKET_ID
+            | CREATE_BULLET_PACKET_ID
+            | 38 // CreateMarker
             | DEBUG_STATUS_CLIENT_UNRELIABLE_PACKET_ID
+            | DELETE_PLANS_PACKET_ID
+            | DESTROY_PAYLOAD_PACKET_ID
+            | 46 // Effect
+            | 47 // Effect2
+            | ENTITY_SNAPSHOT_PACKET_ID
+            | HIDDEN_SNAPSHOT_PACKET_ID
+            | 60 // InfoPopup
+            | 61 // InfoPopup2
+            | 67 // Label
+            | 68 // Label2
+            | 69 // Label3
+            | LOGIC_EXPLOSION_PACKET_ID
+            | 90 // RemoveMarker
+            | REQUEST_BLOCK_SNAPSHOT_PACKET_ID
+            | ROTATE_BLOCK_PACKET_ID
+            | SERVER_BINARY_PACKET_UNRELIABLE_PACKET_ID
+            | SERVER_PACKET_UNRELIABLE_PACKET_ID
+            | 112 // SetCameraPosition
+            | 115 // SetHudText
+            | SET_ITEM_PACKET_ID
+            | SET_ITEMS_PACKET_ID
+            | SET_LIQUID_PACKET_ID
+            | SET_LIQUIDS_PACKET_ID
+            | 133 // SetTileItems
+            | 134 // SetTileLiquids
+            | 138 // Sound
+            | 139 // SoundAt
+            | SPAWN_EFFECT_PACKET_ID
+            | STATE_SNAPSHOT_PACKET_ID
+            | SYNC_VARIABLE_PACKET_ID
+            | TAKE_ITEMS_PACKET_ID
+            | TILE_TAP_PACKET_ID
+            | 151 // TransferItemEffect
+            | TRANSFER_ITEM_TO_PACKET_ID
+            | 153 // TransferItemToUnit
+            | UNIT_SPAWN_PACKET_ID
+            | 168 // UpdateMarker
+            | 169 // UpdateMarkerText
+            | 170 // UpdateMarkerTexture
     )
 }
 

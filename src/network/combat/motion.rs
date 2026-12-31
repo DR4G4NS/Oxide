@@ -1,5 +1,6 @@
 //! Moving rounds integrate velocity in world coordinates. The initial update
 //! is at the muzzle, which matters for delayed bursts and close targets.
+mod references;
 use crate::engine::arc_rand::ArcRand;
 use crate::game::bullet_catalog::{bullet_collision, bullet_stats, BulletStats};
 use crate::game::turn;
@@ -37,16 +38,6 @@ impl BulletMotion {
         *last = now;
         true
     }
-    pub(super) fn retire(self, world: &DynamicWorld) {
-        world
-            .game_state
-            .extras
-            .destruction
-            .lock()
-            .timers
-            .release(self.timers);
-    }
-
     fn next_position(self, delta: f32) -> Point {
         let (mut x, mut y) = (self.x, self.y);
         if !self.just_spawned {
@@ -129,6 +120,11 @@ impl BulletMotion {
 }
 
 impl Projectile {
+    pub(super) fn block_armor_multiplier(&self) -> f32 {
+        self.armor_multiplier
+            * bullet_stats(self.bullet_id).map_or(1., |b| b.block_armor_multiplier)
+    }
+
     pub(super) fn building_multiplier(&self) -> f32 {
         self.motion
             .and_then(|m| m.building_multiplier)
@@ -216,7 +212,7 @@ impl Projectile {
             let lifetime = stats.lifetime
                 * self.lifetime_scale
                 * scaled(rand, stats.life_scale_rand_min, stats.life_scale_rand_max);
-            (angle, speed, lifetime, effects.timers.take())
+            (angle, speed, lifetime, effects.timers.allocate(id))
         };
         let (mut vx, mut vy) = polar(angle, speed);
         if self.bullet_id == crate::network::buildings::puddles::FIRE_BALL_BULLET_ID {
@@ -249,7 +245,7 @@ impl Projectile {
             }
         }
         self.motion = Some(BulletMotion {
-            missile_owner: None,
+            data: Default::default(),
             delta: (0., 0.),
             building_multiplier: None,
             x: self.source_x,

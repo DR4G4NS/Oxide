@@ -48,7 +48,31 @@ public final class CheckMembership {
             }
             if (in.read() != -1) throw new AssertionError("extra role data");
         }
+        // The console binds a deliberate reassignment to the selected live
+        // device. Validate both orders of the two numeric connection IDs.
+        int handoffs = 0;
+        Config.whitelist.set(true);
+        try (var in = new DataInputStream(Files.newInputStream(Path.of(args[0], "handoff.bin")))) {
+            for (int order = 0; order < 2; order++) {
+                String user = "handoff-" + order;
+                String[] devices = {"first", "second"};
+                admin.adminPlayer(user, devices[0]);
+                for (String device : devices) {
+                    if (in.readBoolean() != admin.isAdmin(user, device))
+                        throw new AssertionError("initial grant for " + user);
+                }
+                admin.adminPlayer(user, devices[1]);
+                admin.whitelist(user);
+                for (String device : devices) {
+                    if (in.readBoolean() != admin.isAdmin(user, device)
+                            || in.readBoolean() != admin.isWhitelisted(user, device))
+                        throw new AssertionError("new grant for " + user);
+                }
+                handoffs++;
+            }
+            if (in.read() != -1) throw new AssertionError("extra handoff data");
+        }
         System.out.println("OK membership build=" + Version.buildString()
-            + " checks=" + checks + " granted=" + granted + " allowed=" + allowed);
+            + " checks=" + checks + " granted=" + granted + " allowed=" + allowed + " handoffs=" + handoffs);
     }
 }

@@ -75,6 +75,7 @@ public final class CheckPlayerMotion {
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"controlled.bin"))))){
             while(in.available()>0)run(in);
         }
-        System.out.println("OK player motion build="+Version.buildString()+" snapshots="+count+" mechs="+mechs+" corrections="+corrections);
+        System.out.println("OK player motion build="+Version.buildString()+" snapshots="+count+" mechs="+mechs+" corrections="+corrections
+            +new CheckInterpolation().run(Path.of(args[0])));
     }
 }

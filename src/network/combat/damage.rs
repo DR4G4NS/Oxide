@@ -2,12 +2,10 @@
 //! kill_enemy and unit-death paths.
 
 use crate::network::buildings::construction::dynamic_at;
-use crate::network::combat::enemy::{damage_building, hostile_unit_count};
+use crate::network::combat::enemy::{damage_building, refresh_hostiles};
 use crate::network::units::mining::heal_building_for_team;
-use crate::network::wire::bootstrap::emit_game_over_packet_with_winner;
 use crate::network::wire::encode::{
-    encode_build_destroyed_frame, encode_build_health_update_frame, encode_enemy_entity_snapshots,
-    encode_initial_entity_snapshot, frame_generated_packet,
+    encode_build_destroyed_frame, encode_initial_entity_snapshot, frame_generated_packet,
 };
 use crate::network::world::*;
 use dashmap::DashMap;
@@ -41,70 +39,6 @@ pub(crate) fn segment_hitbox_entry(
         }
     }
     Some(enter)
-}
-
-pub(crate) fn projectile_line_targets(
-    world: &DynamicWorld,
-    team: u8,
-    from: (f32, f32),
-    to: (f32, f32),
-    collision: crate::game::bullet_catalog::BulletCollision,
-) -> Vec<(f32, ProjectileHit)> {
-    let mut targets = Vec::new();
-    if collision.ground && collision.tiles {
-        let mut seen = HashSet::new();
-        let mut core_teams = registered_core_teams(world);
-        if !core_teams.contains(&1) {
-            core_teams.push(1);
-        }
-        for core_team in core_teams {
-            if core_team == team {
-                continue;
-            }
-            let mut cores = team_core_snapshot(world, core_team);
-            if cores.is_empty() && core_team == 1 && *world.game_state.core_health.read() > 0.0 {
-                cores.push(TeamCore {
-                    position: world.core_position,
-                    block: 339,
-                    health: *world.game_state.core_health.read(),
-                    max_health: world.core_max_health,
-                });
-            }
-            for core in cores {
-                seen.insert(core.position);
-                if core.health <= 0.0 {
-                    continue;
-                }
-                if let Some(t) = building_line_entry(from, to, core.position, core.block) {
-                    targets.push((t, ProjectileHit::Core(core_team, core.position)));
-                }
-            }
-        }
-        for tile in world.tiles.iter() {
-            if !seen.insert(tile.position)
-                || matches!(tile.block, 0 | 419)
-                || (tile.team == team && !collision.team)
-            {
-                continue;
-            }
-            if let Some(t) = building_line_entry(from, to, tile.position, tile.block) {
-                targets.push((t, ProjectileHit::Building(tile.position)));
-            }
-        }
-        for tile in world.base_buildings.iter() {
-            if tile.block == 419
-                || (tile.team == team && !collision.team)
-                || !seen.insert(tile.position)
-            {
-                continue;
-            }
-            if let Some(t) = building_line_entry(from, to, tile.position, tile.block) {
-                targets.push((t, ProjectileHit::Building(tile.position)));
-            }
-        }
-    }
-    targets.sort_by(|a, b| a.0.total_cmp(&b.0));
-    targets
 }
 
 pub(super) fn unit_line_targets(
@@ -168,20 +102,6 @@ pub(super) fn unit_line_targets(
     super::destruction::wrecks::contacts(world, team, from, to, collision, &mut targets);
     targets.sort_by(|a, b| a.0.total_cmp(&b.0));
     targets
-}
-
-fn building_line_entry(from: (f32, f32), to: (f32, f32), position: i32, block: i16) -> Option<f32> {
-    let size = crate::game::content::block_size(block);
-    let offset = if size.is_multiple_of(2) { 4.0 } else { 0.0 };
-    segment_hitbox_entry(
-        from,
-        to,
-        (
-            (position >> 16) as i16 as f32 * 8.0 + offset,
-            position as i16 as f32 * 8.0 + offset,
-        ),
-        f32::from(size) * 4.0,
-    )
 }
 
 fn apply_bullet_impulse(world: &DynamicWorld, target: ProjectileHit, p: &Projectile) {
@@ -274,14 +194,8 @@ pub(crate) fn damage_projectile_target(
             if effective_building_team(world, position) == projectile.team {
                 if let Some(percent) = projectile_direct_heal_percent(projectile.bullet_id) {
                     world.game_state.extras.destruction.lock().rand.next_float();
-                    if let Some(health) =
-                        heal_building_for_team(world, position, projectile.team, percent, 0.0)
-                    {
-                        if let Ok(frame) = encode_build_health_update_frame(&[(position, health)]) {
-                            out.broadcast(frame);
-                        }
-                        return true;
-                    }
+                    return super::targeting::structure(world, target)
+                        .is_some_and(|site| heal_projectile_structure(world, site, percent));
                 }
                 return false;
             }
@@ -290,58 +204,42 @@ pub(crate) fn damage_projectile_target(
             {
                 super::rts::attacked(world, site.team, position, site.block);
             }
-            let armor_multiplier = projectile.armor_multiplier
-                * crate::game::bullet_catalog::bullet_stats(projectile.bullet_id)
-                    .map_or(1.0, |b| b.block_armor_multiplier);
-            if let Some((destroyed, health)) = super::enemy::damage_structure(
+            if let Some((destroyed, _)) = super::enemy::damage_structure(
                 world,
                 position,
                 damage * projectile.building_multiplier(),
-                armor_multiplier,
+                projectile.block_armor_multiplier(),
             ) {
-                let frame = if destroyed {
-                    encode_build_destroyed_frame(position)
-                } else {
-                    encode_build_health_update_frame(&[(position, health)])
-                };
-                if let Ok(frame) = frame {
-                    out.broadcast(frame);
+                if destroyed {
+                    if let Ok(frame) = encode_build_destroyed_frame(position) {
+                        out.broadcast(frame);
+                    }
                 }
                 true
             } else {
                 false
             }
         }
-        ProjectileHit::Core(team, position) if team == projectile.team => {
+        ProjectileHit::Core(team, _) if team == projectile.team => {
             let Some(percent) = projectile_direct_heal_percent(projectile.bullet_id) else {
                 return false;
             };
             world.game_state.extras.destruction.lock().rand.next_float();
-            let maximum = team_core_snapshot(world, team)
-                .into_iter()
-                .find(|c| c.position == position)
-                .map_or(world.core_max_health, |c| c.max_health);
-            if let Some(health) = heal_core_at(world, team, position, maximum * percent / 100.0) {
-                if let Ok(frame) = encode_build_health_update_frame(&[(position, health)]) {
-                    out.broadcast(frame);
-                }
-                return true;
-            }
-            false
+            super::targeting::structure(world, target)
+                .is_some_and(|site| heal_projectile_structure(world, site, percent))
         }
         ProjectileHit::Core(team, position) => {
+            // Only a direct Building.collision passes through armor. Splash,
+            // terrain damage and energy fields call Building.damage directly.
+            let mut amount = damage * projectile.building_multiplier();
             if let Some(site) =
                 super::targeting::structure(world, ProjectileHit::Core(team, position))
             {
                 super::rts::attacked(world, team, position, site.block);
+                let armor = crate::game::content::block_armor(site.block);
+                amount = apply_unit_armor(amount, armor * projectile.block_armor_multiplier());
             }
-            damage_core_at(
-                world,
-                out,
-                team,
-                position,
-                damage * projectile.building_multiplier(),
-            );
+            super::cores::strike(world, out, team, position, Some(projectile.team), amount);
             true
         }
     }
@@ -384,38 +282,133 @@ pub(crate) fn damage_player(
         world.persistence_dirty.store(true, Ordering::Relaxed);
         return true;
     }
+    apply_core_hit(
+        world,
+        out,
+        player_id,
+        CoreHit::Direct {
+            damage,
+            status_effect,
+            status_duration,
+        },
+    )
+}
+
+pub(super) enum CoreHit {
+    Direct {
+        damage: f32,
+        status_effect: i16,
+        status_duration: f32,
+    },
+    /// The complete status list already ran, including possible later heals.
+    LethalStatus,
+}
+
+/// The unit-level trigger and aim survive a controller change, even
+/// on unarmed craft. A pilot can send a final input between unit turns.
+fn keep_pilot_input(world: &DynamicWorld, body: &mut EnemyUnit, session: &SessionPlayer) {
+    let aim = super::aim::focus(world, body.id, Some(session));
+    let shooting = super::aim::firing(world, body, Some(session));
+    // A supported order restored to CommandAI clears the beam. The
+    // elapsed mining time and already dispatched items belong to the hull.
+    let reissued = crate::network::units::default_unit_authority(world, body)
+        == UnitAuthority::Command
+        && session
+            .last_command
+            .is_some_and(|cmd| crate::network::decoders::unit_allows_command(body.unit_type, cmd));
+    let mine = session.mining_position.filter(|_| !reissued);
+    body.mine_progress = session.mining_progress;
+    body.restored_activity = crate::network::units::activity::Activity::cold(shooting, mine);
+    if body.spawned_by_core {
+        body.update_building = session.building;
+        // Core ships have no live EnemyUnit. Move the player queue and
+        // fractional work onto the old body before a new ship can spawn.
+        let queue = world.strategy.player_plans.remove_if(&body.id, |_, q| {
+            q.body == body.id.into() && q.player == session.id
+        });
+        if let Some((_, q)) = queue {
+            body.build_plans = q.plans;
+            body.update_building = q.updating;
+            world
+                .game_state
+                .extras
+                .builders
+                .entry(body.id)
+                .or_default()
+                .credit = q.credit.clamp(0., 10.);
+        }
+        for item in world
+            .game_state
+            .extras
+            .pending_mined_items
+            .lock()
+            .iter_mut()
+        {
+            if item.unit_id == body.id && item.avatar == Some(session.id) {
+                item.avatar = None;
+            }
+        }
+    }
+    // A retained command is applied only when the new controller accepts
+    // it. The same command clears both the beam and construction plans.
+    if reissued {
+        body.build_plans.clear();
+    }
+    world.weapon_aims.insert((false, body.id), aim);
+}
+
+pub(super) fn apply_core_hit(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    player_id: i32,
+    hit: CoreHit,
+) -> bool {
     let Some(mut player) = world.players.get_mut(&player_id) else {
         return false;
     };
     if player.dead {
         return false;
     }
-    let absorbed = player.shield.max(0.).min(damage);
-    player.shield -= absorbed;
-    player.health = (player.health - (damage - absorbed)).max(0.0);
-    if status_effect >= 0 && status_duration > 0.0 {
-        // A6: players also carry the StatusEntry collection; the legacy
-        // fields mirror the first entry (apply_status).
-        crate::network::units::apply_status_in_world(
-            &mut *player,
-            world,
-            status_effect,
-            status_duration,
-        );
-    }
-    let died = player.health <= 0.0;
+    let died = if let CoreHit::Direct {
+        damage,
+        status_effect,
+        status_duration,
+    } = hit
+    {
+        let absorbed = player.shield.max(0.).min(damage);
+        player.shield -= absorbed;
+        player.health -= damage - absorbed;
+        if status_effect >= 0 && status_duration > 0.0 {
+            // A6: players also carry the StatusEntry collection; the legacy
+            // fields mirror the first entry (apply_status).
+            crate::network::units::apply_status_in_world(
+                &mut *player,
+                world,
+                status_effect,
+                status_duration,
+            );
+        }
+        player.health <= 0.0
+    } else {
+        true
+    };
+    // Only the disposable body carries overkill or post-mortem healing.
+    // The respawn profile and its final reliable snapshot remain at zero.
+    let body_health = player.health;
     let final_session = if died {
+        player.health = 0.;
         player.dead = true;
         player.respawn_timer = crate::network::units::respawn::DELAY;
-        // Send the final body with an empty item stack and the intact
-        // hold. The latter belongs to the falling unit until it lands.
+        // The old ship keeps its stack and hold through impact. Retire
+        // the session's copy so that respawning cannot duplicate either.
         world
             .player_sessions
             .get_mut(&player.unit_id)
             .map(|mut session| {
+                let last = session.clone();
                 session.carried_item = -1;
                 session.carried_amount = 0;
-                session.clone()
+                last
             })
     } else {
         None
@@ -429,7 +422,6 @@ pub(crate) fn damage_player(
     drop(player);
 
     if died {
-        world.game_state.extras.weapons.remove(&unit_id);
         if let Some(session) = final_session.as_ref() {
             use crate::network::wire::visibility::{emit, Scope};
             // The final reliable body precedes UnitDeath. Normal player
@@ -438,18 +430,15 @@ pub(crate) fn damage_player(
             last.dead = false;
             let _ = emit(world, out, Scope::Single(session, Some(&last)));
         }
-        let mut payload = Vec::with_capacity(4);
-        use crate::network::codec::Writes;
-        if payload.write_i(unit_id).is_ok() {
-            if let Ok(frame) = frame_generated_packet(UNIT_DEATH_PACKET_ID, &payload, false) {
-                out.broadcast(frame);
-            }
-        }
+        announce_death(out, unit_id);
         if let Some(session) = final_session.filter(|s| s.controlled_unit == ControlledUnit::Core) {
-            if let Some(body) = super::avatar::body_for(world, &session, profile.clone()) {
+            if let Some(mut body) = super::avatar::body_for(world, &session, profile.clone()) {
+                body.health = body_health;
+                keep_pilot_input(world, &mut body, &session);
                 super::destruction::avatar_death(world, out, &body);
             }
         }
+        super::mounts::release_pilot(world, unit_id);
         profile.payloads.clear();
     }
     world.player_profiles.insert(uuid, profile);
@@ -729,15 +718,11 @@ pub(crate) fn apply_allied_pierce_damage_for_team(
                 }
             }
             AlliedPierceTarget::Building(position) => {
-                if let Some((destroyed, health)) = damage_building(world, position, damage) {
+                if let Some((destroyed, _)) = damage_building(world, position, damage) {
                     if destroyed {
                         if let Ok(frame) = encode_build_destroyed_frame(position) {
                             out.broadcast(frame);
                         }
-                    } else if let Ok(frame) =
-                        encode_build_health_update_frame(&[(position, health)])
-                    {
-                        out.broadcast(frame);
                     }
                     changed = true;
                 }
@@ -1055,9 +1040,11 @@ pub(crate) fn damage_team_core(
         .first()
         .map(|core| core.position)
         .unwrap_or(world.core_position);
-    damage_core_at(world, out, team, position, damage)
+    let source = world.wave_rules.read().wave_team;
+    super::cores::strike(world, out, team, position, Some(source), damage)
 }
 
+/// An untyped Building.damage(float) preserves the previous attacker.
 pub(crate) fn damage_core_at(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
@@ -1065,148 +1052,7 @@ pub(crate) fn damage_core_at(
     target_position: i32,
     damage: f32,
 ) -> bool {
-    if damage <= 0.0 {
-        return false;
-    }
-    let cores = team_core_snapshot(world, team);
-    let primary = cores
-        .first()
-        .map(|core| core.position)
-        .unwrap_or(world.core_position);
-    let target = cores
-        .iter()
-        .find(|core| core.position == target_position)
-        .copied();
-    if target.is_none()
-        && !(team == 1 && target_position == world.core_position && cores.is_empty())
-    {
-        return false;
-    }
-    let previous = if team == 1 && target_position == primary {
-        *world.game_state.core_health.read()
-    } else {
-        target.map(|core| core.health).unwrap_or(0.0)
-    };
-    if previous <= 0.0 {
-        return false;
-    }
-    let block = target.map(|core| core.block).unwrap_or(339);
-    let health_multiplier = {
-        let rules = world.wave_rules.read();
-        rules.block_health_multiplier * rules.team_rule(team).block_health_multiplier
-    };
-    let effective = if health_multiplier.abs() <= 0.0001 {
-        previous + 1.0
-    } else {
-        apply_unit_armor(
-            damage / health_multiplier,
-            crate::game::content::block_armor(block),
-        )
-    };
-    let health = (previous - effective).max(0.0);
-    if let Some(mut list) = world.team_core_lists.get_mut(&team) {
-        if let Some(core) = list
-            .iter_mut()
-            .find(|core| core.position == target_position)
-        {
-            core.health = health;
-        }
-    }
-    let legacy_exists = {
-        if let Some(mut core) = world.cores.get_mut(&team) {
-            if core.position == target_position {
-                core.health = health;
-            }
-            true
-        } else {
-            false
-        }
-    };
-    if !legacy_exists {
-        register_team_core(
-            world,
-            team,
-            TeamCore {
-                position: target_position,
-                block,
-                health,
-                max_health: world.core_max_health,
-            },
-        );
-    }
-    if team == 1 && target_position == primary {
-        *world.game_state.core_health.write() = health;
-    }
-    if let Some(mut tile) = world.tiles.get_mut(&target_position) {
-        tile.health = health;
-    }
-    if let Some(mut tile) = world.base_buildings.get_mut(&target_position) {
-        tile.health = health;
-    }
-    let destroyed = health <= 0.0;
-    if destroyed {
-        let tile = world.tiles.get(&target_position).map(|tile| tile.clone());
-        if let Some(tile) = tile {
-            crate::network::buildings::placement::teardown_building_in_place(
-                world,
-                target_position,
-            );
-            crate::network::buildings::plans::destroyed(world, dynamic_building_tombstone(&tile));
-        }
-        world.base_buildings.remove(&target_position);
-    }
-    let frame = if destroyed {
-        encode_build_destroyed_frame(target_position)
-    } else {
-        encode_build_health_update_frame(&[(target_position, health)])
-    };
-    if let Ok(frame) = frame {
-        out.broadcast(frame);
-    }
-    world.persistence_dirty.store(true, Ordering::Relaxed);
-    if destroyed {
-        crate::network::core_inventory::storage::core_destroyed(world, team, target_position);
-    }
-    if !destroyed {
-        return false;
-    }
-    info!("Core of team {} destroyed", team);
-    if matches!(
-        *world.game_state.mode.read(),
-        crate::state::game_state::GameMode::Sandbox | crate::state::game_state::GameMode::Editor
-    ) {
-        // Round 74d: sandbox has no game over (official Gamemode.sandbox
-        // never rotates maps). The legacy port set game_over here, so a
-        // sandbox session re-hosted the map every round_wait_ticks (12 s) —
-        // builds reset mid-construction, belts restarted, power relinked
-        // and the world stream encode stalled the tick (ping spikes).
-        return true;
-    }
-    let mode = *world.game_state.mode.read();
-    let (can_end, attack, default_team, wave_team) = {
-        let rules = world.wave_rules.read();
-        (
-            rules.can_game_over,
-            rules.attack_mode,
-            rules.default_team,
-            rules.wave_team,
-        )
-    };
-    if !can_end || !team_core_snapshot(world, team).is_empty() {
-        return true;
-    }
-    use crate::state::game_state::GameMode;
-    let winner = if attack || matches!(mode, GameMode::Pvp | GameMode::Attack) {
-        attack_elimination_winner(world)
-    } else {
-        (team == default_team).then_some(wave_team)
-    };
-    if let Some(winner) = winner {
-        if !world.game_state.game_over.swap(true, Ordering::Relaxed) {
-            emit_game_over_packet_with_winner(world, out, winner);
-        }
-    }
-    true
+    super::cores::bare(world, out, team, target_position, damage)
 }
 
 /// Heals `team`'s core by `amount` (clamped to its maximum). Mirrors
@@ -1239,27 +1085,7 @@ pub(crate) fn heal_core_at(world: &DynamicWorld, team: u8, pos: i32, amount: f32
     if previous <= 0.0 || health <= previous {
         return None;
     }
-    if primary {
-        *world.game_state.core_health.write() = health;
-    }
-    if let Some(mut entry) = world.cores.get_mut(&team) {
-        if entry.position == pos {
-            entry.health = health;
-        }
-    }
-    if let Some(mut list) = world.team_core_lists.get_mut(&team) {
-        if let Some(core) = list.iter_mut().find(|c| c.position == pos) {
-            core.health = health;
-        }
-    }
-    // The dynamic map is also the source for save and join building bodies.
-    if let Some(mut tile) = world
-        .tiles
-        .get_mut(&pos)
-        .filter(|tile| tile.team == team && (339..=344).contains(&tile.block))
-    {
-        tile.health = health;
-    }
+    crate::network::buildings::health::assign_core(world, team, pos, health);
     Some(health)
 }
 
@@ -1267,37 +1093,6 @@ fn core_world_xy(position: i32) -> (f32, f32) {
     let tx = (position >> 16) as i16 as f32;
     let ty = position as i16 as f32;
     (tx * 8.0, ty * 8.0)
-}
-
-/// Logic.checkGameState uses TeamData.isAlive (a core), independent of
-/// connected players and wave units. Ignore derelict and count each team once.
-pub(crate) fn attack_elimination_winner(world: &DynamicWorld) -> Option<u8> {
-    let (pvp, default_team, wave_team) = {
-        let rules = world.wave_rules.read();
-        (rules.pvp, rules.default_team, rules.wave_team)
-    };
-    let pvp = pvp || *world.game_state.mode.read() == crate::state::game_state::GameMode::Pvp;
-    let mut teams = registered_core_teams(world);
-    teams.retain(|&team| {
-        team != 0
-            && team_core_snapshot(world, team)
-                .iter()
-                .any(|c| c.health > 0.0)
-    });
-    // Legacy single-core worlds have only GameState.core_health. When
-    // that shared core falls, keep their wave-team defeat convention.
-    if teams.is_empty() {
-        return Some(if *world.game_state.core_health.read() > 0.0 {
-            1
-        } else {
-            wave_team
-        });
-    }
-    if teams.len() == 1 || (!pvp && !teams.contains(&default_team)) {
-        Some(teams[0])
-    } else {
-        None
-    }
 }
 
 pub(crate) fn apply_enemy_direct_damage(
@@ -1308,14 +1103,11 @@ pub(crate) fn apply_enemy_direct_damage(
     damage: f32,
 ) -> bool {
     if let Some(position) = target_position {
-        if let Some((destroyed, health)) = damage_building(world, position, damage) {
-            let frame = if destroyed {
-                encode_build_destroyed_frame(position)
-            } else {
-                encode_build_health_update_frame(&[(position, health)])
-            };
-            if let Ok(frame) = frame {
-                out.broadcast(frame);
+        if let Some((destroyed, _)) = damage_building(world, position, damage) {
+            if destroyed {
+                if let Ok(frame) = encode_build_destroyed_frame(position) {
+                    out.broadcast(frame);
+                }
             }
             return true;
         }
@@ -1656,44 +1448,50 @@ pub(crate) fn apply_quad_bomb_heal_for_team(
 
 pub(crate) fn apply_splash_building_heal_for_team(
     world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
+    _out: &dyn crate::network::outbound::FrameEmit,
     team: u8,
     x: f32,
     y: f32,
     radius: f32,
     heal_percent: f32,
 ) -> bool {
-    let mut changed = false;
-    let mut seen = HashSet::new();
-    let dynamic: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|tile| tile.block != 0 && tile.team == team && seen.insert(tile.position))
-        .filter_map(|tile| {
-            let target_x = (tile.position >> 16) as i16 as f32 * 8.0;
-            let target_y = tile.position as i16 as f32 * 8.0;
-            ((target_x - x).hypot(target_y - y) <= radius).then_some(tile.position)
-        })
-        .collect();
-    let base: Vec<_> = world
-        .base_buildings
-        .iter()
-        .filter(|building| building.team == team && seen.insert(building.position))
-        .filter_map(|building| {
-            let target_x = (building.position >> 16) as i16 as f32 * 8.0;
-            let target_y = building.position as i16 as f32 * 8.0;
-            ((target_x - x).hypot(target_y - y) <= radius).then_some(building.position)
-        })
-        .collect();
-    for position in dynamic.into_iter().chain(base) {
-        if let Some(health) = heal_building_for_team(world, position, team, heal_percent, 0.0) {
-            if let Ok(frame) = encode_build_health_update_frame(&[(position, health)]) {
-                out.broadcast(frame);
+    let mut targets = Vec::new();
+    super::targeting::visit_structures(world, |site| {
+        if site.team == team
+            && site.block > 0
+            && site.health > 0.
+            && site.health < site.max_health - 0.001
+            && !crate::game::content::block_placement(site.block).privileged
+        {
+            let target = site.target();
+            let dx = target.point.0 - x;
+            let dy = target.point.1 - y;
+            let reach = radius + target.radius;
+            if dx * dx + dy * dy < reach * reach {
+                targets.push(site);
             }
-            changed = true;
         }
+    });
+    let mut changed = false;
+    for site in targets {
+        changed |= heal_projectile_structure(world, site, heal_percent);
     }
     changed
+}
+
+// BulletType heals buildings directly. Suppression applies to the
+// repair source's operation, not a projectile already in flight.
+fn heal_projectile_structure(
+    world: &DynamicWorld,
+    site: super::targeting::Structure,
+    percent: f32,
+) -> bool {
+    let amount = percent / 100. * site.max_health;
+    if matches!(site.id(), ProjectileHit::Core(..)) {
+        heal_core_at(world, site.team, site.pos, amount).is_some()
+    } else {
+        crate::network::units::mining::heal_direct(world, site.pos, site.team, amount).is_some()
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1728,19 +1526,13 @@ pub(crate) fn apply_enemy_splash_damage(
     // core) take damage * multiplier; units and players take full splash.
     let building_damage = damage * building_damage_multiplier;
     let mut destroyed = Vec::new();
-    let mut health_updates = Vec::new();
+    let mut hit_building = false;
     for position in targets {
-        if let Some((is_destroyed, health)) = damage_building(world, position, building_damage) {
+        if let Some((is_destroyed, _)) = damage_building(world, position, building_damage) {
+            hit_building = true;
             if is_destroyed {
                 destroyed.push(position);
-            } else {
-                health_updates.push((position, health));
             }
-        }
-    }
-    if !health_updates.is_empty() {
-        if let Ok(frame) = encode_build_health_update_frame(&health_updates) {
-            out.broadcast(frame);
         }
     }
     for position in &destroyed {
@@ -1795,7 +1587,7 @@ pub(crate) fn apply_enemy_splash_damage(
             status_duration,
         ) > 0.0;
     }
-    core_hit || player_hit || unit_hit || !destroyed.is_empty() || !health_updates.is_empty()
+    core_hit || player_hit || unit_hit || hit_building
 }
 
 // Navanax EmpBulletType (158.1): radius = 100, healPercent = 20,
@@ -1954,14 +1746,8 @@ pub(crate) fn apply_emp_bullet_effects(
             continue;
         }
         if building_team == team {
-            if let Some(health) =
-                heal_building_for_team(world, position, team, stats.heal_percent, 0.0)
-            {
-                if let Ok(frame) = encode_build_health_update_frame(&[(position, health)]) {
-                    out.broadcast(frame);
-                }
-                changed = true;
-            }
+            changed |=
+                heal_building_for_team(world, position, team, stats.heal_percent, 0.0).is_some();
             if block_can_emp_boost(block) && building_time_scale(world, position) < stats.emp_boost
             {
                 if let Some(mut tile) = world.tiles.get_mut(&position) {
@@ -1980,7 +1766,7 @@ pub(crate) fn apply_emp_bullet_effects(
                 tile.modifiers
                     .apply_slowdown(stats.emp_slowdown, stats.emp_duration);
             }
-            let Some((destroyed, health)) =
+            let Some((destroyed, _)) =
                 damage_building(world, position, damage * stats.emp_power_damage)
             else {
                 continue;
@@ -1989,8 +1775,6 @@ pub(crate) fn apply_emp_bullet_effects(
                 if let Ok(frame) = encode_build_destroyed_frame(position) {
                     out.broadcast(frame);
                 }
-            } else if let Ok(frame) = encode_build_health_update_frame(&[(position, health)]) {
-                out.broadcast(frame);
             }
             changed = true;
         }
@@ -2003,29 +1787,22 @@ pub(crate) fn simulate_player_combat(
     out: &dyn crate::network::outbound::FrameEmit,
     delta_ticks: f32,
 ) -> bool {
+    finish_player_combat(world, out, delta_ticks, true)
+}
+
+/// A full group update already advanced each registered core ship at its
+/// own slot. Editor and standalone callers still need the separate pass.
+pub(crate) fn finish_player_combat(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    delta_ticks: f32,
+    standalone: bool,
+) -> bool {
     let mut changed = false;
-    // A possessed world unit is already in the normal unit status pass.
-    // Advance only the core avatar here. A fatal effect follows the same
-    // death and respawn path as other player damage after releasing the guard.
-    use crate::network::units::StatusContainer;
     let ids: Vec<_> = world.players.iter().map(|player| *player.key()).collect();
     for id in ids {
-        let controlling = world
-            .player_sessions
-            .get(&id)
-            .is_some_and(|s| s.controlled_unit != ControlledUnit::Core);
-        let fatal = !controlling
-            && world.players.get_mut(&id).is_some_and(|mut current| {
-                if current.dead || (current.status_effect < 0 && current.statuses.is_empty()) {
-                    return false;
-                }
-                let kind = crate::network::units::status_kind(&*current, world);
-                let rule = unit_health_rule(world, current.team);
-                changed |= current.tick_statuses_scaled(delta_ticks, kind, rule);
-                current.health <= 0.
-            });
-        if fatal {
-            damage_player(world, out, id, 0., -1, 0.);
+        if standalone || !world.unit_group_order.lock().contains(&id) {
+            changed |= super::avatar::tick_status(world, out, id, delta_ticks).0;
         }
         if world.players.get(&id).is_some_and(|p| p.dead) {
             changed |= crate::network::units::respawn::advance(world, out, id, delta_ticks);
@@ -2110,53 +1887,54 @@ fn apply_incoming_unit_damage_scaled(
     crate::network::units::scaled_damage(armored, status_health, health_rule)
 }
 
+pub(super) fn announce_death(out: &dyn crate::network::outbound::FrameEmit, id: i32) {
+    if let Ok(frame) = frame_generated_packet(UNIT_DEATH_PACKET_ID, &id.to_be_bytes(), false) {
+        out.broadcast(frame);
+    }
+}
+
 pub(crate) fn kill_enemy(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
     target_id: i32,
 ) {
-    if !world.enemies.contains_key(&target_id) {
-        return;
-    }
-    // Keep the final non-null stack invariant ordered before UnitDeath. This makes the
-    // client safe even if its most recent periodic state came from an older or
-    // partially decoded snapshot: generated destroy() dereferences item() when
-    // amount is positive. Fog of war: skip the unfiltered all-unit snapshot
-    // (periodic 50ms path is already per-viewer).
-    if !world.wave_rules.read().fog {
-        if let Ok(snapshots) = encode_enemy_entity_snapshots(world) {
-            for snapshot in snapshots {
-                if let Ok(frame) =
-                    frame_generated_packet(ENTITY_SNAPSHOT_PACKET_ID, &snapshot, true)
-                {
-                    out.broadcast(frame);
-                }
-            }
-        }
-    }
-    let Some(removed) = detach(world, target_id) else {
+    finish_enemy_death(world, out, target_id, false)
+}
+
+pub(crate) fn finish_enemy_death(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    target_id: i32,
+    during_status: bool,
+) {
+    // UnitDeath is reliable and also retires IDs the client has never
+    // seen. Each periodic record already carries a valid stack item.
+    // Removing once prevents repeat calls from sending a second death.
+    let Some(removed) = remove_body(world, target_id) else {
         return;
     };
-    if removed.team != world.wave_rules.read().default_team {
-        world.game_state.game_stats.write().enemy_units_destroyed += 1;
-    }
-    let mut payload = Vec::with_capacity(4);
-    use crate::network::codec::Writes;
-    if payload.write_i(target_id).is_ok() {
-        if let Ok(frame) = frame_generated_packet(UNIT_DEATH_PACKET_ID, &payload, false) {
-            out.broadcast(frame);
-        }
-    }
-    let falling = super::destruction::unit_death(world, out, &removed);
+    announce_death(out, target_id);
+    let falling = super::destruction::unit_death(world, out, &removed, during_status);
     super::mounts::on_death(world, out, &removed);
     super::abilities::spawn_on_death(world, out, &removed);
     // The last body takes the parent's slot at removal. For an aircraft
     // this can be many ticks after kill. It is already ineligible for
     // orders and targeting while the wreck is falling.
-    world.clear_unit_runtime(target_id);
-    if !falling {
-        world.release_unit_slot(target_id);
+    if falling {
+        let credit = world.clear_unit_controller(target_id);
+        if credit > 0. {
+            world
+                .game_state
+                .extras
+                .builders
+                .entry(target_id)
+                .or_default()
+                .credit = credit;
+        }
+    } else {
+        world.unregister_unit_group(target_id);
     }
+    refresh_hostiles(world);
 }
 
 /// Remove a body without triggering its weapons, explosion or death abilities.
@@ -2165,9 +1943,10 @@ pub(super) fn safe_death(
     out: &dyn crate::network::outbound::FrameEmit,
     id: i32,
 ) -> bool {
-    if detach(world, id).is_none() {
+    if remove_body(world, id).is_none() {
         return false;
     }
+    refresh_hostiles(world);
     world.unregister_unit_group(id);
     let mut reference = vec![2];
     reference.extend_from_slice(&id.to_be_bytes());
@@ -2177,21 +1956,25 @@ pub(super) fn safe_death(
     true
 }
 
-fn detach(world: &DynamicWorld, target_id: i32) -> Option<EnemyUnit> {
-    let (_, removed) = world.enemies.remove(&target_id)?;
-    world.weapon_aims.remove(&(false, target_id));
+pub(super) fn remove_body(world: &DynamicWorld, target_id: i32) -> Option<EnemyUnit> {
+    let (_, mut removed) = world.enemies.remove(&target_id)?;
+    if matches!(removed.authority, UnitAuthority::Player { .. }) {
+        if let Some(pilot) =
+            crate::network::units::controller::controlling_session_for_unit(world, target_id)
+        {
+            keep_pilot_input(world, &mut removed, &pilot);
+        }
+    } else if removed.elevation > 0.
+        && crate::game::unit_types::unit_stats(removed.unit_type).is_some_and(|s| s.mine_tier >= 0)
+    {
+        crate::network::units::mining::keep_beam(world, &mut removed);
+    }
+    world.game_state.extras.destruction.lock().final_positions[0]
+        .insert(target_id, (removed.x, removed.y));
+    super::guidance::removed(world, &removed);
     world.mono_mining_targets.remove(&target_id);
-    world
-        .game_state
-        .extras
-        .logic_transfer_times
-        .remove(&target_id);
     // P0-01: the order and any possession die with the unit; a session left
     // pointing at the dead unit returns to its core avatar.
     crate::network::units::detach_unit_control(world, target_id);
-    world
-        .game_state
-        .enemies_count
-        .store(hostile_unit_count(world), Ordering::Relaxed);
     Some(removed)
 }

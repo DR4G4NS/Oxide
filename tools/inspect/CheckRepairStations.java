@@ -52,6 +52,7 @@ public final class CheckRepairStations {
         same("efficiency",in.readFloat(),b.efficiency);
         same("potential",in.readFloat(),b.potentialEfficiency);
         same("optional",in.readFloat(),b.optionalEfficiency);
+        same("strategic target",in.readBoolean()?1:0,b.status()!=mindustry.world.meta.BlockStatus.noInput?1:0);
         same("supplied",in.readBoolean()?1:0,b.shouldConsumePower?1:0);
         boolean load=b.enabled && b.shouldConsumePower && b.block.consPower.requestedPower(b)>0;
         same("power",in.readBoolean()?1:0,load?1:0);
@@ -119,6 +120,7 @@ public final class CheckRepairStations {
             CheckForce.label=label;
             Time.delta=in.readFloat();
             Time.time+=Time.delta;
+            Vars.state.tick=Time.time;
             Time.setInternalTime(Time.time);
             Vars.state.updateId++;
             Team.sharded.rules().cheat=in.readBoolean();

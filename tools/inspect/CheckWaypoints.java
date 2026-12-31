@@ -16,7 +16,7 @@ public final class CheckWaypoints {
     static int lastFloor = -1;
     static int completed, ticks;
 
-    static void trace(DataInputStream in) throws Exception {
+    static void trace(DataInputStream in, int building) throws Exception {
         boolean boost=in.readBoolean();
         int kind = in.readShort(), id = in.readInt(), floor = in.readShort();
         if(floor != lastFloor) {
@@ -25,6 +25,8 @@ public final class CheckWaypoints {
             CheckPathfinder.pack();
             lastFloor = floor;
         }
+        var site = Vars.world.tile(26, 20);
+        if (building != 0) site.setBlock(Vars.content.block(building), Team.sharded, 0);
         Time.time=1000f;
         var u=Vars.content.unit(kind).create(Team.sharded);
         u.set(160f,160f);
@@ -53,6 +55,7 @@ public final class CheckWaypoints {
             CheckTerrain.equal(key+" remaining",in.readInt(),ai.commandQueue.size+(ai.targetPos==null?0:1));
         }
         if(ai.targetPos==null)completed++;
+        if (building != 0) site.remove();
     }
 
     public static void main(String[] args)throws Exception{
@@ -65,8 +68,16 @@ public final class CheckWaypoints {
         Groups.resize(-250,-250,820,820);
 
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"waypoints.bin"))))){
-            while(in.available()>0)trace(in);
+            while(in.available()>0)trace(in, 0);
         }
-        System.out.println("OK command routes build="+Version.buildString()+" ticks="+ticks+" completed="+completed);
+        int basicTicks = ticks, basicFinished = completed, routes = 0;
+        try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0], "building-waypoints.bin"))))) {
+            while (in.available() > 0) {
+                trace(in, in.readShort());
+                routes++;
+            }
+        }
+        System.out.println("OK command routes build="+Version.buildString()+" ticks="+basicTicks+" completed="+basicFinished
+            +" buildingRoutes="+routes+" buildingTicks="+(ticks-basicTicks));
     }
 }

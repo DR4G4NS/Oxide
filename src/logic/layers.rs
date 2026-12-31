@@ -4,9 +4,8 @@ use super::{ops::TileLayer, WorldView};
 use crate::{
     game::{block_names::block_name_from_id, content::block_navigation},
     network::{
-        buildings::construction::{self, effective_block},
+        buildings::construction::{self, terrain},
         combat::{floor_at_tile, overlay_at_tile},
-        units::mining::update_ore_index,
         wire::calls,
     },
 };
@@ -31,22 +30,19 @@ impl WorldView<'_> {
             {
                 // Tile.setFloorNet(floor) uses the empty overlay. Changing to
                 // the current floor is a no-op and preserves its ore.
-                extras.floor_overrides.insert(pos, block);
-                extras.overlay_overrides.insert(pos, 0);
-                update_ore_index(world, &[pos], effective_block(world, pos));
-                world.navigation_revision.fetch_add(1, Ordering::Relaxed);
+                terrain::floor(world, pos, block);
+                terrain::overlay(world, pos, 0);
                 calls::encode_set_floor_frame(pos, block, 0)
             }
             TileLayer::Ore
                 if (properties.overlay || block == 0) && overlay_at_tile(world, x, y) != block =>
             {
-                extras.overlay_overrides.insert(pos, block);
-                update_ore_index(world, &[pos], effective_block(world, pos));
+                terrain::overlay(world, pos, block);
                 calls::encode_set_overlay_frame(pos, block)
             }
             TileLayer::Block if !properties.floor || block == 0 => {
                 let rotation = (rotation as i32).clamp(0, 3) as u8;
-                let Some(changes) =
+                let Some(()) =
                     construction::replacement::set_block(world, pos, block, team, rotation)
                 else {
                     return;
@@ -55,13 +51,6 @@ impl WorldView<'_> {
                     calls::encode_set_tile_frame(pos, block, team, i32::from(rotation))
                 {
                     extras.queue_call(frame);
-                }
-                for (position, config) in changes.power_node_configs {
-                    if let Ok(frame) =
-                        crate::network::wire::encode_tile_config_broadcast(-1, position, &config)
-                    {
-                        extras.queue_call(frame);
-                    }
                 }
                 world.persistence_dirty.store(true, Ordering::Relaxed);
                 return;

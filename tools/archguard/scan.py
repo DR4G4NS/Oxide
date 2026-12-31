@@ -192,6 +192,31 @@ class FileInfo:
     glob_imports: list[str] = field(default_factory=list)
 
 
+class SourceIndex:
+    """Ordered lookups for one scan. The FnInfo objects remain live as
+    capability propagation progresses. Never collapse duplicate modules or
+    overloaded method names into a single target.
+    """
+
+    def __init__(self, files: dict[str, FileInfo]):
+        self.files = files
+        self.modules: dict[str, list[FileInfo]] = defaultdict(list)
+        self.methods: dict[str, list[FnInfo]] = defaultdict(list)
+        self.exports: dict[str, str] = {}
+        self.aliases: dict[str, str] = {}
+        for info in files.values():
+            self.modules[info.module].append(info)
+            self.aliases.update(info.global_aliases)
+            for local, path in info.exports.items():
+                self.exports[join_path(info.module, local)] = path
+                self.exports[path] = path
+            for name, fn in info.fns.items():
+                path = join_path(info.module, name)
+                self.exports[path] = path
+                if info.layer != "DOMAIN":
+                    self.methods[name].append(fn)
+
+
 def rel(path: str, root: str) -> str:
     return os.path.relpath(path, root).replace(os.sep, "/")
 
@@ -317,12 +342,11 @@ def type_has_connection(type_src: str, aliases: dict[str, str]) -> bool:
     for _ in range(6):
         changed = False
         for name, body in aliases.items():
-            if not name:
+            if not name or name not in t:
                 continue
             if "::" in name:
-                if name in t:
-                    t = t.replace(name, f" {body} ")
-                    changed = True
+                t = t.replace(name, f" {body} ")
+                changed = True
             elif re.search(rf"\b{re.escape(name)}\b", t):
                 t = re.sub(rf"\b{re.escape(name)}\b", f" {body} ", t)
                 changed = True
@@ -432,7 +456,7 @@ def parse_file(root: str, abs_path: str) -> FileInfo | None:
     return info
 
 
-def resolve_name(info: FileInfo, name: str, index: dict[str, FileInfo]) -> str | None:
+def resolve_name(info: FileInfo, name: str, index: SourceIndex) -> str | None:
     if name in info.aliases:
         # type alias local
         pass
@@ -445,36 +469,15 @@ def resolve_name(info: FileInfo, name: str, index: dict[str, FileInfo]) -> str |
         return join_path(info.module, name)
     # follow same-module
     key = join_path(info.module, name)
-    if key in _export_index(index):
+    if key in index.exports:
         return key
     return None
 
 
-_EXPORT_CACHE: dict[str, str] | None = None
-_INDEX_ID: int | None = None
-
-
-def _export_index(index: dict[str, FileInfo]) -> dict[str, str]:
-    global _EXPORT_CACHE, _INDEX_ID
-    ident = id(index)
-    if _EXPORT_CACHE is not None and _INDEX_ID == ident:
-        return _EXPORT_CACHE
-    exports: dict[str, str] = {}
-    for info in index.values():
-        for local, path in info.exports.items():
-            exports[join_path(info.module, local)] = path
-            exports[path] = path
-        for fn in info.fns:
-            exports[join_path(info.module, fn)] = join_path(info.module, fn)
-    _EXPORT_CACHE = exports
-    _INDEX_ID = ident
-    return exports
-
-
-def follow_exports(path: str, index: dict[str, FileInfo], depth: int = 0) -> str:
+def follow_exports(path: str, index: SourceIndex, depth: int = 0) -> str:
     if depth > 6:
         return path
-    exports = _export_index(index)
+    exports = index.exports
     target = exports.get(path)
     if target and target != path:
         return follow_exports(target, index, depth + 1)
@@ -482,30 +485,20 @@ def follow_exports(path: str, index: dict[str, FileInfo], depth: int = 0) -> str
     if "::" in path:
         mod, name = path.rsplit("::", 1)
         # find file with that module
-        for info in index.values():
-            if info.module == mod and name in info.exports:
+        for info in index.modules.get(mod, ()):
+            if name in info.exports:
                 nxt = info.exports[name]
                 if nxt != path:
                     return follow_exports(nxt, index, depth + 1)
     return path
 
 
-def lookup_fn(path: str, index: dict[str, FileInfo]) -> FnInfo | None:
+def lookup_fn(path: str, index: SourceIndex) -> FnInfo | None:
     resolved = follow_exports(path, index)
-    for info in index.values():
-        full = join_path(info.module, resolved.split("::")[-1])
-        if join_path(info.module, resolved.split("::")[-1]) == resolved or resolved.startswith(
-            info.module + "::"
-        ):
-            name = resolved[len(info.module) + 2 :] if resolved.startswith(info.module + "::") else resolved.split("::")[-1]
-            if info.module == resolved.rsplit("::", 1)[0] if "::" in resolved else "":
-                fn = info.fns.get(name)
-                if fn:
-                    return fn
     if "::" in resolved:
         mod, name = resolved.rsplit("::", 1)
-        for info in index.values():
-            if info.module == mod and name in info.fns:
+        for info in index.modules.get(mod, ()):
+            if name in info.fns:
                 return info.fns[name]
     return None
 
@@ -518,7 +511,7 @@ METHOD_RE = re.compile(
 )
 
 
-def collect_callees(info: FileInfo, fn: FnInfo, index: dict[str, FileInfo]) -> None:
+def collect_callees(info: FileInfo, fn: FnInfo, index: SourceIndex) -> None:
     body = fn.body
     frame_emit_in_scope = any(
         is_allowed_outbound_item(imp.path) or "FrameEmit" in imp.path
@@ -530,12 +523,7 @@ def collect_callees(info: FileInfo, fn: FnInfo, index: dict[str, FileInfo]) -> N
         line = fn.line + body[: m.start()].count("\n")
         if method in frame_emit_methods and frame_emit_in_scope:
             continue
-        for other in index.values():
-            if other.layer == "DOMAIN":
-                continue
-            target = other.fns.get(method)
-            if target is None:
-                continue
+        for target in index.methods.get(method, ()):
             blob = target.params + " " + target.body
             if (
                 target.caps & {CAP_LISTENER, CAP_OUTBOUND, CAP_CONNECTION}
@@ -543,7 +531,7 @@ def collect_callees(info: FileInfo, fn: FnInfo, index: dict[str, FileInfo]) -> N
                 or "crate::network::listener" in blob
                 or method in DELIVERY_NAMES
             ):
-                fn.callees.append((join_path(other.module, method), line))
+                fn.callees.append((join_path(target.module, method), line))
     for m in CALL_RE.finditer(body):
         raw = m.group(1)
         prev = body[m.start() - 1] if m.start() > 0 else ""
@@ -554,7 +542,7 @@ def collect_callees(info: FileInfo, fn: FnInfo, index: dict[str, FileInfo]) -> N
         fn.callees.append((resolved or raw, line))
 
 
-def resolve_call(info: FileInfo, raw: str, index: dict[str, FileInfo]) -> str | None:
+def resolve_call(info: FileInfo, raw: str, index: SourceIndex) -> str | None:
     raw = canonicalize_path(info.module, raw)
     if raw.startswith("crate::"):
         return follow_exports(raw, index)
@@ -622,14 +610,14 @@ def seed_fn_caps(fn: FnInfo, info: FileInfo, aliases: dict[str, str]) -> None:
             fn.caps.add(CAP_OUTBOUND)
 
 
-def apply_one_hop(index: dict[str, FileInfo]) -> None:
+def apply_one_hop(index: SourceIndex) -> None:
     fn_by_path: dict[str, FnInfo] = {}
-    for info in index.values():
+    for info in index.files.values():
         for fn in info.fns.values():
             fn_by_path[join_path(fn.module, fn.name)] = fn
     for _ in range(4):
         changed = False
-        for info in index.values():
+        for info in index.files.values():
             for fn in info.fns.values():
                 before = set(fn.caps)
                 for callee, _line in fn.callees:
@@ -650,10 +638,8 @@ def apply_one_hop(index: dict[str, FileInfo]) -> None:
             break
 
 
-def _merged_aliases(info: FileInfo, index: dict[str, FileInfo]) -> dict[str, str]:
-    global_map: dict[str, str] = {}
-    for other in index.values():
-        global_map.update(other.global_aliases)
+def _merged_aliases(info: FileInfo, index: SourceIndex) -> dict[str, str]:
+    global_map = index.aliases
     merged = dict(info.aliases)
     merged.update(global_map)
     for imp in info.imports:
@@ -667,7 +653,7 @@ def _merged_aliases(info: FileInfo, index: dict[str, FileInfo]) -> dict[str, str
     return merged
 
 
-def domain_fn_exposes_connection(info: FileInfo, fn: FnInfo, index: dict[str, FileInfo]) -> bool:
+def domain_fn_exposes_connection(info: FileInfo, fn: FnInfo, index: SourceIndex) -> bool:
     params = fn.params
     aliases = _merged_aliases(info, index)
     if type_has_connection(params, aliases):
@@ -689,7 +675,7 @@ def domain_fn_exposes_connection(info: FileInfo, fn: FnInfo, index: dict[str, Fi
             continue
         if re.search(rf"\b{re.escape(imp.local)}\b", params):
             target = follow_exports(imp.path, index)
-            for other in index.values():
+            for other in index.files.values():
                 if other.module == target or join_path(other.module, imp.local) == target:
                     if CAP_CONNECTION in other.struct_caps.get(imp.local, set()):
                         return True
@@ -705,9 +691,9 @@ def domain_fn_exposes_connection(info: FileInfo, fn: FnInfo, index: dict[str, Fi
         short = name.split("::")[-1]
         if "::" in name:
             continue
-        if type_has_connection(body, aliases) and re.search(
+        if short in params and re.search(
             rf"\b{re.escape(short)}\b", params
-        ):
+        ) and type_has_connection(body, aliases):
             return True
     return False
 
@@ -760,7 +746,7 @@ def emit_diag(
 
 def scan_file_rules(
     info: FileInfo,
-    index: dict[str, FileInfo],
+    index: SourceIndex,
     exceptions: dict[str, set[tuple[str, str]]],
     diags: list[Diagnostic],
 ) -> None:
@@ -1158,11 +1144,8 @@ def scan_file_rules(
 
 
 def scan_root(root: str) -> tuple[list[Diagnostic], list[str]]:
-    global _EXPORT_CACHE, _INDEX_ID
-    _EXPORT_CACHE = None
-    _INDEX_ID = None
     exceptions = load_exceptions(root)
-    index: dict[str, FileInfo] = {}
+    files: dict[str, FileInfo] = {}
     for abs_path in walk_rust_files(root):
         rpath = rel(abs_path, root)
         if os.path.basename(abs_path) == "tests.rs" and tests_rs_cfg_gated(root, abs_path):
@@ -1170,17 +1153,17 @@ def scan_root(root: str) -> tuple[list[Diagnostic], list[str]]:
         info = parse_file(root, abs_path)
         if info is None:
             continue
-        index[rpath] = info
-    _EXPORT_CACHE = None
-    for info in index.values():
+        files[rpath] = info
+    index = SourceIndex(files)
+    for info in index.files.values():
         for fn in info.fns.values():
             seed_fn_caps(fn, info, info.aliases)
-    for info in index.values():
+    for info in index.files.values():
         for fn in info.fns.values():
             collect_callees(info, fn, index)
     apply_one_hop(index)
     diags: list[Diagnostic] = []
-    for info in index.values():
+    for info in index.files.values():
         scan_file_rules(info, index, exceptions, diags)
     # Dedup
     seen: set[tuple] = set()

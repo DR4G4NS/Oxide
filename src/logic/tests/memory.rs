@@ -59,7 +59,7 @@ fn typed_memory_preserves_objects_numbers_and_permissions_across_480_ticks() {
             old.write_l((f64::from(index) + 0.25).to_bits() as i64)
                 .unwrap();
         }
-        read_memory(&mut tile, &old, 0).unwrap();
+        read_memory(&mut tile, &old, 0, &Default::default()).unwrap();
         assert_eq!(tile.memory[42], 42.25);
         world.tiles.insert(CELL, tile);
         let p = compile("write value cell addr\nread observed cell addr\nread other cell slot\nread char text index").unwrap();
@@ -109,7 +109,7 @@ fn typed_memory_preserves_objects_numbers_and_permissions_across_480_ticks() {
                     let mut tile = world.tiles.remove(&CELL).unwrap().1;
                     tile.memory.clear();
                     tile.building_data = None;
-                    read_memory(&mut tile, &bytes, 1).unwrap();
+                    read_memory(&mut tile, &bytes, 1, &Default::default()).unwrap();
                     assert!(tile.valid_building_data());
                     let saved = serde_json::to_vec(&[tile]).unwrap();
                     let PersistedWorldCompat::Legacy(mut restored) =
@@ -146,7 +146,7 @@ fn invalid_memory_does_not_partially_replace_live_data() {
         (2, &[0; 4]),
         (1, &[0, 0, 0, 1, 0, 1]),
     ] {
-        assert!(read_memory(&mut cell, bytes, revision).is_err());
+        assert!(read_memory(&mut cell, bytes, revision, &Default::default()).is_err());
         assert_eq!(cell.memory, [83.0]);
     }
     assert!(cell.set_memory_value(7, &sample(0)));

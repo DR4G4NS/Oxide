@@ -5,12 +5,16 @@
 //! struct consumed by the session/authority layer. The listener re-exports
 //! these so existing callers and integration tests keep working unchanged.
 
+pub(crate) mod menu;
+
+use crate::compat_target::SimulationVersion;
 use crate::network::buildings::construction::dynamic_at;
 use crate::network::codec::Reads;
 use crate::network::combat::enemy::base_building_at;
 use crate::network::economy::default_unit_command;
 use crate::network::economy::payload::decode_constructor_recipe;
 use crate::network::protocol::*;
+use crate::network::units::formation::command_type;
 use crate::network::wire::frame_generated_packet;
 use crate::network::world::{
     BuildingCommand, DynamicWorld, PendingConnection, SessionPlayer, UnitOrder, UnitOrderTarget,
@@ -20,6 +24,7 @@ use std::io::{Error, ErrorKind};
 #[derive(Debug, Clone)]
 pub struct ClientSnapshot {
     pub snapshot_id: i32,
+    pub viewport: [f32; 4],
     pub unit_id: i32,
     pub dead: bool,
     pub x: f32,
@@ -42,7 +47,13 @@ pub struct ClientSnapshot {
 pub use crate::state::strategy::UnitBuildPlan as BuildPlan;
 
 pub fn decode_client_snapshot(payload: &[u8]) -> std::io::Result<ClientSnapshot> {
-    use crate::network::codec::Reads;
+    decode_client_snapshot_for_version(payload, SimulationVersion::Current)
+}
+
+pub(crate) fn decode_client_snapshot_for_version(
+    payload: &[u8],
+    profile: SimulationVersion,
+) -> std::io::Result<ClientSnapshot> {
     let mut input = std::io::Cursor::new(payload);
     let snapshot_id = input.read_i()?;
     let unit_id = input.read_i()?;
@@ -94,7 +105,8 @@ pub fn decode_client_snapshot(payload: &[u8]) -> std::io::Result<ClientSnapshot>
                     "unknown build plan block",
                 ));
             }
-            let rotation = crate::game::content::plan_rotation(block, input.read_b()?);
+            let rotation =
+                crate::game::content::plan_rotation_for_version(block, input.read_b()?, profile);
             let has_config = input.read_b()? == 1;
             let raw = read_typeio_object_raw(&mut input)?;
             let config = if has_config { raw } else { vec![0] };
@@ -141,6 +153,7 @@ pub fn decode_client_snapshot(payload: &[u8]) -> std::io::Result<ClientSnapshot>
         ));
     }
     Ok(ClientSnapshot {
+        viewport: [view_x, view_y, view_width, view_height],
         snapshot_id,
         unit_id,
         dead,
@@ -396,10 +409,12 @@ pub fn command_target(world: &DynamicWorld, request: &CommandUnitsRequest) -> Un
         }
     }
     if request.unit_target_type == 2 {
-        if let Some(unit) = world.enemies.get(&request.unit_target_id) {
+        if let Some(unit) =
+            crate::network::units::unit_orders::order_target_unit(world, request.unit_target_id)
+        {
             return UnitOrderTarget {
                 kind: 2,
-                id: unit.id,
+                id: request.unit_target_id,
                 x: unit.x,
                 y: unit.y,
             };
@@ -446,7 +461,7 @@ pub(crate) fn apply_player_commands(
 ) -> bool {
     use crate::network::units::{
         acquire_command_control, formation, queue_unit_target, set_order_active_target,
-        unit_command_ai_reachable, unit_order_has_active_rts_target,
+        unit_order_has_active_rts_target,
     };
 
     let target = command_target(world, request);
@@ -464,24 +479,12 @@ pub(crate) fn apply_player_commands(
         {
             continue;
         }
-        let Some(unit) = world
-            .enemies
-            .get(unit_id)
-            .filter(|unit| unit.team == actor_team)
-        else {
+        let Some(unit_type) = command_type(world, actor_team, *unit_id) else {
             continue;
         };
-        // P0-05: InputHandler gates every command on
-        // `unit.controller() instanceof CommandAI` (InputHandler.java:333)
-        // — a POSSESSED unit (Player controller) or a logic-bound unit
-        // (LogicAI) is skipped entirely. The authority field is the
-        // controller model.
-        if !unit_command_ai_reachable(world, &unit) {
-            continue;
-        }
         batch.ids.insert(*unit_id);
         batch.members.push(*unit_id);
-        let target = if team_target.allows(unit.unit_type) {
+        let target = if team_target.allows(unit_type) {
             target.clone()
         } else {
             UnitOrderTarget {
@@ -495,8 +498,7 @@ pub(crate) fn apply_player_commands(
             .unit_orders
             .get(unit_id)
             .map(|order| order.command)
-            .unwrap_or_else(|| default_unit_command(unit.unit_type));
-        drop(unit);
+            .unwrap_or_else(|| default_unit_command(unit_type));
         // InputHandler.java:334-337: commanding a unit implicitly orders it
         // to move ("if(ai.command == null || ai.command.switchToMove)
         // ai.command(moveCommand)"). `switchToMove` is false only for the
@@ -574,12 +576,7 @@ pub fn encode_command_units_frame(
     player: &SessionPlayer,
     client_payload: &[u8],
 ) -> std::io::Result<Vec<u8>> {
-    use crate::network::codec::Writes;
-
-    let mut payload = Vec::with_capacity(4 + client_payload.len());
-    payload.write_i(player.id)?;
-    payload.extend_from_slice(client_payload);
-    frame_generated_packet(COMMAND_UNITS_PACKET_ID, &payload, false)
+    crate::network::wire::encode::player_call(COMMAND_UNITS_PACKET_ID, player.id, client_payload)
 }
 
 pub fn decode_set_unit_command(payload: &[u8]) -> std::io::Result<(Vec<i32>, u8)> {
@@ -643,7 +640,7 @@ pub(crate) fn write_trace_info(
     for field in [ip, uuid, &record.locale] {
         payload.write_typeio_string(Some(field))?;
     }
-    payload.write_b(0)?; // Modded clients are rejected before admission.
+    payload.write_b(u8::from(record.custom))?;
     payload.write_b(u8::from(record.mobile))?;
     payload.write_i(record.times_joined)?;
     payload.write_i(record.times_kicked)?;
@@ -692,29 +689,20 @@ pub fn decode_admin_request(payload: &[u8]) -> std::io::Result<(i32, u8, AdminRe
         ));
     }
     let start = input.position() as usize;
-    let _ = std::io::Read::read_to_end(&mut input, &mut Vec::new())?;
-    let params = &payload[start..];
-    let mut object_input = std::io::Cursor::new(params);
-    skip_typeio_object(&mut object_input, 0)?;
-    if object_input.position() != params.len() as u64 {
+    skip_typeio_object(&mut input, 0)?;
+    if input.position() != payload.len() as u64 {
         return Err(Error::new(
             ErrorKind::InvalidData,
             "AdminRequest params must be exactly one TypeIO object",
         ));
     }
-    let kind = match params.first() {
-        Some(0) => AdminRequestParams::None,
-        Some(20) if params.len() == 2 => AdminRequestParams::Team(params[1]),
-        Some(_) => AdminRequestParams::Other,
-        None => AdminRequestParams::None,
+    // Parameter type is an action condition. A valid object of another
+    // type still reaches the admin callback and leaves the target alone.
+    let kind = match &payload[start..] {
+        [0] => AdminRequestParams::None,
+        [20, team] => AdminRequestParams::Team(*team),
+        _ => AdminRequestParams::Other,
     };
-    // Official switchTeam only acts when the object is a Team.
-    if action == 4 && !matches!(kind, AdminRequestParams::Team(_)) {
-        return Err(Error::new(
-            ErrorKind::InvalidData,
-            "AdminRequest switchTeam requires a Team param",
-        ));
-    }
     Ok((player_id, action, kind))
 }
 
@@ -772,10 +760,13 @@ pub fn decode_request_unit_payload(payload: &[u8]) -> std::io::Result<(u8, i32)>
 /// P0-3: decodes `SetPlayerTeamEditorCallPacket.handled`: `TypeIO.readTeam`
 /// = b team id.
 pub fn decode_set_player_team_editor(payload: &[u8]) -> std::io::Result<u8> {
-    use crate::network::codec::Reads;
-    let mut input = std::io::Cursor::new(payload);
-    let team = input.read_b()?;
-    Ok(team)
+    match payload {
+        [team] => Ok(*team),
+        _ => Err(Error::new(
+            ErrorKind::InvalidData,
+            "expected one editor team",
+        )),
+    }
 }
 
 /// P0-3: decodes `ServerPacket*CallPacket.handled`: two TypeIO strings
@@ -808,7 +799,13 @@ pub fn unit_allows_command(unit_type: i16, command: u8) -> bool {
 fn reset_command_work(world: &DynamicWorld, unit_id: i32, change_controller: bool) {
     if change_controller {
         world.game_state.extras.payload_transfers.remove(&unit_id);
-        world.game_state.extras.builders.remove(&unit_id);
+        // Clearing the queue leaves accumulated work on the body.
+        if let Some(mut state) = world.game_state.extras.builders.get_mut(&unit_id) {
+            *state = crate::state::game_state::BuilderState {
+                credit: state.credit,
+                ..Default::default()
+            };
+        }
         if let Some(mut w) = world.game_state.extras.weapons.get_mut(&unit_id) {
             w.support = Default::default();
         }
@@ -816,9 +813,7 @@ fn reset_command_work(world: &DynamicWorld, unit_id: i32, change_controller: boo
     } else if let Some(mut target) = world.mono_mining_targets.get_mut(&unit_id) {
         target.mine_tile = None;
     }
-    if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
-        unit.build_plans.clear();
-    }
+    crate::network::units::clear_builder_plans(world, unit_id);
 }
 
 pub fn command_resets_target(command: u8) -> bool {
@@ -841,26 +836,17 @@ pub fn apply_set_unit_command_for_team(
 ) -> bool {
     let mut changed = false;
     for unit_id in unit_ids {
-        let Some(unit) = world
-            .enemies
-            .get(unit_id)
-            .filter(|unit| unit.team == actor_team && unit_allows_command(unit.unit_type, command))
-        else {
+        let Some(unit_type) = command_type(world, actor_team, *unit_id) else {
             continue;
         };
-        // P0-05: setUnitCommand also gates on
-        // `unit.controller() instanceof CommandAI` (InputHandler.java:422) —
-        // possessed and logic-bound units are skipped.
-        if !crate::network::units::unit_command_ai_reachable(world, &unit) {
+        if !unit_allows_command(unit_type, command) {
             continue;
         }
         let current = world
             .unit_orders
             .get(unit_id)
             .map(|order| order.command)
-            .unwrap_or_else(|| default_unit_command(unit.unit_type));
-        let unit_type = unit.unit_type;
-        drop(unit);
+            .unwrap_or_else(|| default_unit_command(unit_type));
         let reset_target = command_resets_target(command) || command_resets_target(current);
         let allowed = stance_mask(world, unit_type, command);
         reset_command_work(world, *unit_id, command != current);
@@ -892,12 +878,7 @@ pub fn encode_set_unit_command_frame(
     player: &SessionPlayer,
     client_payload: &[u8],
 ) -> std::io::Result<Vec<u8>> {
-    use crate::network::codec::Writes;
-
-    let mut payload = Vec::with_capacity(4 + client_payload.len());
-    payload.write_i(player.id)?;
-    payload.extend_from_slice(client_payload);
-    frame_generated_packet(SET_UNIT_COMMAND_PACKET_ID, &payload, false)
+    crate::network::wire::encode::player_call(SET_UNIT_COMMAND_PACKET_ID, player.id, client_payload)
 }
 
 pub fn decode_set_unit_stance(payload: &[u8]) -> std::io::Result<(Vec<i32>, u8, bool)> {
@@ -934,10 +915,6 @@ pub fn decode_set_unit_stance(payload: &[u8]) -> std::io::Result<(Vec<i32>, u8, 
     }
     Ok((unit_ids, stance, enable))
 }
-
-/// Only mineAuto excludes the individual item filters. Multiple selected
-/// items are allowed and compete on the amount stored in the nearest core.
-const ITEM_STANCES: u32 = ((1u32 << 30) - 1) & !255;
 
 pub fn unit_allows_stance(unit_type: i16, command: u8, stance: u8) -> bool {
     if !unit_allows_command(unit_type, command) || stance > 29 {
@@ -989,26 +966,14 @@ pub fn apply_set_unit_stance_for_team(
 ) -> bool {
     let mut changed = false;
     for unit_id in unit_ids {
-        let Some(unit) = world
-            .enemies
-            .get(unit_id)
-            .filter(|unit| unit.team == actor_team)
-        else {
+        let Some(unit_type) = command_type(world, actor_team, *unit_id) else {
             continue;
         };
-        // P0-05: setUnitStance gates on
-        // `unit.controller() instanceof CommandAI` (InputHandler.java:456) —
-        // possessed and logic-bound units are skipped.
-        if !crate::network::units::unit_command_ai_reachable(world, &unit) {
-            continue;
-        }
         let command = world
             .unit_orders
             .get(unit_id)
             .map(|order| order.command)
-            .unwrap_or_else(|| default_unit_command(unit.unit_type));
-        let unit_type = unit.unit_type;
-        drop(unit);
+            .unwrap_or_else(|| default_unit_command(unit_type));
         if stance > 29 || stance_mask(world, unit_type, command) & (1 << stance) == 0 {
             continue;
         }
@@ -1020,10 +985,7 @@ pub fn apply_set_unit_stance_for_team(
                 crate::network::units::clear_order_active_target(&mut order);
                 order.queue.clear();
             }
-            if let Some(mut unit) = world.enemies.get_mut(unit_id) {
-                unit.velocity_x = 0.0;
-                unit.velocity_y = 0.0;
-            }
+            // clearCommands leaves inertia to the next movement and drag step.
             // P0-01: stop clears the command (`clearCommands`); Command
             // authority returns to the team default.
             crate::network::units::release_command_control(world, *unit_id);
@@ -1035,14 +997,8 @@ pub fn apply_set_unit_stance_for_team(
             .entry(*unit_id)
             .or_insert_with(|| crate::network::units::fresh_command_order(*unit_id, command));
         let before = order.stances;
-        if stance == 7 {
-            order.stances &= !ITEM_STANCES;
-            order.stances |= 1 << 7;
-        } else if enable {
-            if stance >= 8 {
-                order.stances &= !(1 << 7);
-            }
-            order.stances |= 1 << stance;
+        if stance == 7 || enable {
+            order.stances = crate::game::unit_types::enable_stance(before, stance);
         } else {
             order.stances &= !(1 << stance);
         }
@@ -1069,12 +1025,7 @@ pub fn encode_set_unit_stance_frame(
     player: &SessionPlayer,
     client_payload: &[u8],
 ) -> std::io::Result<Vec<u8>> {
-    use crate::network::codec::Writes;
-
-    let mut payload = Vec::with_capacity(4 + client_payload.len());
-    payload.write_i(player.id)?;
-    payload.extend_from_slice(client_payload);
-    frame_generated_packet(SET_UNIT_STANCE_PACKET_ID, &payload, false)
+    crate::network::wire::encode::player_call(SET_UNIT_STANCE_PACKET_ID, player.id, client_payload)
 }
 
 pub fn decode_rotate_block(payload: &[u8]) -> std::io::Result<(i32, bool)> {
@@ -1193,9 +1144,16 @@ pub fn decode_building_control_select(payload: &[u8]) -> std::io::Result<i32> {
 /// Decodes a ClientPlanSnapshot: `i groupId` + `TypeIO.writeClientPlans`
 /// (s count + per plan: us x, us y, us blockId, [b rotation if the block
 /// rotates], TypeIO preview config). Validate the narrower client preview
-/// grammar and normalize rotations before forwarding to either revision.
+/// grammar and use the default simulation profile for rotations.
 pub fn decode_client_plan_snapshot(payload: &[u8]) -> std::io::Result<(i32, Vec<u8>)> {
-    use crate::network::codec::Reads;
+    decode_preview_records(payload, SimulationVersion::Current).map(|(group, raw, _)| (group, raw))
+}
+
+pub(crate) fn decode_preview_records(
+    payload: &[u8],
+    profile: SimulationVersion,
+) -> std::io::Result<(i32, Vec<u8>, Vec<usize>)> {
+    use crate::state::strategy::previews::LIMIT;
 
     let mut input = std::io::Cursor::new(payload);
     let group_id = input.read_i()?;
@@ -1204,13 +1162,14 @@ pub fn decode_client_plan_snapshot(payload: &[u8]) -> std::io::Result<(i32, Vec<
     // beyond 1000 (`s` count, JAR bytecode offsets 0-16); the old cap of
     // 100 disconnected clients during large plan bursts.
     let amount = input.read_s()?;
-    if !(0..=1000).contains(&amount) {
+    if !(0..=LIMIT as i16).contains(&amount) {
         return Err(Error::new(
             ErrorKind::InvalidData,
             "invalid ClientPlanSnapshot amount",
         ));
     }
     let mut plans = payload[plan_start..].to_vec();
+    let mut ends = Vec::with_capacity(amount as usize);
     for _ in 0..amount {
         let _x = input.read_us()?;
         let _y = input.read_us()?;
@@ -1220,7 +1179,8 @@ pub fn decode_client_plan_snapshot(payload: &[u8]) -> std::io::Result<(i32, Vec<
         }
         if crate::game::content::block_placement(block).rotate {
             let offset = input.position() as usize - plan_start;
-            plans[offset] = input.read_b()? % 4;
+            plans[offset] =
+                crate::game::content::plan_rotation_for_version(block, input.read_b()?, profile);
         }
         // TypeIO.readClientPlanConfig accepts only scalar or content values.
         match input.read_b()? {
@@ -1243,11 +1203,13 @@ pub fn decode_client_plan_snapshot(payload: &[u8]) -> std::io::Result<(i32, Vec<
                 }
             }
             10 => {
-                input.read_bool()?;
+                let offset = input.position() as usize - plan_start;
+                plans[offset] = u8::from(input.read_bool()?);
             }
             11 if input.read_d()?.is_finite() => (),
             _ => return Err(Error::new(ErrorKind::InvalidData, "invalid preview config")),
         }
+        ends.push(input.position() as usize - plan_start);
     }
     if input.position() != payload.len() as u64 {
         return Err(Error::new(
@@ -1255,7 +1217,7 @@ pub fn decode_client_plan_snapshot(payload: &[u8]) -> std::io::Result<(i32, Vec<
             "trailing bytes in ClientPlanSnapshot packet",
         ));
     }
-    Ok((group_id, plans))
+    Ok((group_id, plans, ends))
 }
 
 /// Builds the S2C forward for DeletePlans: `i player_id + s count + i pos[]`.
@@ -1356,7 +1318,7 @@ pub fn decode_request_item(payload: &[u8]) -> std::io::Result<(i32, i16, i32)> {
 pub fn decode_unit_command_config(config: &[u8]) -> Option<Option<u8>> {
     match config {
         [0] => Some(None),
-        [23, high, low] => {
+        [23, high, low] | [5, 16, high, low] => {
             let command = i16::from_be_bytes([*high, *low]);
             (0..=9)
                 .contains(&command)

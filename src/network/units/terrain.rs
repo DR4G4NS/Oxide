@@ -6,12 +6,13 @@ use crate::game::unit_types::{unit_stats, UnitStats};
 use crate::network::combat::{floor_at_tile, kill_enemy, navigation_index, world_to_tile};
 use crate::network::outbound::FrameEmit;
 use crate::network::world::{DynamicWorld, EnemyUnit};
-use crate::state::game_state::GroundContact;
+use crate::state::game_state::{ContactPhase, GroundContact};
 
 use super::{floor_id_under_unit, unit_is_grounded};
 
 /// Resolve the footprint of a live building before consulting the original
-/// static block. An explicit tombstone overrides the original map.
+/// static block. The result contains the block ID and its live solidity.
+/// An explicit tombstone overrides the original map.
 pub(super) fn surface_block(world: &DynamicWorld, x: i32, y: i32) -> Option<(i16, bool)> {
     let index = navigation_index(world, x, y)?;
     let position = (x << 16) | y;
@@ -22,13 +23,23 @@ pub(super) fn surface_block(world: &DynamicWorld, x: i32, y: i32) -> Option<(i16
         .unwrap_or(position);
     if let Some(tile) = world.tiles.get(&origin) {
         return Some(if tile.health > 0.0 {
-            (tile.block, tile.door_open)
+            (tile.block, tile.check_solid())
         } else {
             (0, false)
         });
     }
-    if let Some(base) = world.base_buildings.get(&position) {
-        return Some((if base.health > 0.0 { base.block } else { 0 }, false));
+    // Only a map origin can have a base_buildings entry. Worlds created
+    // without the template index still need the direct lookup.
+    if world
+        .strategy
+        .base_origins
+        .as_ref()
+        .is_none_or(|index| index.get(&position) == Some(&position))
+    {
+        if let Some(base) = world.base_buildings.get(&position) {
+            let block = if base.health > 0. { base.block } else { 0 };
+            return Some((block, building_check_solid(block, false)));
+        }
     }
     let block = world.base_blocks.get(index).copied().unwrap_or_default();
     // Map buildings only store their live state at the origin. Destruction
@@ -42,21 +53,63 @@ pub(super) fn surface_block(world: &DynamicWorld, x: i32, y: i32) -> Option<(i16
             return Some((0, false));
         }
     }
-    Some((block, false))
+    Some((block, building_check_solid(block, false)))
+}
+
+pub(super) fn exposed(world: &DynamicWorld, x: i32, y: i32) -> bool {
+    surface_block(world, x, y).is_some_and(|(block, _)| block == 0)
+}
+
+/// A covered floor and a neutral floor give the same movement result.
+/// Always read editor overrides, but resolve the footprint only for
+/// non-neutral floors. Contacts still need the actual floor ID.
+pub(crate) fn movement_floor(world: &DynamicWorld, x: f32, y: f32) -> i16 {
+    let (tx, ty) = (world_to_tile(x), world_to_tile(y));
+    let floor = floor_at_tile(world, tx, ty);
+    if crate::game::content::modifies_motion(floor) && exposed(world, tx, ty) {
+        floor
+    } else {
+        0
+    }
 }
 
 /// Geometry.circle clips to the map bounds for wave core clearance.
 pub(crate) fn solid_tile(world: &DynamicWorld, x: i32, y: i32) -> bool {
-    surface_block(world, x, y).is_some_and(|(block, open)| {
-        building_check_solid(block, open) || block_navigation(floor_at_tile(world, x, y)).solid
-    })
+    surface_block(world, x, y)
+        .is_some_and(|(_, solid)| solid || block_navigation(floor_at_tile(world, x, y)).solid)
+}
+
+/// Movement collisions cannot separate a stationary body from a tile
+/// replaced underneath it. Boost-capable units lift off immediately.
+/// The bounds check owns positions outside the map.
+pub(crate) fn ensure_passable(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    body: &mut EnemyUnit,
+) -> bool {
+    use crate::network::combat::collision_position_passable;
+    if collision_position_passable(world, body, body.x, body.y)
+        || navigation_index(world, world_to_tile(body.x), world_to_tile(body.y)).is_none()
+    {
+        return true;
+    }
+    if unit_stats(body.unit_type).is_some_and(|s| s.can_boost) {
+        // Autonomous steering commits the local copy at the end of the tick.
+        body.elevation = 1.;
+        if let Some(mut live) = world.enemies.get_mut(&body.id) {
+            live.elevation = 1.;
+        }
+        true
+    } else {
+        kill_enemy(world, out, body.id);
+        false
+    }
 }
 
 pub(crate) fn solid_under(world: &DynamicWorld, u: &EnemyUnit) -> bool {
     let (x, y) = (world_to_tile(u.x), world_to_tile(u.y));
-    surface_block(world, x, y).is_none_or(|(block, open)| {
-        building_check_solid(block, open) || block_navigation(floor_at_tile(world, x, y)).solid
-    })
+    surface_block(world, x, y)
+        .is_none_or(|(_, solid)| solid || block_navigation(floor_at_tile(world, x, y)).solid)
 }
 
 /// The footprint used for landing is narrower than the body's full
@@ -105,10 +158,42 @@ impl Landings {
     }
 }
 
+/// A command or processor changes elevation before the weapons test
+/// firing permission. Build the landing index on the first descent.
+#[derive(Default)]
+pub(crate) struct LandingPass(Option<Landings>);
+
+impl LandingPass {
+    pub(crate) fn next_elevation(
+        &mut self,
+        world: &DynamicWorld,
+        unit: &EnemyUnit,
+        boost: bool,
+        dt: f32,
+    ) -> f32 {
+        let Some((_, rise, descent)) = crate::network::combat::boost_properties(unit.unit_type)
+        else {
+            return unit.elevation;
+        };
+        let should_rise = boost
+            || solid_under(world, unit)
+            || unit.elevation >= 0.09
+                && self
+                    .0
+                    .get_or_insert_with(|| Landings::new(world))
+                    .occupied(world, unit);
+        if should_rise {
+            (unit.elevation + rise * dt.max(0.)).min(1.)
+        } else {
+            (unit.elevation - descent * dt.max(0.)).max(0.)
+        }
+    }
+}
+
 /// resetLegs chooses a new stride both on entry and on unloading.
-pub(super) fn initial_stride(world: &DynamicWorld, u: &EnemyUnit, distance: f32) {
+pub(super) fn initial_stride(world: &DynamicWorld, u: &EnemyUnit, distance: f32, unloaded: bool) {
     if let Some(body) = Body::sample(u) {
-        let mut contact = body.first_contact();
+        let mut contact = body.first_contact(unloaded);
         contact.distance = distance;
         world
             .game_state
@@ -128,9 +213,13 @@ pub(super) fn sample_chassis(
 ) {
     if unit_stats(unit.unit_type).is_some_and(|s| s.tank || s.crawl || s.leg_count > 0) {
         if let Some(body) = Body::sample(unit) {
-            body.supporting_floor(world, out, delta, true);
+            body.supporting_floor(world, out, delta, ContactPhase::Integrated);
         }
     }
+    sample_walk(world, unit);
+}
+
+pub(crate) fn sample_walk(world: &DynamicWorld, unit: &EnemyUnit) {
     if unit_is_grounded(unit.elevation)
         && unit_stats(unit.unit_type).is_some_and(|s| s.walk_sound && !s.hovering)
     {
@@ -157,10 +246,11 @@ fn walk_sound(world: &DynamicWorld, id: i32, hit: f32) {
 }
 
 #[derive(Clone, Copy)]
-struct Body {
+pub(crate) struct Body {
     id: i32,
     team: u8,
     disarmed: bool,
+    can_drown: bool,
     walk_sound: bool,
     x: f32,
     y: f32,
@@ -187,6 +277,7 @@ impl Body {
         Some(Self {
             id: unit.id,
             team: unit.team,
+            can_drown: grounded,
             walk_sound: unit_is_grounded(unit.elevation) && stats.walk_sound && !stats.hovering,
             disarmed: (stats.leg_splash_damage > 0. || stats.tank)
                 && unit.status_aggregate().disarmed,
@@ -209,7 +300,7 @@ impl Body {
         world: &DynamicWorld,
         out: &dyn FrameEmit,
         delta: f32,
-        controller: bool,
+        phase: ContactPhase,
     ) -> i16 {
         let stats = self.stats;
         if stats.tank || stats.crawl || stats.leg_count != 0 {
@@ -225,15 +316,20 @@ impl Body {
                             (initial.x, initial.y) = m.position;
                         }
                     }
-                    initial.first_contact()
+                    initial.first_contact(false)
                 });
-            if !controller && contact.sampled {
+            // Full frames prepare the contacts before steering. Standalone
+            // movement integrations still need one terrain pass per step.
+            let prior = std::mem::replace(&mut contact.phase, phase);
+            if matches!(
+                (prior, phase),
+                (ContactPhase::Prepared, ContactPhase::Integrated)
+                    | (ContactPhase::Integrated, ContactPhase::Idle)
+            ) {
                 let deep = contact.deep_floor;
-                contact.sampled = false;
                 contacts.insert(self.id, contact);
                 return deep;
             }
-            contact.sampled = controller;
             if stats.leg_count != 0 {
                 self.step_legs(world, &mut contact, delta);
             } else if stats.tank || self.moving {
@@ -259,20 +355,23 @@ impl Body {
         floor
     }
 
-    fn first_contact(&self) -> GroundContact {
+    fn first_contact(&self, unloaded: bool) -> GroundContact {
         let base_angle = if self.stats.lock_leg_base {
             self.rotation
         } else {
             0.0
         };
+        // A just-unloaded walker starts with its feet tucked in. Only
+        // the initial spread changes, not the range of its first stride.
+        let reach = if unloaded { 1. } else { self.stats.leg_length };
         let feet = (0..self.stats.leg_count)
             .map(|index| {
                 let (pivot, angle) = self.leg_geometry(index, base_angle);
-                add(pivot, polar(angle, self.stats.leg_length))
+                add(pivot, polar(angle, reach))
             })
             .collect();
         GroundContact {
-            sampled: false,
+            phase: ContactPhase::Idle,
             slowdown: 1.0,
             deep_floor: 0,
             x: self.x,
@@ -356,7 +455,7 @@ impl Body {
                 }
                 total += 1;
                 let (x, y) = (cx + dx, cy + dy);
-                let Some((block, open)) = surface_block(world, x, y) else {
+                let Some((block, blocked)) = surface_block(world, x, y) else {
                     solid += 1;
                     continue;
                 };
@@ -381,7 +480,7 @@ impl Body {
                             world,
                             out,
                             (x << 16) | y,
-                            self.id,
+                            Some((self.id, self.team)),
                         );
                         state.tracks_changed = true;
                     }
@@ -392,7 +491,7 @@ impl Body {
                     world.game_state.extras.destruction.lock().rand.next_float();
                 }
                 let floor = floor_at_tile(world, x, y);
-                if building_check_solid(block, open) || block_navigation(floor).solid {
+                if blocked || block_navigation(floor).solid {
                     solid += 1;
                 }
                 if block_navigation(floor).deep {
@@ -562,7 +661,7 @@ pub(crate) fn resolve_footfalls(
                     world,
                     out,
                     (x << 16) | (y & 0xffff),
-                    id,
+                    Some((id, team)),
                 );
             }
             changed = true;
@@ -571,18 +670,52 @@ pub(crate) fn resolve_footfalls(
     changed
 }
 
-/// Charge while submerged, recover in air or on land. Synchronized kills
-/// run after releasing all unit references, including for possessed units.
-pub(crate) fn simulate_drowning(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
-    if !(delta.is_finite() && delta > 0.0) {
-        return false;
+impl Body {
+    pub(crate) fn at(unit: &EnemyUnit, at: (f32, f32)) -> Option<Self> {
+        let mut body = Self::sample(unit)?;
+        (body.x, body.y) = at;
+        Some(body)
     }
-    // Footfalls can kill a later walker, so resolve the bodies in group
-    // order and release each enemy reference before dealing damage.
-    let bodies = world.active_unit_ids();
-    let mut changed = false;
-    let mut killed = Vec::new();
-    for id in bodies {
+
+    /// No unit reference may survive a crushing hit or footfall.
+    pub(crate) fn contact(
+        &self,
+        world: &DynamicWorld,
+        out: &dyn FrameEmit,
+        dt: f32,
+        live: bool,
+    ) -> (f32, bool) {
+        let phase = if live {
+            ContactPhase::Prepared
+        } else {
+            ContactPhase::Idle
+        };
+        let floor = self.supporting_floor(world, out, dt, phase);
+        if self.walk_sound {
+            walk_sound(world, self.id, self.hit);
+        }
+        let changed = resolve_footfalls(world, out, self.id, self.team, self.stats);
+        let floor = block_stats(floor);
+        let amount = if self.can_drown && floor.is_liquid && floor.drown_time > 0. {
+            // UnitComp samples the splash chance even on a headless host.
+            world.game_state.extras.destruction.lock().rand.next_float();
+            dt / (self.hit / 8. * self.stats.drown_time_multiplier * floor.drown_time)
+        } else {
+            -dt / 50.
+        };
+        (amount, changed)
+    }
+
+    pub(crate) fn adjust_drowning(&self, unit: &mut EnemyUnit, amount: f32) -> bool {
+        unit.drown_progress = (unit.drown_progress + amount).clamp(0., 1.);
+        amount > 0. && unit.drown_progress >= 0.999 && self.stats.killable
+    }
+}
+
+/// Component fixtures may supply the chassis movement separately.
+#[cfg(test)]
+pub(crate) fn simulate_drowning(world: &DynamicWorld, out: &dyn FrameEmit, dt: f32) {
+    for id in world.updating_unit_ids() {
         let Some(body) = world
             .enemies
             .get(&id)
@@ -591,33 +724,13 @@ pub(crate) fn simulate_drowning(world: &DynamicWorld, out: &dyn FrameEmit, delta
         else {
             continue;
         };
-        let floor = block_stats(body.supporting_floor(world, out, delta, false));
-        if body.walk_sound {
-            walk_sound(world, body.id, body.hit);
+        let (amount, _) = body.contact(world, out, dt, false);
+        let drowned = world
+            .enemies
+            .get_mut(&id)
+            .is_some_and(|mut u| body.adjust_drowning(&mut u, amount));
+        if drowned {
+            kill_enemy(world, out, id);
         }
-        changed |= resolve_footfalls(world, out, id, body.team, body.stats);
-        let Some(mut unit) = world.enemies.get_mut(&body.id) else {
-            continue;
-        };
-        let underwater = unit_is_grounded(unit.elevation)
-            && body.stats.can_drown
-            && floor.is_liquid
-            && floor.drown_time > 0.0;
-        let previous = unit.drown_progress;
-        if underwater {
-            unit.drown_progress +=
-                delta / (body.hit / 8.0 * body.stats.drown_time_multiplier * floor.drown_time);
-            if unit.drown_progress >= 0.999 {
-                killed.push(body.id);
-            }
-        } else {
-            unit.drown_progress -= delta / 50.0;
-        }
-        unit.drown_progress = unit.drown_progress.clamp(0.0, 1.0);
-        changed |= previous != unit.drown_progress;
     }
-    for id in killed {
-        kill_enemy(world, out, id);
-    }
-    changed
 }

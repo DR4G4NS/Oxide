@@ -28,7 +28,7 @@ impl Gun<'_> {
     pub(super) fn resolve(&self, id: TurretTarget) -> Option<Target> {
         match id {
             TurretTarget::Body(hit) => {
-                let target = targeting::locked(self.world, self.tile.team, hit)?;
+                let target = targeting::attack_target(self.world, self.tile.team, hit)?;
                 Some(match hit {
                     ProjectileHit::Unit(id) | ProjectileHit::Player(id) => {
                         self.moving_target(target, id)
@@ -190,31 +190,7 @@ impl Gun<'_> {
                 x.hypot(y) < s.range + a.range_change + target.radius * 2.0 / 1.9,
             )
         };
-        let speed = bullet_stats(a.bullet)?.speed;
-        let mut point = target.point;
-        if s.predict && speed >= 0.01 {
-            let shift = if s.accurate_delay && !s.turn_charging {
-                s.charge / self.delta
-            } else {
-                0.0
-            };
-            let offset = (
-                point.0 + target.velocity.0 * shift,
-                point.1 + target.velocity.1 * shift,
-            );
-            point = aim::lead(
-                self.origin,
-                offset,
-                (
-                    target.velocity.0 / self.delta,
-                    target.velocity.1 / self.delta,
-                ),
-                speed,
-            );
-            if point == (0.0, 0.0) {
-                point = target.point;
-            }
-        }
+        let point = aim::turret_position(self.origin, target, s, a.bullet, self.delta)?;
         Some((point, shoot))
     }
 }

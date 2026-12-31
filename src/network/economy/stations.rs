@@ -103,9 +103,9 @@ impl Cycle {
         }
     }
 
-    fn select(&mut self, w: &DynamicWorld, t: &DynamicTile, s: &RepairStats) {
+    fn select(&mut self, w: &DynamicWorld, t: &DynamicTile, s: &RepairStats, center: (f32, f32)) {
         self.targets.clear();
-        let (x, y) = building_world_center(t.position, t.block);
+        let (x, y) = center;
         let entries = nearby::allied_health(w, t.team);
         let mut best = f32::INFINITY;
         for u in nearby::order(w, entries) {
@@ -183,8 +183,15 @@ impl Cycle {
         }
     }
 
-    fn beam(&mut self, w: &DynamicWorld, t: &mut DynamicTile, s: &RepairStats, dt: f32) {
-        let (x, y) = building_world_center(t.position, t.block);
+    fn beam(
+        &mut self,
+        w: &DynamicWorld,
+        t: &mut DynamicTile,
+        s: &RepairStats,
+        dt: f32,
+        center: (f32, f32),
+    ) {
+        let (x, y) = center;
         let aim = self.targets.first().and_then(|u| {
             let (tx, ty) = u.injured(w)?;
             let (dx, dy) = (tx - x, ty - y);
@@ -219,19 +226,26 @@ impl Cycle {
         let now = *w.game_state.simulation_time.read();
         if now - self.scan >= s.refresh || now < self.scan {
             self.scan = now;
-            self.select(w, t, s);
+            self.select(w, t, s, center);
         }
     }
 
-    fn tower(&mut self, w: &DynamicWorld, t: &DynamicTile, s: &RepairStats, dt: f32) {
+    fn tower(
+        &mut self,
+        w: &DynamicWorld,
+        t: &DynamicTile,
+        s: &RepairStats,
+        dt: f32,
+        center: (f32, f32),
+    ) {
         if self.potential > 0. {
             self.scan += dt;
             if self.scan >= s.refresh {
                 self.scan = 0.;
-                self.select(w, t, s);
+                self.select(w, t, s, center);
             }
         }
-        if building_heal_suppressed(w, t.position, t.block) {
+        if t.modifiers.carried.is_none() && building_heal_suppressed(w, t.position, t.block) {
             self.strength = 0.;
             return;
         }
@@ -270,6 +284,19 @@ pub(crate) fn initialize(t: &mut DynamicTile, game: &GameState) {
 pub(crate) fn efficiency(t: &DynamicTile) -> f32 {
     Cycle::get(t).map_or(0., |c| c.efficiency)
 }
+/// Strategic target selection excludes BlockStatus.noInput. A beam
+/// with no potential power reports that status even while disabled.
+/// The tower uses the normal consumer check, including its idle state.
+pub(crate) fn targetable(t: &DynamicTile, tick: f64) -> bool {
+    let cycle = Cycle::get(t);
+    if matches!(t.block, 384 | 385) && cycle.is_none_or(|c| c.potential <= 0.01) {
+        return false;
+    }
+    !t.enabled
+        || cycle
+            .is_none_or(|c| c.targets.is_empty() || (tick / 30.).fract() < f64::from(c.efficiency))
+}
+
 pub(crate) fn supplied(t: &DynamicTile) -> bool {
     Cycle::get(t).is_none_or(|c| c.supplied)
 }
@@ -277,10 +304,12 @@ pub(crate) fn requests_power(t: &DynamicTile) -> bool {
     Cycle::get(t).is_some_and(|c| !c.targets.is_empty() && c.supplied)
 }
 
+#[cfg(test)]
 pub(crate) fn advance(world: &DynamicWorld, dt: f32, power: &HashMap<i32, f32>) -> bool {
     let mut keys: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter_map(|t| repair_station(t.block).map(|s| (t.generation, t.position, s)))
         .collect();
     if keys.is_empty() {
@@ -291,7 +320,7 @@ pub(crate) fn advance(world: &DynamicWorld, dt: f32, power: &HashMap<i32, f32>) 
         keys.sort_unstable_by_key(|&(g, k, _)| (group.slot(k, g).unwrap_or(usize::MAX), g, k));
     }
     for (generation, key, s) in keys {
-        let Some(mut t) = world
+        let Some(t) = world
             .tiles
             .get(&key)
             .filter(|t| t.block == s.block && t.generation == generation)
@@ -299,27 +328,52 @@ pub(crate) fn advance(world: &DynamicWorld, dt: f32, power: &HashMap<i32, f32>) 
         else {
             continue;
         };
-        t.power_stored = power.get(&key).copied().unwrap_or(0.).clamp(0., 1.);
-        let cheat = world.wave_rules.read().team_rule(t.team).cheat;
-        let mut c = Cycle::get(&t).cloned().unwrap_or_default();
-        c.consume(&mut t, s, dt, cheat);
-        if t.enabled || !block_stats(s.block).no_update_disabled {
-            if s.liquid < 0 {
-                c.beam(world, &mut t, s, dt);
-            } else {
-                c.tower(world, &t, s, dt);
-            }
-        }
-        t.building_data = Some(Box::new(BuildingData::Repair(c)));
-        if let Some(mut live) = world
-            .tiles
-            .get_mut(&key)
-            .filter(|b| b.generation == generation && b.block == s.block)
-        {
-            *live = t;
-        }
+        update(world, t, dt, power.get(&key).copied().unwrap_or(0.));
     }
     true
+}
+
+pub(crate) fn sample(
+    world: &DynamicWorld,
+    t: &mut DynamicTile,
+    s: &RepairStats,
+    dt: f32,
+    center: (f32, f32),
+) -> (f32, f32, bool) {
+    let cheat = world.wave_rules.read().team_rule(t.team).cheat;
+    let mut c = Cycle::get(t).cloned().unwrap_or_default();
+    c.consume(t, s, dt, cheat);
+    t.modifiers.power_ready = Some(c.supplied);
+    if t.enabled || !block_stats(s.block).no_update_disabled {
+        if s.liquid < 0 {
+            c.beam(world, t, s, dt, center);
+        } else {
+            c.tower(world, t, s, dt, center);
+        }
+    }
+    let sample = (c.efficiency, c.optional, c.supplied);
+    t.building_data = Some(Box::new(BuildingData::Repair(c)));
+    sample
+}
+
+pub(crate) fn update(world: &DynamicWorld, mut t: DynamicTile, dt: f32, energy: f32) -> bool {
+    let Some(s) = repair_station(t.block) else {
+        return false;
+    };
+    let key = t.position;
+    let generation = t.generation;
+    t.power_stored = energy.clamp(0., 1.);
+    let center = building_world_center(t.position, t.block);
+    sample(world, &mut t, s, dt, center);
+    if let Some(mut live) = world
+        .tiles
+        .get_mut(&key)
+        .filter(|b| b.generation == generation && b.block == s.block)
+    {
+        *live = t;
+        return true;
+    }
+    false
 }
 
 pub(crate) fn write(

@@ -8,16 +8,15 @@ use crate::network::world::{
     ControlledUnit, DynamicTile, DynamicWorld, PendingBuild, SessionPlayer,
 };
 
-pub(crate) fn simulate_remaining(
-    world: &DynamicWorld,
-    out: &dyn FrameEmit,
-    delta: f32,
-    power: &std::collections::HashMap<i32, f32>,
-) -> bool {
+pub(crate) fn simulate_remaining(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
     let mut changed = false;
-    changed |= super::weather::advance(world, delta);
-    changed |= crate::network::fog::update(world, delta);
-    changed |= crate::network::buildings::landing::advance(world, out, delta, power);
+    changed |= emit_calls(world, out);
+    changed |= tick_ground_items(world, delta);
+    changed
+}
+
+pub(super) fn emit_calls(world: &DynamicWorld, out: &dyn FrameEmit) -> bool {
+    let mut changed = false;
     for id in world.game_state.extras.take_unit_kills() {
         crate::network::combat::kill_enemy(world, out, id);
         changed = true;
@@ -26,7 +25,6 @@ pub(crate) fn simulate_remaining(
         out.broadcast(frame);
         changed = true;
     }
-    changed |= tick_ground_items(world, delta);
     changed
 }
 
@@ -98,6 +96,7 @@ fn unit_take_item(world: &DynamicWorld, id: i32, item: i16, amount: i32) -> bool
     let Some(mut unit) = world.enemies.get_mut(&id) else {
         return false;
     };
+    unit.items.retain(|&(_, n)| n > 0);
     if let Some(entry) = unit.items.iter_mut().find(|(id, _)| *id == item) {
         entry.1 = entry.1.saturating_add(amount);
     } else {
@@ -110,7 +109,7 @@ fn player_take_item(world: &DynamicWorld, id: i32, item: i16, amount: i32) -> bo
     let Some(mut session) = world.player_sessions.get_mut(&id) else {
         return false;
     };
-    if session.carried_item >= 0 && session.carried_item != item {
+    if session.carried_amount > 0 && session.carried_item != item {
         return false;
     }
     session.carried_item = item;
@@ -119,16 +118,29 @@ fn player_take_item(world: &DynamicWorld, id: i32, item: i16, amount: i32) -> bo
 }
 
 pub(crate) fn restore_pending_from_construct(world: &DynamicWorld) {
+    // MSAV omits the cached work time. Derive it at load, also for
+    // deconstruction sites and JSON checkpoints predating this field.
+    let multiplier = world.wave_rules.read().build_cost_multiplier.max(0.);
     let constructs: Vec<DynamicTile> = world
         .tiles
-        .iter()
-        .filter(|tile| (5..=20).contains(&tile.block))
-        .map(|tile| tile.clone())
+        .iter_mut()
+        // Neutral construction sites retained after a sector defeat have
+        // no builder. Keep the native progress without resuming work.
+        .filter(|tile| tile.team != 0 && (5..=20).contains(&tile.block))
+        .map(|mut tile| {
+            tile.modifiers
+                .site_cost_multiplier
+                .get_or_insert(multiplier);
+            tile.clone()
+        })
         .collect();
     for tile in constructs {
         if matches!(
             tile.building_data.as_deref(),
-            Some(crate::network::buildings::data::BuildingData::Deconstruction)
+            Some(
+                crate::network::buildings::data::BuildingData::Deconstruction
+                    | crate::network::buildings::data::BuildingData::PausedDeconstruction
+            )
         ) {
             continue;
         }
@@ -142,7 +154,7 @@ pub(crate) fn restore_pending_from_construct(world: &DynamicWorld) {
         {
             continue;
         }
-        let cost_mult = world.wave_rules.read().build_cost_multiplier;
+        let cost_mult = tile.modifiers.site_cost_multiplier.unwrap_or(multiplier);
         let build_time =
             crate::network::buildings::construction::construction_ticks(current, cost_mult);
         let remaining = (1.0 - tile.production_progress.clamp(0.0, 1.0)) * build_time;
@@ -176,6 +188,7 @@ fn synthetic_builder() -> SessionPlayer {
         name: String::new(),
         color: 0,
         last_snapshot: 0,
+        viewport: [0.; 4],
         x: 0.0,
         y: 0.0,
         mouse_x: 0.0,

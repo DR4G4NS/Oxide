@@ -43,28 +43,12 @@ pub(crate) fn visuals(world: &DynamicWorld, u: &mut EnemyUnit, mine: Option<i32>
     if u.elevation < 0.09 {
         return;
     }
-    flight_visuals(u, mine, *world.game_state.simulation_time.read(), dt);
-}
-
-pub(super) fn flight_visuals(u: &mut EnemyUnit, mine: Option<i32>, now: f32, dt: f32) {
-    if u.elevation < 0.09 {
-        return;
-    }
-    update_flight_wobble(u, now, dt);
-    face_preferred(u, mine, dt);
-}
-
-pub(super) fn face_preferred(u: &mut EnemyUnit, mine: Option<i32>, dt: f32) {
-    let preferred = if let Some(p) = mine {
-        arc_angle((p >> 16) as f32 * 8. - u.x, p as i16 as f32 * 8. - u.y)
-    } else if u.velocity_x * u.velocity_x + u.velocity_y * u.velocity_y >= 0.01
-        && unit_stats(u.unit_type).is_some_and(|s| s.omni_movement)
-    {
-        arc_angle(u.velocity_x, u.velocity_y)
-    } else {
-        u.rotation
-    };
-    look(u, preferred, dt);
+    update_flight_wobble(u, *world.game_state.simulation_time.read(), dt);
+    // A released worker may still be building. Aim at the plan before
+    // considering the mine tile or the direction of travel.
+    let unlimited = !u.build_plans.is_empty()
+        && crate::network::buildings::construction::work::unrestricted(world);
+    crate::network::simulation::units::builder::preferred(u, unlimited, mine, dt);
 }
 
 pub(crate) fn apply(world: &DynamicWorld, u: &mut EnemyUnit, vec: Point, dt: f32) {
@@ -208,11 +192,7 @@ pub(crate) fn walked(world: &DynamicWorld, u: &EnemyUnit) {
         .entry(u.id)
         .or_insert(crate::state::game_state::MotionSample {
             position: (u.x, u.y),
-            delta: (0., 0.),
-            walked: false,
-            previous_walk: false,
-            splash_distance: 0.,
-            splash_sampled: false,
+            ..Default::default()
         })
         .walked = true;
 }

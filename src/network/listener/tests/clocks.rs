@@ -22,8 +22,8 @@ fn checkpoints_retain_elapsed_and_capped_time_across_pauses_and_long_frames() {
         Some(clock)
     );
 
-    // Native MSAV stores just the elapsed clock. Both clocks resume at that
-    // value on import, rounded via getFloat as in SaveVersion.readMeta.
+    // SaveVersion.readMeta restores the rounded elapsed tick. Native
+    // imports into a new server begin with a fresh process timer.
     state.simulation_time.advance(0.1);
     let start = f64::from(state.simulation_time.tick() as f32);
     let native = load_msav_world(&save_msav_world(&world).unwrap(), "clock").unwrap();
@@ -31,7 +31,7 @@ fn checkpoints_retain_elapsed_and_capped_time_across_pauses_and_long_frames() {
         native.game_state.simulation_time.snapshot(),
         ClockValue {
             tick: start,
-            timers: start
+            timers: 0.
         }
     );
 
@@ -59,8 +59,20 @@ fn checkpoints_retain_elapsed_and_capped_time_across_pauses_and_long_frames() {
         json["timer_time"] = serde_json::json!(time);
         assert!(load(&json).is_err());
     }
+    json["timer_time"] = serde_json::json!(3.);
+    json["carried_timer_time"] = serde_json::json!(12.5);
+    assert!(load(&json).is_err(), "two interval clocks");
     json.as_object_mut().unwrap().remove("timer_time");
     let tick = state.simulation_time.tick();
+    assert_eq!(
+        load(&json).unwrap().simulation_time,
+        Some(ClockValue { tick, timers: 12.5 })
+    );
+    for time in [tick, 0., -1., f64::MAX] {
+        json["carried_timer_time"] = serde_json::json!(time);
+        assert!(load(&json).is_err());
+    }
+    json.as_object_mut().unwrap().remove("carried_timer_time");
     assert_eq!(
         load(&json).unwrap().simulation_time,
         Some(ClockValue { tick, timers: tick })

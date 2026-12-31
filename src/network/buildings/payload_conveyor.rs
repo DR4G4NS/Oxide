@@ -14,22 +14,19 @@ use crate::{
             building_center, can_create_unit, default_unit_command, front_accepts_payload,
             initialize_received_unit_payload,
             payload::{
-                launch_unit_payload, offset_position_by, payload_dump_world_clear,
-                payload_fits_limit, push_output,
+                flight::LineTurn, launch_unit_payload, offset_position_by,
+                payload_dump_world_clear, payload_fits_limit, push_output,
             },
         },
         outbound::FrameEmit,
-        protocol::UNIT_SPAWN_PACKET_ID,
         units::{default_unit_authority, fresh_command_order},
-        wire::{
-            encode::{encode_unit_spawn_payload, frame_generated_packet},
-            encode_block_snapshot,
+        wire::{encode::encode_unit_spawn_frame, encode_block_snapshot},
+        world::{
+            BuildingIdentity, CarriedPayload, DynamicTile, DynamicWorld, EnemyUnit, UnitAuthority,
         },
-        world::{BuildingIdentity, CarriedPayload, DynamicTile, DynamicWorld},
     },
 };
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::Ordering;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Lane {
@@ -126,6 +123,11 @@ impl Lane {
     }
 }
 
+/// Position at the end of the last turn, before the next Time.run.
+pub(crate) fn cargo_center(t: &DynamicTile) -> (f32, f32) {
+    Lane::get(t).position(t)
+}
+
 fn fraction(t: f32) -> f32 {
     let x = if t <= 0.5 { 2. * t } else { 2. * (t - 1.) };
     let p = (f64::from(x).powi(5) * 0.5) as f32;
@@ -207,7 +209,7 @@ fn next(world: &DynamicWorld, t: &DynamicTile) -> Option<DynamicTile> {
 
 fn blocked(world: &DynamicWorld, t: &DynamicTile, b: Option<&DynamicTile>) -> bool {
     if b.is_some_and(|q| {
-        payload(q.block).is_some_and(|p| p.rotate) && (q.rotation + 2) % 4 == t.rotation
+        payload(q.block).is_some_and(|p| p.rotate) && q.rotation.wrapping_add(2) % 4 == t.rotation
     }) {
         return true;
     }
@@ -217,7 +219,7 @@ fn blocked(world: &DynamicWorld, t: &DynamicTile, b: Option<&DynamicTile>) -> bo
         .as_ref()
         .map_or_else(|| base_block(world, p), |b| b.block);
     !payload(id).is_some_and(|p| p.outputs_payload || p.accepts_payload)
-        && building_check_solid(id, front.is_some_and(|b| b.door_open))
+        && front.map_or_else(|| building_check_solid(id, false), |b| b.check_solid())
 }
 fn matches(t: &DynamicTile, cargo: &CarriedPayload) -> bool {
     let sorted = match t.config.as_slice() {
@@ -231,15 +233,65 @@ fn matches(t: &DynamicTile, cargo: &CarriedPayload) -> bool {
     (sorted == Some(key)) != payload(t.block).is_some_and(|s| s.invert)
 }
 
+fn releasable(world: &DynamicWorld, t: &DynamicTile) -> Option<EnemyUnit> {
+    let CarriedPayload::Unit(unit) = t.payload.as_deref()? else {
+        return None;
+    };
+    (can_create_unit(world, unit.team, unit.unit_type)
+        && payload_dump_world_clear(world, unit, unit.x, unit.y))
+    .then(|| unit.clone())
+}
+
+fn discharge(world: &DynamicWorld, mut unit: EnemyUnit) -> Option<Vec<u8>> {
+    if unit.live_output() {
+        launch_unit_payload(world, &mut unit);
+        return if unit.move_output(world, true) {
+            encode_unit_spawn_frame(world, &unit).ok()
+        } else {
+            None
+        };
+    }
+    let previous = unit.id;
+    // Unloading preserves the passenger ID. A legacy save can contain
+    // missing or reused IDs, which must never evict an active body.
+    if previous <= 0
+        || world.strategy.synced.occupied(previous)
+        || world.enemies.contains_key(&previous)
+    {
+        unit.id = world.next_entity_id();
+    }
+    launch_unit_payload(world, &mut unit);
+    crate::network::combat::guidance::released(world, previous, &unit);
+    if !matches!(unit.authority, UnitAuthority::Logic { .. }) {
+        unit.authority = default_unit_authority(world, &unit);
+    }
+    let mut order = unit
+        .stored_order
+        .take()
+        .map(|o| *o)
+        .unwrap_or_else(|| fresh_command_order(unit.id, default_unit_command(unit.unit_type)));
+    order.unit_id = unit.id;
+    world.unit_orders.insert(unit.id, order);
+    world.register_body(&unit);
+    world.publish_passenger(unit.clone());
+    encode_unit_spawn_frame(world, &unit).ok()
+}
+
+/// PayloadBlock and PayloadConveyor both attempt to unload before the
+/// old footprint is cleared. Removal paths publish through the frame queue.
+pub(super) fn removed(world: &DynamicWorld, t: &DynamicTile) {
+    if super::payload::processing_payload(t) {
+        return;
+    }
+    if let Some(frame) = releasable(world, t).and_then(|unit| discharge(world, unit)) {
+        world.game_state.extras.queue_call(frame);
+    }
+}
+
 fn release(world: &DynamicWorld, out: &dyn FrameEmit, t: &DynamicTile) -> bool {
-    let Some(CarriedPayload::Unit(mut unit)) = t.payload.as_deref().cloned() else {
+    let Some(unit) = releasable(world, t) else {
         return false;
     };
-    if !can_create_unit(world, unit.team, unit.unit_type)
-        || !payload_dump_world_clear(world, &unit, unit.x, unit.y)
-    {
-        return false;
-    }
     let Some(snapshot) = world
         .tiles
         .get_mut(&t.position)
@@ -251,22 +303,8 @@ fn release(world: &DynamicWorld, out: &dyn FrameEmit, t: &DynamicTile) -> bool {
     else {
         return false;
     };
-    unit.id = world.next_enemy_id.fetch_add(1, Ordering::Relaxed);
-    launch_unit_payload(&mut unit);
-    unit.authority = default_unit_authority(world, &unit);
-    let mut order = unit
-        .stored_order
-        .take()
-        .map(|o| *o)
-        .unwrap_or_else(|| fresh_command_order(unit.id, default_unit_command(unit.unit_type)));
-    order.unit_id = unit.id;
-    world.unit_orders.insert(unit.id, order);
-    world.register_unit_group(unit.id);
-    world.enemies.insert(unit.id, unit.clone());
-    if let Ok(payload) = encode_unit_spawn_payload(world, &unit) {
-        if let Ok(frame) = frame_generated_packet(UNIT_SPAWN_PACKET_ID, &payload, false) {
-            out.broadcast(frame);
-        }
+    if let Some(frame) = discharge(world, unit) {
+        out.broadcast(frame);
     }
     if let Ok(Some(frame)) = encode_block_snapshot(world, &snapshot, &Default::default()) {
         out.broadcast(frame);
@@ -356,7 +394,43 @@ impl Sweep<'_> {
             .map(|b| b.clone())
     }
 
+    fn advance_cargo(&mut self, id: BuildingIdentity) {
+        let Some((mut next, center, cargo, block, team)) = self
+            .world
+            .tiles
+            .get(&id.position)
+            .filter(|t| t.identity() == id && conveyor(t.block))
+            .and_then(|t| {
+                let CarriedPayload::Build(b) = t.payload.as_deref()? else {
+                    return None;
+                };
+                Some((
+                    t.payload.clone(),
+                    cargo_center(&t),
+                    b.tile.identity(),
+                    b.tile.block,
+                    b.tile.team,
+                ))
+            })
+        else {
+            return;
+        };
+        let work = LineTurn::step(self.world, self.out, &mut next, self.delta, center);
+        let Some(mut live) = self.world.tiles.get_mut(&id.position).filter(|t| {
+            t.identity() == id
+                && matches!(t.payload.as_deref(),Some(CarriedPayload::Build(b))
+                if b.tile.identity()==cargo && b.tile.block==block && b.tile.team==team)
+        }) else {
+            return;
+        };
+        live.payload = next;
+        drop(live);
+        self.changed = true;
+        work.commit(self.world, self.out);
+    }
+
     fn tick(&mut self, id: BuildingIdentity) {
+        self.advance_cargo(id);
         let Some(mut t) = self
             .world
             .tiles
@@ -365,7 +439,6 @@ impl Sweep<'_> {
         else {
             return;
         };
-        super::payload_production::update_storage_payload(&mut t);
         let mut lane = Lane::get(&t);
         let duration = payload(t.block).unwrap().move_time;
         let step = (self.now / duration) as i32;
@@ -386,6 +459,12 @@ impl Sweep<'_> {
         }
         let f = fraction(t.payload_progress / duration);
         lane.animate(&mut t, f, self.handoffs.contains(&id));
+        if let Some(CarriedPayload::Unit(view)) = t.payload.as_deref() {
+            if view.live_output() && !view.move_output(self.world, false) {
+                t.payload = None;
+                self.changed = true;
+            }
+        }
         let can_send = old >= 0 && lane.accepted != step;
         let active = t.enabled && t.payload.is_some();
         self.changed |= active || old != lane.step;
@@ -413,6 +492,12 @@ impl Sweep<'_> {
                 self.jobs.push(Job::Send(id, q.identity()));
                 if conveyor(q.block) {
                     self.jobs.push(Job::Tick(q.identity()));
+                } else if crate::network::economy::is_unit_payload_block(q.block) {
+                    // The receiver takes a tile step before testing
+                    // acceptance. Send re-reads both identities afterward.
+                    self.changed |= crate::network::economy::production_before_offer(
+                        self.world, self.out, q, self.delta,
+                    );
                 }
                 return;
             }
@@ -440,7 +525,7 @@ impl Sweep<'_> {
         if sorted {
             tile.rotation = input;
         } else {
-            tile.rotation = (tile.rotation + 1) % 4;
+            tile.rotation = tile.rotation.wrapping_add(1) % 4;
             if matches!(tile.config.as_slice(), [5, _, _, _]) && tile.rotation == input {
                 tile.rotation += 1;
             }
@@ -542,7 +627,7 @@ pub(crate) fn pick(world: &DynamicWorld, out: &dyn FrameEmit, t: &DynamicTile, d
 
 /// UnitComp samples only the building underneath a grounded, non-hovering
 /// unit. Applying this once after all line updates also covers empty belts.
-fn move_passengers(world: &DynamicWorld) -> bool {
+pub(super) fn move_passengers(world: &DynamicWorld) -> bool {
     use crate::network::{
         combat::enemy::world_to_tile,
         units::{collision::slide, unit_receives_floor_status},
@@ -590,11 +675,32 @@ fn move_passengers(world: &DynamicWorld) -> bool {
     changed
 }
 
+// A send can recursively advance the destination's tile. Finish all jobs
+// for that handoff before the live cursor goes on to the next building.
+pub(super) fn update(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    id: BuildingIdentity,
+    delta: f32,
+) -> bool {
+    Sweep {
+        world,
+        out,
+        now: *world.game_state.simulation_time.read(),
+        delta,
+        jobs: vec![Job::Tick(id)],
+        changed: false,
+        handoffs: Default::default(),
+    }
+    .run()
+}
+
 pub(crate) fn advance(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
     let now = *world.game_state.simulation_time.read();
     let mut ids: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|b| conveyor(b.block))
         .map(|b| b.identity())
         .collect();

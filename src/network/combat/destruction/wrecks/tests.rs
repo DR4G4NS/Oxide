@@ -352,6 +352,9 @@ fn overlapping_crashes_separate_carried_charge_item_waves_and_enemy_shields() {
                     crate::network::units::collision::sample_motion(&w, dt);
                 }
                 advance_destruction(&w, &out, dt);
+                if matches!(tick, 4 | 16 | 32 | 54 | 63 | 79) {
+                    crate::network::combat::checkpoint::replay::interrupt(&w);
+                }
                 if cohort != 0 {
                     steer(&w, &out, target, cohort, tick, dt, &mut trace);
                 }

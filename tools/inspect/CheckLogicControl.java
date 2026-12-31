@@ -58,10 +58,21 @@ public final class CheckLogicControl {
         if (server != jar) throw new AssertionError(label + " Oxide=" + server + " JAR=" + jar);
     }
 
+    static void stack(DataInputStream data, Unit unit, String context) throws IOException {
+        equal(context + " stack type", data.readShort(), unit.stack.item.id);
+        Object first = unit.senseObject(LAccess.firstItem);
+        equal(context + " first item", data.readShort(), first instanceof mindustry.type.Item i ? i.id : -1);
+        for (var item : new mindustry.type.Item[]{Items.copper, Items.lead}) {
+            double value = unit.sense(item);
+            equal(context + " sensor " + item.name, data.readInt(), Double.isNaN(value) ? -1 : (int)value);
+        }
+    }
+
     static void itemTrace(Path dir) throws Exception {
-        int cases = 0;
+        int cases = 0, campaign = 0, debits = 0;
         try (var data = new DataInputStream(Files.newInputStream(dir.resolve("logic-items.bin")))) {
-            for (int n = 0; n < 36; ++n) {
+            for (int n = 0; n < 72; ++n) {
+                Vars.state.rules.sector = null;
                 int block = data.readShort(), id = data.readShort(), count = data.readInt();
                 Unit unit = Vars.content.unit(id).create(Team.sharded);
                 unit.add();
@@ -72,6 +83,7 @@ public final class CheckLogicControl {
                 build.items.clear();
                 build.items.set(Items.copper, 200);
                 build.items.set(Items.lead, 298);
+                var deltas = n < 36 ? null : new CheckCampaign.Deltas(CheckCampaign.sector("serpulo-170"));
                 for (int step = 0; step < count; ++step) {
                     Time.time = data.readInt();
                     int op = data.readUnsignedByte(), amount = data.readInt();
@@ -87,17 +99,22 @@ public final class CheckLogicControl {
                             num(amount), num(0), num(0), num(0)).run(exec);
                     }
                     String context = unit.type.name + " " + build.block.name + " step=" + step;
+                    stack(data, unit, context);
                     for (var item : new mindustry.type.Item[]{Items.copper, Items.lead}) {
                         equal(context + " carried " + item.name, data.readInt(), unit.item() == item ? unit.stack.amount : 0);
                         equal(context + " stored " + item.name, data.readInt(), build.items.get(item));
+                        if (deltas != null) {
+                            deltas.compare(data, item, context);
+                            if (deltas.core(item) < 0) debits++;
+                        }
                     }
-                    cases++;
+                    if (deltas == null) cases++; else campaign++;
                 }
                 unit.remove();
             }
-            if (data.read() != -1 || cases != 648) throw new AssertionError("incomplete item trace");
+            if (data.read() != -1 || cases != 648 || campaign != cases || debits == 0) throw new AssertionError("incomplete item trace");
         }
-        System.out.println("OK LExecutor transfers=" + cases + " units=12 blocks=3");
+        System.out.println("OK LExecutor transfers=" + cases + " units=12 blocks=3 campaign=" + campaign + " negative=" + debits);
     }
 
     public static void main(String[] args) throws Exception {

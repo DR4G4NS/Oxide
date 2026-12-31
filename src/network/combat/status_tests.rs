@@ -107,3 +107,82 @@ fn dynamic_armor_only_affects_the_periodic_hits_after_its_own_entry() {
     unit.tick_statuses_scaled(1., 0, 1.25);
     assert_eq!((unit.health, unit.shield), (87., 1.));
 }
+
+#[test]
+fn floor_effects_follow_the_actual_tile_at_the_end_of_velocity() {
+    use crate::network::{outbound::NOOP, simulation::frame, units::spawn_unit_world};
+    let mut data = Vec::new();
+    for floor in [21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 42] {
+        let (effect, lifetime) = crate::game::content::floor_status(floor);
+        for kind in [0, 11, 38] {
+            for wall in [false, true] {
+                for reverse in [false, true] {
+                    let (mut w, _) = test_world();
+                    w.core_position = -1;
+                    for y in 0..40 {
+                        for x in 0..40 {
+                            w.floors[y * 40 + x] = if x >= 16 { floor } else { 33 };
+                            if wall && x == 15 {
+                                w.base_blocks[y * 40 + x] = 80;
+                            }
+                        }
+                    }
+                    {
+                        let mut rules = w.wave_rules.write();
+                        rules.pvp = true;
+                        rules.waves_enabled = false;
+                    }
+                    w.game_state.extras.destruction.lock().rand.set_seed(12345);
+                    let id =
+                        spawn_unit_world(&w, kind, 1, if reverse { 136. } else { 104. }, 128., 0.)
+                            .unwrap();
+                    w.enemies.get_mut(&id).unwrap().shield = 5.;
+                    data.write_s(floor).unwrap();
+                    data.write_s(kind).unwrap();
+                    data.write_bool(wall).unwrap();
+                    data.write_bool(reverse).unwrap();
+                    data.write_i(id).unwrap();
+                    let mut remaining = 0f32;
+                    for (tick, v) in [8., 16., 0., -16., -8.].into_iter().enumerate() {
+                        *w.game_state.simulation_time.write() = 241. + tick as f32;
+                        w.enemies.get_mut(&id).unwrap().velocity_x = if reverse { -v } else { v };
+                        frame::update(&w, &NOOP, 1.);
+                        let u = w.enemies.get(&id).unwrap();
+                        let duration = u
+                            .statuses
+                            .iter()
+                            .find(|s| s.effect == effect)
+                            .map_or(0., |s| s.time);
+                        if kind != 11 && crate::network::combat::world_to_tile(u.x) >= 16 {
+                            remaining = lifetime;
+                        }
+                        remaining = (remaining - 1.).max(0.);
+                        assert_eq!(
+                            duration, remaining,
+                            "floor={floor} kind={kind} tick={tick} wall={wall} reverse={reverse}"
+                        );
+                        let a = u.status_aggregate();
+                        for f in [
+                            u.x,
+                            u.y,
+                            u.health,
+                            u.shield,
+                            duration,
+                            a.speed,
+                            a.reload,
+                            a.drag,
+                            u.velocity_x,
+                        ] {
+                            data.write_f(f).unwrap();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(dir) = std::env::var_os("OXIDE_STATUS_FIXTURES") {
+        std::fs::write(std::path::Path::new(&dir).join("floor-turns.bin"), data).unwrap();
+    }
+}
+
+mod drowning;

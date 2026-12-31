@@ -31,10 +31,12 @@ public final class CheckSensors {
             case "building": {
                 var block = Vars.content.block(id);
                 var tile = Vars.world.tile(14,14);
+                arc.math.Mathf.rand.setSeed(1111);
                 var build = block.newBuilding().create(block, Team.sharded);
                 tile.build = build;
                 build.tile = tile;
                 build.set(tile.worldx() + block.offset, tile.worldy() + block.offset);
+                if (block instanceof mindustry.world.blocks.units.UnitFactory) build.created();
                 if (build instanceof CoreBuild core) core.storageCapacity = block.itemCapacity;
                 if (build.items != null && block.itemCapacity > 0) {
                     build.items.set(Items.lead, 2);
@@ -67,15 +69,17 @@ public final class CheckSensors {
     }
 
     public static void main(String[] args) throws Exception {
+        mindustry.core.Version.init();
         CheckLogicControl.init();
         Core.files = new arc.mock.MockFiles();
         Vars.logicVars = new GlobalVars();
         Vars.logicVars.init();
         var exec = CheckLogicControl.executor(null);
+        exec.privileged=true;
         String previous = "";
         Object source = null;
         int checked = 0, differences = 0;
-        try (var data = Files.newBufferedReader(Path.of(args[0], "logic-sensors.tsv"))) {
+        try (var data = Files.newBufferedReader(Path.of(args[0], "logic-sensors-"+mindustry.core.Version.buildString()+".tsv"))) {
             for (String line; (line = data.readLine()) != null;) {
                 String[] parts = line.split("\t",4);
                 var key = parts[0] + " " + parts[1];
@@ -103,7 +107,7 @@ public final class CheckSensors {
                 }
             }
         }
-        if (differences != 0 || checked != 15574)
+        if (differences != 0 || checked != 91116)
             throw new AssertionError("sensor differences=" + differences + " checked=" + checked);
         System.out.println("OK LExecutor sensors=" + checked + " units=70 blocks=447 buildings=282 teams=256");
     }

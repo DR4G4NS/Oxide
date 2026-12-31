@@ -43,7 +43,7 @@ fn initialized_fragments_periodic_shots_and_arcs_match_real_child_bodies() {
                 parent.target_x = at.0;
                 parent.target_y = at.1;
                 parent.motion = Some(BulletMotion {
-                    missile_owner: None,
+                    data: Default::default(),
                     delta: (0., 0.),
                     building_multiplier: None,
                     x: at.0,
@@ -65,7 +65,7 @@ fn initialized_fragments_periodic_shots_and_arcs_match_real_child_bodies() {
                     1 => assert!(secondary::interval(&world, &NOOP, &parent, at)),
                     2 => {
                         world.game_state.extras.destruction.lock().rand.next_float();
-                        lightning::strike(&world, &NOOP, owner, b, at, angle);
+                        lightning::strike(&world, &NOOP, owner, kind, at, angle);
                     }
                     _ => {
                         let id = Shot {

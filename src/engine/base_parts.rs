@@ -23,11 +23,13 @@ const MAX_BLOCKS: usize = 128 * 128;
 const MAX_CATALOG: usize = 512;
 const MAX_EXPANDED: usize = 16 * 1024 * 1024;
 
-/// The builder only draws free parts or parts keyed by the item under a tile.
-/// Core schematics and liquid-only designs belong to the map generator.
+/// Runtime builders only draw from `groups`. Keep map generation's
+/// resource pumps and starting cores out of that selection stream.
 #[derive(Default)]
 pub struct BaseParts {
     pub(crate) groups: BTreeMap<Option<i16>, Vec<Design>>,
+    pub(crate) cores: Vec<Design>,
+    pub(crate) liquids: BTreeMap<i16, Vec<Design>>,
 }
 
 #[derive(Clone, Debug)]
@@ -51,13 +53,169 @@ fn bounded(stream: impl Read) -> io::Result<Vec<u8>> {
     Ok(data)
 }
 
+/// The MSCH reader is shared by installed AI designs and launch loadouts. Keep
+/// validation and content ID mapping identical before classifying a design.
+pub(crate) struct Schematic {
+    pub width: i16,
+    pub height: i16,
+    pub tiles: Vec<TeamBlockPlan>,
+}
+
+impl Schematic {
+    pub fn read(path: &Path) -> io::Result<Self> {
+        let raw = bounded(File::open(path)?)?;
+        let mut limit = MAX_ENTRY;
+        Self::decode(&raw, &mut limit)
+    }
+
+    pub fn decode(raw: &[u8], budget: &mut usize) -> io::Result<Self> {
+        let Some([version @ 0..=1, input @ ..]) = raw.strip_prefix(b"msch") else {
+            return Err(bad("expected MSCH v0 or v1"));
+        };
+        let bytes = bounded(ZlibDecoder::new(input))?;
+        *budget = budget
+            .checked_sub(bytes.len())
+            .ok_or_else(|| bad("base design catalog too large"))?;
+        let mut data = Cursor::new(&bytes[..]);
+        let (width, height) = (data.read_s()?, data.read_s()?);
+        if !(1..=128).contains(&width) || !(1..=128).contains(&height) {
+            return Err(bad("bad dimensions"));
+        }
+        let mut mappings = None;
+        for _ in 0..data.read_b()? {
+            let name = data.read_utf()?;
+            let value = data.read_utf()?;
+            if name == "contentMap" {
+                // Schematics.write uses Arc's minimal notation, including
+                // unquoted numeric content types and hyphenated names.
+                let strict = crate::network::units::arc_json_to_strict(&value);
+                let names: BTreeMap<u8, BTreeMap<String, i16>> = serde_json::from_str(&strict)
+                    .map_err(|_| bad("invalid schematic content map"))?;
+                let mut mapper = BTreeMap::new();
+                for (kind, entries) in names {
+                    for (name, old) in entries {
+                        let id = match kind {
+                            1 => block_id_from_name(&name),
+                            _ => crate::game::campaign::tree::content(&name)
+                                .filter(|node| node.kind == kind)
+                                .map(|node| node.id),
+                        }
+                        .ok_or_else(|| bad("unknown vanilla schematic content"))?;
+                        if mapper.insert((kind, old), id).is_some() {
+                            return Err(bad("duplicate schematic content ID"));
+                        }
+                    }
+                }
+                mappings = Some(mapper);
+            }
+        }
+        let mut blocks = Vec::new();
+        for _ in 0..data.read_b()? {
+            let name = data.read_utf()?;
+            let key = super::world_stream::block_name_fallback(&name);
+            // Known placeholders for obsolete buildings are discarded by
+            // Schematics.read. Reject names outside the vanilla registry.
+            let id = match block_id_from_name(key) {
+                Some(421..=425) => 0,
+                Some(block) => block,
+                None if key != name || name == "vestige" => 0,
+                None => return Err(bad(&format!("unknown block {name}"))),
+            };
+            blocks.push(id);
+        }
+        let count = data.read_i()? as usize;
+        if count > MAX_BLOCKS {
+            return Err(bad("too many blocks"));
+        }
+        let mut tiles = Vec::with_capacity(count);
+        for _ in 0..count {
+            let block = *blocks
+                .get(data.read_b()? as usize)
+                .ok_or_else(|| bad("invalid block index"))?;
+            let (x, y) = (data.read_s()?, data.read_s()?);
+            if !(0..width).contains(&x) || !(0..height).contains(&y) {
+                return Err(bad("invalid block position"));
+            }
+            let mut config = if *version == 0 {
+                legacy_config(block, data.read_i()?, x, y)
+            } else {
+                read_object_bytes(&mut data)?
+            };
+            if let [5, kind, hi, lo] = config.as_mut_slice() {
+                let mut id = i16::from_be_bytes([*hi, *lo]);
+                if let Some(mapper) = mappings.as_ref().filter(|_| *version == 1) {
+                    id = *mapper
+                        .get(&(*kind, id))
+                        .ok_or_else(|| bad("missing schematic content ID"))?;
+                    [*hi, *lo] = id.to_be_bytes();
+                }
+                if !valid_content_id(*kind, id) {
+                    return Err(bad("invalid schematic content ID"));
+                }
+            }
+            let rotation = i16::from(data.read_b()?);
+            if block == 0 {
+                continue;
+            }
+            tiles.push(TeamBlockPlan {
+                x,
+                y,
+                block,
+                rotation,
+                config,
+            });
+        }
+        if data.position() as usize != bytes.len() {
+            return Err(bad("trailing schematic data"));
+        }
+        Ok(Self {
+            width,
+            height,
+            tiles,
+        })
+    }
+}
+
+/// Early schematics stored one int per block. Point targets were
+/// schematic coordinates, whereas TypeIO points are building-relative.
+fn legacy_config(block: i16, value: i32, x: i16, y: i16) -> Vec<u8> {
+    match block {
+        264 | 265 | 270 | 412 | 414 => {
+            let kind = if block == 414 { 4 } else { 0 };
+            if let Ok(id) = i16::try_from(value) {
+                if valid_content_id(kind, id) {
+                    let [hi, lo] = id.to_be_bytes();
+                    return vec![5, kind, hi, lo];
+                }
+            }
+            vec![0]
+        }
+        262 | 263 | 271 | 293 | 294 => {
+            let dx = (value >> 16) - i32::from(x);
+            let dy = i32::from(value as i16) - i32::from(y);
+            let mut point = vec![7];
+            point.extend_from_slice(&dx.to_be_bytes());
+            point.extend_from_slice(&dy.to_be_bytes());
+            point
+        }
+        420 => {
+            let [a, b, c, d] = value.to_be_bytes();
+            vec![1, a, b, c, d]
+        }
+        _ => vec![0],
+    }
+}
+
 impl BaseParts {
     pub fn load(path: &Path) -> io::Result<Self> {
         let file = File::open(path)?;
         if file.metadata()?.len() > 256 * 1024 * 1024 {
             return Err(bad("base design archive too large"));
         }
-        let mut jar = ZipArchive::new(file)?;
+        Self::from_archive(ZipArchive::new(file)?)
+    }
+
+    pub(crate) fn from_archive(mut jar: ZipArchive<File>) -> io::Result<Self> {
         let names = bounded(jar.by_name("basepartnames")?)?;
         let index = std::str::from_utf8(&names).map_err(|_| bad("invalid base design index"))?;
         let mut result = Self::default();
@@ -78,7 +236,12 @@ impl BaseParts {
         if result.is_empty() {
             return Err(bad("archive contains no base designs"));
         }
-        for designs in result.groups.values_mut() {
+        for designs in result
+            .groups
+            .values_mut()
+            .chain(result.liquids.values_mut())
+            .chain([&mut result.cores])
+        {
             designs.sort_by(|a, b| a.score.total_cmp(&b.score));
         }
         Ok(result)
@@ -92,63 +255,27 @@ impl BaseParts {
     }
 
     fn parse(&mut self, raw: &[u8], budget: &mut usize) -> io::Result<()> {
-        let input = raw
-            .strip_prefix(b"msch\x01")
-            .ok_or_else(|| bad("expected MSCH v1"))?;
-        let bytes = bounded(ZlibDecoder::new(input))?;
-        *budget = budget
-            .checked_sub(bytes.len())
-            .ok_or_else(|| bad("base design catalog too large"))?;
-        let mut data = Cursor::new(&bytes[..]);
-        let (width, height) = (data.read_s()?, data.read_s()?);
-        if !(1..=128).contains(&width) || !(1..=128).contains(&height) {
-            return Err(bad("bad dimensions"));
-        }
-        for _ in 0..data.read_b()? {
-            let name = data.read_utf()?;
-            let _value = data.read_utf()?;
-            if name == "contentMap" {
-                return Err(bad("expected the vanilla content order"));
-            }
-        }
-        let mut blocks = Vec::new();
-        for _ in 0..data.read_b()? {
-            let name = data.read_utf()?;
-            // Historical spellings still occur in the installed vanilla designs.
-            let key = match name.as_str() {
-                "thermal-pump" => "impulse-pump",
-                "alloy-smelter" => "surge-smelter",
-                "turbine-generator" => "steam-generator",
-                name => name,
-            };
-            blocks.push(
-                block_id_from_name(key).ok_or_else(|| bad(&format!("unknown block {name}")))?,
-            );
-        }
-        let count = data.read_i()? as usize;
-        if count > MAX_BLOCKS {
-            return Err(bad("too many blocks"));
-        }
-        let mut tiles = Vec::with_capacity(count);
+        let Schematic {
+            width,
+            height,
+            tiles: schematic,
+        } = Schematic::decode(raw, budget)?;
+        let mut tiles = Vec::with_capacity(schematic.len());
         let mut needed = None;
-        let mut skip = false;
+        let mut core = false;
+        let mut liquid = None;
         let (mut sx, mut sy, mut n) = (0i32, 0i32, 0i32);
         let mut score = 0.;
-        for _ in 0..count {
-            let block = *blocks
-                .get(data.read_b()? as usize)
-                .ok_or_else(|| bad("invalid block index"))?;
-            let (x, y) = (data.read_s()?, data.read_s()?);
-            if !(0..width).contains(&x) || !(0..height).contains(&y) {
-                return Err(bad("invalid block position"));
-            }
-            let config = read_object_bytes(&mut data)?;
-            let rotation = i16::from(data.read_b()?);
-            if block == 0 {
-                continue;
-            }
+        for tile in schematic {
+            let TeamBlockPlan {
+                x,
+                y,
+                block,
+                ref config,
+                ..
+            } = tile;
             if core_block_unit_type(block).is_some() {
-                skip = true;
+                core = true;
             }
             let stats = block_stats(block);
             if stats.sandbox_only {
@@ -159,7 +286,7 @@ impl BaseParts {
                     }
                     match ty {
                         0 => needed = Some(id),
-                        4 => skip = true,
+                        4 => liquid = Some(id),
                         _ => (),
                     }
                 }
@@ -172,24 +299,22 @@ impl BaseParts {
                 n += 2;
             }
             score += stats.base_score;
-            tiles.push(TeamBlockPlan {
-                x,
-                y,
-                block,
-                rotation,
-                config,
-            });
+            tiles.push(tile);
         }
-        if data.position() as usize != bytes.len() {
-            return Err(bad("trailing schematic data"));
-        }
-        if !skip && !tiles.is_empty() {
+        if !tiles.is_empty() {
             let center = if n == 0 {
                 (width / 2, height / 2)
             } else {
                 ((sx / n) as i16, (sy / n) as i16)
             };
-            self.groups.entry(needed).or_default().push(Design {
+            let list = if core {
+                &mut self.cores
+            } else if let Some(id) = liquid {
+                self.liquids.entry(id).or_default()
+            } else {
+                self.groups.entry(needed).or_default()
+            };
+            list.push(Design {
                 width,
                 height,
                 center,
@@ -284,6 +409,97 @@ mod tests {
     use super::*;
 
     #[test]
+    fn legacy_schematics_remap_typed_filters_and_relative_targets() {
+        use crate::network::codec::Writes;
+        use flate2::{write::ZlibEncoder, Compression};
+        use std::io::Write;
+        let ids = (0..447).map(|id| crate::game::block_names::block_name_from_id(id).unwrap());
+        let historical = [
+            "thermal-pump",
+            "alloy-smelter",
+            "turbine-generator",
+            "mass-conveyor",
+            "dart-ship-pad",
+            "spirit-factory",
+            "command-center",
+            "basic-reconstructor",
+            "block-loader",
+            "fabricator",
+            "block-unloader",
+            "block-forge",
+            "cliffs",
+            "sand",
+            "deepwater",
+            "sporerocks",
+            "holostone-wall",
+            "ice-wall",
+            "vestige",
+        ];
+        let values: [i32; 12] = [
+            0,
+            1,
+            -1,
+            2,
+            10,
+            11,
+            21,
+            22,
+            i32::MIN,
+            i32::MAX,
+            0x00010002,
+            -0x20003,
+        ];
+        let mut trace = vec![];
+        for name in ids.chain(historical) {
+            let mut raw = vec![];
+            raw.write_s(16).unwrap();
+            raw.write_s(16).unwrap();
+            raw.extend_from_slice(&[0, 1]);
+            raw.write_utf(name).unwrap();
+            raw.write_i(values.len() as i32).unwrap();
+            for (i, value) in values.iter().enumerate() {
+                raw.push(0);
+                raw.write_s(i as i16 + 1).unwrap();
+                raw.write_s(6).unwrap();
+                raw.write_i(*value).unwrap();
+                raw.push((i % 4) as u8);
+            }
+            let mut zip = ZlibEncoder::new(b"msch\x00".to_vec(), Compression::fast());
+            zip.write_all(&raw).unwrap();
+            let mut msch = zip.finish().unwrap();
+            let mut limit = MAX_ENTRY;
+            let design = Schematic::decode(&msch, &mut limit).unwrap();
+            assert_eq!(limit, MAX_ENTRY - raw.len());
+            if name == "sorter" {
+                assert_eq!(design.tiles[1].config, [5, 0, 0, 1]);
+                assert_eq!(design.tiles[2].config, [0]);
+                assert_eq!(design.tiles[7].config, [0]);
+            }
+            if name == "mass-driver" {
+                assert_eq!(
+                    design.tiles[10].config,
+                    [7, 255, 255, 255, 246, 255, 255, 255, 252]
+                );
+            }
+            trace.write_i(msch.len() as i32).unwrap();
+            trace.extend_from_slice(&msch);
+            trace.write_i(design.tiles.len() as i32).unwrap();
+            for tile in design.tiles {
+                for v in [tile.x, tile.y, tile.block, tile.rotation] {
+                    trace.write_s(v).unwrap();
+                }
+                trace.write_s(tile.config.len() as i16).unwrap();
+                trace.extend(tile.config);
+            }
+            msch[4] = 2;
+            assert!(Schematic::decode(&msch, &mut limit).is_err());
+        }
+        if let Ok(dir) = std::env::var("OXIDE_CORE_FIXTURES") {
+            std::fs::write(format!("{dir}/legacy-schematics.bin"), trace).unwrap();
+        }
+    }
+
+    #[test]
     fn base_import_refuses_bad_lengths_and_unknown_references() {
         use flate2::{write::ZlibEncoder, Compression};
         use std::io::Write;
@@ -335,8 +551,21 @@ mod tests {
         assert_eq!(registry.groups[&None].len(), 27);
         let mut data = Vec::new();
         let mut tiles = 0;
-        for (item, group) in &registry.groups {
-            data.write_s(item.unwrap_or(-1)).unwrap();
+        let groups = registry
+            .groups
+            .iter()
+            .map(|(id, designs)| (id.unwrap_or(-1), designs))
+            .chain([(-2, &registry.cores)])
+            .chain(
+                registry
+                    .liquids
+                    .iter()
+                    .map(|(id, designs)| (-3 - *id, designs)),
+            );
+        let mut total = 0;
+        for (id, group) in groups {
+            data.write_s(id).unwrap();
+            total += group.len();
             data.write_i(group.len() as i32).unwrap();
             for design in group {
                 data.write_f(design.score).unwrap();
@@ -352,6 +581,7 @@ mod tests {
                         data.write_s(t.x).unwrap();
                         data.write_s(t.y).unwrap();
                         data.write_s(t.rotation).unwrap();
+                        data.push(t.placed_rotation());
                         data.write_i(t.config.len() as i32).unwrap();
                         data.extend(t.config);
                         tiles += 1;
@@ -359,7 +589,7 @@ mod tests {
                 }
             }
         }
-        eprintln!("base registry parts={} tiles={tiles}", registry.len());
+        eprintln!("base registry parts={total} tiles={tiles}");
         std::fs::write(Path::new(&directory).join("base-registry.bin"), data).unwrap();
     }
 }

@@ -24,6 +24,7 @@
 //! attempted with 50% probability when `liquid.temperature > 0.7` and a building is
 //! present. Mix reactions stay in `react_liquids` and are not duplicated.
 
+use crate::state::strategy::sync::{Member, SyncGroup};
 use dashmap::DashMap;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::Arc;
@@ -126,9 +127,10 @@ pub const FIRE_BALL_BULLET_ID: i16 = 4;
 /// P1: puddle service owned by the coordinator; pure domain transitions
 /// (deposit/tick) never touch network or DashMap guards of other maps.
 pub struct PuddleSystem {
+    pub(crate) synced: SyncGroup,
     pub puddles: Arc<DashMap<i32, PuddleState>>,
-    /// Entity-id allocator for puddles (see `PuddleState.entity_id`).
-    next_entity_id: AtomicI32,
+    /// A hosted world shares its counter with every non-player entity.
+    next_entity_id: Arc<AtomicI32>,
     /// Authoritative tile fires (`Fires` / `FireComp`). Kept next to
     /// puddles so `DynamicWorld` constructors stay untouched; fires are
     /// transient and are not part of puddle writeSync.
@@ -138,8 +140,9 @@ pub struct PuddleSystem {
 impl Default for PuddleSystem {
     fn default() -> Self {
         Self {
+            synced: SyncGroup::default(),
             puddles: Arc::new(DashMap::new()),
-            next_entity_id: AtomicI32::new(100),
+            next_entity_id: Arc::new(AtomicI32::new(100)),
             fires: Arc::new(DashMap::new()),
         }
     }
@@ -172,19 +175,51 @@ impl PuddleSystem {
         Self::default()
     }
 
+    pub(crate) fn in_group(group: &SyncGroup, ids: &Arc<AtomicI32>) -> Self {
+        Self {
+            synced: group.clone(),
+            next_entity_id: ids.clone(),
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn remove_fire(&self, position: i32) {
+        if let Some((_, fire)) = self.fires.remove(&position) {
+            self.synced.remove(Member::Fire(fire.entity_id));
+        }
+    }
+
+    pub(crate) fn remove_puddle(&self, position: i32) {
+        if let Some((_, puddle)) = self.puddles.remove(&position) {
+            self.synced.remove(Member::Puddle(puddle.entity_id));
+        }
+    }
+
     /// Restores a persisted puddle (JSON checkpoint / MSAV read) with its
     /// stable entity id; the allocator advances so future puddles never
     /// reuse the loaded ids.
     pub fn restore(&self, tile: i32, state: PuddleState) {
         self.next_entity_id
             .fetch_max(state.entity_id.saturating_add(1), Ordering::Relaxed);
-        self.puddles.insert(tile, state);
+        let id = state.entity_id;
+        if let Some(old) = self.puddles.insert(tile, state) {
+            if old.entity_id != id {
+                self.synced.remove(Member::Puddle(old.entity_id));
+            }
+        }
+        self.synced.add_at(Member::Puddle(id), tile);
     }
 
     pub fn restore_fire(&self, tile: i32, state: FireState) {
         self.next_entity_id
             .fetch_max(state.entity_id.saturating_add(1), Ordering::Relaxed);
-        self.fires.insert(tile, state);
+        let id = state.entity_id;
+        if let Some(old) = self.fires.insert(tile, state) {
+            if old.entity_id != id {
+                self.synced.remove(Member::Fire(old.entity_id));
+            }
+        }
+        self.synced.add_at(Member::Fire(id), tile);
     }
 
     pub(crate) fn fire_snapshot(&self) -> Vec<(i32, FireState)> {
@@ -226,8 +261,10 @@ impl PuddleSystem {
             Entry::Vacant(entry) => {
                 let (x, y) = puddle_world_center(tile);
                 let (sx, sy) = puddle_world_center(source);
+                let entity_id = self.synced.allocate(&self.next_entity_id);
+                self.synced.add_at(Member::Puddle(entity_id), tile);
                 entry.insert(PuddleState {
-                    entity_id: self.next_entity_id.fetch_add(1, Ordering::Relaxed),
+                    entity_id,
                     center: ((x + sx) * 0.5, (y + sy) * 0.5),
                     liquid,
                     amount: amount.min(PUDDLE_MAX_LIQUID),
@@ -262,69 +299,57 @@ impl PuddleSystem {
     /// four neighbors and empty puddles are removed. Returns whether any
     /// puddle changed.
     pub fn tick(&self, delta_ticks: f32) -> bool {
-        self.tick_with(
-            delta_ticks,
-            |tile, source, id, amount| self.deposit_from(tile, source, id, amount),
-            |_, _, _| {},
-        )
+        let mut changed = false;
+        self.synced.update_world(|actor, tile| {
+            if let (Member::Puddle(id), Some(tile)) = (actor, tile) {
+                self.advance(id, tile, delta_ticks, |dest, source, kind, amount| {
+                    self.deposit_from(dest, source, kind, amount)
+                });
+                changed = true;
+            }
+        });
+        changed
     }
 
-    pub(super) fn tick_with(
+    /// Evaporate and spread one live entity. A fresh receiver joins
+    /// the same group and may accept its inflow later in this step.
+    pub(super) fn advance(
         &self,
-        delta_ticks: f32,
+        id: i32,
+        tile: i32,
+        dt: f32,
         mut transfer: impl FnMut(i32, i32, i16, f32) -> bool,
-        mut update: impl FnMut(i32, i16, &mut std::collections::VecDeque<(i32, i32)>),
-    ) -> bool {
-        let delta = delta_ticks.max(0.0);
-        let mut changed = false;
-        // EntityGroup updates run in insertion order. An inflow to a later
-        // puddle is processed this frame, including a newly created neighbor.
-        let mut order: Vec<_> = self
-            .puddles
-            .iter()
-            .map(|p| (p.entity_id, *p.key()))
-            .collect();
-        order.sort_unstable();
-        let mut pending: std::collections::VecDeque<_> = order.into();
-        while let Some((id, tile)) = pending.pop_front() {
-            let Some(mut entry) = self.puddles.get_mut(&tile) else {
-                continue;
-            };
-            // Conversion can replace a waiting water puddle at this position.
-            if id != entry.entity_id {
-                continue;
-            }
-            let liquid = entry.liquid;
-            let denominator = if entry.accepting > 0.0 { 8.0 } else { 5.0 };
-            let evaporation = delta * (1.0 - liquid_viscosity(liquid)) / denominator;
-            let amount = (entry.amount - evaporation + entry.accepting).min(PUDDLE_MAX_LIQUID);
-            entry.accepting = 0.0;
-            changed = true;
-            if amount <= 0.0 {
-                drop(entry);
-                self.puddles.remove(&tile);
-                continue;
-            }
-            let fraction = ((amount - PUDDLE_MAX_LIQUID / 1.5) / 4.0).clamp(0.0, 0.3 * delta);
-            let mask = entry.spread_mask & 15;
-            entry.amount = amount - fraction * mask.count_ones() as f32;
-            drop(entry);
-            if fraction > 0.0 {
-                for (index, neighbor) in neighbors(tile).into_iter().enumerate() {
-                    if mask & (1 << index) == 0 {
-                        continue;
-                    }
-                    let fresh = !self.puddles.contains_key(&neighbor);
-                    if transfer(neighbor, tile, liquid, fraction) && fresh {
-                        if let Some(entry) = self.puddles.get(&neighbor) {
-                            pending.push_back((entry.entity_id, neighbor));
-                        }
-                    }
-                }
-            }
-            update(tile, liquid, &mut pending);
+    ) -> Option<i16> {
+        let delta = dt.max(0.);
+        let mut entry = self.puddles.get_mut(&tile)?;
+        // Conversion can replace a waiting water puddle at this position.
+        if id != entry.entity_id {
+            return None;
         }
-        changed
+        let liquid = entry.liquid;
+        let denominator = if entry.accepting > 0.0 { 8.0 } else { 5.0 };
+        let evaporation = delta * (1.0 - liquid_viscosity(liquid)) / denominator;
+        let amount = (entry.amount - evaporation + entry.accepting).min(PUDDLE_MAX_LIQUID);
+        entry.accepting = 0.0;
+
+        if amount <= 0.0 {
+            drop(entry);
+            self.remove_puddle(tile);
+            return None;
+        }
+        let fraction = ((amount - PUDDLE_MAX_LIQUID / 1.5) / 4.0).clamp(0.0, 0.3 * delta);
+        let mask = entry.spread_mask & 15;
+        entry.amount = amount - fraction * mask.count_ones() as f32;
+        drop(entry);
+        if fraction > 0.0 {
+            for (index, neighbor) in neighbors(tile).into_iter().enumerate() {
+                if mask & (1 << index) == 0 {
+                    continue;
+                }
+                transfer(neighbor, tile, liquid, fraction);
+            }
+        }
+        Some(liquid)
     }
 
     /// B9: refreshes the per-puddle spread passability mask. Official
@@ -350,6 +375,12 @@ impl PuddleSystem {
 
     /// Removes every puddle (map teardown / game reset).
     pub fn clear(&self) {
+        for puddle in self.puddles.iter() {
+            self.synced.remove(Member::Puddle(puddle.entity_id));
+        }
+        for fire in self.fires.iter() {
+            self.synced.remove(Member::Fire(fire.entity_id));
+        }
         self.puddles.clear();
         self.fires.clear();
     }
@@ -379,12 +410,12 @@ impl PuddleSystem {
         if let Some(rand) = rng {
             fire.randomize_timers(rand);
         }
-        self.fires.insert(tile, fire);
+        self.restore_fire(tile, fire);
     }
 
     /// Shared stable-id allocator for puddles and fires (never collides).
     pub fn allocate_entity_id(&self) -> i32 {
-        self.next_entity_id.fetch_add(1, Ordering::Relaxed)
+        self.synced.allocate(&self.next_entity_id)
     }
 
     pub fn has_fire(&self, tile: i32) -> bool {
@@ -410,20 +441,31 @@ impl PuddleSystem {
     pub fn take_effect_pulses(&self, delta_ticks: f32) -> Vec<PuddleEffectPulse> {
         let delta = delta_ticks.max(0.0);
         let mut pulses = Vec::new();
-        for mut entry in self.puddles.iter_mut() {
-            if entry.amount >= PUDDLE_MAX_LIQUID / 2.0 && entry.update_time <= 0.0 {
-                pulses.push(PuddleEffectPulse {
-                    center: entry.center,
-                    tile: *entry.key(),
-                    liquid: entry.liquid,
-                    amount: entry.amount,
-                });
-                entry.update_time = PUDDLE_EFFECT_INTERVAL;
+        self.synced.update_world(|actor, tile| {
+            if let (Member::Puddle(_), Some(tile)) = (actor, tile) {
+                if let Some(pulse) = self.pulse(tile, delta) {
+                    pulses.push(pulse);
+                }
             }
-            entry.update_time -= delta;
-        }
-        pulses.sort_unstable_by_key(|p| self.puddles.get(&p.tile).map(|e| e.entity_id));
+        });
         pulses
+    }
+
+    pub(super) fn pulse(&self, tile: i32, delta: f32) -> Option<PuddleEffectPulse> {
+        let mut entry = self.puddles.get_mut(&tile)?;
+        let pulse = if entry.amount >= PUDDLE_MAX_LIQUID / 2. && entry.update_time <= 0. {
+            entry.update_time = PUDDLE_EFFECT_INTERVAL;
+            Some(PuddleEffectPulse {
+                center: entry.center,
+                tile,
+                liquid: entry.liquid,
+                amount: entry.amount,
+            })
+        } else {
+            None
+        };
+        entry.update_time -= delta;
+        pulse
     }
 
     /// Official `Fires.extinguish(tile, intensity)`: shortens life by

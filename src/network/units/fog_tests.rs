@@ -424,11 +424,12 @@ fn world_transfer_contains_visible_units_hazards_and_weather_before_the_first_sn
             std::fs::write(format!("{dir}/{file}.net"), bytes).unwrap();
         }
     };
-    send(1, "join-blue", &[801, 803, 2_500_017]);
+    send(1, "join-blue", &[801, 2_500_017]);
     send(2, "join-red", &[802, 803]);
     w.player_sessions.get_mut(&2_500_017).unwrap().shooting = true;
-    send(2, "join-shot", &[802, 803, 2_500_017]);
-    send(1, "join-pilot", &[801, 803, 2_500_017]);
+    // Only incremental sync exposes an out-of-view shooter.
+    send(2, "join-shot", &[802, 803]);
+    send(1, "join-pilot", &[801, 2_500_017]);
     w.wave_rules.write().fog = false;
     let mut all = vec![801, 802, 803];
     for kind in 0..70 {

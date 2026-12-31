@@ -2,14 +2,14 @@
 //!
 //! Mindustry shares one item module across every core owned by a team. The
 //! per-item capacity is the sum of all core capacities plus adjacent Serpulo
-//! containers/vaults (`StorageBlock.coreMerge`). All ingress paths must use
-//! this module so a loaded or live world can never retain more than the HUD's
-//! advertised capacity.
+//! containers/vaults (`StorageBlock.coreMerge`). Direct stacks delivered
+//! through linked storage can take this module over the HUD limit.
 
-use crate::network::economy::items_for_team_mut;
+use crate::network::economy::{inventory::inventory_team, items_for_team_mut};
 use crate::network::world::{team_core_snapshot, DynamicWorld, TeamCore};
 use std::collections::HashSet;
 
+pub(crate) mod delivery;
 pub(crate) mod storage;
 
 pub(crate) const ITEM_COUNT: usize = 22;
@@ -23,6 +23,12 @@ pub(crate) fn initialize_loadout(world: &DynamicWorld) {
     teams.sort_unstable();
     teams.dedup();
     world.game_state.extras.legacy_core_links.write().clear();
+    world
+        .game_state
+        .extras
+        .suppressed_core_effects
+        .lock()
+        .clear();
     world.game_state.team_items.clear();
     for team in teams {
         let capacity = core_item_capacity(world, team);
@@ -96,34 +102,57 @@ fn core_merge_storage_capacity(block: i16) -> i32 {
     }
 }
 
-fn footprint(position: i32, block: i16) -> Vec<(i32, i32)> {
-    let size = i32::from(crate::game::content::block_size(block)).max(1);
-    let origin_x = (position >> 16) as i16 as i32;
-    let origin_y = position as i16 as i32;
-    let offset = -(size - 1) / 2;
-    let mut result = Vec::with_capacity((size * size) as usize);
-    for dy in 0..size {
-        for dx in 0..size {
-            result.push((origin_x + offset + dx, origin_y + offset + dy));
-        }
-    }
-    result
+/// Check for a cardinal neighbour in the core square without materializing
+/// every cell. An overlapping cell also has a neighbour in any square wider
+/// than one tile. Old maps can still have that overlap during replacement.
+pub(crate) fn touches_core(occupied: &[i32], core: &TeamCore) -> bool {
+    let span = (i32::from(crate::game::content::block_size(core.block)) - 1).max(0);
+    let left = (core.position >> 16) - span / 2;
+    let bottom = i32::from(core.position as i16) - span / 2;
+    occupied.iter().any(|&position| {
+        let x = position >> 16;
+        let y = i32::from(position as i16);
+        let distance =
+            (x - x.clamp(left, left + span)).abs() + (y - y.clamp(bottom, bottom + span)).abs();
+        distance == 1 || distance == 0 && span > 0
+    })
 }
 
-pub(crate) fn touches_core(occupied: &[i32], core: &TeamCore) -> bool {
-    let core_tiles = footprint(core.position, core.block);
-    occupied.iter().any(|position| {
-        let x = (position >> 16) as i16 as i32;
-        let y = *position as i16 as i32;
-        core_tiles
-            .iter()
-            .any(|(core_x, core_y)| (x - core_x).abs() + (y - core_y).abs() == 1)
-    })
+/// Loading can ask for capacity before the building index is published.
+/// During a team transfer the owning team can already have changed while
+/// the building is still indexed in its old layer. Select by position and
+/// check actual ownership after releasing the tree.
+fn adjacent_storage(world: &DynamicWorld, cores: &[TeamCore]) -> Option<Vec<(i32, usize)>> {
+    let registry = world.strategy.target_sites.read();
+    let sites = registry.as_ref()?;
+    let mut positions = Vec::new();
+    for (index, core) in cores.iter().enumerate() {
+        let (x, y) = crate::network::buildings::construction::building_world_center(
+            core.position,
+            core.block,
+        );
+        let half = f32::from(crate::game::content::block_size(core.block)) * 4. + 8.;
+        sites.visit_rect(
+            [x - half, y - half, half * 2., half * 2.],
+            |_| true,
+            |pos| {
+                if sites
+                    .block(pos)
+                    .is_some_and(|block| core_merge_storage_capacity(block) > 0)
+                {
+                    positions.push((pos, index));
+                }
+            },
+        );
+    }
+    positions.sort_unstable();
+    positions.dedup();
+    Some(positions)
 }
 
 /// Maximum amount of each item shared by `team`'s cores.
 pub(crate) fn core_item_capacity(world: &DynamicWorld, team: u8) -> i32 {
-    capacity_for_owner(world, if team == 0 { 1 } else { team })
+    capacity_for_owner(world, inventory_team(world, team))
 }
 
 /// ServerControl writes the shared module directly. This operation does not
@@ -172,6 +201,35 @@ pub(crate) fn capacity_for_owner(world: &DynamicWorld, team: u8) -> i32 {
     let mut capacity = cores.iter().fold(0i32, |total, core| {
         total.saturating_add(core_block_capacity(core.block))
     });
+    // On a published map only storage within one cell of a core can
+    // contribute. The same container may border two cores and appear in
+    // both registries. Match the live tile before the base copy.
+    if let Some(positions) = adjacent_storage(world, &cores) {
+        // Keep each candidate paired with the nearby cores. Distant cores
+        // cannot contribute, and a store touching two still counts once.
+        for group in positions.chunk_by(|a, b| a.0 == b.0) {
+            let pos = group[0].0;
+            let extra = |owner: u8, block: i16, cells: &[i32]| {
+                let space = core_merge_storage_capacity(block);
+                (space > 0
+                    && owner == team
+                    && group.iter().any(|&(_, i)| touches_core(cells, &cores[i])))
+                .then_some(space)
+            };
+            let live = world
+                .tiles
+                .get(&pos)
+                .and_then(|t| extra(t.team, t.block, &t.occupied));
+            let space = live.or_else(|| {
+                world
+                    .base_buildings
+                    .get(&pos)
+                    .and_then(|t| extra(t.team, t.block, &t.occupied))
+            });
+            capacity = capacity.saturating_add(space.unwrap_or(0));
+        }
+        return capacity.max(0);
+    }
     let mut counted = HashSet::new();
 
     // Loaded map buildings are commonly represented in both registries.
@@ -201,42 +259,13 @@ pub(crate) fn capacity_for_owner(world: &DynamicWorld, team: u8) -> i32 {
     capacity.max(0)
 }
 
-/// Deposit an item stack and return the amount consumed from the source.
-///
-/// With vanilla's default `coreIncinerates=true`, a full core consumes the
-/// excess while keeping its stored amount capped. When the rule is disabled,
-/// only the available space is accepted.
+/// Legacy producers and building refunds target the team's primary core.
 pub(crate) fn deposit_core_items(world: &DynamicWorld, team: u8, item: i16, amount: i32) -> i32 {
-    if !(0..ITEM_COUNT as i16).contains(&item) || amount <= 0 {
-        return 0;
-    }
-    let capacity = core_item_capacity(world, team);
-    if capacity <= 0 {
-        return 0;
-    }
-    let core_incinerates = world.wave_rules.read().core_incinerates;
-    let mut items = items_for_team_mut(world, team);
-    if items.len() < ITEM_COUNT {
-        items.resize(ITEM_COUNT, 0);
-    }
-    let stored = &mut items[item as usize];
-    *stored = (*stored).max(0);
-    let stored_amount = amount.min(capacity.saturating_sub(*stored).max(0));
-    *stored += stored_amount;
-    let accepted = if core_incinerates {
-        amount
-    } else {
-        stored_amount
-    };
-    drop(items);
-    if stored_amount > 0 {
-        crate::state::game_state::GameStats::bump_amount(
-            &mut world.game_state.game_stats.write().core_item_count,
-            item,
-            stored_amount as u32,
-        );
-    }
-    accepted
+    let owner = inventory_team(world, team);
+    let position = team_core_snapshot(world, owner)
+        .first()
+        .map_or(world.core_position, |c| c.position);
+    delivery::at_core(world, owner, position, item, amount, false)
 }
 
 /// Partial checkpoints overlay a different topology and need capacity
@@ -286,6 +315,53 @@ mod tests {
         assert_eq!(core_block_capacity(343), 3_000);
         assert_eq!(core_block_capacity(344), 4_000);
         assert_eq!(core_block_capacity(345), 0);
+    }
+
+    fn footprint(position: i32, block: i16) -> Vec<(i32, i32)> {
+        let size = i32::from(crate::game::content::block_size(block)).max(1);
+        let origin_x = (position >> 16) as i16 as i32;
+        let origin_y = position as i16 as i32;
+        let offset = -(size - 1) / 2;
+        let mut result = Vec::with_capacity((size * size) as usize);
+        for dy in 0..size {
+            for dx in 0..size {
+                result.push((origin_x + offset + dx, origin_y + offset + dy));
+            }
+        }
+        result
+    }
+
+    #[test]
+    fn core_contacts_match_cell_pairs_including_replacement_and_map_edges() {
+        for block in [0, 339, 340, 341, 342, 343, 344] {
+            for (cx, cy) in [(0i32, 0i32), (32767, 32767), (-32768, -32768), (-21, 39)] {
+                let position = (cx << 16) | (cy & 65535);
+                let core = TeamCore {
+                    position,
+                    block,
+                    health: 1.,
+                    max_health: 1.,
+                };
+                let cells = footprint(position, block);
+                assert!(!touches_core(&[], &core));
+                for dx in -7..=7 {
+                    for dy in -7..=7 {
+                        let x = i32::from((cx + dx) as i16);
+                        let y = i32::from((cy + dy) as i16);
+                        let test = (x << 16) | (y & 65535);
+                        let expected = cells
+                            .iter()
+                            .any(|&(a, b)| (x - a).abs() + (y - b).abs() == 1);
+                        assert_eq!(
+                            touches_core(&[test], &core),
+                            expected,
+                            "{block} {cx} {cy} {x} {y}"
+                        );
+                        assert_eq!(touches_core(&[123456, test], &core), expected);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -1,3 +1,4 @@
+import arc.util.Time;
 import java.io.*;
 import java.nio.file.*;
 import mindustry.Vars;
@@ -12,7 +13,13 @@ public final class CheckResumeSave {
         var dir=Path.of(args[0]);
         CheckWorldSave.setup(dir);
         Vars.mods=new mindustry.mod.Mods();
-        CheckWorldSave.load(dir.resolve("resume.msav"));
+        // The same saved tick must work at startup and between matches.
+        for(double timer : new double[]{0,1500.125}){
+            Time.setInternalTime(timer);
+            CheckWorldSave.load(dir.resolve("resume.msav"));
+            if(Time.getInternalTime()!=timer || Time.time!=(float)timer || Vars.state.tick!=1061.75)
+                throw new IOException("native clock load "+timer+" -> "+Time.getInternalTime());
+        }
         var state=Vars.state;
         var stats=state.stats;
         var core=Team.sharded.core();
@@ -38,6 +45,6 @@ public final class CheckResumeSave {
         stats.placedBlockCount.increment(Vars.content.block(218),2);
         stats.coreItemCount.increment(Vars.content.item(2),7);
         SaveIO.write(new arc.files.Fi(dir.resolve("resume-official.msav").toFile()));
-        System.out.println("OK resume build="+Version.buildString()+" wave=18 tick=1257.25 countdown=76.125 copper=299 counters=11");
+        System.out.println("OK resume build="+Version.buildString()+" wave=18 tick=1257.25 countdown=76.125 copper=299 counters=11 clocks=2");
     }
 }

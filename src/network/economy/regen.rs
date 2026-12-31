@@ -15,22 +15,26 @@ use crate::{
             snapshot::{dynamic_tile_health, is_core_block},
         },
         combat::heal_core_at,
-        outbound::FrameEmit,
         units::{
             mining::heal_direct,
             nearby::{Entry, Index},
         },
-        wire::encode::encode_build_health_update_frame,
         world::{core_team_at_position, team_core_snapshot, DynamicTile, DynamicWorld},
     },
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::atomic::Ordering};
 
 pub(crate) const REGEN_PROJECTOR_BLOCK: i16 = SPEC.block;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct Cycle {
+    /// The reference list changes on a world edit, even if the unit has
+    /// crossed the edge of this square since its last scan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scan: Option<(f32, f32)>,
+    #[serde(skip)]
+    revision: Option<u64>,
     targets: bool,
     healed: bool,
     supplied: bool,
@@ -41,6 +45,9 @@ pub struct Cycle {
 impl Cycle {
     pub(crate) fn valid(self, block: i16) -> bool {
         block == SPEC.block
+            && self
+                .scan
+                .is_none_or(|(x, y)| x.is_finite() && y.is_finite())
             && (0. ..=1.).contains(&self.potential)
             && (0. ..=self.potential).contains(&self.efficiency)
             && (0. ..=self.efficiency).contains(&self.optional)
@@ -109,20 +116,46 @@ pub(crate) fn requests_power(t: &DynamicTile) -> bool {
 }
 
 type Building = Entry<(i32, i16)>;
+/// Use the team's live building tree. Detached worlds without a published
+/// tree construct their local index lazily and keep it until the next edit.
+#[derive(Default)]
 struct Targets {
-    entries: Vec<Building>,
-    index: Index,
+    detached: Option<(Vec<Building>, Index)>,
 }
 
 impl Targets {
-    fn new(w: &DynamicWorld, team: u8) -> Self {
-        let entries = crate::network::units::nearby::building_entries(w, team);
-        let index = Index::buildings(w, &entries);
-        Self { entries, index }
+    fn within(&mut self, w: &DynamicWorld, team: u8, at: (f32, f32)) -> Vec<(i32, i16)> {
+        let (x, y) = at;
+        if let Some(sites) = w.strategy.target_sites.read().as_ref() {
+            let mut found = Vec::new();
+            let side = SPEC.side;
+            sites.visit_rect(
+                [x - side / 2., y - side / 2., side, side],
+                |other| other == team,
+                |pos| {
+                    if let Some(block) = sites.block(pos) {
+                        found.push((pos, block));
+                    }
+                },
+            );
+            return found;
+        }
+        let (entries, index) = self.detached.get_or_insert_with(|| {
+            let entries = crate::network::units::nearby::building_entries(w, team);
+            let index = Index::buildings(w, &entries);
+            (entries, index)
+        });
+        let mut found = Vec::new();
+        index.visit_rect(
+            entries,
+            [x - SPEC.side / 2., y - SPEC.side / 2., SPEC.side, SPEC.side],
+            &mut |site| found.push(site.value),
+        );
+        found
     }
 
     fn submit(
-        &self,
+        &mut self,
         w: &DynamicWorld,
         t: &mut DynamicTile,
         c: &mut Cycle,
@@ -130,18 +163,10 @@ impl Targets {
         dt: f32,
         pending: &mut HashMap<i32, f32>,
     ) {
-        let (x, y) = building_world_center(t.position, t.block);
-        let mut in_range = vec![];
-        self.index.intersect(
-            &self.entries,
-            &Entry {
-                x,
-                y,
-                size: SPEC.side,
-                value: (t.position, t.block),
-            },
-            &mut in_range,
-        );
+        let (x, y) = c
+            .scan
+            .unwrap_or_else(|| building_world_center(t.position, t.block));
+        let in_range = self.within(w, t.team, (x, y));
         if c.efficiency > 0. {
             t.production_progress += work * c.optional;
             if t.production_progress >= SPEC.period {
@@ -150,9 +175,7 @@ impl Targets {
             }
         }
         let amount = (1. + (SPEC.multiplier - 1.) * c.optional) * SPEC.percent * work;
-        for i in in_range {
-            let entry = self.entries[i];
-            let (pos, block) = entry.value;
+        for (pos, block) in in_range {
             if block_placement(block).privileged {
                 continue;
             }
@@ -173,7 +196,7 @@ impl Targets {
             let limit = block_health(block);
             let value = pending.entry(pos).or_default();
             if *value <= 0. {
-                let size = entry.size / 8.;
+                let size = f32::from(crate::game::content::block_size(block));
                 effect(w, f64::from(SPEC.chance * size * size), dt);
             }
             *value = value.max(amount * limit / 100.).min(limit - hp);
@@ -182,11 +205,12 @@ impl Targets {
 }
 
 fn effect(w: &DynamicWorld, chance: f64, dt: f32) {
-    let mut stream = w.game_state.extras.destruction.lock();
-    if f64::from(stream.rand.next_float()) < chance * f64::from(dt) {
-        stream.rand.next_float();
-        stream.rand.next_float();
-    }
+    w.game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .effect_delta(chance, dt);
 }
 
 fn health(w: &DynamicWorld, team: u8, pos: i32, block: i16) -> Option<(f32, f32)> {
@@ -213,8 +237,7 @@ fn health(w: &DynamicWorld, team: u8, pos: i32, block: i16) -> Option<(f32, f32)
         .map(|t| (t.health, block_health(block)))
 }
 
-fn commit(w: &DynamicWorld, out: &dyn FrameEmit, pending: &mut HashMap<i32, f32>) {
-    let mut updates = Vec::new();
+fn commit(w: &DynamicWorld, pending: &mut HashMap<i32, f32>) {
     for (pos, amount) in pending.drain() {
         // A late repair refers to a position, which may have changed owner
         // or be covered by a different building since the previous frame.
@@ -231,67 +254,83 @@ fn commit(w: &DynamicWorld, out: &dyn FrameEmit, pending: &mut HashMap<i32, f32>
             };
             (origin, b.team, b.block)
         };
-        let next = if is_core_block(block) {
-            heal_core_at(w, team, origin, amount)
+        if is_core_block(block) {
+            heal_core_at(w, team, origin, amount);
         } else {
-            heal_direct(w, origin, team, amount)
-        };
-        if let Some(hp) = next {
-            updates.push((origin, hp));
-        }
-    }
-    if !updates.is_empty() {
-        updates.sort_unstable_by_key(|u| u.0);
-        if let Ok(frame) = encode_build_health_update_frame(&updates) {
-            out.broadcast(frame);
+            heal_direct(w, origin, team, amount);
         }
     }
 }
 
-pub(crate) fn advance(
+pub(crate) fn begin(w: &DynamicWorld) {
+    w.strategy.carried_regen.store(false, Ordering::Relaxed);
+}
+
+/// A carried projector runs in the unit group before the building pass.
+/// Later sources in either group merge into the next frame's pending map.
+pub(crate) fn in_flight(
     w: &DynamicWorld,
-    out: &dyn FrameEmit,
+    t: &mut DynamicTile,
     dt: f32,
-    power: &HashMap<i32, f32>,
-) -> bool {
-    let mut keys: Vec<_> = w
-        .tiles
-        .iter()
-        .filter(|t| t.block == SPEC.block)
-        .map(|t| (t.generation, t.position))
-        .collect();
-    if keys.is_empty() {
-        return false;
+    at: (f32, f32),
+) -> (f32, f32, bool) {
+    let revision = w.navigation_revision.load(Ordering::Relaxed);
+    let mut c = Cycle::get(t);
+    if c.scan.is_none() || c.revision.is_some_and(|old| old != revision) {
+        c.scan = Some(at);
     }
-    keys.sort_unstable();
-    let mut scans = HashMap::new();
-    let mut committed = false;
-    let mut pending = std::mem::take(&mut *w.game_state.extras.pending_regen.lock());
-    for (generation, key) in keys {
-        let Some(mut t) = w
-            .tiles
-            .get(&key)
-            .filter(|t| t.generation == generation && t.block == SPEC.block)
-            .map(|t| t.clone())
-        else {
-            continue;
-        };
+    c.revision = Some(revision);
+    let cheat = w.wave_rules.read().team_rule(t.team).cheat;
+    let work = c.consume(t, t.power_stored, dt, cheat);
+    let queue = &w.game_state.extras.pending_regen;
+    let mut pending = std::mem::take(&mut *queue.lock());
+    Targets::default().submit(w, t, &mut c, work, dt, &mut pending);
+    c.store(t);
+    if !w.strategy.carried_regen.swap(true, Ordering::Relaxed) {
+        commit(w, &mut pending);
+    }
+    *queue.lock() = pending;
+    (c.efficiency, c.optional, c.supplied)
+}
+
+/// The first unsuppressed projector in the group commits pending
+/// repairs. Rebuild the target index after map edits without resetting
+/// the shared commit flag or dropping later submissions.
+#[derive(Default)]
+pub(crate) struct Turns {
+    scans: HashMap<u8, Targets>,
+    revision: u64,
+    pending: Option<HashMap<i32, f32>>,
+    committed: bool,
+}
+
+impl Turns {
+    pub(crate) fn update(&mut self, w: &DynamicWorld, mut t: DynamicTile, dt: f32, power: f32) {
+        let (key, generation) = (t.position, t.generation);
+        let revision = w
+            .navigation_revision
+            .load(std::sync::atomic::Ordering::Relaxed);
+        if revision != self.revision {
+            self.scans.clear();
+            self.revision = revision;
+        }
+        let pending = self
+            .pending
+            .get_or_insert_with(|| std::mem::take(&mut *w.game_state.extras.pending_regen.lock()));
         let mut c = Cycle::get(&t);
+        c.scan = None;
+        c.revision = None;
         let cheat = w.wave_rules.read().team_rule(t.team).cheat;
-        let work = c.consume(
-            &mut t,
-            power.get(&key).copied().unwrap_or_default(),
-            dt,
-            cheat,
-        );
+        let work = c.consume(&mut t, power, dt, cheat);
+        t.modifiers.power_ready = Some(c.supplied);
         let suppressed = building_heal_suppressed(w, key, t.block);
         if suppressed {
             effect(w, 0.03, dt);
         } else {
-            scans
+            self.scans
                 .entry(t.team)
-                .or_insert_with(|| Targets::new(w, t.team))
-                .submit(w, &mut t, &mut c, work, dt, &mut pending);
+                .or_default()
+                .submit(w, &mut t, &mut c, work, dt, pending);
         }
         c.store(&mut t);
         if let Some(mut live) = w
@@ -301,12 +340,44 @@ pub(crate) fn advance(
         {
             *live = t;
         }
-        if !suppressed && !committed {
-            commit(w, out, &mut pending);
-            committed = true;
+        if !suppressed && !self.committed && !w.strategy.carried_regen.load(Ordering::Relaxed) {
+            commit(w, pending);
+            self.committed = true;
         }
     }
-    *w.game_state.extras.pending_regen.lock() = pending;
+    pub(crate) fn finish(self, w: &DynamicWorld) {
+        if let Some(pending) = self.pending {
+            *w.game_state.extras.pending_regen.lock() = pending;
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn advance(w: &DynamicWorld, dt: f32, power: &HashMap<i32, f32>) -> bool {
+    let mut keys: Vec<_> = w
+        .tiles
+        .iter()
+        .filter(|t| !t.modifiers.editor_placed)
+        .filter(|t| t.block == SPEC.block)
+        .map(|t| (t.generation, t.position))
+        .collect();
+    if keys.is_empty() {
+        return false;
+    }
+    keys.sort_unstable();
+    let mut turns = Turns::default();
+    for (generation, key) in keys {
+        let Some(t) = w
+            .tiles
+            .get(&key)
+            .filter(|t| t.generation == generation && t.block == SPEC.block)
+            .map(|t| t.clone())
+        else {
+            continue;
+        };
+        turns.update(w, t, dt, power.get(&key).copied().unwrap_or_default());
+    }
+    turns.finish(w);
     true
 }
 

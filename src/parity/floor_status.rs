@@ -85,11 +85,14 @@ fn compare_floor_status_fixture(fixture: &Value) -> Result<(), String> {
             missile_retarget: 0.0,
             missile_target: None,
             missile_shooter: None,
+            missile_intent: None,
             navanax_emp_reload: [0.0; 2],
             navanax_emp_side: [false; 2],
             navanax_lasers: Default::default(),
             missile_source_position: None,
             missile_source_generation: None,
+            spawned_by_core: false,
+            missile_clock: None,
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
@@ -97,6 +100,7 @@ fn compare_floor_status_fixture(fixture: &Value) -> Result<(), String> {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         }
     }

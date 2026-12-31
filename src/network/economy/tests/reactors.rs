@@ -44,6 +44,9 @@ fn reactor_trace_checks_temperature_coolant_restart_and_failure_tick() {
             w.tiles.insert(key, t);
             let power = HashMap::new();
             let mut total = 0.;
+            let seed = 781_889 + i64::from(block) * 8 + n as i64;
+            w.game_state.extras.destruction.lock().rand.set_seed(seed);
+            trace.write_l(seed).unwrap();
             for tick in 1..=960 {
                 counts[1] += 1;
                 let dt = if block == 315 && n == 3 && tick == 387 {
@@ -169,6 +172,7 @@ fn reactor_trace_checks_temperature_coolant_restart_and_failure_tick() {
                     let mut wall = erekir_tile(victim, 345, 0);
                     wall.health = 10.;
                     w.tiles.insert(victim, wall);
+                    crate::network::combat::checkpoint::replay::interrupt(&w);
                     assert_eq!(
                         crate::network::combat::advance_destruction(&w, &NOOP, 1.),
                         n == 6
@@ -194,7 +198,10 @@ fn reactor_trace_checks_temperature_coolant_restart_and_failure_tick() {
                         if block == 315 {
                             assert!(!w.projectiles.is_empty());
                             trace.write_i(w.projectiles.len() as i32).unwrap();
-                            for _ in 0..48 {
+                            for step in 0..48 {
+                                if matches!(step, 0 | 5 | 22 | 39) {
+                                    crate::network::combat::checkpoint::replay::interrupt(&w);
+                                }
                                 crate::network::combat::advance_destruction(&w, &NOOP, 1.);
                                 let positions: Vec<_> = w
                                     .puddles
@@ -231,6 +238,9 @@ fn reactor_trace_checks_temperature_coolant_restart_and_failure_tick() {
                     );
                     break;
                 }
+                let (s0, s1) = w.game_state.extras.destruction.lock().rand.state();
+                trace.write_l(s0 as i64).unwrap();
+                trace.write_l(s1 as i64).unwrap();
                 let mut current = w.tiles.get(&key).unwrap().clone();
                 let run = Run::get(&current).unwrap();
                 let output = if enabled {
@@ -248,6 +258,9 @@ fn reactor_trace_checks_temperature_coolant_restart_and_failure_tick() {
                 if block == 315 {
                     trace.write_f(run.heat_output).unwrap();
                 }
+                trace
+                    .write_bool(super::super::strategic::active(&w, &current))
+                    .unwrap();
                 write_production_sensors(&w, key, false, &mut trace);
                 super::write_heat_sensor(&w, key, &mut trace);
                 let mut body = vec![];

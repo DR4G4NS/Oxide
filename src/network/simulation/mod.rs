@@ -7,12 +7,11 @@
 use crate::network::buildings::config as building_config;
 use crate::network::buildings::construction::{
     block_footprint, consume_requirements, dynamic_at, effective_block,
-    encode_begin_place_for_unit, simulate_breaks, simulate_constructions,
+    encode_begin_place_for_unit, simulate_breaks,
 };
 use crate::network::buildings::placement as building_placement;
 use crate::network::buildings::plans::rebuild_plan;
 use crate::network::buildings::reactor;
-use crate::network::buildings::sandbox::SandboxSystem;
 use crate::network::buildings::snapshot::{
     angle_between, build_payload_version, dynamic_tile_health, encode_payload_build_sync,
     is_pickup_payload_supported, valid_logic_config,
@@ -22,47 +21,26 @@ use crate::network::combat::apply_enemy_direct_damage;
 use crate::network::combat::apply_enemy_splash_damage;
 use crate::network::combat::apply_incoming_unit_damage;
 use crate::network::combat::damage_player;
-use crate::network::combat::damaged_allied_building_on_ray;
 use crate::network::combat::enemy::{
     apply_enemy_support_abilities, base_building_at, base_building_tombstone, damage_building,
-    enemy_max_health, hostile_unit_count, navigation_index, spawn_wave,
+    enemy_max_health, navigation_index, spawn_wave,
 };
 use crate::network::combat::force::advance as simulate_force_projectors;
 use crate::network::combat::kill_enemy;
-use crate::network::combat::naval_weapon_volleys;
 use crate::network::combat::point_hits_segment;
 use crate::network::combat::point_segment_distance;
 use crate::network::combat::projectile_direct_heal_percent;
-use crate::network::combat::resolve_manual_aim;
-use crate::network::combat::retusa_mine_shots_between;
-use crate::network::combat::shockwave::advance as simulate_shockwave_towers;
-use crate::network::combat::simulate_base_menders;
-use crate::network::combat::simulate_drowning;
 use crate::network::combat::simulate_player_combat;
 use crate::network::combat::simulate_projectiles;
 use crate::network::combat::simulate_turrets;
-use crate::network::combat::spawn_allied_unit_projectile;
-use crate::network::combat::spawn_enemy_horizon_bomb;
-use crate::network::combat::spawn_enemy_projectile;
 use crate::network::combat::unit_combat::{
-    boost_properties, collect_allied_weapon_fire, collect_manual_weapon_fire,
-    collision_position_passable, damaged_allied_building_target, effective_unit_build_speed,
-    effective_unit_damage_multiplier, effective_unit_reload_delta, effective_unit_speed,
-    invalidate_navigation_for_block, scaled_projectile_volley, spawn_allied_weapon_fire,
-    spawn_weapon_fire_for_team, unit_can_shoot, unit_collision_layer, unit_hit_size,
-    AlliedWeaponFire,
+    boost_properties, collision_position_passable, damaged_allied_building_target,
+    effective_unit_build_speed, effective_unit_damage_multiplier, effective_unit_reload_delta,
+    effective_unit_speed, invalidate_navigation_for_block, unit_can_shoot, unit_collision_layer,
+    unit_hit_size,
 };
-use crate::network::combat::ARKYID_SAP;
-use crate::network::combat::ECLIPSE_FLAK;
-use crate::network::combat::ECLIPSE_LASER;
-use crate::network::combat::{
-    enemy_projectile_volley, ANTUMBRA_CANNON, ANTUMBRA_MISSILE, ARKYID_ARTILLERY, RETUSA_BOLT,
-    RETUSA_MINE, SCEPTER_BOLT, SCEPTER_MOUNT,
-};
-use crate::network::economy::begin_logistics;
 use crate::network::economy::building_heal_suppressed;
 use crate::network::economy::building_time_scale;
-use crate::network::economy::compute_power_efficiency;
 use crate::network::economy::default_unit_command;
 use crate::network::economy::dump_factory_output;
 use crate::network::economy::has_requirements;
@@ -76,34 +54,13 @@ use crate::network::economy::payload::{
 };
 use crate::network::economy::power_role;
 use crate::network::economy::projectile_position;
-use crate::network::economy::simulate_auto_doors;
-use crate::network::economy::simulate_base_drills;
-use crate::network::economy::simulate_base_factories;
-use crate::network::economy::simulate_erekir_assemblers;
-use crate::network::economy::simulate_erekir_crafters;
-use crate::network::economy::simulate_erekir_drills;
-use crate::network::economy::simulate_erekir_ducts;
-use crate::network::economy::simulate_factories;
-use crate::network::economy::simulate_heat_network;
-use crate::network::economy::simulate_liquid_factories;
-use crate::network::economy::simulate_liquids;
-use crate::network::economy::simulate_menders;
+use crate::network::economy::prune_tethers;
 use crate::network::economy::simulate_navanax_suppression;
-use crate::network::economy::simulate_overdrives;
-#[allow(unused_imports)]
-use crate::network::economy::simulate_radars;
-use crate::network::economy::simulate_reconstructors;
-use crate::network::economy::simulate_regen_projectors;
-use crate::network::economy::simulate_repair_and_cargo;
-use crate::network::economy::simulate_separators;
 use crate::network::economy::simulate_shock_mines;
-use crate::network::economy::simulate_unit_factories;
 use crate::network::economy::spec::{
-    accept_logistics_item_from, angle_near, generator_fuel, inventory_add, inventory_count,
-    inventory_remove, inventory_total, move_toward_angle, offset_position, storage_capacity,
-    valid_mass_driver_link,
+    angle_near, generator_fuel, inventory_add, inventory_count, inventory_remove, inventory_total,
+    move_toward_angle, offset_position, storage_capacity, valid_mass_driver_link,
 };
-use crate::network::economy::update_power_network;
 use crate::network::outbound::broadcast;
 use crate::network::protocol::*;
 use crate::network::runtime::save_slot_path;
@@ -112,24 +69,21 @@ use crate::network::units::mining::{
     heal_building_for_team, nearest_mineable_ore, unit_avoidance_requests,
 };
 use crate::network::units::unit_orders::{
-    advance_unit_order, apply_ordered_unit_movement, boost_should_land_near_target,
-    builder_unit_hit_size, ordered_opposing_building, unit_build_range, unit_has_stance,
-    unit_logic_firing, unit_mining,
+    advance_unit_order, apply_ordered_unit_movement, builder_unit_hit_size,
+    ordered_opposing_building, unit_build_range, unit_has_stance, unit_logic_firing, unit_mining,
 };
 use crate::network::units::{unit_bound_to_logic, ANTUMBRA, CRAWLER, HORIZON, MONO, RETUSA};
 use crate::network::wire::auth::player_team;
 use crate::network::wire::bootstrap::emit_game_over_packet_with_winner;
 use crate::network::wire::client_snapshot::raw_mine_result;
 use crate::network::wire::encode::{
-    coalesce_build_health, encode_block_snapshot, encode_block_snapshots,
-    encode_build_destroyed_frame, encode_build_health_update_frame, encode_unit_spawn_payload,
-    frame_generated_packet, take_coalesced_build_health,
+    encode_block_snapshot, encode_build_destroyed_frame, encode_build_health_update_frame,
+    frame_generated_packet,
 };
 use crate::network::wire::persistence::{
     checkpoint_rules_json, encode_construct_finish_for_unit, PersistJob, PersistenceWorker,
 };
 use crate::network::wire::tile_config::broadcast_placement_power_configs;
-use crate::network::wire::transfer::nearest_opposing_unit;
 use crate::network::wire::{BLOCK_SNAPSHOT_INTERVAL, SLOW_CONSUMER_DROP_LIMIT};
 use crate::network::world::{
     core_world, core_world_for_team, BaseBuildingState, CarriedBuildPayload, CarriedPayload,
@@ -323,7 +277,7 @@ fn develop_dump(
     );
     info!(
         target: "develop",
-        "world     mode={:?} game_over={} paused={} strict={} ticks={} ups={:.1} tick_last_us={} tick_avg_us(win)={} tick_max_us={} save_build_us={} host_events={} rss={}mb",
+        "world     mode={:?} game_over={} paused={} strict={} ticks={} ups={:.1} tick_last_us={} tick_avg_us(win)={} tick_max_us={} save_build_us={} host_events={} rss={}mb initial_sharded_cap={}",
         mode,
         world.game_state.game_over.load(Ordering::Relaxed),
         world.game_state.is_paused.load(Ordering::Relaxed),
@@ -336,6 +290,7 @@ fn develop_dump(
         world.game_state.save_build_us.load(Ordering::Relaxed),
         crate::network::wire::HOST_MAP_EVENTS.load(Ordering::Relaxed),
         rss_mb,
+        world.sharded_unit_cap,
     );
     info!(
         target: "develop",
@@ -457,25 +412,36 @@ pub fn simulation_delta_from_elapsed(elapsed: f64) -> f32 {
 
 pub fn update_pvp_auto_pause(world: &DynamicWorld) {
     let state = &world.game_state;
-    let is_pvp = *state.mode.read() == GameMode::Pvp;
-    if !is_pvp || state.game_over.load(Ordering::Relaxed) {
-        if state.pvp_auto_paused.swap(false, Ordering::Relaxed) && !is_pvp {
-            state.is_paused.store(false, Ordering::Relaxed);
-        }
+    if !state.is_hosting.load(Ordering::Acquire)
+        || !world.wave_rules.read().pvp
+        || !state.pvp_auto_pause.load(Ordering::Relaxed)
+    {
+        // Disabling auto-pause leaves the current pause and its owner intact.
         return;
     }
-    if !state.pvp_auto_pause.load(Ordering::Relaxed) {
-        state.pvp_auto_paused.store(false, Ordering::Relaxed);
-        return;
-    }
-    let mut teams_with_players = HashSet::new();
-    for entry in world.players.iter() {
-        let team = entry.value().team;
-        if team != 0 {
-            teams_with_players.insert(team);
+    // A stream awaiting ConnectConfirm reserves a team without adding a
+    // player. Only active teams count towards the minimum.
+    let ids: Vec<i32> = world
+        .player_sessions
+        .iter()
+        .map(|entry| *entry.key())
+        .collect();
+    let mut teams = HashSet::new();
+    for id in ids {
+        if let Some(team) = world.players.get(&id).map(|entry| entry.team) {
+            teams.insert(team);
         }
     }
-    let waiting = teams_with_players.len() < 2;
+    let waiting = !state.game_over.load(Ordering::Relaxed)
+        && teams
+            .into_iter()
+            .filter(|&team| {
+                !crate::network::world::team_core_snapshot(world, team).is_empty()
+                    || teams::active_without_core(world, team)
+            })
+            .take(2)
+            .count()
+            < 2;
     let paused = state.is_paused.load(Ordering::Relaxed);
     if waiting != paused {
         if waiting {
@@ -488,14 +454,32 @@ pub fn update_pvp_auto_pause(world: &DynamicWorld) {
     }
 }
 
+/// Only an operator pause carries over to the next match. Both automatic
+/// pause owners belong to this world, even when the next host is also PvP.
+pub(crate) fn release_round_pause(world: &DynamicWorld) {
+    let state = &world.game_state;
+    let waiting = state.pvp_auto_paused.swap(false, Ordering::Relaxed);
+    let empty = std::mem::take(&mut world.strategy.activity.lock().empty_pause);
+    if waiting || empty {
+        state.is_paused.store(false, Ordering::Relaxed);
+    }
+}
+
+pub(crate) mod campaign;
+mod environment;
+pub(crate) mod frame;
 pub(crate) mod logic;
 pub(crate) mod objectives;
+pub(crate) mod outcome;
 pub(crate) mod remaining;
+pub(crate) mod statistics;
+mod sync;
 pub(crate) mod weather;
-pub(crate) use logic::{empty_logic_program, logic_config_hash};
+pub(crate) use logic::empty_logic_program;
 pub use logic::{
     simulate_logic, simulate_logic_control_leases, simulate_logic_fire, simulate_logic_mining,
 };
+mod statuses;
 pub(crate) mod teams;
 pub(crate) mod waves;
 pub use waves::{
@@ -532,15 +516,12 @@ pub fn spawn_world_simulation(
     let persistence_worker = PersistenceWorker::spawn();
     tokio::spawn(async move {
         let tps = tps.max(1);
-        let mut interval =
-            tokio::time::interval(std::time::Duration::from_micros(1_000_000 / u64::from(tps)));
+        let mut interval = tokio::time::interval(crate::engine::tick::tick_period(tps));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut dirty = false;
         let mut last_save = std::time::Instant::now();
-        let mut last_block_snapshot = std::time::Instant::now();
-        let mut last_health_sync = std::time::Instant::now();
-        let mut pending_health: std::collections::HashMap<i32, f32> =
-            std::collections::HashMap::new();
+        let mut sync = sync::Sync::new();
+        let mut interval_changes = admin.snapshot_changes();
         // P2: Administration lifecycle hooks — periodic autosave slots and
         // game-over -> round wait -> next map rotation.
         let mut last_autosave = std::time::Instant::now();
@@ -553,11 +534,14 @@ pub fn spawn_world_simulation(
         // NEW drop can trigger a hot-capture dump.
         let mut develop_last_drops: std::collections::HashMap<i32, u64> =
             std::collections::HashMap::new();
-        let mut game_over_since: Option<f32> = None;
+        let mut rotation = None;
         // Count the time between processed frames, including skipped wakeups.
+        let mut previews = crate::network::wire::previews::Clock::default();
+        let mut rate = crate::state::clock::FrameRate::default();
         let mut last_step = std::time::Instant::now();
         loop {
             interval.tick().await;
+            let boundary = store.transition.lock();
             // Check before the pause gate. The final checkpoint must include
             // console edits made while stopped or waiting for other players.
             if let Some(reply) = store.shutdown.lock().take() {
@@ -569,11 +553,70 @@ pub fn spawn_world_simulation(
             // Reload the shared world each tick so a `host` hot-swap takes
             // effect immediately and the previous world stops simulating.
             let world = store.load();
+            world
+                .game_state
+                .server_tps
+                .store(rate.sample(std::time::Instant::now()), Ordering::Relaxed);
             // Rules.pvpAutoPause: pause while waiting for players of both
             // teams, resume as soon as a second team joins. Runs before the
             // is_active gate so the paused world can still be evaluated.
+            crate::network::combat::limits::drain_cap_deaths(&world, &connections);
+            if let Err(e) = persistence_worker.update_hosting(&world, admin.policy()) {
+                warn!("Could not capture autosave: {e}");
+            }
             update_pvp_auto_pause(&world);
+            if world.game_state.is_hosting.load(Ordering::Acquire) {
+                if let Err(err) = previews.poll(&world, &connections, std::time::Instant::now()) {
+                    tracing::warn!("Could not encode plan previews: {err}");
+                }
+            }
+            campaign::discoveries(&world, &connections);
+            if world.game_state.is_hosting.load(Ordering::Acquire)
+                && world.game_state.is_paused.load(Ordering::Relaxed)
+            {
+                frame::paused(&world, &connections);
+            }
+            // Embedded users can run a simulation without a host command
+            // loop. The dedicated listener owns its own real-time timer.
+            if world.game_state.round_finished.is_none()
+                && world.game_state.is_hosting.load(Ordering::Acquire)
+                && world.game_state.game_over.load(Ordering::Acquire)
+            {
+                let round = world.game_state.host_map_events.load(Ordering::Acquire);
+                let now = std::time::Instant::now();
+                if rotation
+                    .as_ref()
+                    .is_none_or(|r: &outcome::Rotation| r.round != round)
+                {
+                    rotation = outcome::Rotation::select(&world, &admin, now);
+                    outcome::announce(
+                        &world,
+                        &connections,
+                        rotation.as_ref().and_then(|r| r.map.as_deref()),
+                        admin.round_wait_ticks(),
+                    );
+                }
+                if let Some(map) = rotation.as_mut().and_then(|r| r.take_due(now)) {
+                    let mode = format!("{:?}", *world.game_state.mode.read()).to_lowercase();
+                    if let Err(err) = host_map(&store, &connections, &map, &mode, Some(&admin)) {
+                        warn!("Could not rotate to map '{}': {}", map, err);
+                    }
+                    continue;
+                }
+            } else {
+                rotation = None;
+            }
+            let snapshot_interval = *interval_changes.borrow_and_update();
             if !world.game_state.is_active() {
+                if world.game_state.is_hosting.load(Ordering::Acquire) {
+                    sync.send(
+                        &world,
+                        &connections,
+                        &store.snapshots,
+                        snapshot_interval,
+                        None,
+                    );
+                }
                 // Pause/hot-swap freezes game time: reset the wall-clock
                 // baseline so a resume never bursts stale elapsed time.
                 last_step = std::time::Instant::now();
@@ -584,166 +627,21 @@ pub fn spawn_world_simulation(
                 simulation_delta_from_elapsed(now.duration_since(last_step).as_secs_f64());
             last_step = now;
             let iteration = std::time::Instant::now();
-            // Do not hold `persistence_lock` for the whole tick. The connection
-            // task takes the same lock in `apply_build_plans`; waiting here
-            // made client ping equal world_tick_us (debug + a busy map =
-            // hundreds of ms). Tile DashMaps are already concurrent. Serialize
-            // only against player place/break (below) and the 1 s save clone.
-            crate::network::buildings::construction::rebuild_footprints(&world);
-            dirty |= world.persistence_dirty.swap(false, Ordering::Relaxed);
             let delta = world.game_state.simulation_time.advance(elapsed);
-            dirty |= simulate_unit_collisions(&world);
-            crate::network::units::collision::sample_motion(&world, delta);
-            dirty |= crate::network::combat::mounts::advance_scheduled(&world, &connections, delta);
-            // The cut-off for spatial bullet queries comes between delayed
-            // damage and the first shield update on a falling aircraft.
-            dirty |= crate::network::combat::advance_destruction(&world, &connections, delta);
-            dirty |= crate::network::units::mining::advance_mining_transfers(&world, delta);
-            dirty |= weather::schedule(&world, delta);
-            dirty |= objectives::advance(&world, &connections, delta);
-            dirty |= teams::update(&world, &connections);
-            dirty |= SandboxSystem::tick(&world, delta, |world, position, item, source| {
-                accept_logistics_item_from(world, position, item, source, 0)
-            });
-            dirty |= crate::network::economy::generators::run(&world, &connections, delta);
-            dirty |= simulate_reactors_with_network(&world, &connections, delta);
-            let power = update_power_network(&world, delta);
-            // P0-03 / P1-B1: LogicAI lease + processor validity — the Rust
-            // counterpart of the timeout block at the top of
-            // `LogicAI.updateMovement` (LogicAI.java:59-64). Runs before the
-            // unit movement pass so an invalid/ expired lease never moves.
-            dirty |= simulate_logic_control_leases(&world, delta);
-            dirty |= simulate_all_unit_statuses(&world, &connections, delta);
-            // P1-06: Java `Logic.updateEntities` runs `Groups.unit.update()`
-            // before `Groups.build.update()`. Allied movement therefore uses
-            // last tick's `ucontrol` / CommandAI orders; this tick's logic
-            // processors assign the next tick's destination.
-            dirty |= crate::network::economy::payload::flight::tick(&world, delta);
-            dirty |= simulate_payload_carriers(&world, &connections, delta);
-            dirty |= simulate_allied_units(&world, &connections, delta);
-            // Only the bullets present at the start of physics can be
-            // intercepted. Unit fields and weapon mounts precede buildings.
-            dirty |= crate::network::units::mining::player::simulate(&world, &connections, delta);
-            dirty |= simulate_controlled_unit_weapons(&world, &connections, delta);
-            let (enemy_dirty, destroyed_buildings, health_updates) =
-                simulate_waves_and_enemies(&world, &connections, delta);
-            dirty |= enemy_dirty;
-            dirty |= simulate_logic(&world, &connections, delta);
-            if world.game_state.rules_dirty.swap(false, Ordering::Relaxed) {
-                let json = crate::engine::msav_roundtrip::rules_json_from_world(&world);
-                if let Ok(frame) = crate::network::wire::encode::encode_set_rules_frame(&json) {
-                    broadcast(&connections, frame);
-                }
-            }
-            dirty |= simulate_overdrives(&world, delta, &power);
-            dirty |= crate::network::economy::simulate_shield_walls(&world, delta, &power);
-            dirty |= simulate_liquids(&world, &connections, delta, &power);
-            // P1: authoritative puddles (evaporation/spread/reactions) —
-            // classId 13 writeSync is emitted separately; this tick is the
-            // amount/spread pass. P1-14 then applies status/fire.
-            dirty |= crate::network::buildings::spills::tick(
-                &world,
-                &connections,
-                delta,
-                &mut pending_health,
-            );
-            dirty |= crate::network::economy::simulate_puddle_tile_effects(&world, delta);
-            let (fire_changed, puddle_health, puddle_destroyed) =
-                crate::network::economy::simulate_fires(&world, &connections, delta);
-            dirty |= fire_changed;
-            for (position, health) in puddle_health {
-                coalesce_build_health(&mut pending_health, position, health);
-            }
-            for position in puddle_destroyed {
-                pending_health.remove(&position);
+            let step = frame::update(&world, &connections, delta);
+            dirty |= step.changed;
+            for position in step.destroyed {
                 if let Ok(frame) = encode_build_destroyed_frame(position) {
                     broadcast(&connections, frame);
                 }
             }
-            dirty |= begin_logistics(&world, delta, &power);
-            dirty |= simulate_base_drills(&world, delta);
-            dirty |= simulate_base_factories(&world, delta);
-            dirty |= simulate_base_menders(&world, delta);
-            dirty |=
-                crate::network::buildings::payload_source::advance(&world, &connections, delta);
-            dirty |= simulate_payload_conveyors(&world, &connections, delta);
-            dirty |= simulate_payload_mass_drivers(&world, &connections, delta, &power);
-            dirty |= simulate_payload_loaders(&world, &connections, delta, &power);
-            dirty |= simulate_payload_deconstructors(&world, &connections, delta, &power);
-            dirty |= simulate_payload_constructors(&world, &connections, delta, &power);
-            dirty |= simulate_mass_drivers(&world, delta, &power);
-            dirty |= simulate_factories(&world, delta, &power);
-            dirty |= simulate_separators(&world, delta, &power);
-            dirty |= simulate_liquid_factories(&world, delta, &power);
-            // Erekir simulation (round 26): ducts, heat network, beam drills
-            // and Erekir turrets.
-            dirty |= simulate_erekir_ducts(&world, delta, &power);
-            dirty |= crate::network::economy::heat::advance(&world, &connections, delta, &power);
-            dirty |= simulate_erekir_drills(&world, delta, &power);
-            dirty |= simulate_erekir_crafters(&world, delta, &power);
-            dirty |= simulate_unit_factories(&world, &connections, delta, &power);
-            dirty |= simulate_reconstructors(&world, &connections, delta, &power);
-            dirty |= simulate_menders(&world, &connections, delta, &power);
-            dirty |= simulate_repair_and_cargo(&world, &connections, delta, &power);
-            // Production samples the newly assigned formation after the drone update.
-            dirty |= simulate_erekir_assemblers(&world, &connections, delta, &power);
-            dirty |= simulate_radars(&world, delta, &power);
-            dirty |= simulate_regen_projectors(&world, &connections, delta, &power);
-            dirty |= crate::network::buildings::activity::simulate_active_buildings(
+            sync.send(
                 &world,
                 &connections,
-                delta,
-                &power,
+                &store.snapshots,
+                snapshot_interval,
+                step.power,
             );
-            dirty |= crate::network::simulation::remaining::simulate_remaining(
-                &world,
-                &connections,
-                delta,
-                &power,
-            );
-            dirty |= simulate_shockwave_towers(&world, &connections, delta, &power);
-            // P1-B2: Java runs `Groups.bullet.update/collide` after all unit
-            // updates; bullet-applied statuses must not affect movement/weapons
-            // until the following tick's StatusComp pass.
-            dirty |= simulate_shock_mines(&world, &connections, delta);
-            dirty |= simulate_projectiles(&world, &connections, delta);
-            dirty |= simulate_drowning(&world, &connections, delta);
-            dirty |= simulate_player_combat(&world, &connections, delta);
-            dirty |= simulate_auto_doors(&world, &connections);
-            {
-                let _construction = world.persistence_lock.lock();
-                dirty |= simulate_constructions(&world, &connections, delta);
-                dirty |= simulate_breaks(&world, &connections, delta);
-            }
-            dirty |= simulate_support_units(&world, &connections, delta);
-            dirty |= simulate_unit_elevation(&world, delta);
-            if !health_updates.is_empty() {
-                for (position, health) in health_updates {
-                    coalesce_build_health(&mut pending_health, position, health);
-                }
-            }
-            if last_health_sync.elapsed() >= HEALTH_SYNC_INTERVAL {
-                let updates = take_coalesced_build_health(&mut pending_health);
-                if !updates.is_empty() {
-                    if let Ok(frame) = encode_build_health_update_frame(&updates) {
-                        broadcast(&connections, frame);
-                    }
-                }
-                last_health_sync = std::time::Instant::now();
-            }
-            for position in destroyed_buildings {
-                if let Ok(frame) = encode_build_destroyed_frame(position) {
-                    broadcast(&connections, frame);
-                }
-            }
-            if last_block_snapshot.elapsed() >= BLOCK_SNAPSHOT_INTERVAL {
-                if let Ok(frames) = encode_block_snapshots(&world, &power) {
-                    for frame in frames {
-                        broadcast(&connections, frame);
-                    }
-                }
-                last_block_snapshot = std::time::Instant::now();
-            }
             // P0-9: slow-consumer teardown. A connection whose bounded
             // outbound queue has dropped more frames than it can ever drain
             // is removed from the registry; dropping the sender makes the
@@ -780,7 +678,7 @@ pub fn spawn_world_simulation(
                     save_build_start.elapsed().as_micros() as u64,
                     Ordering::Relaxed,
                 );
-                let submitted = persistence_worker.submit(job);
+                let submitted = persistence_worker.submit_snapshot(job);
                 if !submitted {
                     if let Err(err) = persist_tiles(
                         &world.save_path,
@@ -803,55 +701,16 @@ pub fn spawn_world_simulation(
                 dirty = false;
                 last_save = std::time::Instant::now();
             }
-            // P2: periodic autosave into a named slot (official
-            // `Config.autosaveSpacing` lifecycle). The main save keeps the
-            // live state; the autosave slot is a durable rotation point.
+            // Older Oxide installations use this independent wall-clock
+            // JSON slot, which also captures the cross-sector campaign.
             if admin.autosave_due(last_autosave.elapsed().as_secs_f64()) {
                 if let Ok(path) = save_slot_path(&world.save_path, "autosave1") {
                     let job = PersistJob::capture(&world, path.clone());
-                    if persistence_worker.submit(job) {
+                    if persistence_worker.submit_snapshot(job) {
                         debug!("Autosave queued for {}", path.display());
                     }
                 }
                 last_autosave = std::time::Instant::now();
-            }
-            // P2: game-over lifecycle — wait `round_wait_ticks` (official
-            // `Config.roundExtraTime` = 12 s) and then advance to the next
-            // map in the rotation (official ServerControl.gameOverListener
-            // -> nextMap). The rotation list is the Administration model.
-            if world.game_state.game_over.load(Ordering::Relaxed)
-                && *world.game_state.mode.read() != GameMode::Sandbox
-            {
-                let tick = *world.game_state.simulation_time.read();
-                if game_over_since.is_none() {
-                    game_over_since = Some(tick);
-                    info!(
-                        "Game over: next map in {} game ticks",
-                        admin.round_wait_ticks()
-                    );
-                }
-                let waiting = tick - game_over_since.unwrap_or(tick);
-                if waiting >= admin.round_wait_ticks() as f32 {
-                    let mode = format!("{:?}", *world.game_state.mode.read()).to_lowercase();
-                    match admin.advance_map() {
-                        Some(next) => {
-                            info!("Rotating to next map '{}'", next);
-                            if let Err(err) =
-                                host_map(&store, &connections, &next, &mode, Some(&admin))
-                            {
-                                warn!("Could not rotate to map '{}': {}", next, err);
-                            }
-                            // The new world resets the game-over state; the
-                            // loop reloads it from the store next tick.
-                            game_over_since = None;
-                        }
-                        None => {
-                            debug!("No map rotation configured; game stays over");
-                        }
-                    }
-                }
-            } else {
-                game_over_since = None;
             }
             // P2: record world-loop metrics (duration, max, tick count and
             // aggregate dropped outbound frames).
@@ -960,11 +819,59 @@ pub fn spawn_world_simulation(
                     );
                 }
             }
-            // An overdue interval is immediately ready. Give socket tasks
-            // a turn even when every step on a large map exceeds the period.
-            if iteration.elapsed() >= interval.period() {
-                tokio::task::yield_now().await;
-            }
+            drop(boundary);
+            after_step(
+                &mut interval,
+                iteration.elapsed(),
+                tokio::time::Instant::now(),
+            );
         }
     });
+}
+
+/// An expired interval can run again before Tokio polls its I/O driver.
+/// After an overrun give sockets one timer tick with the world unlocked.
+/// A timely step keeps its original phase. The next simulation delta still
+/// measures all elapsed time, including this pause.
+fn after_step(
+    interval: &mut tokio::time::Interval,
+    spent: std::time::Duration,
+    now: tokio::time::Instant,
+) {
+    if spent >= interval.period() {
+        interval.reset_at(now + std::time::Duration::from_millis(1));
+    }
+}
+
+#[cfg(test)]
+mod pacing {
+    use super::after_step;
+    use tokio::time::{interval_at, Duration, Instant, MissedTickBehavior};
+
+    #[tokio::test]
+    async fn only_overruns_move_the_deadline_forward_to_poll_sockets() {
+        let period = crate::engine::tick::tick_period(60);
+        let pause = Duration::from_millis(1);
+        // Check scheduled instants, independently of executor speed.
+        for spent in [
+            Duration::ZERO,
+            period - Duration::from_nanos(1),
+            period,
+            period * 8,
+        ] {
+            let now = Instant::now();
+            let deadline = now - spent + period;
+            let mut ticks = interval_at(deadline, period);
+            ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
+            after_step(&mut ticks, spent, now);
+            let expected = if spent >= period {
+                now + pause
+            } else {
+                deadline
+            };
+            assert_eq!(ticks.tick().await, expected);
+            assert_eq!(ticks.period(), period);
+            assert_eq!(ticks.missed_tick_behavior(), MissedTickBehavior::Skip);
+        }
+    }
 }

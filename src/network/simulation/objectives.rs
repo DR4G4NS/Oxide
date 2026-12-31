@@ -5,8 +5,7 @@ use crate::{
     logic::{ExecutorState, WorldView},
     network::{
         buildings::construction::{effective_block, effective_building_team},
-        combat::avatar,
-        economy::count_unit_type_with_payloads,
+        economy::team_unit_count,
         outbound::FrameEmit,
         units::rules::objectives::{MapObjectiveKind, Objective, MAX_FLAGS},
         wire::calls::encode_complete_objective_frame,
@@ -56,20 +55,6 @@ pub(crate) fn restore_flags(w: &DynamicWorld, legacy: &[(String, f64)]) {
     }
 }
 
-fn count_units(w: &DynamicWorld, team: u8, kind: i16) -> i32 {
-    let mut count: usize = w
-        .enemies
-        .iter()
-        .map(|u| count_unit_type_with_payloads(&u, team, kind))
-        .sum();
-    let players: Vec<_> = w.player_sessions.iter().map(|s| *s.key()).collect();
-    for id in players {
-        count +=
-            usize::from(avatar::body(w, id).is_some_and(|u| u.team == team && u.unit_type == kind));
-    }
-    count as i32
-}
-
 fn update(
     w: &DynamicWorld,
     obj: &mut Objective,
@@ -81,7 +66,7 @@ fn update(
     use MapObjectiveKind::*;
     match &obj.data.kind {
         Unknown => false,
-        Unlocked(value) => *value,
+        Unlocked(name) => w.game_state.extras.campaign.lock().has(name),
         CommandMode => true,
         WinWave(wave) => w.game_state.wave.load(Ordering::Relaxed) as i32 >= *wave,
         DestroyCores => team_core_snapshot(w, wave_team).is_empty(),
@@ -107,7 +92,7 @@ fn update(
                 .map_or(0, |(_, n)| *n as i32)
                 >= *count
         }
-        UnitCount { unit, count } => count_units(w, team, *unit) >= *count,
+        UnitCount { unit, count } => team_unit_count(w, team, *unit) as i32 >= *count,
         DestroyUnits { count } => {
             w.game_state.game_stats.read().enemy_units_destroyed as i32 >= *count
         }

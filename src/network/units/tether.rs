@@ -52,6 +52,31 @@ pub(crate) fn position(w: Option<&DynamicWorld>, unit: &EnemyUnit) -> i32 {
     }
 }
 
+/// Keep the same building reference through the full descent. Native
+/// BuildingTetherc encodes only a position. A JSON save also has a generation.
+pub(crate) fn falling_home(w: &DynamicWorld, unit: &mut EnemyUnit) -> (i32, u64) {
+    let pos = position(Some(w), unit);
+    let generation = w.tiles.get(&pos).map_or(0, |t| t.generation);
+    let Some(link) = unit.tether.as_mut() else {
+        return (pos, generation);
+    };
+    if link.flight.is_none() {
+        link.flight = Some(super::cargo::Flight::new(
+            unit.id,
+            *w.game_state.simulation_time.read(),
+        ));
+    }
+    (pos, *link.generation.get_or_insert(generation))
+}
+
+/// After a native read the drone has no transient death flag. Its
+/// original loader still waits for it until impact or despawn.
+pub(crate) fn returning(w: &DynamicWorld, t: &DynamicTile) -> bool {
+    w.descending_controller(t.stored_amount).is_some_and(|u| {
+        u.unit_type == 62 && u.team == t.team && u.tether.as_deref().is_some_and(|b| b.matches(t))
+    })
+}
+
 pub(crate) fn announce(out: &dyn FrameEmit, position: i32, id: i32) {
     if let Ok(frame) = encode_unit_tether_block_spawned_frame(position, id) {
         out.broadcast(frame);
@@ -119,21 +144,40 @@ pub(crate) fn prune(w: &DynamicWorld, out: &dyn FrameEmit) -> bool {
         {
             continue;
         }
-        if w.enemies
-            .remove_if(&id, |_, u| {
-                u.unit_type == kind
-                    && u.tether
-                        .as_ref()
-                        .is_some_and(|b| b.position == position && b.generation == generation)
-            })
-            .is_some()
-        {
-            w.unregister_unit_group(id);
-            if let Ok(frame) = encode_unit_despawn_frame_legacy(id) {
-                out.broadcast(frame);
-            }
-            changed = true;
-        }
+        changed |= retire(w, out, id, kind, position, generation);
     }
     changed
+}
+
+pub(super) fn leave_carrier(w: &DynamicWorld, out: &dyn FrameEmit, u: &EnemyUnit) -> bool {
+    let Some(link) = u.tether.as_deref() else {
+        return false;
+    };
+    retire(w, out, u.id, u.unit_type, link.position, link.generation)
+}
+
+fn retire(
+    w: &DynamicWorld,
+    out: &dyn FrameEmit,
+    id: i32,
+    kind: i16,
+    position: i32,
+    generation: Option<u64>,
+) -> bool {
+    if w.enemies
+        .remove_if(&id, |_, u| {
+            u.unit_type == kind
+                && u.tether
+                    .as_ref()
+                    .is_some_and(|b| b.position == position && b.generation == generation)
+        })
+        .is_some()
+    {
+        w.unregister_unit_group(id);
+        if let Ok(frame) = encode_unit_despawn_frame_legacy(id) {
+            out.broadcast(frame);
+        }
+        return true;
+    }
+    false
 }

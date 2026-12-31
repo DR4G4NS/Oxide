@@ -10,7 +10,7 @@ use crate::{
     network::{
         economy::{
             apply_move_in, inventory_add, inventory_count, inventory_remove, inventory_total,
-            move_out_payload, stored_liquid_amount,
+            move_out_payload, payload::flight::LineTurn, stored_liquid_amount,
         },
         outbound::FrameEmit,
         world::{CarriedPayload, DynamicTile, DynamicWorld},
@@ -223,14 +223,14 @@ pub(crate) fn advance(
     let mut keys: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|b| matches!(b.block, 408 | 409))
         .map(|t| t.identity())
         .collect();
     keys.sort_unstable_by_key(|k| (k.generation, k.position));
-    let now = *world.game_state.simulation_time.read();
     let mut changed = false;
     for key in keys {
-        let Some(mut t) = world
+        let Some(t) = world
             .tiles
             .get(&key.position)
             .filter(|t| t.identity() == key && matches!(t.block, 408 | 409))
@@ -238,56 +238,90 @@ pub(crate) fn advance(
         else {
             continue;
         };
-        if t.payload.is_none() && t.inventory.is_empty() && t.output_liquid_amount == 0. {
-            continue;
+        let energy = power.get(&t.position).copied().unwrap_or_default();
+        changed |= update(world, out, t, dt, energy);
+    }
+    changed
+}
+
+pub(super) fn update(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    mut t: DynamicTile,
+    dt: f32,
+    energy: f32,
+) -> bool {
+    let mut changed = false;
+    let key = t.identity();
+    let now = *world.game_state.simulation_time.read();
+    let idle = t.payload.is_none() && t.inventory.is_empty() && t.output_liquid_amount == 0.;
+    if idle && (t.block != 409 || t.liquid_amount <= 0.0001) {
+        return false;
+    }
+    let spec = payload(t.block).unwrap();
+    let supply = energy.clamp(0., 1.);
+    let efficiency = if t.enabled && t.payload.is_some() {
+        supply
+    } else {
+        0.
+    };
+    let delta = dt * t.modifiers.time_scale;
+    let clock = Clock {
+        now,
+        work: delta * efficiency,
+        efficiency,
+        power: supply,
+    };
+    let pending = LineTurn::slider(world, out, &mut t, dt);
+    let leaving = should_export(&t);
+    t.output_liquid_amount = 0.;
+    if !leaving && apply_move_in(&mut t, delta) {
+        clock.process(world, &mut t, spec);
+    }
+    let mut state = Motion::get(&t);
+    state.sample = Some(efficiency);
+    if t.block == 409 {
+        // Unload and offer the new liquid on the same update. Remaining
+        // liquid keeps flowing after the container leaves the building.
+        let liquid = t.stored_liquid;
+        if liquid >= 0 && t.liquid_amount > 0.0001 {
+            let neighbors = router::neighbors(world, &t);
+            let transferred = crate::network::economy::crafting::dump_liquid(
+                world,
+                &mut t,
+                usize::from(state.dump_cursor),
+                &neighbors,
+                liquid,
+            );
+            if idle && !transferred {
+                return false;
+            }
         }
-        let spec = payload(t.block).unwrap();
-        let supply = power.get(&t.position).copied().unwrap_or(0.).clamp(0., 1.);
-        let efficiency = if t.enabled && t.payload.is_some() {
-            supply
-        } else {
-            0.
-        };
-        let delta = dt * t.modifiers.time_scale;
-        let clock = Clock {
-            now,
-            work: delta * efficiency,
-            efficiency,
-            power: supply,
-        };
-        super::payload_production::update_storage_payload(&mut t);
-        let leaving = should_export(&t);
-        t.output_liquid_amount = 0.;
-        if !leaving && apply_move_in(&mut t, delta) {
-            clock.process(world, &mut t, spec);
-        }
-        let mut state = Motion::get(&t);
-        state.sample = Some(efficiency);
-        if t.block == 409 {
-            state.dump_clock += delta * spec.offload_speed as f32;
-            let attempts = state.dump_clock as usize;
-            state.dump_clock %= 1.;
-            router::dump(world, &mut t, &mut state.dump_cursor, attempts);
-        }
-        if let Some(mut live) = world
-            .tiles
-            .get_mut(&key.position)
-            .filter(|q| q.identity() == key && q.team == t.team && q.block == t.block)
-        {
-            live.payload = t.payload;
-            live.payload_rotation = t.payload_rotation;
-            live.production_progress = t.production_progress;
-            live.output_liquid_amount = t.output_liquid_amount;
-            live.inventory = t.inventory;
-            live.liquid_inventory = t.liquid_inventory;
-            live.stored_liquid = t.stored_liquid;
-            live.liquid_amount = t.liquid_amount;
-            state.store(&mut live);
-            changed = true;
-        }
-        if leaving {
-            move_out_payload(world, out, key.position, delta);
-        }
+        state.dump_clock += delta * spec.offload_speed as f32;
+        let attempts = state.dump_clock as usize;
+        state.dump_clock %= 1.;
+        router::dump(world, &mut t, &mut state.dump_cursor, attempts);
+    }
+    if let Some(mut live) = world
+        .tiles
+        .get_mut(&key.position)
+        .filter(|q| q.identity() == key && q.team == t.team && q.block == t.block)
+    {
+        live.payload = t.payload;
+        live.payload_rotation = t.payload_rotation;
+        live.production_progress = t.production_progress;
+        live.output_liquid_amount = t.output_liquid_amount;
+        live.inventory = t.inventory;
+        live.liquid_inventory = t.liquid_inventory;
+        live.stored_liquid = t.stored_liquid;
+        live.liquid_amount = t.liquid_amount;
+        state.store(&mut live);
+        drop(live);
+        pending.commit(world, out);
+        changed = true;
+    }
+    if leaving {
+        move_out_payload(world, out, key.position, delta);
     }
     changed
 }

@@ -4,35 +4,51 @@
 use crate::network::units::*;
 use crate::network::world::*;
 
-use crate::network::units::unit_orders::order_target_building_exists;
-use crate::state::game_state::GameMode;
+use crate::network::units::unit_orders::{order_target_building_exists, order_target_unit};
 
 pub(crate) use crate::game::unit_types::unit_player_controllable;
+
+/// A wave builder uses FlyingAI unless its team is working on an
+/// autonomous base or assigned to the RTS controller.
+pub(crate) fn builder_uses_wave_ai(world: &DynamicWorld, team: u8) -> bool {
+    let rules = world.wave_rules.read();
+    let own = rules.team_rule(team);
+    rules.waves_enabled
+        && team == rules.wave_team
+        && !own.rts_ai
+        && !(rules.is_ai_team(team) && own.prebuild_ai)
+}
 
 /// Whether vanilla `UnitType.controller` creates CommandAI for this unit.
 /// In PvP no team is an AI team; in wave/attack/sandbox modes only the rules'
 /// default team is player-commandable unless the AI team has `rtsAi` enabled
 /// (UnitType.java:281). The `None` fallback is used only by deterministic
 /// codec fixtures, whose allied units are team 1.
-pub(crate) fn unit_uses_command_ai(world: Option<&DynamicWorld>, unit: &EnemyUnit) -> bool {
+pub(super) fn creates_command_ai(world: Option<&DynamicWorld>, unit: &EnemyUnit) -> bool {
     if !crate::game::unit_types::unit_stats(unit.unit_type).is_some_and(|stats| stats.command_ai) {
         return false;
     }
     world.map_or(unit.team == 1, |world| {
-        let mode = *world.game_state.mode.read();
-        if mode == GameMode::Pvp {
-            return true;
-        }
         let rules = world.wave_rules.read();
-        let pvp = rules.pvp;
         // Official Team.isAI: waves/attack/campaign, not defaultTeam, not PvP.
-        if rules.team_is_ai(unit.team, mode, pvp) {
+        if rules.is_ai_team(unit.team) {
             // Core ships use their own BuilderAI provider even on an RTS team.
             return rules.team_rule(unit.team).rts_ai
-                && !crate::network::economy::unit_spawned_by_core(unit.unit_type);
+                && !crate::network::economy::is_core_ship_type(unit.unit_type);
         }
         true
     })
+}
+
+/// TypeIO can install a CommandAI on a unit whose type would now
+/// select a wave controller. Keep its command, even if idle, until the
+/// controller is reset. Untagged bodies still use the type provider.
+pub(crate) fn unit_uses_command_ai(world: Option<&DynamicWorld>, unit: &EnemyUnit) -> bool {
+    match unit.authority {
+        UnitAuthority::Command => true,
+        UnitAuthority::DefaultAi => creates_command_ai(world, unit),
+        UnitAuthority::Logic { .. } | UnitAuthority::Player { .. } => false,
+    }
 }
 
 pub(crate) fn controlling_player_for_unit(world: &DynamicWorld, unit_id: i32) -> Option<i32> {
@@ -43,6 +59,9 @@ pub(crate) fn controlling_session_for_unit(
     world: &DynamicWorld,
     unit_id: i32,
 ) -> Option<SessionPlayer> {
+    if world.player_sessions.is_empty() {
+        return None;
+    }
     world.player_sessions.iter().find_map(|session| {
         (session.controlled_unit.standard_id() == Some(unit_id)).then(|| session.value().clone())
     })
@@ -56,6 +75,9 @@ pub(crate) fn controlling_session_for_building(
     world: &DynamicWorld,
     position: i32,
 ) -> Option<SessionPlayer> {
+    if world.player_sessions.is_empty() {
+        return None;
+    }
     world.player_sessions.iter().find_map(|session| {
         (session.controlled_unit.building_position() == Some(position))
             .then(|| session.value().clone())
@@ -75,15 +97,22 @@ pub(crate) fn write_unit_controller_sync(
     world: Option<&DynamicWorld>,
     unit: &EnemyUnit,
 ) -> std::io::Result<()> {
+    let owner = world.and_then(|world| crate::network::units::unit_possessed_by(world, unit.id));
+    write_controller_for(output, world, unit, owner)
+}
+
+pub(crate) fn write_controller_for(
+    output: &mut Vec<u8>,
+    world: Option<&DynamicWorld>,
+    unit: &EnemyUnit,
+    owner: Option<i32>,
+) -> std::io::Result<()> {
     use crate::network::codec::Writes;
 
-    if let Some(player_id) = world
-        .and_then(|world| crate::network::units::unit_possessed_by(world, unit.id))
-        .or(match unit.authority {
-            crate::network::world::UnitAuthority::Player { player_id } => Some(player_id),
-            _ => None,
-        })
-    {
+    if let Some(player_id) = owner.or(match unit.authority {
+        crate::network::world::UnitAuthority::Player { player_id } => Some(player_id),
+        _ => None,
+    }) {
         output.write_b(0)?;
         output.write_i(player_id)?;
         return Ok(());
@@ -93,11 +122,7 @@ pub(crate) fn write_unit_controller_sync(
         output.write_i(processor_pos)?;
         return Ok(());
     }
-    if !matches!(
-        unit.authority,
-        crate::network::world::UnitAuthority::Command
-    ) && !unit_uses_command_ai(world, unit)
-    {
+    if !unit_uses_command_ai(world, unit) {
         // TypeIO identifies AssemblerAI explicitly so a restored drone
         // accepts its perimeter assignment on the first building update.
         output.write_b(if unit.unit_type == 63 { 5 } else { 2 })?;
@@ -110,7 +135,7 @@ pub(crate) fn write_unit_controller_sync(
     // TypeIO.writeController: attackTarget and targetPos are independent flags.
     let has_attack = order
         .as_ref()
-        .is_some_and(|order| matches!(order.target_kind, 1 | 2) && order.target_id >= 0);
+        .is_some_and(|order| order.rts_kind() && order.target_kind != 0 && order.target_id >= 0);
     let has_pos = order
         .as_ref()
         .is_some_and(|order| order.target_x.is_some() && order.target_y.is_some());
@@ -126,13 +151,15 @@ pub(crate) fn write_unit_controller_sync(
     if has_attack {
         let order = order.as_ref().unwrap();
         // TypeIO: 1 = Building, 0 = Unit.
-        output.write_b(u8::from(order.target_kind == 1))?;
+        output.write_b(u8::from(order.target_kind != 2))?;
         output.write_i(order.target_id)?;
     }
-    // TypeIO: null command is -1 on the wire; read maps that to moveCommand.
-    let command_byte = order
-        .as_ref()
-        .map_or(-1, |order| i8::try_from(order.command).unwrap_or(-1));
+    // CommandAI.init selects the type default even with no queued target.
+    // An explicitly invalid legacy command retains the signed null sentinel.
+    let command_byte = order.as_ref().map_or_else(
+        || crate::network::economy::default_unit_command(unit.unit_type) as i8,
+        |order| i8::try_from(order.command).unwrap_or(-1),
+    );
     output.write_b(command_byte as u8)?;
 
     let queue = order
@@ -141,7 +168,7 @@ pub(crate) fn write_unit_controller_sync(
     output.write_b(u8::try_from(queue.len()).unwrap_or(u8::MAX))?;
     for target in queue.iter().take(u8::MAX as usize) {
         match target.kind {
-            1 => {
+            1 | UnitOrderTarget::RETIRED_BUILDING => {
                 output.write_b(0)?; // Building
                 output.write_i(target.id)?;
             }
@@ -174,17 +201,24 @@ pub(crate) fn write_unit_controller_sync(
 #[derive(Clone, Debug)]
 pub(crate) struct ControllerSnapshot {
     pub tag: u8,
-    pub explicit_command: bool,
     pub authority: crate::network::world::UnitAuthority,
     pub order: Option<crate::network::world::UnitOrder>,
 }
 
-/// Exact desktop 158.1 `TypeIO.readController`. Missing buildings/units in
-/// the queue are dropped; a missing attack unit id is kept for `afterRead`.
-/// Unknown/negative command ids become move (0). Tag 2 is generic AI.
+/// Decode without a temporary registry (live IDs).
 pub(crate) fn read_unit_controller(
     input: &mut impl crate::network::codec::Reads,
     unit_id: i32,
+) -> std::io::Result<ControllerSnapshot> {
+    read_saved_controller(input, unit_id, &Default::default())
+}
+
+/// TypeIO.readController uses signed command bytes and unsigned stances.
+/// A missing command falls back to move. Stop is an action, not a bit.
+pub(crate) fn read_saved_controller(
+    input: &mut impl crate::network::codec::Reads,
+    unit_id: i32,
+    ids: &crate::engine::world_stream::entity_content::EntityContent,
 ) -> std::io::Result<ControllerSnapshot> {
     use crate::network::codec::Reads;
     use crate::network::world::{UnitAuthority, UnitOrder, UnitOrderTarget};
@@ -195,7 +229,6 @@ pub(crate) fn read_unit_controller(
             let player_id = input.read_i()?;
             Ok(ControllerSnapshot {
                 tag,
-                explicit_command: false,
                 authority: UnitAuthority::Player { player_id },
                 order: None,
             })
@@ -204,7 +237,6 @@ pub(crate) fn read_unit_controller(
             let _ = input.read_i()?;
             Ok(ControllerSnapshot {
                 tag,
-                explicit_command: false,
                 authority: UnitAuthority::DefaultAi,
                 order: None,
             })
@@ -213,7 +245,6 @@ pub(crate) fn read_unit_controller(
             let processor_pos = input.read_i()?;
             Ok(ControllerSnapshot {
                 tag,
-                explicit_command: false,
                 authority: UnitAuthority::Logic {
                     processor_pos,
                     remaining_ticks: 600.0,
@@ -224,7 +255,6 @@ pub(crate) fn read_unit_controller(
         }
         5 => Ok(ControllerSnapshot {
             tag,
-            explicit_command: false,
             authority: UnitAuthority::DefaultAi,
             order: None,
         }),
@@ -241,19 +271,13 @@ pub(crate) fn read_unit_controller(
                 let entity_type = input.read_b()?;
                 target_id = input.read_i()?;
                 target_kind = if entity_type == 1 { 1 } else { 2 };
-            }
-            let mut explicit_command = false;
-            let command = if matches!(tag, 6..=9) {
-                // TypeIO.read.b() is signed; null (-1) and unknown ids
-                // become UnitCommand.moveCommand (id 0). Vanilla 158.1
-                // registers 10 unit commands (0..=9).
-                let id = input.read_b()? as i8;
-                if (0..10).contains(&id) {
-                    explicit_command = true;
-                    id as u8
-                } else {
-                    0
+                if target_kind == 2 {
+                    target_id = ids.actor(target_id);
                 }
+            }
+            let command = if matches!(tag, 6..=9) {
+                ids.content(16, i16::from(input.read_b()? as i8))
+                    .unwrap_or(0) as u8
             } else {
                 0
             };
@@ -272,7 +296,7 @@ pub(crate) fn read_unit_controller(
                             });
                         }
                         1 => {
-                            let id = input.read_i()?;
+                            let id = ids.actor(input.read_i()?);
                             queue.push(UnitOrderTarget {
                                 kind: 2,
                                 id,
@@ -295,23 +319,20 @@ pub(crate) fn read_unit_controller(
                 }
             }
             let mut stances = 0u32;
-            if tag == 8 {
-                let stance = input.read_b()?;
-                if stance < 30 {
-                    stances |= 1 << stance;
-                }
-            } else if tag == 9 {
-                let count = input.read_b()? as usize;
-                for _ in 0..count {
-                    let stance = input.read_b()?;
-                    if stance < 30 {
-                        stances |= 1 << stance;
-                    }
+            let count = match tag {
+                8 => 1,
+                9 => input.read_b()?,
+                _ => 0,
+            };
+            for _ in 0..count {
+                let raw = input.read_b()?;
+                if crate::game::content::valid_content_id(17, i16::from(raw)) {
+                    let stance = ids.content(17, i16::from(raw)).unwrap_or(0);
+                    stances = crate::game::unit_types::enable_stance(stances, stance as u8);
                 }
             }
             Ok(ControllerSnapshot {
                 tag,
-                explicit_command,
                 authority: UnitAuthority::Command,
                 order: Some(UnitOrder {
                     unit_id,
@@ -329,7 +350,6 @@ pub(crate) fn read_unit_controller(
         }
         _ => Ok(ControllerSnapshot {
             tag,
-            explicit_command: false,
             authority: UnitAuthority::DefaultAi,
             order: None,
         }),
@@ -367,10 +387,7 @@ pub(crate) fn apply_controller_snapshot(
     if let Some(mut order) = snapshot.order {
         order.queue.retain(|target| match target.kind {
             1 => order_target_building_exists(world, target.id),
-            2 => world
-                .enemies
-                .get(&target.id)
-                .is_some_and(|unit| unit.health > 0.0),
+            2 => order_target_unit(world, target.id).is_some(),
             _ => true,
         });
         world.unit_orders.insert(unit_id, order);
@@ -405,10 +422,7 @@ pub(crate) fn finalize_controller_after_load(world: &DynamicWorld, unit_id: i32)
     });
     let resolved = attack.is_none_or(|(target_kind, target_id)| match target_kind {
         1 => order_target_building_exists(world, target_id),
-        2 => world
-            .enemies
-            .get(&target_id)
-            .is_some_and(|unit| unit.health > 0.0),
+        2 => order_target_unit(world, target_id).is_some(),
         _ => true,
     });
     let Some(mut order) = world.unit_orders.get_mut(&unit_id) else {
@@ -446,7 +460,7 @@ pub(crate) fn roundtrip_controller_save(world: &DynamicWorld, unit_id: i32) -> s
 /// destruction dereferences `item()` unconditionally even when amount is zero.
 /// Never serialize a null content ID for a unit stack.
 pub(crate) fn valid_item_stack(item: i16, amount: i32) -> (i16, i32) {
-    if (0..22).contains(&item) && amount > 0 {
+    if (0..22).contains(&item) && amount >= 0 {
         (item, amount)
     } else {
         (0, 0)
@@ -467,16 +481,6 @@ pub(crate) fn unit_save_revision(entity_class: u8) -> i16 {
         49 => 0,                  // TargetDummyUnit
         43 | 45 | 46 => 2,        // TankUnit, ElevationMoveUnit, CrawlUnit
         _ => 9,
-    }
-}
-
-/// Rust stores ticks remaining. Java TimedKillComp stores elapsed time.
-/// An unset timer in an old checkpoint represents a freshly spawned unit.
-pub(crate) fn missile_age(unit: &EnemyUnit, lifetime: f32) -> f32 {
-    if unit.missile_time > 0.0 {
-        (lifetime - unit.missile_time).clamp(0.0, lifetime)
-    } else {
-        0.0
     }
 }
 

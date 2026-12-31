@@ -71,6 +71,9 @@ pub struct SessionPlayer {
     pub name: String,
     pub color: i32,
     pub last_snapshot: i32,
+    /// Most recent accepted view in world units. Private to the connection
+    /// and privileged logic, absent from the player sync body.
+    pub viewport: [f32; 4],
     pub x: f32,
     pub y: f32,
     pub mouse_x: f32,
@@ -95,8 +98,8 @@ pub struct SessionPlayer {
 
     pub carried_item: i16,
     pub carried_amount: i32,
-    /// Latest ClientPlanSnapshot group id (-1 = none) and its raw plan bytes
-    /// (forwarded verbatim to other clients as ClientPlanSnapshotReceived).
+    /// Legacy session fields retained for callers constructing this type.
+    /// The live preview window stays with the player across unit changes.
     pub preview_plan_group: i32,
     pub preview_plans: Vec<u8>,
     pub selection: PlayerSelection,
@@ -236,8 +239,8 @@ pub struct DynamicTile {
     pub duct_rec_dir: u8,
     /// Logic turret control (`control shoot x y shoot` / `shootp`):
     /// `(aim_x, aim_y, shooting, target_unit_id)` in world units;
-    /// `target_unit_id` is -1 for point aims. `None` = automatic targeting
-    /// (official ControlI state on TurretBuild; audit H18).
+    /// A new command stores the sampled point with target_unit_id -1.
+    /// Older saves may still name a live unit. None returns control to AI.
     #[serde(default)]
     pub logic_control: Option<(f32, f32, f32, i32)>,
     #[serde(default)]
@@ -283,7 +286,17 @@ impl DynamicTile {
     /// A carried building keeps the last consumer sample while in flight.
     /// World placement restores the live network as its source of power.
     pub(crate) fn into_world_tile(mut self) -> Self {
-        self.modifiers.carried = None;
+        if let Some(held) = self.modifiers.carried.take() {
+            if held.released && matches!(self.block, 377..=383 | 386..=392) {
+                if let Some(CarriedPayload::Unit(unit)) = self.payload.as_deref_mut() {
+                    unit.mark_live_output();
+                }
+            }
+            self.modifiers.read_efficiency(self.block, held.efficiency);
+            if crate::game::content::block_stats(self.block).unbuffered_consumer {
+                self.modifiers.power_ready = Some(held.power_ready);
+            }
+        }
         self
     }
 
@@ -424,6 +437,11 @@ pub struct PersistedWorld {
     /// Older checkpoints shared the elapsed clock.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) timer_time: Option<f64>,
+    /// Absolute interval time when a map switch leaves the process clock
+    /// ahead of the current round. Older readers ignore this extension
+    /// and keep their original single-clock behaviour on those saves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) carried_timer_time: Option<f64>,
     /// Global logic flags (setflag/getflag), persisted for save/load parity.
     /// Revision 12; absent in older saves.
     #[serde(default)]
@@ -442,6 +460,35 @@ pub struct PersistedWorld {
     pub(crate) fires: Vec<(i32, crate::network::buildings::puddles::FireState)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) weather: Option<crate::state::weather::WeatherState>,
+    /// Standalone fresh terrain. Native saves and campaign archives
+    /// already carry materialized floors, overlays and obstacles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) terrain_seed: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) map_start: Option<crate::state::game_state::MapStart>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) driver_bolts: Vec<crate::network::combat::bolts::Saved>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) launches: Vec<crate::state::launch::Flight>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) entity_groups: Option<crate::state::strategy::sync::SavedGroups>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) pending_cap_deaths: Vec<i32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) falls: Vec<crate::state::destruction::Fall>,
+    /// Weapon timers and queued callbacks only live in Oxide checkpoints.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) combat: Option<crate::network::combat::checkpoint::Saved>,
+    /// GlobalVars.rand words. Earlier checkpoints have no shared stream.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) logic_random: Option<(i64, i64)>,
+    /// Additive in revision 15. Only an explicit campaign launch selects
+    /// a sector to resume after restart.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::state::campaign::Campaign::empty"
+    )]
+    pub(crate) campaign: crate::state::campaign::Campaign,
     /// Live Rules JSON (ASTRA R02, revision 15). Map + Gamemode + setrule /
     /// operator overrides as the client would see them. Empty in older saves:
     /// those keep the map-derived `WaveRules`.
@@ -462,6 +509,28 @@ pub struct PersistedWorld {
 pub(crate) struct TerrainEdits {
     pub floors: Vec<(i32, i16)>,
     pub overlays: Vec<(i32, i16)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub data: Vec<(i32, [u8; 6])>,
+    /// Only a JSON continuation preserves WaveSpawner's live unordered
+    /// list. A native map load scans the saved overlay layer in row order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spawn_order: Vec<(i16, i16)>,
+    /// Types observed during block changes, including floors that have
+    /// since disappeared. A floor-only edit can leave an explicit zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indexed_metals: Option<u8>,
+    /// The active building index after placement, removal or capture.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub site_order: Vec<crate::network::units::nearby::sites::checkpoint::Layout>,
+    /// Active slot order, sleeping IDs and the previous idle time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub building_order: Option<crate::state::physics::BuildingOrder>,
+    /// Surviving power graph members in summation order, including cable edits.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub power_order: Vec<i32>,
+    /// Ordered heat contacts and shared snapshots of upstream conductors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heat: Option<crate::network::economy::heat::contacts::Snapshot>,
 }
 
 /// Identity and configuration actually sent to a joining player. Health,
@@ -527,13 +596,48 @@ impl TerrainEdits {
             layer.sort_unstable_by_key(|entry| entry.0);
             layer
         };
+        let mut data: Vec<_> = state
+            .extras
+            .terrain_data
+            .iter()
+            .map(|entry| (*entry.key(), *entry))
+            .collect();
+        data.sort_unstable_by_key(|entry| entry.0);
         Self {
+            data,
+            spawn_order: Vec::new(),
+            indexed_metals: None,
+            site_order: Vec::new(),
+            power_order: Vec::new(),
+            building_order: None,
+            heat: None,
             floors: sorted_layer(&state.extras.floor_overrides),
             overlays: sorted_layer(&state.extras.overlay_overrides),
         }
     }
+    pub(crate) fn base_data(world: &DynamicWorld, index: usize) -> [u8; 6] {
+        world
+            .tile_extras
+            .binary_search_by_key(&index, |e| e.0)
+            .map(|i| world.tile_extras[i].1)
+            .unwrap_or_default()
+    }
+    pub(crate) fn data_at(&self, world: &DynamicWorld, pos: i32, index: usize) -> [u8; 6] {
+        self.data
+            .binary_search_by_key(&pos, |e| e.0)
+            .map(|i| self.data[i].1)
+            .unwrap_or_else(|_| Self::base_data(world, index))
+    }
     fn empty(&self) -> bool {
-        self.floors.is_empty() && self.overlays.is_empty()
+        self.floors.is_empty()
+            && self.overlays.is_empty()
+            && self.data.is_empty()
+            && self.spawn_order.is_empty()
+            && self.indexed_metals.is_none()
+            && self.site_order.is_empty()
+            && self.power_order.is_empty()
+            && self.building_order.is_none()
+            && self.heat.is_none()
     }
 }
 
@@ -654,13 +758,25 @@ pub struct UnitOrderTarget {
     pub y: f32,
 }
 
+impl UnitOrderTarget {
+    /// Retain a demolished building's tile for wire/save output. A
+    /// replacement at the same position must never satisfy this lock.
+    pub(crate) const RETIRED_BUILDING: u8 = 3;
+}
+
+impl UnitOrder {
+    pub(crate) fn rts_kind(&self) -> bool {
+        matches!(self.target_kind, 0..=2 | UnitOrderTarget::RETIRED_BUILDING)
+    }
+}
+
 /// P0-01: the single authoritative answer to "who controls this unit".
 ///
 /// `UnitOrder` keeps describing WHAT the unit was told to do (command,
 /// target, queue, stances) and must never be used on its own to decide
 /// control ownership — the official split is `Unit.controller` (who)
 /// versus `CommandAI.hasCommand()` (what; 158.1: `targetPos != null`, see
-/// [`crate::network::units::unit_order_has_active_rts_target`]). The mere
+/// [`crate::network::units::unit_has_active_rts_command`]). The mere
 /// existence of a `UnitOrder` therefore never implies an active RTS
 /// command: factory and wave spawns carry default orders without targets.
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
@@ -703,11 +819,37 @@ pub(crate) const fn initial_core_health() -> f32 {
     6000.0
 }
 
-#[derive(serde::Deserialize)]
-#[serde(untagged)]
 pub(crate) enum PersistedWorldCompat {
     Current(Box<PersistedWorld>),
     Legacy(Vec<DynamicTile>),
+}
+
+// Dispatch on the outer JSON container. Buffering the complete world via
+// serde(untagged) drops serde_json's integer-key conversion for nested
+// maps such as the sector's per-item freight history.
+impl<'de> serde::Deserialize<'de> for PersistedWorldCompat {
+    fn deserialize<D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        use serde::de::{value, Deserialize, MapAccess, SeqAccess, Visitor};
+
+        struct WorldReader;
+        impl<'de> Visitor<'de> for WorldReader {
+            type Value = PersistedWorldCompat;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a saved world or a legacy tile array")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, fields: A) -> Result<Self::Value, A::Error> {
+                Box::deserialize(value::MapAccessDeserializer::new(fields))
+                    .map(PersistedWorldCompat::Current)
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, tiles: A) -> Result<Self::Value, A::Error> {
+                Vec::deserialize(value::SeqAccessDeserializer::new(tiles))
+                    .map(PersistedWorldCompat::Legacy)
+            }
+        }
+
+        input.deserialize_any(WorldReader)
+    }
 }
 
 pub struct LoadedWorld {
@@ -738,6 +880,16 @@ pub struct LoadedWorld {
     pub(crate) puddles: Vec<PersistedPuddle>,
     pub(crate) fires: Vec<(i32, crate::network::buildings::puddles::FireState)>,
     pub(crate) weather: Option<crate::state::weather::WeatherState>,
+    pub(crate) driver_bolts: Vec<crate::network::combat::bolts::Saved>,
+    pub(crate) pending_cap_deaths: Vec<i32>,
+    pub(crate) falls: Vec<crate::state::destruction::Fall>,
+    pub(crate) launches: Vec<crate::state::launch::Flight>,
+    pub(crate) entity_groups: Option<crate::state::strategy::sync::SavedGroups>,
+    pub(crate) combat: Option<crate::network::combat::checkpoint::Saved>,
+    pub(crate) logic_random: Option<(i64, i64)>,
+    pub(crate) terrain_seed: Option<i64>,
+    pub(crate) map_start: Option<crate::state::game_state::MapStart>,
+    pub(crate) campaign: crate::state::campaign::Campaign,
     /// Live Rules JSON (revision 15; empty for v<=14).
     pub(crate) rules_json: String,
     pub(crate) static_fog: Option<crate::game::fog::Fog>,
@@ -768,16 +920,15 @@ pub struct DynamicWorld {
     pub(crate) base_buildings: DashMap<i32, BaseBuildingState>,
     pub(crate) floors: Vec<i16>,
     pub(crate) overlays: Vec<i16>,
-    /// Wave spawn points for the CURRENT mode. Runtime mode switches
-    /// rewrite this (Attack adds wave-team cores, leaving Attack drops
-    /// them), so it lives behind a lock instead of being fixed at host time.
+    /// WaveSpawner.getSpawns in iteration order. This holds only the
+    /// spawn overlays. A wave visits the current attack cores separately.
     pub(crate) enemy_spawns: parking_lot::RwLock<Vec<(i16, i16)>>,
     pub(crate) enemies: DashMap<i32, EnemyUnit>,
     /// Insertion order of live units, mirroring `Groups.unit` (desktop 158.1
     /// `EntityGroup` backing `Seq(ordered=false)`): add appends, remove is
     /// swap-remove. `ubind @UnitType` rebuilds `TeamData.unitCache` by
     /// iterating this sequence — not by unit id.
-    pub(crate) unit_group_order: parking_lot::Mutex<Vec<i32>>,
+    pub(crate) unit_group_order: parking_lot::Mutex<crate::state::physics::UnitGroup>,
     /// Decision timers, incoming damage and per-unit command memory.
     pub(crate) strategy: crate::state::strategy::Strategy,
     pub(crate) players: DashMap<i32, PlayerCombatState>,
@@ -786,7 +937,7 @@ pub struct DynamicWorld {
     pub(crate) building_commands: DashMap<i32, BuildingCommand>,
     pub(crate) unit_orders: DashMap<i32, UnitOrder>,
     pub(crate) next_player_unit_id: AtomicI32,
-    pub(crate) next_enemy_id: AtomicI32,
+    pub(crate) next_enemy_id: Arc<AtomicI32>,
     pub(crate) projectiles: DashMap<i32, Projectile>,
     /// Scheduled shots which have not yet become live projectiles.
     pub(crate) pending_projectiles: DashMap<i32, PendingProjectile>,
@@ -824,18 +975,12 @@ pub struct DynamicWorld {
     pub(crate) team_build_plans: parking_lot::RwLock<crate::engine::typeio::TeamBlocks>,
     /// Global logic flags (setflag/getflag), keyed by name.
     pub logic_flags: DashMap<String, f64>,
-    /// Progress for old base-only records. MSAV buildings use live tiles.
-    pub(crate) base_drill_progress: DashMap<i32, f32>,
-    /// Craft progress (ticks) for prebuilt map item factories.
-    pub(crate) base_factory_progress: DashMap<i32, f32>,
-    /// Reload progress (ticks) for prebuilt map menders.
-    pub(crate) base_mender_progress: DashMap<i32, f32>,
     /// Live logic executors for processor tiles (432-434), keyed by position.
     pub(crate) logic_executors: DashMap<i32, crate::logic::ExecutorState>,
     /// Pending packed DisplayCmd values for logic displays. This mirrors
     /// LogicDisplayBuild.commands; it is transient rendering state and is not
     /// persisted in the world delta.
-    pub(crate) logic_display_commands: DashMap<i32, Vec<u64>>,
+    pub(crate) logic_display_commands: DashMap<i32, crate::network::buildings::logic_io::Display>,
     pub(crate) network_template: Arc<Vec<u8>>,
     pub(crate) persistence_dirty: AtomicBool,
     pub(crate) persistence_lock: parking_lot::Mutex<()>,
@@ -927,7 +1072,10 @@ impl DynamicWorld {
     /// Keep the entity group's update order stable across DashMap shard layouts.
     /// Older saves and detached fixtures may lack registration metadata.
     pub(crate) fn active_unit_ids(&self) -> Vec<i32> {
-        let mut ids = self.unit_group_order.lock().clone();
+        if self.enemies.is_empty() {
+            return Vec::new();
+        }
+        let mut ids = self.unit_group_order.lock().snapshot();
         ids.retain(|id| self.enemies.contains_key(id));
         if ids.len() != self.enemies.len() {
             let known: std::collections::HashSet<_> = ids.iter().copied().collect();
@@ -946,43 +1094,74 @@ impl DynamicWorld {
     /// Append `id` to `Groups.unit` order. No-op if already present (Java
     /// `Unit.add` returns early when `added` is set).
     pub fn register_unit_group(&self, id: i32) {
+        self.try_register_unit(id);
+    }
+
+    pub(crate) fn try_register_unit(&self, id: i32) -> bool {
         let mut order = self.unit_group_order.lock();
-        if !order.contains(&id) {
-            order.push(id);
+        if !order.add(id) {
+            return false;
         }
+        self.strategy
+            .synced
+            .add(crate::state::strategy::sync::Member::Unit(id));
+        true
+    }
+
+    pub(crate) fn next_entity_id(&self) -> i32 {
+        self.strategy.synced.allocate(&self.next_enemy_id)
     }
 
     /// Save13 embeds units without IDs. Assign them after the world entities
     /// and reserve checkpoint IDs before any production can reuse them.
     pub(crate) fn restore_payload_ids(&self) {
-        fn visit(unit: &mut EnemyUnit, allocator: &AtomicI32) {
+        fn visit(
+            cargo: &mut CarriedPayload,
+            ids: &AtomicI32,
+            group: &crate::state::strategy::sync::SyncGroup,
+        ) {
+            let unit = match cargo {
+                CarriedPayload::Unit(unit) => unit,
+                CarriedPayload::Build(build) => {
+                    // A carrier or conveyor can hold a factory with another
+                    // embedded unit. Placement must not expose ID zero.
+                    if let Some(inner) = build.tile.payload.as_deref_mut() {
+                        visit(inner, ids, group);
+                    }
+                    return;
+                }
+            };
             if unit.id <= 0 {
-                unit.id = allocator.fetch_add(1, Ordering::Relaxed);
+                unit.id = group.allocate(ids);
             }
             if let Some(order) = unit.stored_order.as_deref_mut() {
                 order.unit_id = unit.id;
             }
             for payload in &mut unit.payloads {
-                if let CarriedPayload::Unit(child) = payload {
-                    visit(child, allocator);
-                }
+                visit(payload, ids, group);
             }
         }
         fn highest(unit: &EnemyUnit) -> i32 {
             unit.payloads
                 .iter()
-                .fold(unit.id, |id, payload| match payload {
-                    CarriedPayload::Unit(child) => id.max(highest(child)),
-                    CarriedPayload::Build(_) => id,
-                })
+                .map(highest_cargo_id)
+                .fold(unit.id, i32::max)
+        }
+        fn highest_cargo_id(payload: &CarriedPayload) -> i32 {
+            match payload {
+                CarriedPayload::Unit(child) => highest(child),
+                CarriedPayload::Build(build) => {
+                    // A gun with no current burst still keeps its identity.
+                    // Reserve it before a different gun queues a delayed shot.
+                    note_building_generation(build.tile.generation);
+                    build.tile.payload.as_deref().map_or(0, highest_cargo_id)
+                }
+            }
         }
         let held = self
             .tiles
             .iter()
-            .filter_map(|tile| match tile.payload.as_deref()? {
-                CarriedPayload::Unit(unit) => Some(highest(unit)),
-                CarriedPayload::Build(_) => None,
-            })
+            .filter_map(|tile| tile.payload.as_deref().map(highest_cargo_id))
             .max()
             .unwrap_or(0);
         let live = self
@@ -994,15 +1173,13 @@ impl DynamicWorld {
         self.next_enemy_id
             .fetch_max(live.max(held).saturating_add(1), Ordering::Relaxed);
         for mut tile in self.tiles.iter_mut() {
-            if let Some(CarriedPayload::Unit(unit)) = tile.payload.as_deref_mut() {
-                visit(unit, &self.next_enemy_id);
+            if let Some(cargo) = tile.payload.as_deref_mut() {
+                visit(cargo, &self.next_enemy_id, &self.strategy.synced);
             }
         }
         for mut unit in self.enemies.iter_mut() {
             for payload in &mut unit.payloads {
-                if let CarriedPayload::Unit(child) = payload {
-                    visit(child, &self.next_enemy_id);
-                }
+                visit(payload, &self.next_enemy_id, &self.strategy.synced);
             }
         }
     }
@@ -1067,21 +1244,39 @@ impl DynamicWorld {
     }
 
     pub(crate) fn clear_unit_runtime(&self, id: i32) {
+        self.clear_unit_controller(id);
+        crate::network::combat::mounts::remove(self, id);
+        self.weapon_aims.remove(&(false, id));
+    }
+
+    /// Killing a flying unit retires its controller before the mounts
+    /// and group slot disappear on impact. Return the building time
+    /// accumulated on the chassis independently of its last controller.
+    pub(crate) fn clear_unit_controller(&self, id: i32) -> f32 {
         self.strategy.units.remove(&id);
         self.game_state.extras.payload_transfers.remove(&id);
-        self.game_state.extras.builders.remove(&id);
+        let builder = self.game_state.extras.builders.remove(&id);
         self.game_state.extras.formation_slots.remove(&id);
         self.game_state.extras.entry_targets.remove(&id);
         self.game_state.extras.path_requests.remove(&id);
-        self.game_state.extras.weapons.remove(&id);
-        self.game_state.extras.logic_controls.remove(&id);
+        self.mono_mining_targets.remove(&id);
+        let logic = self.game_state.extras.logic_controls.remove(&id);
+        // A native descent can still have transferred items on its last
+        // turn. No further transfer can use a retired entity ID.
+        self.game_state.extras.logic_transfer_times.remove(&id);
         self.game_state.extras.ground_contacts.remove(&id);
+        builder
+            .map(|(_, b)| b.credit)
+            .or_else(|| logic.map(|(_, c)| c.build_credit))
+            .unwrap_or_default()
     }
 
     pub(crate) fn release_unit_slot(&self, id: i32) {
         let mut order = self.unit_group_order.lock();
-        if let Some(index) = order.iter().position(|&live| live == id) {
-            order.swap_remove(index);
+        if order.remove(id) {
+            self.strategy
+                .synced
+                .remove(crate::state::strategy::sync::Member::Unit(id));
         }
     }
 
@@ -1181,6 +1376,12 @@ pub type ShutdownReply = tokio::sync::oneshot::Sender<std::io::Result<u64>>;
 /// re-streamed without restarting the server.
 #[derive(Clone)]
 pub struct WorldStore {
+    /// Transport registrations outlive the current map, including /sync.
+    pub(crate) registrations: crate::network::wire::registration::Registrations,
+    pub(crate) snapshots: Arc<crate::network::wire::snapshots::Clock>,
+    /// Swap or archive a sector between complete simulation frames. Nested
+    /// acquisition is needed when the current tick rotates to another map.
+    pub(crate) transition: Arc<parking_lot::ReentrantMutex<()>>,
     pub(crate) current: Arc<parking_lot::RwLock<Arc<DynamicWorld>>>,
     pub(crate) shutdown: Arc<parking_lot::Mutex<Option<ShutdownReply>>>,
 }
@@ -1189,6 +1390,9 @@ impl WorldStore {
     pub fn new(world: DynamicWorld) -> Self {
         Self {
             current: Arc::new(parking_lot::RwLock::new(Arc::new(world))),
+            snapshots: Arc::default(),
+            registrations: Default::default(),
+            transition: Arc::default(),
             shutdown: Arc::default(),
         }
     }
@@ -1201,6 +1405,7 @@ impl WorldStore {
 
     /// Atomically replaces the active world and returns the previous one.
     pub fn swap(&self, world: DynamicWorld) -> Arc<DynamicWorld> {
+        let _boundary = self.transition.lock();
         std::mem::replace(&mut *self.current.write(), Arc::new(world))
     }
 }
@@ -1226,7 +1431,7 @@ pub struct PlayerCombatState {
     pub shield: f32,
     #[serde(default = "no_item")]
     pub status_effect: i16,
-    #[serde(default)]
+    #[serde(default, with = "crate::game::status::duration")]
     pub status_duration: f32,
     /// P0-06: authoritative `StatusEntry` collection. `status_effect` /
     /// `status_duration` remain a derived view of the first entry.
@@ -1255,8 +1460,8 @@ pub struct BaseBuildingState {
     pub team: u8,
     pub health: f32,
     pub occupied: Vec<i32>,
-    /// Item inventory (SOL-001: prebuilt map factories/drills participate in
-    /// production). Not persisted: rebuilt from the map on load.
+    /// Native starting items for a compact map entry. Production and
+    /// checkpointing use the live tile after migration.
     pub inventory: Vec<(i16, i32)>,
 }
 
@@ -1309,7 +1514,11 @@ pub(crate) fn register_team_core(world: &DynamicWorld, team: u8, core: TeamCore)
     drop(entry);
     if let Some(representative) = representative {
         world.cores.insert(team, representative);
-        world.strategy.core_order.register(team);
+        let rules = world.wave_rules.read_recursive();
+        world
+            .strategy
+            .core_order
+            .register(team, rules.waves_enabled.then_some(rules.wave_team));
     }
 }
 
@@ -1401,6 +1610,11 @@ pub(crate) fn core_max_health_for_team(world: &DynamicWorld, team: u8) -> f32 {
 
 /// Snapshot of teams that own at least one registered core, ascending.
 pub(crate) fn registered_core_teams(world: &DynamicWorld) -> Vec<u8> {
+    // Avoid allocating an iteration guard for every empty shard in
+    // legacy worlds and after all of a map's cores have been removed.
+    if world.cores.is_empty() && world.team_core_lists.is_empty() {
+        return Vec::new();
+    }
     let mut teams: Vec<u8> = world
         .team_core_lists
         .iter()
@@ -1442,7 +1656,10 @@ pub struct EnemyUnit {
     pub shield: f32,
     #[serde(default = "no_item")]
     pub status_effect: i16,
-    #[serde(default = "permanent_status_duration")]
+    #[serde(
+        default = "permanent_status_duration",
+        with = "crate::game::status::duration"
+    )]
     pub status_duration: f32,
     /// P0-06: authoritative `StatusEntry` collection (official `Unit.statuses`).
     /// `status_effect`/`status_duration` remain the compatibility view of
@@ -1471,9 +1688,13 @@ pub struct EnemyUnit {
     /// Logic flag (setflag via ucontrol flag; read by radar/sensor).
     #[serde(default)]
     pub flag: f64,
-    /// Carried items (item id, amount) for logic miners (ucontrol mine).
+    /// Unit stack in the existing JSON list format. A zero count can
+    /// retain the last item type. The legacy empty list implies copper.
     #[serde(default)]
     pub items: Vec<(i16, i32)>,
+    /// Native trigger, beam and any weapons suspended during transport.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) restored_activity: Option<Box<crate::network::units::activity::Activity>>,
     /// Mining progress accumulator (ucontrol mine).
     #[serde(default)]
     pub mine_progress: f32,
@@ -1503,17 +1724,22 @@ pub struct EnemyUnit {
     /// ClientSnapshot overwrites it for possessed units; disconnect clears it.
     #[serde(default = "default_update_building")]
     pub update_building: bool,
-    /// TimedKillUnit self-destruct countdown (`TimedKillUnit.time`, seconds).
-    /// Only aged for `entity_class == 39`; the wire mirrors `lifetime`.
+    /// Native elapsed age and lifetime. Fractional age loses precision
+    /// when reconstructed from the countdown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) missile_clock: Option<crate::network::units::timed::MissileClock>,
+    /// Remaining ticks for legacy JSON readers.
     #[serde(default)]
     pub missile_time: f32,
     #[serde(default)]
     pub missile_retarget: f32,
-    #[serde(skip)]
-    pub(crate) missile_target: Option<ProjectileHit>,
+    #[serde(default, skip_serializing_if = "skip_session_lock")]
+    pub(crate) missile_target: Option<crate::state::weapons::Lock>,
     /// Launcher ownership, retained separately from missile control authority.
     #[serde(default)]
     pub missile_shooter: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) missile_intent: Option<MissileIntent>,
     #[serde(default)]
     pub navanax_emp_reload: [f32; 2],
     #[serde(default)]
@@ -1524,6 +1750,10 @@ pub struct EnemyUnit {
     pub missile_source_position: Option<i32>,
     #[serde(default)]
     pub missile_source_generation: Option<u64>,
+    /// The native Unit flag belongs to this body. Units created by logic,
+    /// waves and AI builders can have a core ship type without this flag.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spawned_by_core: bool,
     /// Official `Unit.drownTime` 0..1. Reaches 1 in deep liquid floors.
     #[serde(default)]
     pub drown_progress: f32,
@@ -1533,17 +1763,21 @@ pub struct EnemyUnit {
     pub stored_order: Option<Box<UnitOrder>>,
 }
 
-/// Independent autonomous Navanax plasma mount state. Runtime target/beam
-/// handles are reacquired after loading a checkpoint.
+fn skip_session_lock(lock: &Option<crate::state::weapons::Lock>) -> bool {
+    lock.is_none_or(|l| matches!(l.hit, ProjectileHit::Player(_)))
+}
+
+/// Independent Navanax plasma mounts. JSON carries the current beam ID
+/// and search clock along with the ordered projectile group.
 #[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
 pub struct NavanaxLaserMount {
     pub reload: f32,
     pub rotation: f32,
-    #[serde(skip)]
+    #[serde(default)]
     pub retarget: f32,
-    #[serde(skip)]
-    pub(crate) target: Option<ProjectileHit>,
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "skip_session_lock")]
+    pub(crate) target: Option<crate::state::weapons::Lock>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub beam: Option<i32>,
 }
 
@@ -1595,6 +1829,22 @@ pub struct CarriedBuildPayload {
     pub sync: Vec<u8>,
 }
 
+#[cfg(test)]
+impl CarriedPayload {
+    pub(crate) fn test_wall(team: u8) -> CarriedPayload {
+        CarriedPayload::Build(CarriedBuildPayload {
+            tile: DynamicTile {
+                block: 216,
+                health: 80.,
+                team,
+                ..Default::default()
+            },
+            sync: Vec::new(),
+            version: 0,
+        })
+    }
+}
+
 pub(crate) fn enemy_team() -> u8 {
     2
 }
@@ -1602,30 +1852,49 @@ pub(crate) fn enemy_team() -> u8 {
 pub(crate) use crate::state::weapons::ProjectileHit;
 
 /// A scheduled weapon shot, invisible to collision, interception and replay.
-#[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 pub(crate) struct PendingProjectile {
     pub(crate) remaining_ticks: f32,
     pub(crate) projectile: Projectile,
-    pub(crate) frame: Vec<u8>,
+    pub(crate) angle: f32,
     /// Lateral mount offset, pattern angle offset, velocity scale.
     pub(crate) pattern: [f32; 3],
 }
 
+/// Aim retained by MissileAI when its shooter leaves the active groups.
+/// A removed but living shooter still guides the missile.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug)]
+pub(crate) struct MissileIntent {
+    pub aim: (f32, f32),
+    pub alive: bool,
+}
+
 /// A death round can outlive its missile. Keep the missile's own velocity
 /// separate from the controller guiding secondary missiles.
-#[derive(Clone, Copy, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug)]
 pub(crate) struct MissileOwner {
     pub velocity: (f32, f32),
     pub multiplier: f32,
     pub shooter: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<MissileIntent>,
     pub position: Option<i32>,
     pub generation: Option<u64>,
 }
 
+/// Mutually exclusive Bullet.data variants used by the simulation.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default)]
+pub(crate) enum BulletData {
+    #[default]
+    Empty,
+    Missile(MissileOwner),
+    Driver(crate::network::buildings::driver::Load),
+}
+
 /// Position, velocity and timers for a live bullet, including beam emitters.
-#[derive(Clone, Copy, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug)]
 pub(crate) struct BulletMotion {
-    pub missile_owner: Option<MissileOwner>,
+    pub data: BulletData,
     /// Actual displacement across the last movement update, including drag and movers.
     pub delta: (f32, f32),
     /// A reflected bullet can override the multiplier of its content type.
@@ -1647,7 +1916,7 @@ pub(crate) struct BulletMotion {
     pub helix: Option<(f32, f32, f32)>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 pub(crate) struct Projectile {
     pub(crate) motion: Option<BulletMotion>,
     pub(crate) target_id: i32,
@@ -1678,7 +1947,9 @@ pub(crate) struct Projectile {
     pub(crate) enemy_target_core: bool,
     pub(crate) apply_direct_on_impact: bool,
     pub(crate) armor_multiplier: f32,
+    #[serde(with = "crate::game::status::duration")]
     pub(crate) remaining_ticks: f32,
+    #[serde(with = "crate::game::status::duration")]
     pub(crate) total_ticks: f32,
     pub(crate) source_x: f32,
     pub(crate) source_y: f32,
@@ -1778,10 +2049,21 @@ pub struct PendingConnection {
 
 impl PendingConnection {
     pub(crate) fn disconnect(&self, reason: crate::network::packets::KickReason) -> bool {
+        self.disconnect_after(reason, || {})
+    }
+
+    /// Only the winning request stages its own final notice and tells the
+    /// other peers. No disk access or waiting for socket writes here.
+    pub(crate) fn disconnect_after(
+        &self,
+        reason: crate::network::packets::KickReason,
+        before: impl FnOnce(),
+    ) -> bool {
         self.disconnect.send_if_modified(|value| {
             if value.is_some() {
                 return false;
             }
+            before();
             *value = Some(reason);
             true
         })
@@ -1792,6 +2074,8 @@ impl PendingConnection {
 pub enum RuntimeCommand {
     /// Finish all prior operator commands before the last simulation snapshot.
     Shutdown(ShutdownReply),
+    /// Stop accepting clients and retire confirmed and pending sessions.
+    Stop(tokio::sync::oneshot::Sender<usize>),
     /// Read the active world's slot directory after earlier saves finish.
     ListSaves(tokio::sync::oneshot::Sender<std::io::Result<Vec<String>>>),
     Save(String),
@@ -1799,12 +2083,18 @@ pub enum RuntimeCommand {
     SaveMsav(String),
     LoadMsav(String),
     Load(String),
+    LoadAutosave,
     Kick {
         target: String,
         reason: crate::network::packets::KickReason,
     },
     Say(String),
     GameOver,
+    Waves(Option<u32>),
+    WaveTimer {
+        value: f32,
+        seconds: bool,
+    },
     RunWave,
     FillItems(Option<String>),
     SpawnEnemy {
@@ -1828,6 +2118,7 @@ pub enum RuntimeCommand {
     },
     /// Console `nextmap`: immediately advances the map rotation.
     NextMap,
+    Campaign(crate::state::CampaignCommand),
     /// Console `pause` / `resume`: toggles `GameState.is_paused` directly
     /// (a manual pause is not overridden by the PvP auto-pause logic).
     Pause(bool),
@@ -1836,6 +2127,8 @@ pub enum RuntimeCommand {
     SetMode {
         mode: String,
     },
+    /// Oxide's legacy `rules teams` patch, distinct from `rules add teams`.
+    PatchTeams(serde_json::Value),
     /// An absent value removes the override for subsequent plays.
     SetRule {
         key: String,

@@ -1,33 +1,59 @@
 //! Global rules for active teams run before individual controllers.
 //! Keep the ordering intact when multiple providers can create core ships.
+pub(crate) mod assignment;
 mod growth;
 use crate::{
     game::{content::item_stats, unit_types::core_block_unit_type},
     network::{
         buildings::construction::building_world_center,
         combat::rts,
-        core_inventory::{core_item_capacity, ITEM_COUNT},
+        core_inventory::{delivery, ITEM_COUNT},
         economy::items_for_team_mut,
         outbound::FrameEmit,
-        protocol::UNIT_SPAWN_PACKET_ID,
         units::{reinforce, spawn_unit_world},
-        wire::encode::{encode_unit_spawn_payload, frame_generated_packet},
+        wire::encode::encode_unit_spawn_frame,
         world::{team_core_snapshot, DynamicWorld, TeamCore},
     },
 };
 
+/// A unit or building is enough to make a team present, even before
+/// it acquires a core. Player records alone do not qualify. The wave
+/// team is present for the entire time that waves are enabled.
+pub(super) fn sample(world: &DynamicWorld) -> u32 {
+    let mut present = [false; 256];
+    let mut add = |team: u8| present[usize::from(team)] = true;
+    let count = crate::network::combat::enemy::sample_hostiles(world, &mut add);
+    {
+        let rules = world.wave_rules.read();
+        if rules.waves_enabled {
+            add(rules.wave_team);
+        }
+    }
+    for core in world.cores.iter() {
+        add(*core.key());
+    }
+    for b in world.tiles.iter() {
+        if b.block > 0 {
+            add(b.team);
+        }
+    }
+    for b in world.base_buildings.iter() {
+        if b.block > 0 {
+            add(b.team);
+        }
+    }
+    for p in world.players.iter() {
+        if !p.dead {
+            add(p.team);
+        }
+    }
+    *world.strategy.present_teams.write() = Some(present);
+    count
+}
+
 fn fill(world: &DynamicWorld, team: u8, all: bool) -> bool {
-    let (burn, planet) = {
-        let r = world.wave_rules.read();
-        (r.core_incinerates, r.planet.clone())
-    };
-    // The rule asks for CoreBuild.getMaximumAccepted, which is deliberately
-    // larger than storage capacity when excess deliveries are incinerated.
-    let cap = if burn {
-        i32::MAX / 2
-    } else {
-        core_item_capacity(world, team)
-    };
+    let planet = world.wave_rules.read().planet.clone();
+    let cap = delivery::max_accepted(world, team);
     let mut items = items_for_team_mut(world, team);
     let mut dirty = items.len() < ITEM_COUNT;
     if dirty {
@@ -63,9 +89,11 @@ fn prebuild(world: &DynamicWorld, out: &dyn FrameEmit, team: u8, cores: &[TeamCo
             continue;
         }
         let (x, y) = building_world_center(core.position, core.block);
+        let mut additions = crate::network::combat::limits::Additions::new(world, team, kind);
         let Some(id) = spawn_unit_world(world, kind, team, x, y, 0.) else {
             continue;
         };
+        additions.added(world, out, id);
         let unit = {
             let Some(mut u) = world.enemies.get_mut(&id) else {
                 continue;
@@ -74,10 +102,8 @@ fn prebuild(world: &DynamicWorld, out: &dyn FrameEmit, team: u8, cores: &[TeamCo
             u.clone()
         };
         created = true;
-        if let Ok(bytes) = encode_unit_spawn_payload(world, &unit) {
-            if let Ok(frame) = frame_generated_packet(UNIT_SPAWN_PACKET_ID, &bytes, false) {
-                out.broadcast(frame);
-            }
+        if let Ok(frame) = encode_unit_spawn_frame(world, &unit) {
+            out.broadcast(frame);
         }
     }
     created
@@ -125,12 +151,12 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit) -> bool {
                     )
             };
             if spawn {
-                changed |= reinforce(world, team, 2);
+                changed |= reinforce(world, out, team, 2);
             }
             changed |= growth::update(world, team, &cores, rule.build_ai_tier, now);
         }
         if rule.rts_ai {
-            changed |= rts::update_team(world, team, &rule, now);
+            changed |= rts::update_team(world, out, team, &rule, now);
         }
         if rule.prebuild_ai {
             changed |= prebuild(world, out, team, &cores);
@@ -139,7 +165,7 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit) -> bool {
     changed
 }
 
-fn active_without_core(world: &DynamicWorld, team: u8) -> bool {
+pub(super) fn active_without_core(world: &DynamicWorld, team: u8) -> bool {
     let waves = {
         let rules = world.wave_rules.read();
         rules.waves_enabled && team == rules.wave_team

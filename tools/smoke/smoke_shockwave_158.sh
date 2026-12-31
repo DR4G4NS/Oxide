@@ -18,8 +18,10 @@ server_log="$run_dir/server.log"
 save_file="$run_dir/world.json"
 cp "$project_dir/tools/smoke/smoke-shockwave-world-158.json" "$save_file"
 
-target/release/oxide --port "$smoke_port" --save-file "$save_file" \
-    >"$server_log" 2>&1 &
+# A cold desktop JVM may take longer to start than the first wave.
+printf '%s\n' '{"hosting":{"autoPause":true}}' >"$run_dir/admin-data.json"
+(cd "$run_dir" && exec "$project_dir/target/release/oxide" --no-tui --port "$smoke_port" --save-file "$save_file" \
+    >"$server_log" 2>&1) &
 server_pid=$!
 cleanup() {
     if kill -0 "$server_pid" 2>/dev/null; then

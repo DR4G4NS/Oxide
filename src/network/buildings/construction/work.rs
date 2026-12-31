@@ -14,14 +14,36 @@ pub(crate) struct Worker {
     pub multiplier: f32,
 }
 
-/// The player owns the queue. A tower can perform the final update on
+/// The player owns the queue. A helper can perform the final update on
 /// the same site without taking control of that player's future plans.
 pub(super) enum Turn {
     Player(f32),
-    Tower(Worker, f32),
+    /// A legacy site without a player update can still receive help.
+    Unattended,
+    Helper(Worker, f32),
+}
+
+/// Completion names the last pilot that actually contributed. A helper
+/// receives credit for an entirely autonomous or freshly loaded site.
+pub(crate) fn credited(world: &DynamicWorld, position: i32, worker: BuilderRef) -> BuilderRef {
+    world
+        .tiles
+        .get(&position)
+        .filter(|t| is_construct_block(t.block))
+        .map(|t| t.modifiers.last_builder)
+        .filter(|id| *id != BuilderRef::None)
+        .unwrap_or(worker)
 }
 
 impl Turn {
+    pub(super) fn scheduled(rate: f32) -> Self {
+        if rate > 0. {
+            Self::Player(rate)
+        } else {
+            Self::Unattended
+        }
+    }
+
     pub(super) fn resolve(
         self,
         w: &DynamicWorld,
@@ -30,12 +52,13 @@ impl Turn {
         rules: &WaveRules,
     ) -> (BuilderRef, Option<player::Builder>, f32) {
         match self {
+            Self::Unattended => (session_builder_ref(p), None, 0.),
             Self::Player(rate) => (
                 session_builder_ref(p),
                 player::Builder::resolve(w, p, team),
                 rate,
             ),
-            Self::Tower(worker, speed) => (
+            Self::Helper(worker, speed) => (
                 worker.id,
                 Some(player::Builder::helper(speed, worker.multiplier)),
                 rules.build_speed_for(team).max(0.),
@@ -57,11 +80,12 @@ pub(crate) enum Progress {
     Blocked,
     Invalid,
     Building,
+    Instant,
     Finished(Site),
 }
 
 fn allowed(world: &DynamicWorld, team: u8, block: i16) -> bool {
-    if !sites::visible(world, team, block) {
+    if !sites::visible(world, team, block) || !sites::unlocked(world, team, block) {
         return false;
     }
     let rules = world.wave_rules.read();
@@ -100,6 +124,9 @@ pub(crate) fn valid(world: &DynamicWorld, team: u8, p: &UnitBuildPlan) -> bool {
         if is_construct_block(t.block) {
             return matches_plan(&t, team, p);
         }
+    }
+    if crate::game::content::block_placement(p.block).instant_build {
+        return terrain::permitted(world, team, p);
     }
     if !allowed(world, team, p.block)
         || placement_blocked_by_cores(world, p.position, p.block, team)
@@ -149,7 +176,7 @@ fn begin(world: &DynamicWorld, out: &dyn FrameEmit, u: Worker, p: &UnitBuildPlan
     let site = Site {
         position: p.position,
         block: p.block,
-        rotation: p.rotation,
+        rotation: p.rotation % 4,
         team: u.team,
         config: p.config.clone(),
         occupied: cells,
@@ -273,22 +300,35 @@ pub(crate) fn contribute(
     if p.breaking {
         return super::dismantle::advance(world, out, u, p, speed);
     }
+    if !matches!(u.id, BuilderRef::Building(_)) && !sites::unlocked(world, u.team, p.block) {
+        return Progress::Blocked;
+    }
     let rules = world.wave_rules.read().clone();
     let rate = rules.build_speed_for(u.team).max(0.);
-    let active = world
+    let active = if let Some(t) = world
         .tiles
         .get(&p.position)
-        .is_some_and(|t| matches_plan(&t, u.team, p));
+        .filter(|t| matches_plan(t, u.team, p))
+    {
+        if t.site_has_no_ledger() {
+            return Progress::Blocked;
+        }
+        true
+    } else {
+        false
+    };
     if active {
         claim_idle(world, u.team, p.position, p.block);
-    }
-    if active && matches!(u.id, BuilderRef::Building(_)) {
         let shared = world.pending_builds.get(&p.position).map(|b| b.clone());
-        if let Some(b) = shared {
-            if b.team != u.team || b.block != p.block || b.activity != BuildActivity::Place {
+        if let Some(mut b) = shared {
+            if b.team != u.team || b.block != p.block {
                 return Progress::Blocked;
             }
-            return if advance_site(world, out, b, &rules, Turn::Tower(u, speed), 0.) {
+            // Work belongs to this turn, including the last tick on a
+            // previous order when the pilot has just reversed direction.
+            // Only change the local copy, never the player's next order.
+            b.activity = BuildActivity::Place;
+            return if advance_site(world, out, b, &rules, Turn::Helper(u, speed), 0.) {
                 Progress::Building
             } else {
                 Progress::Blocked
@@ -316,6 +356,12 @@ pub(crate) fn contribute(
         if occupied_by_ground_unit(world, p.position, p.block) {
             return Progress::Blocked;
         }
+        if crate::game::content::block_placement(p.block).instant_build {
+            return match terrain::place(world, out, u.id, u.team, p) {
+                Ok(()) => Progress::Instant,
+                Err(_) => Progress::Invalid,
+            };
+        }
         if replacement::reuse(world, out, u.id, u.team, p.position, p.block, p.rotation)
             .unwrap_or(false)
         {
@@ -329,27 +375,23 @@ pub(crate) fn contribute(
         };
         begin(world, out, u, p, cells);
     }
-    let Some((mut progress, mut rows)) = world
+    let Some((mut progress, mut rows, multiplier)) = world
         .tiles
         .get(&p.position)
         .filter(|t| matches_plan(t, u.team, p))
-        .map(|t| (t.production_progress, t.payload_accum.clone()))
+        .map(|t| {
+            (
+                t.production_progress,
+                t.payload_accum.clone(),
+                t.modifiers
+                    .site_cost_multiplier
+                    .unwrap_or(rules.build_cost_multiplier),
+            )
+        })
     else {
         return Progress::Invalid;
     };
-    if let Some(mut t) = world.tiles.get_mut(&p.position).filter(|t| {
-        matches!(
-            t.building_data.as_deref(),
-            Some(crate::network::buildings::data::BuildingData::Deconstruction)
-        )
-    }) {
-        for r in rows.as_chunks_mut::<3>().0 {
-            r[0] = 0.;
-            r[1] = 0.;
-        }
-        t.building_data = None;
-    }
-    let cost = block_build_time(p.block) * rules.build_cost_multiplier;
+    let cost = block_build_time(p.block) * multiplier;
     let step = if cost > 0. {
         1. / cost * speed * u.multiplier * rate
     } else {
@@ -374,7 +416,7 @@ pub(crate) fn contribute(
         return Progress::Invalid;
     };
     tile.production_progress = progress;
-    tile.payload_accum = rows;
+    resources::store(&mut tile, rows, false);
     world.persistence_dirty.store(true, Ordering::Relaxed);
     if !finish {
         return Progress::Building;
@@ -388,8 +430,30 @@ pub(crate) fn contribute(
         position: p.position,
         block: p.block,
         team: u.team,
-        rotation: p.rotation,
+        rotation: p.rotation % 4,
         config: p.config.clone(),
         occupied,
+    })
+}
+
+/// Control.playSector uses both optional Build.validPlace flags set to
+/// false when transplanting a ruin. Footprint and unit checks still run.
+pub(crate) fn ruin_fits(world: &DynamicWorld, team: u8, p: &UnitBuildPlan) -> bool {
+    {
+        let rules = world.wave_rules.read();
+        if rules.is_over_placement_limit(p.block, usize::MAX, team)
+            && rules.is_over_placement_limit(
+                p.block,
+                live_team_building_count(world, team, p.block),
+                team,
+            )
+        {
+            return false;
+        }
+    }
+    block_footprint(world, p.position, p.block).is_some_and(|cells| {
+        sites::terrain(world, team, p.block, p.position, p.rotation, &cells)
+            && replacement::fits(world, team, p.position, p.block, p.rotation, &cells)
+            && !occupied_by_ground_unit(world, p.position, p.block)
     })
 }

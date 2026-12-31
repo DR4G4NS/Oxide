@@ -1,6 +1,8 @@
 //! Heat travels across shared edges. A conductor reads the current output of
 //! each neighbor before asking it to update. Only the first visit in a tick
 //! advances it, including in networks with a closed path.
+pub(crate) mod contacts;
+mod seen;
 use super::{
     crafting::{self, Craft},
     offset_position,
@@ -29,8 +31,8 @@ fn conductor(id: i16) -> bool {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Conductor {
     heat: f32,
-    // Direct inputs suffice to test a return path. Do not materialize a
-    // copy of the entire upstream network in every building.
+    // Keep direct edges for older readers. Exact return paths are
+    // shared between conductors and saved once for the entire world.
     inputs: Vec<i32>,
 }
 impl Conductor {
@@ -104,7 +106,10 @@ struct Link {
 struct Network {
     nodes: HashMap<i32, DynamicTile>,
     links: HashMap<i32, Vec<Link>>,
+    visited: HashMap<i32, seen::Seen>,
     updated: HashSet<i32>,
+    pending: Vec<i32>,
+    revision: u64,
 }
 impl Network {
     fn new(w: &DynamicWorld, extra: Option<i32>) -> Self {
@@ -134,7 +139,7 @@ impl Network {
         } else {
             w.tiles
                 .iter()
-                .filter(|t| handles(t.block) || Some(t.position) == extra)
+                .filter(|t| contacts::tracks(t.block) || Some(t.position) == extra)
                 .map(|t| (t.position, t.clone()))
                 .collect()
         };
@@ -151,10 +156,15 @@ impl Network {
             }
             body.insert(k, area);
         }
+        let history = w.strategy.heat.lock();
+        let mut visited = HashMap::new();
         let mut links = HashMap::new();
         for (&k, t) in &nodes {
             if matches!(t.block, 315 | 324) || block_stats(t.block).heat_output > 0. {
                 continue;
+            }
+            if conductor(t.block) && extra.is_none() {
+                visited.insert(k, history.prior(&nodes, t));
             }
             let mut contacts = HashMap::new();
             for &p in &body[&k] {
@@ -194,32 +204,38 @@ impl Network {
                     split,
                 });
             }
-            row.sort_unstable_by_key(|l| (nodes[&l.source].generation, l.source));
+            // Only real contacts can contribute. Placement, rotation and
+            // removal change their order independently of generation.
+            let peers = history.peers(t).unwrap_or_default();
+            row.sort_unstable_by_key(|l| {
+                (
+                    peers
+                        .iter()
+                        .position(|&p| p == l.source)
+                        .unwrap_or(usize::MAX),
+                    nodes[&l.source].generation,
+                    l.source,
+                )
+            });
             links.insert(k, row);
         }
         Self {
             nodes,
             links,
+            visited,
             updated: HashSet::new(),
+            pending: Vec::new(),
+            revision: w
+                .navigation_revision
+                .load(std::sync::atomic::Ordering::Relaxed),
         }
     }
     fn cycle(&self, source: i32, target: i32) -> bool {
-        if !conductor(self.nodes[&target].block) || !conductor(self.nodes[&source].block) {
-            return false;
-        }
-        let mut stack = vec![source];
-        let mut seen = HashSet::new();
-        while let Some(key) = stack.pop() {
-            if key == target {
-                return true;
-            }
-            if seen.insert(key) {
-                if let Some(state) = self.nodes.get(&key).and_then(Conductor::get) {
-                    stack.extend_from_slice(&state.inputs);
-                }
-            }
-        }
-        false
+        conductor(self.nodes[&target].block)
+            && self
+                .visited
+                .get(&source)
+                .is_some_and(|path| path.contains(self.nodes[&target].identity()))
     }
 
     fn contribution(&self, key: i32, l: Link) -> f32 {
@@ -242,7 +258,7 @@ impl Network {
         }
     }
 
-    fn input(&mut self, key: i32) -> f32 {
+    fn input(&mut self, world: &DynamicWorld, key: i32) -> f32 {
         let relay = conductor(self.nodes[&key].block);
         if relay && !self.updated.insert(key) {
             return sense(&self.nodes[&key]);
@@ -252,7 +268,20 @@ impl Network {
         while let Some((pos, index, total, inputs)) = work.last_mut() {
             let node = &self.nodes[pos];
             let relay = conductor(node.block);
-            let active = !relay || node.enabled;
+            // ControlI can switch a relay after an earlier building has
+            // sampled the network, but before this relay's first visit.
+            let active = !relay
+                || if *index == 0 {
+                    world
+                        .tiles
+                        .get(pos)
+                        .is_some_and(|t| t.enabled && t.identity() == node.identity())
+                } else {
+                    true
+                };
+            if relay && *index == 0 && active {
+                self.visited.insert(*pos, seen::Seen::default());
+            }
             if let Some(&link) = self
                 .links
                 .get(pos)
@@ -264,6 +293,13 @@ impl Network {
                 if conductor(self.nodes[&link.source].block) {
                     if relay {
                         inputs.push(link.source);
+                        // Take the neighbour's current ancestry before
+                        // the recursive visit, even on a blocked return.
+                        let prior = self.visited[&link.source].clone();
+                        self.visited
+                            .get_mut(pos)
+                            .unwrap()
+                            .visit(self.nodes[&link.source].identity(), &prior);
                     }
                     if self.updated.insert(link.source) {
                         work.push((link.source, 0, 0., vec![]));
@@ -272,7 +308,17 @@ impl Network {
             } else {
                 let (p, _, heat, inputs) = work.pop().unwrap();
                 if relay {
+                    // A disabled relay loses its heat but retains the
+                    // ancestry of its last enabled calculation.
+                    let inputs = if active {
+                        inputs
+                    } else {
+                        Conductor::get(&self.nodes[&p])
+                            .map(|c| c.inputs.clone())
+                            .unwrap_or_default()
+                    };
                     let target = self.nodes.get_mut(&p).unwrap();
+                    self.pending.push(p);
                     target.mass_driver_rotation = heat;
                     target.building_data = Some(Box::new(BuildingData::Conductor(Conductor {
                         heat,
@@ -288,8 +334,7 @@ impl Network {
     }
 }
 
-/// Query heat for consumers updated separately, such as turrets. This read
-/// must not advance a conductor outside the building update phase.
+/// A query outside the building pass must leave all relay turns pending.
 pub(crate) fn erekir_heat_at(w: &DynamicWorld, pos: i32) -> f32 {
     let net = Network::new(w, Some(pos));
     net.links
@@ -297,84 +342,162 @@ pub(crate) fn erekir_heat_at(w: &DynamicWorld, pos: i32) -> f32 {
         .into_iter()
         .flatten()
         .map(|&l| net.contribution(pos, l))
-        .sum()
+        .fold(0., |sum, value| sum + value)
 }
 
+/// Heat links are built on the first thermal turn. An edit may replace a
+/// conductor while the building cursor is still running. Retain the once
+/// per frame latch only for surviving instances.
+#[derive(Default)]
+pub(crate) struct Turns(Option<Network>);
+
+impl Turns {
+    fn network(&mut self, w: &DynamicWorld, tile: &DynamicTile) -> &mut Network {
+        let net = self.0.get_or_insert_with(|| Network::new(w, None));
+        if net.revision
+            != w.navigation_revision
+                .load(std::sync::atomic::Ordering::Relaxed)
+            || net
+                .nodes
+                .get(&tile.position)
+                .is_none_or(|t| t.identity() != tile.identity())
+        {
+            let mut next = Network::new(w, None);
+            for &key in &net.updated {
+                if next
+                    .nodes
+                    .get(&key)
+                    .is_some_and(|t| t.identity() == net.nodes[&key].identity())
+                {
+                    next.updated.insert(key);
+                }
+            }
+            *net = next;
+        }
+        net
+    }
+
+    pub(crate) fn update(
+        &mut self,
+        w: &DynamicWorld,
+        out: &dyn FrameEmit,
+        t: DynamicTile,
+        delta: f32,
+        energy: f32,
+    ) -> bool {
+        let k = t.position;
+        let net = self.network(w, &t);
+        if net
+            .nodes
+            .get(&k)
+            .is_none_or(|n| n.identity() != t.identity())
+        {
+            return false;
+        }
+        let block = t.block;
+        let producer = block_stats(block).heat_output > 0. || matches!(block, 315 | 324 | 418);
+        let changed = if block == 315 {
+            super::generators::update(w, out, t, delta, energy)
+        } else if block == 418 {
+            if let Some(mut tile) = w.tiles.get_mut(&k).filter(|q| q.identity() == t.identity()) {
+                update_heat_source(&mut tile, delta);
+                true
+            } else {
+                false
+            }
+        } else if conductor(block) {
+            if t.enabled {
+                net.input(w, k);
+            }
+            false
+        } else {
+            let received = if producer { 0. } else { net.input(w, k) };
+            if matches!(block, 323 | 324) {
+                super::generators::advance(w, out, t, delta, received)
+            } else {
+                crafting::advance(w, t, delta, energy, received)
+            }
+        };
+        if producer {
+            if let Some(live) = w.tiles.get(&k) {
+                net.nodes.insert(k, live.clone());
+            }
+        }
+        net.publish(w) || changed
+    }
+
+    /// Turrets read the previous output of each incoming relay and
+    /// advance it before the next building in the group. They share the
+    /// same per-frame latch as crafters and ordinary conductor turns.
+    pub(crate) fn turret(&mut self, w: &DynamicWorld, t: &DynamicTile) -> (f32, bool) {
+        let net = self.network(w, t);
+        if net
+            .nodes
+            .get(&t.position)
+            .is_none_or(|n| n.identity() != t.identity())
+        {
+            return (0., false);
+        }
+        let heat = net.input(w, t.position);
+        (heat, net.publish(w))
+    }
+}
+
+impl Network {
+    fn publish(&mut self, w: &DynamicWorld) -> bool {
+        let mut changed = false;
+        // Publish recursively updated conductors now. A processor that
+        // follows this building can read them before their normal slots.
+        for pos in self.pending.drain(..) {
+            let result = &self.nodes[&pos];
+            if let Some(mut live) = w
+                .tiles
+                .get_mut(&pos)
+                .filter(|t| t.identity() == result.identity())
+            {
+                changed |= Conductor::get(&live) != Conductor::get(result);
+                live.mass_driver_rotation = result.mass_driver_rotation;
+                live.building_data = result.building_data.clone();
+                drop(live);
+                w.strategy
+                    .heat
+                    .lock()
+                    .updated(result, self.visited[&pos].clone());
+            }
+        }
+        changed
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn simulate_heat_network(
     w: &DynamicWorld,
     delta: f32,
     power: &HashMap<i32, f32>,
 ) -> bool {
-    advance(w, &crate::network::outbound::NOOP, delta, power)
-}
-pub(crate) fn advance(
-    w: &DynamicWorld,
-    out: &dyn FrameEmit,
-    delta: f32,
-    power: &HashMap<i32, f32>,
-) -> bool {
-    let mut net = Network::new(w, None);
-    let mut order: Vec<_> = net.nodes.keys().copied().collect();
-    order.sort_unstable_by_key(|k| (net.nodes[k].generation, *k));
+    let mut turns = Turns::default();
+    let mut order: Vec<_> = w
+        .tiles
+        .iter()
+        .filter(|t| handles(t.block) && t.block != 315 && !t.modifiers.editor_placed)
+        .map(|t| (t.generation, t.position))
+        .collect();
+    order.sort_unstable();
     let mut changed = false;
-    for k in order {
-        let Some(t) = w
+    for (age, k) in order {
+        let live = w
             .tiles
             .get(&k)
-            .filter(|t| t.identity() == net.nodes[&k].identity())
-            .map(|q| q.clone())
-        else {
-            continue;
-        };
-        let b = block_stats(t.block);
-        if t.block == 315 {
-            continue;
-        }
-        if t.block == 418 {
-            if let Some(mut tile) = w.tiles.get_mut(&k).filter(|q| q.identity() == t.identity()) {
-                update_heat_source(&mut tile, delta);
-                net.nodes.insert(k, tile.clone());
-                changed = true;
-            }
-        } else if matches!(t.block, 323 | 324) {
-            let received = if t.block == 323 { net.input(k) } else { 0. };
-            changed |= super::generators::advance(w, out, t, delta, received);
-            if let Some(after) = w.tiles.get(&k) {
-                net.nodes.insert(k, after.clone());
-            }
-        } else if conductor(t.block) {
-            if t.enabled {
-                net.input(k);
-            }
-        } else {
-            let heat = if b.heat_output <= 0. {
-                net.input(k)
-            } else {
-                0.
-            };
-            let status = power.get(&k).copied().unwrap_or(0.);
-            changed |= crafting::advance(w, t, delta, status, heat);
-            if b.heat_output > 0. {
-                if let Some(after) = w.tiles.get(&k) {
-                    net.nodes.insert(k, after.clone());
-                }
-            }
-        }
-    }
-    for k in net.updated {
-        let result = &net.nodes[&k];
-        if let Some(mut live) = w
-            .tiles
-            .get_mut(&k)
-            .filter(|t| t.identity() == result.identity())
-        {
-            changed |= Conductor::get(&live) != Conductor::get(result);
-            live.mass_driver_rotation = result.mass_driver_rotation;
-            live.building_data = result.building_data.clone();
+            .filter(|t| t.generation == age)
+            .map(|t| t.clone());
+        if let Some(t) = live {
+            let energy = power.get(&k).copied().unwrap_or(0.);
+            changed |= turns.update(w, &crate::network::outbound::NOOP, t, delta, energy);
         }
     }
     changed
 }
+
 pub(crate) fn update_heat_source(tile: &mut DynamicTile, dt: f32) {
     let stats = crate::game::content::block_stats(tile.block);
     let dt = dt.max(0.);

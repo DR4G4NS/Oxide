@@ -42,7 +42,9 @@ public final class CheckPumps {
         pump.updateProximity();
         var result=block instanceof SolidPump s?s.result:pump.liquidDrop;
         var fuel=block instanceof Fracker?Liquids.water:block==Blocks.reinforcedPump?Liquids.hydrogen:null;
+        var production = new TraceProduction();
         failed=false;
+        arc.math.Mathf.rand.setSeed(in.readLong());
         for(int tick=1;tick<=540;tick++){
             label=block+" case="+cases+" tick="+tick;
             Time.delta=in.readFloat();
@@ -66,6 +68,9 @@ public final class CheckPumps {
                 if(amount>0)pump.handleLiquid(pump,fuel,amount);
             }
             pump.update();
+            long a0=in.readLong(),a1=in.readLong();
+            if(a0!=arc.math.Mathf.rand.getState(0) || a1!=arc.math.Mathf.rand.getState(1))
+                difference("random stream after update");
             same("efficiency",in.readFloat(),pump.efficiency);
             same("warmup",in.readFloat(),pump instanceof SolidPump.SolidPumpBuild s?s.warmup:pump.warmup);
             same("clock",in.readFloat(),pump instanceof FrackerBuild f?f.accumulator:0);
@@ -86,6 +91,7 @@ public final class CheckPumps {
                 if(body.available()!=0)throw new AssertionError(label+" trailing data");
                 snapshots++;
             }
+            production.compare(in, label);
             ticks++;
         }
         cases++;
@@ -98,6 +104,7 @@ public final class CheckPumps {
             while(in.available()>0)test(in);
         }
         if(errors!=0)throw new AssertionError("pump mismatches in "+errors+" cases");
+        TraceProduction.report();
         System.out.printf("OK pumps build=%s cases=%d ticks=%d snapshots=%d%n",Version.buildString(),cases,ticks,snapshots);
     }
 }

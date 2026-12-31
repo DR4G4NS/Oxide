@@ -1,0 +1,55 @@
+# scope	Registered name followed by field defaults from LogicIO.write (160.9 and 160.5).
+# [empty] denotes an empty operand.
+all	noop
+all	read result cell1 0
+all	write result cell1 0
+all	draw clear 0 0 0 0 0 0
+all	print "frog"
+all	printchar 65
+all	format "frog"
+all	drawflush display1
+all	printflush message1
+all	getlink result 0
+all	control enabled block1 0 0 0 0
+all	radar enemy any any distance turret1 1 result
+all	sensor result block1 @copper
+all	set result 0
+all	op add result a b
+all	select result notEqual x false a b
+all	wait 0.5
+all	stop
+all	lookup item result 0
+all	packcolor result 1 0 0 1
+all	unpackcolor r g b a color
+all	end
+all	jump 0 notEqual x false
+all	ubind @poly
+all	ucontrol move 0 0 0 0 0
+all	uradar enemy any any distance 0 1 result
+all	ulocate building core true @copper outx outy found building
+world	query circle unit null 0 0 10 10
+world	getblock block result 0 0
+world	setblock block @air 0 0 @derelict 0
+world	spawn @dagger 10 10 90 @sharded result true
+world	bullet result @dagger 0 x y angle null null -1 1 1 -1 -1
+world	status false @status-wet unit 10
+world	weathersense result @rain
+world	weatherset @rain true
+world	spawnwave 10 10 false
+world	setrule waveSpacing 10 0 0 100 100
+world	message announce 3 @wait
+world	cutscene pan 100 100 0.06 0
+world	effect warn 0 0 2 %ffaaff [empty]
+world	explosion @crux 0 0 5 50 true true false true
+all	setrate 10
+world	fetch unit result @sharded 0 @conveyor
+world	sync var
+world	clientdata "frog" "bar" 0
+world	getflag result "flag"
+world	setflag "flag" true
+world	setprop @copper block1 0
+world	playsound false @sfx-shoot 1 1 0 @thisx @thisy true
+world	playmusic "game1" true
+world	setmarker pos 0 0 0 0
+world	makemarker shape 0 0 0 true
+world	localeprint "name"

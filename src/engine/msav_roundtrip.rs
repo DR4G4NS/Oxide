@@ -5,16 +5,16 @@
 //! expiry, logic processors, puddles, power-link sanitizing, LogicAI leases)
 //! and snapshots observable fields. Byte-identical MSAV is not required.
 
+pub(crate) mod launch;
 pub(crate) mod resume;
 
 use super::world_stream::entity_content::EntityContent;
-use crate::engine::save_io::{
-    read_saved_unit, read_unit_write_preamble, write_msav_complete, MsavWorld,
-};
+use crate::compat_target::SimulationVersion;
+use crate::engine::save_io::{read_saved_unit, write_msav_with_tail, MsavWorld};
 use crate::engine::world_stream;
 use crate::network::simulation::{simulate_logic, simulate_logic_control_leases};
 use crate::network::units::controller::{
-    apply_controller_snapshot, finalize_controller_after_load, read_unit_controller,
+    apply_controller_snapshot, finalize_controller_after_load,
 };
 use crate::network::world::{DynamicWorld, PendingConnection, UnitAuthority};
 use crate::state::game_state::GameState;
@@ -30,15 +30,29 @@ pub const CAMPAIGN_TICKS: u32 = 300;
 
 /// Host a compressed MSAV as a live world (map + buildings + units + puddles).
 pub fn load_msav_world(msav: &[u8], save_name: &str) -> std::io::Result<Arc<DynamicWorld>> {
+    load_msav_world_for(msav, save_name, SimulationVersion::default())
+}
+
+/// Choose the patch before resolving content IDs and reading building state.
+/// Both profiles identify themselves as build 160 in native saves.
+pub fn load_msav_world_for(
+    msav: &[u8],
+    save_name: &str,
+    simulation_version: SimulationVersion,
+) -> std::io::Result<Arc<DynamicWorld>> {
     let template = world_stream::replace_map_from_msav(world_stream::embedded_template(), msav)?;
     let world = crate::network::wire::bootstrap::prepare_round(
-        &GameState::new(),
+        &GameState {
+            simulation_version,
+            ..GameState::new()
+        },
         template,
         save_name.to_string(),
         std::env::temp_dir().join(format!("{save_name}.json")),
         None,
     )?;
     apply_msav_entities(&world, msav)?;
+    crate::network::combat::restore_falls(&world, None);
     world.game_state.enemies_count.store(
         crate::network::combat::enemy::hostile_unit_count(&world),
         Ordering::Relaxed,
@@ -82,7 +96,15 @@ fn encode_world(
         "wavetime".into(),
         world.game_state.wave_time.read().to_string(),
     );
-    meta.insert("mapname".into(), world.game_state.map_name.read().clone());
+    // A public match records the title a Java client would see. Managed
+    // sector archives use the sector key to locate the exact generation.
+    let state = &world.game_state;
+    let standalone = state.extras.map_base.lock().is_some();
+    let title = standalone
+        .then(|| state.map_title.read().clone())
+        .flatten()
+        .unwrap_or_else(|| state.map_name.read().clone());
+    meta.insert("mapname".into(), title);
     meta.insert(
         "stats".into(),
         resume::write_stats(&world.game_state.game_stats.read())?,
@@ -109,19 +131,19 @@ fn encode_world(
             "158".into()
         },
     );
-    meta.insert("rules".into(), rules_json_from_world(world));
-    if !world.network_template.is_empty() {
-        meta.insert(
-            "locales".into(),
-            world_stream::inspect_metadata(&world.network_template)?.locales,
-        );
-    }
-    let enemy_units: Vec<_> = world
-        .enemies
-        .iter()
-        .map(|entry| entry.value().clone())
-        .collect();
-    let puddles: Vec<_> = world
+    let (map_rules, tail) = if world.network_template.is_empty() {
+        (String::new(), None)
+    } else {
+        let (source, tail) = world_stream::save_source(&world.network_template)?;
+        meta.insert("locales".into(), source.locales);
+        (source.rules, Some(tail))
+    };
+    meta.insert(
+        "rules".into(),
+        crate::network::units::serialize_live_rules_json(&map_rules, &world.wave_rules.read()),
+    );
+    let enemy_units = crate::network::wire::visibility::snapshot_units(world, None);
+    let mut puddles: Vec<_> = world
         .puddles
         .puddles
         .iter()
@@ -134,7 +156,8 @@ fn encode_world(
             )
         })
         .collect();
-    write_msav_complete(
+    puddles.sort_unstable_by_key(|p| p.3);
+    write_msav_with_tail(
         &meta,
         version,
         &MsavWorld {
@@ -149,126 +172,17 @@ fn encode_world(
             puddles: &puddles,
             runtime: Some(world),
         },
+        tail,
     )
 }
 
-/// Reconstruct weather, units, fires and puddles from `SaveVersion.readWorldEntities`.
-///
-/// Framing follows desktop.jar 158.1:
-/// - v4–v5 (`LegacySaveVersion2`): count i32, chunk length u16, classId + body (no id)
-/// - v6–v9 (`ShortChunkSaveVersion`): count i32, chunk length u16, classId + i32 id + body
-/// - v10–v11 (`SaveVersion.readWorldEntities`): count i32, chunk length i32, classId + i32 id + body
+/// Restore the world entity group. Cold boots have no live sockets.
 pub fn apply_msav_entities(world: &DynamicWorld, msav: &[u8]) -> std::io::Result<()> {
-    let (section, ids) = world_stream::msav_entity_data(msav)?;
-    apply_msav_world_entity_section(world, &section, &ids)?;
-    world.restore_payload_ids();
-    Ok(())
+    EntityImport::read(msav, &HashSet::new())?.apply(world)
 }
 
-fn apply_msav_world_entity_section(
-    world: &DynamicWorld,
-    section: &world_stream::MsavWorldEntitySection,
-    ids: &EntityContent,
-) -> std::io::Result<()> {
-    let save_version = section.save_version;
-    let bytes = section.bytes.as_slice();
-    if bytes.is_empty() {
-        // v1–v3 extract no world-entity payload. v4+ always writes an i32 count.
-        if save_version >= 4 {
-            return Err(Error::new(
-                ErrorKind::UnexpectedEof,
-                "truncated world entity count",
-            ));
-        }
-        return Ok(());
-    }
-    let mut cursor = Cursor::new(bytes);
-    let count = cursor.read_i32::<BigEndian>()?;
-    if !(0..=50_000).contains(&count) {
-        return Err(Error::new(
-            ErrorKind::InvalidData,
-            "invalid world entity count",
-        ));
-    }
-    let mapping = resolve_entity_mapping(&section.mapping);
-    let short_chunks = save_version <= 9;
-    let serialized_ids = save_version >= 6;
-    let reassign_duplicates = save_version >= 10;
-    let mut used_ids = HashSet::new();
-    let mut restored_units = Vec::new();
-    for _ in 0..count {
-        let len = if short_chunks {
-            usize::from(cursor.read_u16::<BigEndian>()?)
-        } else {
-            let raw = cursor.read_i32::<BigEndian>()?;
-            usize::try_from(raw)
-                .map_err(|_| Error::new(ErrorKind::InvalidData, "negative entity chunk"))?
-        };
-        let start = cursor.position() as usize;
-        let end = start
-            .checked_add(len)
-            .filter(|end| *end <= bytes.len())
-            .ok_or_else(|| Error::new(ErrorKind::UnexpectedEof, "truncated entity chunk"))?;
-        let chunk = &bytes[start..end];
-        cursor.set_position(end as u64);
-        if chunk.is_empty() {
-            return Err(Error::new(ErrorKind::InvalidData, "empty entity chunk"));
-        }
-        let class_id = chunk[0];
-        let slot = mapping[usize::from(class_id)];
-        if slot == WorldEntitySlot::Unknown {
-            // SaveVersion.readWorldEntities: mapping[typeid] == null → skip(len-1).
-            continue;
-        }
-        let rest = &chunk[1..];
-        let assigned_id = if serialized_ids {
-            if rest.len() < 4 {
-                return Err(Error::new(ErrorKind::UnexpectedEof, "truncated entity id"));
-            }
-            let id = i32::from_be_bytes(rest[..4].try_into().unwrap());
-            check_next_id(world, id);
-            if reassign_duplicates {
-                if used_ids.insert(id) {
-                    id
-                } else {
-                    let new_id = next_entity_id(world);
-                    used_ids.insert(new_id);
-                    new_id
-                }
-            } else {
-                id
-            }
-        } else {
-            next_entity_id(world)
-        };
-        let body = if serialized_ids { &rest[4..] } else { rest };
-        match slot {
-            WorldEntitySlot::Weather => {
-                crate::network::wire::weather::restore_entity(world, assigned_id, body)?
-            }
-            WorldEntitySlot::Fire => restore_fire(world, assigned_id, body)?,
-            WorldEntitySlot::Puddle => restore_puddle(world, assigned_id, body, ids)?,
-            WorldEntitySlot::Unit => {
-                restore_unit(world, assigned_id, class_id, body, ids)?;
-                restored_units.push(assigned_id);
-            }
-            WorldEntitySlot::Skip => {}
-            WorldEntitySlot::Unknown => {}
-        }
-    }
-    if cursor.position() != bytes.len() as u64 {
-        return Err(Error::new(
-            ErrorKind::InvalidData,
-            "world entity region has trailing bytes",
-        ));
-    }
-    // Snapshot ids first: DashMap deadlocks if `iter()` is held across
-    // `enemies.get_mut` inside `finalize_controller_after_load`.
-    for id in restored_units {
-        finalize_controller_after_load(world, id);
-    }
-    Ok(())
-}
+mod import;
+pub(crate) use import::{CoreSpawns, EntityImport};
 
 fn check_next_id(world: &DynamicWorld, id: i32) {
     // EntityGroup.checkNextId: lastId = max(lastId, id + 1)
@@ -281,7 +195,7 @@ fn next_entity_id(world: &DynamicWorld) -> i32 {
     // EntityGroup.nextId, wrapping near i32::MAX like the 158.1 static counter.
     let id = world.next_enemy_id.fetch_add(1, Ordering::Relaxed);
     if id >= i32::MAX - 2 {
-        world.next_enemy_id.store(0, Ordering::Relaxed);
+        world.next_enemy_id.store(1, Ordering::Relaxed);
         0
     } else {
         id
@@ -294,6 +208,7 @@ enum WorldEntitySlot {
     Skip,
     Fire,
     Puddle,
+    Launch,
     Weather,
     Unit,
 }
@@ -314,16 +229,18 @@ fn vanilla_entity_slot(class_id: u8) -> WorldEntitySlot {
     match class_id {
         10 => WorldEntitySlot::Fire,
         13 => WorldEntitySlot::Puddle,
+        launch::CLASS => WorldEntitySlot::Launch,
         crate::network::wire::weather::CLASS_ID => WorldEntitySlot::Weather,
         0 | 2 | 3 | 4 | 5 | 16 | 17 | 18 | 19 | 20 | 21 | 23 | 24 | 26 | 29 | 30 | 31 | 32 | 33
         | 36 | 39 | 43 | 45 | 46 | 49 => WorldEntitySlot::Unit,
-        6 | 7 | 8 | 9 | 11 | 12 | 15 | 28 | 35 | 42 => WorldEntitySlot::Skip,
+        6 | 7 | 8 | 9 | 11 | 12 | 28 | 35 | 42 => WorldEntitySlot::Skip,
         _ => WorldEntitySlot::Unknown,
     }
 }
 
 fn slot_from_mapping_name(name: &str) -> WorldEntitySlot {
     match name {
+        "LaunchPayload" | "launch-payload" => WorldEntitySlot::Launch,
         "Fire" | "fire" => WorldEntitySlot::Fire,
         "Puddle" | "puddle" => WorldEntitySlot::Puddle,
         "WeatherState" | "weather-state" => WorldEntitySlot::Weather,
@@ -339,8 +256,6 @@ fn slot_from_mapping_name(name: &str) -> WorldEntitySlot {
         | "launch-core"
         | "Player"
         | "player"
-        | "LaunchPayload"
-        | "launch-payload"
         | "PosTeam"
         | "pos-team"
         | "WorldLabel"
@@ -560,22 +475,15 @@ fn restore_unit(
     ids: &EntityContent,
 ) -> std::io::Result<()> {
     let mut cursor = Cursor::new(body);
-    let mut unit = read_saved_unit(&mut cursor, class_id, ids)?;
-    unit.id = id;
-    unit.entity_class = class_id;
-    let snapshot = {
-        // Re-read the controller from the same body so afterRead can drop
-        // missing refs. `read_saved_unit` already applied authority; we still
-        // run the shared afterRead pipeline for queue pruning.
-        let mut again = Cursor::new(body);
-        let _ = read_unit_write_preamble(&mut again, class_id)?;
-        read_unit_controller(&mut again, id).ok()
-    };
-    world.enemies.insert(id, unit);
-    world.register_unit_group(id);
-    if let Some(snapshot) = snapshot {
-        apply_controller_snapshot(world, id, snapshot);
+    let (mut unit, snapshot) = read_saved_unit(&mut cursor, class_id, id, 0, ids)?;
+    // A saved player ID identifies a previous session. Start from the
+    // unit's own AI and allow only a known player to replace it below.
+    if snapshot.tag == 0 {
+        unit.authority = crate::network::units::default_unit_authority(world, &unit);
     }
+    world.register_body(&unit);
+    world.enemies.insert(id, unit);
+    apply_controller_snapshot(world, id, snapshot);
     check_next_id(world, id);
     Ok(())
 }
@@ -962,8 +870,8 @@ mod tests {
             building_commands: DashMap::new(),
             unit_orders: DashMap::new(),
             next_player_unit_id: AtomicI32::new(2_500_000),
-            next_enemy_id: AtomicI32::new(3_000_000),
-            unit_group_order: parking_lot::Mutex::new(Vec::new()),
+            next_enemy_id: AtomicI32::new(3_000_000).into(),
+            unit_group_order: Default::default(),
             strategy: Default::default(),
             projectiles: DashMap::new(),
             pending_projectiles: Default::default(),
@@ -989,9 +897,6 @@ mod tests {
             logic_flags: DashMap::new(),
             logic_executors: DashMap::new(),
             logic_display_commands: DashMap::new(),
-            base_drill_progress: DashMap::new(),
-            base_factory_progress: DashMap::new(),
-            base_mender_progress: DashMap::new(),
             team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
             wave_rules: parking_lot::RwLock::new(crate::network::units::WaveRules::default()),
             puddles: crate::network::buildings::puddles::PuddleSystem::new(),
@@ -1201,11 +1106,14 @@ mod tests {
             missile_retarget: 0.0,
             missile_target: None,
             missile_shooter: None,
+            missile_intent: None,
             navanax_emp_reload: [0.0; 2],
             navanax_emp_side: [false; 2],
             navanax_lasers: Default::default(),
             missile_source_position: None,
             missile_source_generation: None,
+            spawned_by_core: false,
+            missile_clock: None,
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
@@ -1213,6 +1121,7 @@ mod tests {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         }
     }
@@ -1778,11 +1687,8 @@ mod tests {
     #[test]
     fn archipelago_msav_hosts_its_poly() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../core/assets/maps/default/archipelago.msav");
-        if !path.is_file() {
-            return;
-        }
-        let msav = std::fs::read(&path).unwrap();
+            .join("third_party/mindustry-maps/archipelago.msav");
+        let msav = std::fs::read(path).unwrap();
         let section = world_stream::msav_world_entity_section(&msav).unwrap();
         assert_eq!(section.save_version, 5);
         let world = tiny_world("archipelago-entities");

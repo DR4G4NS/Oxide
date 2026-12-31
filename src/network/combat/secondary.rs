@@ -1,14 +1,10 @@
 //! Creation of fragments, interval bullets and the short-lived bullets in a lightning chain.
 //! Each child belongs to the original shooter and has its own lifetime and collision history.
-use super::projectiles::{
-    encode_create_bullet_payload, fire_damage_rule, projectile_armor_multiplier,
-    spawn_launcher_unit,
-};
-use super::{frame_generated_packet, CREATE_BULLET_PACKET_ID};
+use super::projectiles::{fire_damage_rule, projectile_armor_multiplier, spawn_launcher_unit};
 use crate::game::bullet_catalog::{bullet_collision, bullet_stats, BulletStats};
 use crate::game::{arc_angle, offset_degrees};
 use crate::network::outbound::FrameEmit;
-use crate::network::world::{DynamicWorld, MissileOwner, Projectile};
+use crate::network::world::{BulletData, DynamicWorld, MissileOwner, Projectile};
 use std::sync::atomic::Ordering;
 
 type Point = (f32, f32);
@@ -35,7 +31,10 @@ impl Owner {
             team: shot.team,
             unit: shot.shooter_id,
             building: shot.source_position,
-            missile: shot.motion.and_then(|m| m.missile_owner),
+            missile: shot.motion.and_then(|m| match m.data {
+                BulletData::Missile(owner) => Some(owner),
+                _ => None,
+            }),
         }
     }
     pub(super) fn multiplier(self, world: &DynamicWorld) -> f32 {
@@ -87,7 +86,8 @@ fn cap(pierce: bool, stats: &BulletStats) -> u8 {
 
 #[derive(Clone, Copy)]
 enum Creation {
-    Replicated,
+    Predicted,
+    Driver(crate::network::buildings::driver::Load),
     Processor { parent_velocity: Option<Point> },
 }
 
@@ -102,96 +102,33 @@ pub(crate) struct Shot {
 }
 
 impl Shot {
-    pub(super) fn create(self, world: &DynamicWorld, out: &dyn FrameEmit) -> Option<i32> {
-        self.launch(world, out, None, (-1.0, -1.0))
-    }
-    pub(super) fn create_from_unit(
+    pub(super) fn fire_driver(
         self,
         world: &DynamicWorld,
-        out: &dyn FrameEmit,
-        unit: &crate::network::world::EnemyUnit,
-        aim: Point,
-    ) -> Option<i32> {
-        self.launch(world, out, Some(unit), aim)
-    }
-    pub(super) fn launch(
-        self,
-        world: &DynamicWorld,
-        out: &dyn FrameEmit,
-        unit: Option<&crate::network::world::EnemyUnit>,
-        aim: Point,
-    ) -> Option<i32> {
-        self.launch_as(world, out, unit, aim, Creation::Replicated)
-    }
-
-    /// A processor executes on both peers. A second createBullet RPC
-    /// would duplicate the round and each child on the client.
-    pub(crate) fn launch_scripted(
-        self,
-        world: &DynamicWorld,
-        out: &dyn FrameEmit,
-        unit: Option<&crate::network::world::EnemyUnit>,
-        aim: Point,
-        parent_velocity: Option<Point>,
-    ) -> Option<i32> {
+        load: crate::network::buildings::driver::Load,
+    ) {
+        // Clients predict this from the drivers' paired update. The
+        // createBullet RPC has no driver data and cannot represent a bolt.
         self.launch_as(
             world,
-            out,
-            unit,
-            aim,
-            Creation::Processor { parent_velocity },
-        )
+            &crate::network::outbound::NOOP,
+            None,
+            (-1., -1.),
+            Creation::Driver(load),
+        );
     }
 
-    fn launch_as(
-        self,
-        world: &DynamicWorld,
-        out: &dyn FrameEmit,
-        unit: Option<&crate::network::world::EnemyUnit>,
-        aim: Point,
-        creation: Creation,
-    ) -> Option<i32> {
+    pub(super) fn projectile(&self, b: &BulletStats, scale: f32, aim: Point) -> Projectile {
         let Self {
             owner,
             kind,
             at,
-            angle,
-            speed,
             life,
             damage,
-        } = self;
-        let b = bullet_stats(kind)?;
-        if b.spawn_unit >= 0 {
-            let (shooter, position) = owner
-                .missile
-                .map(|m| (m.shooter, m.position))
-                .unwrap_or(((owner.unit >= 0).then_some(owner.unit), owner.building));
-            let id = spawn_launcher_unit(
-                world, kind, owner.team, shooter, position, at.0, at.1, angle,
-            )?;
-            if let Some(m) = owner.missile {
-                if let Some(mut split) = world.enemies.get_mut(&id) {
-                    split.missile_source_generation = m.generation;
-                }
-            }
-            return Some(id);
-        }
-        let id = world.next_projectile_id.fetch_add(1, Ordering::Relaxed);
-        let scale = unit.map_or_else(
-            || owner.multiplier(world),
-            |unit| {
-                super::effective_unit_damage_multiplier(unit)
-                    * fire_damage_rule(world, owner.team, false)
-            },
-        );
-        let velocity = match creation {
-            Creation::Processor {
-                parent_velocity: Some(v),
-            } => v,
-            _ => unit.map_or_else(|| owner.velocity(world), |u| (u.velocity_x, u.velocity_y)),
-        };
+            ..
+        } = *self;
         let collision = bullet_collision(kind);
-        let mut p = Projectile {
+        Projectile {
             target_id: -1,
             shooter_id: owner.unit,
             team: owner.team,
@@ -227,10 +164,113 @@ impl Shot {
             collided: Vec::new(),
             aim_x: aim.0,
             aim_y: aim.1,
+        }
+    }
+
+    pub(super) fn create(self, world: &DynamicWorld, out: &dyn FrameEmit) -> Option<i32> {
+        self.launch(world, out, None, (-1.0, -1.0))
+    }
+    pub(super) fn create_from_unit(
+        self,
+        world: &DynamicWorld,
+        out: &dyn FrameEmit,
+        unit: &crate::network::world::EnemyUnit,
+        aim: Point,
+    ) -> Option<i32> {
+        self.launch(world, out, Some(unit), aim)
+    }
+    pub(super) fn launch(
+        self,
+        world: &DynamicWorld,
+        out: &dyn FrameEmit,
+        unit: Option<&crate::network::world::EnemyUnit>,
+        aim: Point,
+    ) -> Option<i32> {
+        self.launch_as(world, out, unit, aim, Creation::Predicted)
+    }
+
+    /// A processor executes on both peers. A second createBullet RPC
+    /// would duplicate the round and each child on the client.
+    pub(crate) fn launch_scripted(
+        self,
+        world: &DynamicWorld,
+        out: &dyn FrameEmit,
+        unit: Option<&crate::network::world::EnemyUnit>,
+        aim: Point,
+        parent_velocity: Option<Point>,
+    ) -> Option<i32> {
+        self.launch_as(
+            world,
+            out,
+            unit,
+            aim,
+            Creation::Processor { parent_velocity },
+        )
+    }
+
+    fn launch_as(
+        self,
+        world: &DynamicWorld,
+        out: &dyn FrameEmit,
+        unit: Option<&crate::network::world::EnemyUnit>,
+        aim: Point,
+        creation: Creation,
+    ) -> Option<i32> {
+        let Self {
+            owner,
+            kind,
+            at,
+            angle,
+            speed,
+            ..
+        } = self;
+        let b = bullet_stats(kind)?;
+        if b.spawn_unit >= 0 {
+            let (shooter, position) = owner
+                .missile
+                .map(|m| (m.shooter, m.position))
+                .unwrap_or(((owner.unit >= 0).then_some(owner.unit), owner.building));
+            let id = spawn_launcher_unit(
+                world, kind, owner.team, shooter, position, at.0, at.1, angle,
+            )?;
+            let missile = {
+                let mut body = world.enemies.get_mut(&id)?;
+                if let Some(m) = owner.missile {
+                    body.missile_source_generation = m.generation;
+                    body.missile_intent = m.intent;
+                }
+                body.clone()
+            };
+            // BulletType creates a short-lived carrier on the server.
+            // Its initial position and velocity precede the first update.
+            if let Ok(frame) =
+                crate::network::wire::encode::encode_unit_spawn_frame(world, &missile)
+            {
+                out.broadcast(frame);
+            }
+            return Some(id);
+        }
+        let id = world.next_projectile_id.fetch_add(1, Ordering::Relaxed);
+        let scale = unit.map_or_else(
+            || owner.multiplier(world),
+            |unit| {
+                super::effective_unit_damage_multiplier(unit)
+                    * fire_damage_rule(world, owner.team, false)
+            },
+        );
+        let velocity = match creation {
+            Creation::Processor {
+                parent_velocity: Some(v),
+            } => v,
+            _ => unit.map_or_else(|| owner.velocity(world), |u| (u.velocity_x, u.velocity_y)),
         };
+        let mut p = self.projectile(b, scale, aim);
         p.initialize_motion(world, id, angle, speed, velocity, b);
         if let Some(motion) = p.motion.as_mut() {
-            motion.missile_owner = owner.missile;
+            motion.data = match creation {
+                Creation::Driver(cargo) => BulletData::Driver(cargo),
+                _ => owner.missile.map_or(BulletData::Empty, BulletData::Missile),
+            };
         }
         // init() runs before inherited velocity is added to the parent's vector.
         let base = p.motion.map_or(angle, |m| m.initial_angle);
@@ -249,24 +289,10 @@ impl Shot {
             p.target_x = at.0 + x;
             p.target_y = at.1 + y;
         }
-        let (angle, speed) = p.emission().unwrap_or((angle, speed));
-        if matches!(creation, Creation::Replicated) {
-            if let Ok(payload) = encode_create_bullet_payload(
-                kind,
-                owner.team,
-                at.0,
-                at.1,
-                angle,
-                p.damage,
-                speed,
-                p.lifetime_scale,
-            ) {
-                if let Ok(frame) = frame_generated_packet(CREATE_BULLET_PACKET_ID, &payload, false)
-                {
-                    out.broadcast(frame);
-                }
-            }
-        }
+        // Weapon, turret, fragment and lightning rounds are predicted from
+        // their source on both peers. Only explicit network creations send
+        // a CreateBullet call (see destruction::hazards).
+        let angle = p.emission().map_or(angle, |a| a.0);
         world.projectiles.insert(id, p);
         for kind in b.spawn_first..b.spawn_first + b.spawn_count {
             let angle = heading
@@ -290,7 +316,7 @@ impl Shot {
         }
         super::beams::fire(world, out, id, b, heading);
         if b.lightning_bullet {
-            super::lightning::strike(world, out, owner, b, at, angle);
+            super::lightning::strike(world, out, owner, kind, at, angle);
         }
         Some(id)
     }
@@ -408,7 +434,7 @@ pub(super) fn at_endpoint(world: &DynamicWorld, out: &dyn FrameEmit, id: i32, at
         changed |= fragments(world, out, owner, b, at, angle);
     }
     if b.lightning_bullet || b.lightning > 0 {
-        super::lightning::strike(world, out, owner, b, at, angle);
+        super::lightning::strike(world, out, owner, p.bullet_id, at, angle);
         changed = true;
     }
     changed

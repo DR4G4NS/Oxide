@@ -2,11 +2,37 @@
 //! starts at the post-movement position unless the tile center is closer.
 use super::enemy::world_to_tile;
 use crate::game::bullet_catalog::bullet_stats;
-use crate::game::content::{block_health, block_size, block_under_bullets};
+use crate::game::content::{block_size, block_under_bullets};
 use crate::network::buildings::power::raycast_tiles;
-use crate::network::world::{team_core_snapshot, DynamicWorld, Projectile, ProjectileHit};
+use crate::network::world::{DynamicWorld, Projectile, ProjectileHit};
 
 type Point = (f32, f32);
+
+/// A floor-sensitive round (Retusa's mine) despawns on the first dry
+/// surface or occupied tile, even an allied block. No direct hit is dealt.
+pub(super) fn terrain_contact(
+    world: &DynamicWorld,
+    from: Point,
+    to: Point,
+    collision: crate::game::bullet_catalog::BulletCollision,
+) -> bool {
+    use crate::game::{content::block_navigation, environment::environment};
+    use crate::network::buildings::construction::effective_block;
+    let packed = |(x, y): Point| (world_to_tile(x) << 16) | i32::from(world_to_tile(y) as u16);
+    let mut contact = false;
+    raycast_tiles(packed(from), packed(to), |cell| {
+        let (x, y) = (cell >> 16, i32::from(cell as i16));
+        if !(0..world.width).contains(&x) || !(0..world.height).contains(&y) {
+            return true;
+        }
+        let block = effective_block(world, cell);
+        let floor = block_navigation(super::enemy::floor_at_tile(world, x, y));
+        contact = collision.collide_floor && (block != 0 || !floor.liquid && !floor.solid)
+            || collision.collide_terrain && environment(block).static_wall;
+        contact
+    });
+    contact
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct BuildingContact {
@@ -24,29 +50,8 @@ impl BuildingContact {
         from: Point,
         to: Point,
     ) -> Option<Self> {
-        let (pos, block, team, health) = match target {
-            ProjectileHit::Core(team, pos) => {
-                let block = team_core_snapshot(world, team)
-                    .into_iter()
-                    .find(|b| b.position == pos)
-                    .map_or(339, |b| b.block);
-                (pos, block, team, block_health(block))
-            }
-            ProjectileHit::Building(pos) => {
-                let (block, team, health) = world
-                    .tiles
-                    .get(&pos)
-                    .map(|b| (b.block, b.team, b.health))
-                    .or_else(|| {
-                        world
-                            .base_buildings
-                            .get(&pos)
-                            .map(|b| (b.block, b.team, b.health))
-                    })?;
-                (pos, block, team, health)
-            }
-            _ => return None,
-        };
+        let site = super::targeting::structure(world, target)?;
+        let (pos, block, team) = (site.pos, site.block, site.team);
         // TargetDummyBuild.collide always refuses the building contact.
         if block == crate::network::buildings::dummy::BLOCK {
             return None;
@@ -54,7 +59,7 @@ impl BuildingContact {
         let stats = bullet_stats(p.bullet_id)?;
         if team == p.team
             && stats.heal_percent > 0.0
-            && (health >= block_health(block) || (5..=20).contains(&block))
+            && (site.health >= site.max_health || (5..=20).contains(&block))
         {
             return None;
         }

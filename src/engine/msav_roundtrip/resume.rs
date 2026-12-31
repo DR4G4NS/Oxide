@@ -107,20 +107,15 @@ impl Round {
         let number = |field: &str, fallback: f32| -> Result<f32> {
             match get(field) {
                 None => Ok(fallback),
-                Some(s) => s
-                    .parse::<f32>()
-                    .ok()
+                Some(s) => crate::engine::arc_number::parse(s)
+                    .map(|n| n as f32)
                     .filter(|v| v.is_finite())
                     .ok_or_else(|| {
                         Error::new(ErrorKind::InvalidData, format!("invalid MSAV {field}"))
                     }),
             }
         };
-        let wave = get("wave")
-            .unwrap_or("0")
-            .parse::<u32>()
-            .ok()
-            .filter(|&v| v <= i32::MAX as u32)
+        let wave = crate::engine::arc_number::nonnegative(get("wave").unwrap_or("0"))
             .ok_or_else(|| Error::new(ErrorKind::InvalidData, "invalid MSAV wave"))?;
         let mode = if rules.pvp {
             GameMode::Pvp
@@ -147,7 +142,7 @@ impl Round {
         *state.game_stats.write() = self.stats;
         state.wave.store(self.wave, Ordering::Relaxed);
         *state.wave_time.write() = self.countdown;
-        *state.simulation_time.write() = self.tick;
+        state.simulation_time.set_round_tick(self.tick);
         state.enemies_count.store(
             crate::network::combat::enemy::hostile_unit_count(world),
             Ordering::Relaxed,

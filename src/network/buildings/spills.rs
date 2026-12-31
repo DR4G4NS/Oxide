@@ -109,8 +109,6 @@ pub(crate) fn deposit(
     world.puddles.add_liquid(pos, source, liquid, amount, false)
 }
 
-type Pending = std::collections::VecDeque<(i32, i32)>;
-
 /// LiquidModule access uses the primary slot for simple tanks and the
 /// corresponding entry for buildings storing several liquids.
 fn supply(tile: &crate::network::world::DynamicTile, kind: i16) -> f32 {
@@ -151,15 +149,7 @@ fn use_supply(world: &DynamicWorld, pos: i32, kind: i16, maximum: f32, remove: f
 
 /// CellLiquid converts adjacent water and draws from each occupied building
 /// tile independently. Never hold either tile while depositing into another.
-fn convert(
-    world: &DynamicWorld,
-    out: &dyn FrameEmit,
-    pos: i32,
-    kind: i16,
-    delta: f32,
-    pending: &mut Pending,
-    health: &mut std::collections::HashMap<i32, f32>,
-) {
+fn convert(world: &DynamicWorld, out: &dyn FrameEmit, pos: i32, kind: i16, delta: f32) {
     let Some(stats) = liquid_stats(kind).filter(|s| s.spread_target >= 0) else {
         return;
     };
@@ -175,14 +165,7 @@ fn convert(
     let limit = stats.max_spread * delta * scale;
     let target = stats.spread_target;
     let near = super::puddles::neighbors(pos);
-    let mut add = |dest, source, amount| {
-        let fresh = !world.puddles.puddles.contains_key(&dest);
-        if deposit(world, out, dest, source, kind, amount) && fresh {
-            if let Some(entry) = world.puddles.puddles.get(&dest) {
-                pending.push_back((entry.entity_id, dest));
-            }
-        }
-    };
+    let add = |dest, source, amount| deposit(world, out, dest, source, kind, amount);
     for dest in near.into_iter().chain([pos]) {
         let amount = use_supply(world, dest, target, limit, stats.remove_scaling);
         if amount > 0.0 {
@@ -198,20 +181,13 @@ fn convert(
                     add(pos, source, amount);
                 }
             }
-            if let Some((gone, hp)) = crate::network::combat::damage_building(
-                world,
-                t.position,
-                stats.spread_damage * delta * scale,
-            ) {
-                if gone {
-                    health.remove(&t.position);
-                    if let Ok(frame) =
-                        crate::network::wire::encode_build_destroyed_frame(t.position)
-                    {
-                        out.broadcast(frame);
-                    }
-                } else {
-                    crate::network::wire::coalesce_build_health(health, t.position, hp);
+            let amount = stats.spread_damage * delta * scale;
+            if !crate::network::combat::cores::environmental(world, out, t.position, amount)
+                && crate::network::combat::damage_building(world, t.position, amount)
+                    .is_some_and(|q| q.0)
+            {
+                if let Ok(frame) = crate::network::wire::encode_build_destroyed_frame(t.position) {
+                    out.broadcast(frame);
                 }
             }
         }
@@ -231,21 +207,35 @@ fn convert(
             here.amount += volume;
         }
         if replace {
-            world.puddles.puddles.remove(&dest);
+            world.puddles.remove_puddle(dest);
             add(dest, pos, volume.max(full / 3.0));
         }
     }
 }
 
-pub(crate) fn tick(
-    world: &DynamicWorld,
-    out: &dyn FrameEmit,
-    delta: f32,
-    health: &mut std::collections::HashMap<i32, f32>,
-) -> bool {
-    world.puddles.tick_with(
-        delta,
-        |pos, source, liquid, amount| deposit(world, out, pos, source, liquid, amount),
-        |pos, liquid, pending| convert(world, out, pos, liquid, delta, pending, health),
-    )
+pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32, id: i32, pos: i32) {
+    let Some(liquid) = world
+        .puddles
+        .advance(id, pos, delta, |dest, source, kind, amount| {
+            deposit(world, out, dest, source, kind, amount)
+        })
+    else {
+        return;
+    };
+    if let Some(pulse) = world.puddles.pulse(pos, delta) {
+        crate::network::economy::liquids::apply_pulse(world, pulse);
+    }
+    convert(world, out, pos, liquid, delta);
+}
+
+#[cfg(test)]
+pub(crate) fn tick(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
+    let mut changed = false;
+    world.puddles.synced.update_world(|actor, pos| {
+        if let (crate::state::strategy::sync::Member::Puddle(id), Some(pos)) = (actor, pos) {
+            update(world, out, delta, id, pos);
+            changed = true;
+        }
+    });
+    changed
 }

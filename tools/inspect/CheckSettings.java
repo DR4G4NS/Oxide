@@ -137,15 +137,59 @@ public final class CheckSettings {
             }
         }
     }
+    static int trials, copies, mismatches;
+    static void transfers(DataInputStream in) throws Exception {
+        Building target = null;
+        for (int id; (id = in.readShort()) != -1;) {
+            int plan = in.readShort(), order = in.readUnsignedByte(), source = in.readShort();
+            byte[] argument = in.readNBytes(in.readInt());
+            Object arg;
+            try (var input = new DataInputStream(new ByteArrayInputStream(argument))) {
+                arg = mindustry.io.TypeIO.readObject(arc.util.io.Reads.get(input));
+                if (input.read() != -1) throw new AssertionError("trailing argument");
+            }
+            if (target == null || target.block.id != id) target = place(id);
+            if (target instanceof mindustry.world.blocks.units.UnitFactory.UnitFactoryBuild factory) {
+                factory.currentPlan = plan;
+                factory.progress = 12.5f;
+                factory.command = order == 255 ? null : Vars.content.unitCommand(order);
+            } else {
+                target.configured(null, new int[]{0, 0, 0, 16, Float.floatToIntBits(5.5f)});
+            }
+
+            Object value = arg;
+            if (source != 0) {
+                var tile = Vars.world.tile(23, 10);
+                if (tile.block().id != source) tile.setBlock(Vars.content.block(source), Team.sharded, 0);
+                tile.build.configured(null, arg);
+                value = tile.build;
+                copies++;
+            }
+            control(target, LAccess.config, CheckLogicControl.obj(value));
+            byte[] rust = in.readNBytes(in.readInt());
+            var stream = new ByteArrayOutputStream();
+            target.write(arc.util.io.Writes.get(new DataOutputStream(stream)));
+            byte[] jar = stream.toByteArray();
+            if (!java.util.Arrays.equals(jar, rust)) {
+                var hex = java.util.HexFormat.of();
+                if (mismatches++ < 20) System.err.println("configuration " + id + " plan=" + plan
+                    + " order=" + order + " from=" + source + " arg=" + arg
+                    + " Oxide=" + hex.formatHex(rust) + " JAR=" + hex.formatHex(jar));
+            }
+            trials++;
+        }
+        if (mismatches != 0) throw new AssertionError(mismatches + " configuration differences in "
+            + trials + " controls including " + copies + " building sources");
+    }
     public static void main(String[] args)throws Exception{
         Version.init();CheckTerrain.init();
         Vars.state.set(mindustry.core.GameState.State.playing);
         Vars.state.rules.infiniteResources=true;
         exec=CheckLogicControl.executor(null);
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"logic-settings.bin"))))){
-            settings(in);directions(in);colors(in);enabled(in);commands(in);
+            settings(in);directions(in);colors(in);enabled(in);commands(in);transfers(in);
             if(in.read()!=-1)throw new AssertionError("trailing settings data");
         }
-        System.out.println("OK Logic control build="+Version.buildString()+" changes="+changes+" rotations="+rotations+" colors="+colors+" enabled="+enable+" commands="+commands);
+        System.out.println("OK Logic control build="+Version.buildString()+" changes="+changes+" rotations="+rotations+" colors="+colors+" enabled="+enable+" commands="+commands+" controls="+trials+" copies="+copies);
     }
 }

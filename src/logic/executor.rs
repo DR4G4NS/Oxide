@@ -1,5 +1,7 @@
 //! Logic executor: variables, instructions, and the per-tick loop.
 
+mod text;
+
 use super::compiler::{Expr, Program, RuntimeGlobal};
 use super::ops::{
     item_name_from_id, liquid_name_from_id, unit_name_from_id, Cond, LAccess, LookupKind, Op,
@@ -15,8 +17,7 @@ use std::sync::Arc;
 /// pending commands after `drawflush`.
 const MAX_GRAPHICS_BUFFER: usize = 256;
 pub(crate) const MAX_DISPLAY_BUFFER: usize = 1024;
-/// The print buffer is truncated at 400 characters; printchar refuses to
-/// append past it.
+/// Object prints and format use this UTF-16 bound. Numeric prints may overrun it.
 const MAX_TEXT_BUFFER: usize = 400;
 
 /// Object value carried by a logic variable.
@@ -36,6 +37,7 @@ pub enum LObject {
     Liquid(i16),
     Weather(i16),
     Status(i16),
+    Access(LAccess),
     /// Team content reference (`LVar.team()` instanceof Team).
     Team(u8),
     /// String value (print/printflush and set).
@@ -176,7 +178,7 @@ pub struct DrawSpec {
     pub p4: Expr,
 }
 
-/// Compiled instruction (LExecutor instruction subset).
+/// An instruction in the headless executor.
 #[derive(Clone, Debug)]
 pub enum Instr {
     Set(usize, Expr),
@@ -198,18 +200,14 @@ pub enum Instr {
     /// Flushes the executor graphics buffer to a same-team logic display.
     DrawFlush(Expr),
     PrintFlush(Expr),
-    /// stop — halts execution at this instruction (counter back to self,
-    /// yield). The official `exec.stop` flag only matters for LogicScript,
-    /// which this port does not run.
+    /// Reset the counter to this instruction, yield and stop script execution.
     Stop,
     /// packcolor result r g b a — Color.toDoubleBits(clamp01(x) each channel).
     PackColor(usize, Expr, Expr, Expr, Expr),
     /// unpackcolor r g b a value — Color.fromDouble (low 32 bits, /255f).
     UnpackColor(usize, usize, usize, usize, Expr),
-    /// message <type> <duration> [outSuccess] — official FlushMessageI on a
-    /// HEADLESS host: outSuccess = 1, clear the text buffer, done. The
-    /// dedicated server never emits announce/toast packets from logic
-    /// (LExecutor.java:1932-1936).
+    /// Headless message: mission edits Rules. Announcements, toasts and
+    /// notifications clear the buffer and report success without a HUD.
     FlushMessage(crate::logic::MessageType, Expr, Option<usize>),
     ControlEnabled(Expr, Expr),
     ControlConfig(Expr, Expr),
@@ -230,7 +228,7 @@ pub enum Instr {
     /// strings, null) binds nothing, mirroring the official instanceof
     /// dispatch.
     UbindExpr(Expr),
-    /// unit control subcommand (phase 2 subset).
+    /// Unit control subcommand.
     Ucontrol(UcOp),
     /// radar t1 t2 t3 sort from order output.
     Radar(RadarSpec),
@@ -298,7 +296,7 @@ pub struct SpawnSpec {
 #[derive(Clone, Debug)]
 pub struct ApplyStatusSpec {
     pub clear: bool,
-    pub effect: String,
+    pub effect: Expr,
     pub unit: Expr,
     pub duration: Expr,
 }
@@ -440,7 +438,7 @@ pub struct UlocSpec {
     pub y: usize,
 }
 
-/// `ucontrol` subcommands (unsupported ones compile to NoOp).
+/// Actions on the unit bound to a processor.
 #[derive(Clone, Debug)]
 pub enum UcOp {
     Move(Expr, Expr),
@@ -589,7 +587,13 @@ pub enum UlocGroup {
     Reactor,
     Drill,
     Shield,
+    LaunchPad,
+    CargoUnload,
     Unit,
+    FogRadius,
+    SteamVent,
+    BlockRepair,
+    Synced,
     All,
 }
 
@@ -603,11 +607,17 @@ impl UlocGroup {
             "factory" => UlocGroup::Factory,
             "repair" => UlocGroup::Repair,
             "battery" => UlocGroup::Battery,
-            "resupply" => UlocGroup::Resupply,
+            "extinguisher" | "resupply" => UlocGroup::Resupply,
             "reactor" => UlocGroup::Reactor,
             "drill" => UlocGroup::Drill,
             "shield" => UlocGroup::Shield,
-            "unit" => UlocGroup::Unit,
+            "launchPad" => UlocGroup::LaunchPad,
+            "unitCargoUnloadPoint" => UlocGroup::CargoUnload,
+            "unitAssembler" | "unit" => UlocGroup::Unit,
+            "hasFogRadius" => UlocGroup::FogRadius,
+            "steamVent" => UlocGroup::SteamVent,
+            "blockRepair" => UlocGroup::BlockRepair,
+            "synced" => UlocGroup::Synced,
             "all" => UlocGroup::All,
             _ => return None,
         })
@@ -641,26 +651,26 @@ pub struct ExecutorState {
     pub ipt_cap: u32,
     /// print/printflush text buffer.
     pub text_buffer: String,
+    unpaired_text: Option<Vec<u16>>,
     /// Packed `DisplayCmd` values waiting for `drawflush`.
     pub graphics_buffer: Vec<u64>,
     /// Hash of the config bytes this executor was compiled from.
-    pub config_hash: u64,
+    pub config_hash: Option<u64>,
     /// Per-compilation identity for the LogicAI instruction cache.
     pub(super) instance_id: u64,
     /// Unit bound by `ubind` (id), if any.
     pub bound_unit: Option<i32>,
+    /// A copied Unit still carries its type and team after leaving the group.
+    pub(super) unit_refs: std::collections::HashMap<i32, (u8, i16)>,
     /// Per-unit-type round-robin cursors (`LExecutor.binds`, indexed by
     /// unit content id and grown lazily). A fresh executor starts every
-    /// cursor at 0; recompiling a processor rebuilds the ExecutorState and
-    /// resets the cursors, matching the fresh LExecutor Java installs on
-    /// code change.
+    /// cursor at zero. In-place code and link edits keep the same cursors.
+    /// A new building or a native save load starts a new executor.
     pub bind_cursors: Vec<usize>,
     /// World processors (block 443) execute privileged LExecutor code;
     /// ordinary micro/logic/hyper processors remain unprivileged.
     pub privileged: bool,
-    /// P0-7: set when strict mode rejected this program (unsupported or
-    /// malformed statements). A rejected executor never runs, so the server
-    /// fails loudly instead of executing a silently-degraded program.
+    /// A program rejected by the host's strict mode does not run.
     pub rejected: bool,
     /// Local elapsed ticks for standalone execution and sync cadence.
     pub exec_time: f64,
@@ -686,13 +696,15 @@ impl ExecutorState {
             rate: 0.0,
             ipt_cap: 8,
             text_buffer: String::new(),
+            unpaired_text: None,
             graphics_buffer: Vec::new(),
-            config_hash: 0,
+            config_hash: None,
             instance_id: {
                 static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
                 NEXT.fetch_add(1, Ordering::Relaxed)
             },
             bound_unit: None,
+            unit_refs: Default::default(),
             bind_cursors: Vec::new(),
             privileged: false,
             rejected: false,
@@ -710,13 +722,49 @@ impl ExecutorState {
             .unwrap_or(0)
     }
 
-    /// Advances the per-type cursor (`binds[type.id] ++` in UnitBindI).
-    pub fn advance_bind_cursor(&mut self, unit_type: i16) {
+    pub(super) fn remember_binding(&mut self, id: i32, team: u8, kind: i16) {
+        // Bound storage by the number of variables, even if a long-running
+        // program cycles through thousands of newly manufactured units.
+        if self.unit_refs.len() >= self.vars.len() && !self.unit_refs.contains_key(&id) {
+            let held: std::collections::HashSet<_> = self
+                .vars
+                .iter()
+                .filter_map(|v| match v.objval {
+                    LObject::Unit(id) if v.isobj => Some(id),
+                    _ => None,
+                })
+                .collect();
+            self.unit_refs.retain(|id, _| held.contains(id));
+        }
+        self.unit_refs.insert(id, (team, kind));
+    }
+
+    /// Store the next index after reducing the old one to the live list.
+    /// An intervening shrink must affect which unit a later growth selects.
+    pub(super) fn record_binding(&mut self, unit_type: i16, selected: usize) {
         if let Ok(index) = usize::try_from(unit_type) {
             if index >= self.bind_cursors.len() {
                 self.bind_cursors.resize(index + 1, 0);
             }
-            self.bind_cursors[index] = self.bind_cursors[index].wrapping_add(1);
+            self.bind_cursors[index] = selected + 1;
+        }
+    }
+
+    fn read_sensor(&self, world: Option<&WorldView>, target: &LVar, item: LAccess) -> SensorValue {
+        use LAccess::*;
+        match (item, &target.objval) {
+            (Size | BufferSize, LObject::Query(results)) => SensorValue::Num(results.len() as f64),
+            (Size | BufferSize, LObject::Str(text)) => {
+                SensorValue::Num(text.encode_utf16().count() as f64)
+            }
+            (Dead, LObject::Null) => SensorValue::Num(1.0),
+            (Counter, _) => SensorValue::Num(self.counter as f64),
+            (Links, _) => SensorValue::Num(self.links.len() as f64),
+            (Ipt, _) => SensorValue::Num(self.var_num(self.program.ipt_var)),
+            (CameraX | CameraY | CameraWidth | CameraHeight, _) if !self.privileged => {
+                SensorValue::Obj(LObject::Null)
+            }
+            _ => world.map_or(SensorValue::Obj(LObject::Null), |w| w.sensor(target, item)),
         }
     }
 
@@ -754,20 +802,7 @@ impl ExecutorState {
             Expr::Bin(op, a, b) => {
                 let av = self.eval(a);
                 let bv = self.eval(b);
-                if *op == Op::StrictEqual {
-                    return LVar::new_num(
-                        "___const",
-                        (av.isobj == bv.isobj
-                            && ((av.isobj && av.objval == bv.objval)
-                                || (!av.isobj && av.numval == bv.numval)))
-                            as i64 as f64,
-                    );
-                }
-                let value = if op.unary() {
-                    op.apply_unary(av.num())
-                } else {
-                    op.apply(av.num(), bv.num())
-                };
+                let value = op.apply_values(&av, &bv);
                 LVar::new_num("___const", value)
             }
         }
@@ -849,7 +884,7 @@ fn draw_print(state: &mut ExecutorState, x: i32, y: i32, align: i32) {
     }
     const ADVANCE: i32 = 7;
     const LINE_HEIGHT: i32 = 14;
-    let utf16: Vec<u16> = state.text_buffer.encode_utf16().collect();
+    let utf16 = state.text_units();
     let mut max_width = 0i32;
     let mut lines = 1i32;
     let mut line_width = 0i32;
@@ -899,7 +934,7 @@ fn draw_print(state: &mut ExecutorState, x: i32, y: i32, align: i32) {
         }
         cur_x += ADVANCE;
     }
-    state.text_buffer.clear();
+    state.clear_text();
 }
 
 /// Runs one instruction; side effects touch the world through the provided
@@ -942,28 +977,17 @@ pub fn run_instruction(
         }
         Instr::Op(dest, op, a, b) => {
             let av = state.eval(a);
-            let value = if op.unary() {
+            let value = if let (Op::Rand, Some(view)) = (op, world) {
+                view.world.game_state.extras.logic_random(av.num())
+            } else if op.unary() {
                 op.apply_unary(av.num())
             } else if let Some(b) = b {
                 let bv = state.eval(b);
-                if *op == Op::StrictEqual {
-                    (av.isobj == bv.isobj
-                        && ((av.isobj && av.objval == bv.objval)
-                            || (!av.isobj && av.numval == bv.numval))) as i64
-                        as f64
-                } else {
-                    op.apply(av.num(), bv.num())
-                }
+                op.apply_values(&av, &bv)
             } else {
                 0.0
             };
-            if let Some(v) = state.vars.get_mut(*dest) {
-                if !v.constant {
-                    v.isobj = false;
-                    v.numval = value;
-                    v.objval = LObject::Null;
-                }
-            }
+            state.write_sensor(*dest, SensorValue::Num(value));
         }
         Instr::Read(dest, cell, addr) => {
             let cell_obj = state.eval(cell);
@@ -998,8 +1022,10 @@ pub fn run_instruction(
         Instr::Jump(target, cond, a, b) => {
             let av = state.eval(a);
             let bv = state.eval(b);
-            if cond.test(&av, &bv) {
-                state.counter = *target as usize;
+            if *target != -1 && cond.test(&av, &bv) {
+                // Keep an out-of-bounds address until the next instruction.
+                // The VM wraps on fetch and saves the actual counter.
+                state.vars[state.program.counter_var].numval = f64::from(*target);
             }
         }
         Instr::Wait(value) => {
@@ -1025,59 +1051,45 @@ pub fn run_instruction(
         }
         Instr::Sensor(dest, target, item) => {
             let target = state.eval(target);
-            let value = match item {
-                LAccess::Size | LAccess::BufferSize
-                    if matches!(target.objval, LObject::Query(_)) =>
-                {
-                    let LObject::Query(results) = &target.objval else {
-                        unreachable!()
-                    };
-                    SensorValue::Num(results.len() as f64)
-                }
-                LAccess::Counter => SensorValue::Num(state.counter as f64),
-                LAccess::Links => SensorValue::Num(state.links.len() as f64),
-                LAccess::Ipt => SensorValue::Num(state.var_num(state.program.ipt_var)),
-                _ => world
-                    .map(|w| w.sensor(&target, *item))
-                    .unwrap_or(SensorValue::Num(0.0)),
-            };
+            let value = state.read_sensor(world, &target, *item);
             state.write_sensor(*dest, value);
         }
         Instr::SensorContent(dest, target, content) => {
             let target = state.eval(target);
             let content = state.eval(content);
-            let value = world.map_or(SensorValue::Obj(LObject::Null), |w| {
-                w.content_sensor(&target.objval, &content.objval)
-            });
+            let value = match content.objval {
+                LObject::Access(field) => state.read_sensor(world, &target, field),
+                LObject::Item(_)
+                | LObject::Block(_)
+                | LObject::UnitType(_)
+                | LObject::Liquid(_)
+                | LObject::Status(_)
+                | LObject::Weather(_) => world.map_or(SensorValue::Obj(LObject::Null), |w| {
+                    w.content_sensor(&target.objval, &content.objval)
+                }),
+                _ => SensorValue::Obj(LObject::Null),
+            };
             state.write_sensor(*dest, value);
         }
         Instr::Print(exprs) => {
-            let mut space =
-                MAX_TEXT_BUFFER.saturating_sub(state.text_buffer.encode_utf16().count());
             for e in exprs {
+                let space = state.text_space();
                 if space == 0 {
                     break;
                 }
                 let v = state.eval(e);
                 if v.isobj {
-                    for c in printi_to_string(&v, world).chars() {
-                        if c.len_utf16() > space {
-                            break;
-                        }
-                        space -= c.len_utf16();
-                        state.text_buffer.push(c);
-                    }
+                    state.append_object(&printi_to_string(&v, world), space);
                 } else {
-                    let text = format_number(v.numval);
-                    state.text_buffer.push_str(&text);
-                    space = space.saturating_sub(text.len());
+                    // Numeric prints may cross the limit if the first digit fits.
+                    state.append_text(&format_number(v.numval));
                 }
             }
         }
         Instr::Draw(spec) => {
-            // Java's DrawI checks the command bound before doing any work,
-            // including the virtual color-pack and print expansion.
-            if state.graphics_buffer.len() >= MAX_GRAPHICS_BUFFER {
+            // Server processors leave both graphics and text untouched.
+            // Standalone execution retains the display command codec.
+            if world.is_some() || state.graphics_buffer.len() >= MAX_GRAPHICS_BUFFER {
                 return !state.yield_flag;
             }
             let x = state.eval(&spec.x);
@@ -1136,7 +1148,7 @@ pub fn run_instruction(
             state.graphics_buffer.clear();
         }
         Instr::PrintChar(value) => {
-            if state.text_buffer.encode_utf16().count() >= MAX_TEXT_BUFFER {
+            if state.text_space() == 0 {
                 return !state.yield_flag;
             }
             let v = state.eval(value);
@@ -1151,16 +1163,10 @@ pub fn run_instruction(
                         | LObject::Status(_)
                         | LObject::Weather(_)
                 ) {
-                    state.text_buffer.push('\0');
+                    state.append_unit(0);
                 }
             } else {
-                // Java narrows double -> int (truncate) then int -> char
-                // (mod 2^16); lone surrogates cannot be represented in a Rust
-                // String and are dropped.
-                let code = (v.num().floor() as i32) & 0xFFFF;
-                if let Some(c) = char::from_u32(code as u32) {
-                    state.text_buffer.push(c);
-                }
+                state.append_unit(v.numval.floor() as i32 as u16);
             }
         }
         Instr::Stop => {
@@ -1209,10 +1215,14 @@ pub fn run_instruction(
         }
         Instr::PrintFlush(target) => {
             let target = state.eval(target);
-            let text = std::mem::take(&mut state.text_buffer);
             if let Some(w) = world {
-                w.write_message(&target, &text, state.privileged);
+                if let Some(raw) = &state.unpaired_text {
+                    w.write_message_units(&target, raw, state.privileged);
+                } else {
+                    w.write_message(&target, &state.text_buffer, state.privileged);
+                }
             }
+            state.clear_text();
         }
         Instr::ControlEnabled(target, value) => {
             let target = state.eval(target);
@@ -1235,9 +1245,11 @@ pub fn run_instruction(
             }
         }
         Instr::FlushMessage(kind, _duration, out_success) => {
-            // Headless semantics (LExecutor.java:1929-1936): success flag,
-            // drop the buffered text. `mission` differs client-side only.
-            let _ = kind;
+            if matches!(kind, crate::logic::MessageType::Mission) {
+                if let Some(view) = world.filter(|_| state.privileged) {
+                    view.set_mission(&state.text_buffer);
+                }
+            }
             if let Some(idx) = out_success {
                 if let Some(v) = state.vars.get_mut(*idx) {
                     if !v.constant {
@@ -1246,27 +1258,35 @@ pub fn run_instruction(
                     }
                 }
             }
-            state.text_buffer.clear();
+            state.clear_text();
         }
         Instr::ControlShoot(target, x, y, shoot) => {
             if let Some(w) = world {
                 let target = state.eval(target);
                 let xv = state.eval(x).num() as f32;
                 let yv = state.eval(y).num() as f32;
-                let shooting = lvar_bool(&state.eval(shoot));
-                w.set_logic_shoot(&target, Some((xv, yv)), shooting, -1, state.privileged);
+                let shooting = state.eval(shoot).num().abs() > f64::from(0.000001_f32);
+                w.set_logic_shoot(
+                    &target,
+                    Some((xv * 8., yv * 8.)),
+                    shooting,
+                    -1,
+                    state.privileged,
+                );
             }
         }
         Instr::ControlShootp(target, unit_expr, shoot) => {
             if let Some(w) = world {
                 let target = state.eval(target);
                 let unit_value = state.eval(unit_expr);
-                let unit_id = match unit_value.objval {
-                    LObject::Unit(id) => id,
-                    _ => -1,
-                };
-                let shooting = lvar_bool(&state.eval(shoot)) && unit_id >= 0;
-                w.set_logic_shoot(&target, None, shooting, unit_id, state.privileged);
+                let shooting = state.eval(shoot).num().abs() > f64::from(0.000001_f32);
+                w.shoot_object(
+                    &target,
+                    &unit_value,
+                    shooting,
+                    state.privileged,
+                    state.tick_delta,
+                );
             }
         }
         Instr::Sync(index) => {
@@ -1304,30 +1324,28 @@ pub fn run_instruction(
                 v.numval = state.rate;
             }
         }
-        Instr::Ubind(unit_type) => {
-            // Official UnitBindI (desktop 158.1 offsets 177-206): the
-            // executor's team's unit cache for this type, round-robin.
-            // Without a world view there is no team data at all — the bind
-            // clears (a standalone executor has no candidates).
-            if let Some(w) = world {
-                w.bind_unit(state, *unit_type);
-            } else {
-                state.bound_unit = None;
+        Instr::Ubind(_) | Instr::UbindExpr(_) => {
+            if !state.privileged
+                && world.is_some_and(|w| !w.world.wave_rules.read().logic_unit_control)
+            {
+                return !state.yield_flag;
             }
-            sync_bound_unit_var(state);
-        }
-        Instr::UbindExpr(expr) => {
-            let operand = state.eval(expr);
-            if let (true, LObject::Unit(unit_id)) = (operand.isobj, &operand.objval) {
-                // Unit-object branch of UnitBindI: bind that exact unit.
-                state.bound_unit = match world {
-                    Some(w) => w.bind_unit_object(state, *unit_id),
-                    None => None,
-                };
-            } else {
-                // Official: `type.obj()` is neither a UnitType nor a Unit
-                // (numbers, strings, null) -> bind nothing.
-                state.bound_unit = None;
+            let operand = match instr {
+                Instr::Ubind(ty) => LObject::UnitType(*ty),
+                Instr::UbindExpr(expr) => {
+                    let value = state.eval(expr);
+                    if value.isobj {
+                        value.objval
+                    } else {
+                        LObject::Null
+                    }
+                }
+                _ => unreachable!(),
+            };
+            match (world, operand) {
+                (Some(w), LObject::UnitType(kind)) => w.bind_unit(state, kind),
+                (Some(w), LObject::Unit(id)) => state.bound_unit = w.bind_unit_object(state, id),
+                _ => state.bound_unit = None,
             }
             sync_bound_unit_var(state);
         }
@@ -1511,18 +1529,21 @@ pub fn run_instruction(
             state.write_sensor(*result, SensorValue::Obj(object));
         }
         Instr::Marker(spec) => {
-            if let Some(view) = world.filter(|_| state.privileged) {
+            if let (Some(view), Some(action)) = (world.filter(|_| state.privileged), spec.action) {
                 let id = state.eval(&spec.id).num() as i32;
                 let args = std::array::from_fn(|i| state.eval(&spec.operands[i]));
-                view.marker(spec.action, id, &args, &mut state.text_buffer);
+                view.marker(action, id, &args, &mut state.text_buffer);
+                if state.text_buffer.is_empty() {
+                    state.unpaired_text = None;
+                }
             }
         }
         Instr::LocalePrint(key) => {
             if let Some(view) = world.filter(|_| state.privileged) {
                 let name = state.eval(key);
-                if name.isobj && state.text_buffer.encode_utf16().count() < MAX_TEXT_BUFFER {
+                if name.isobj && state.text_space() > 0 {
                     let key = printi_to_string(&name, Some(view));
-                    state.text_buffer.push_str(&view.localize(&key));
+                    state.append_text(&view.localize(&key));
                 }
             }
         }
@@ -1572,55 +1593,18 @@ pub fn run_instruction(
             };
             let index = state.eval(index).num() as i32;
             let filter = state.eval(extra);
-            state.write_sensor(*result, w.fetch(*kind, team, index, &filter.objval));
+            let value = w.fetch(state, *kind, team, index, &filter.objval);
+            state.write_sensor(*result, value);
         }
         Instr::Format(value) => {
-            // Official FormatI.run (JAR offsets 0-292): scan the runtime
-            // textBuffer for the LAST `{d}` (d a single digit), replace it
-            // with the formatted value, then truncate to 400 chars.
             let value = state.eval(value);
-            // Operate in UTF-16 code units exactly like the Java
-            // StringBuilder (a `{d}` marker is ASCII, but everything before
-            // it may not be).
-            let buffer: Vec<u16> = state.text_buffer.encode_utf16().collect();
-            let mut position: Option<usize> = None;
-            for (i, ch) in buffer.iter().enumerate() {
-                if *ch == '{' as u16
-                    && buffer.len() - i > 2
-                    && (b'0' as u16..=b'9' as u16).contains(&buffer[i + 1])
-                    && buffer[i + 2] == '}' as u16
-                {
-                    position = Some(i);
+            state.substitute(|| {
+                if value.isobj {
+                    printi_to_string(&value, world)
+                } else {
+                    format_number(value.numval)
                 }
-            }
-            let Some(index) = position else {
-                return !state.yield_flag;
-            };
-            let replacement = if value.isobj {
-                printi_to_string(&value, world)
-            } else if (value.numval - java_round(value.numval) as f64).abs() < 1e-5 {
-                java_round(value.numval).to_string()
-            } else {
-                java_double_to_string(value.numval)
-            };
-            let mut units: Vec<u16> = buffer;
-            let replacement: Vec<u16> = replacement.encode_utf16().collect();
-            units.splice(index..index + 3, replacement);
-            state.text_buffer = String::from_utf16_lossy(&units);
-            // Official FormatI: `if (textBuffer.length() > 400)
-            // textBuffer.setLength(400)` — a UTF-16 code-unit cut.
-            if state.text_buffer.encode_utf16().count() > MAX_TEXT_BUFFER {
-                let mut units = 0usize;
-                let mut boundary = 0usize;
-                for (index, character) in state.text_buffer.char_indices() {
-                    units += character.len_utf16();
-                    if units > MAX_TEXT_BUFFER {
-                        break;
-                    }
-                    boundary = index + character.len_utf8();
-                }
-                state.text_buffer.truncate(boundary);
-            }
+            });
         }
         Instr::GetBlock(layer, result, x, y) => {
             if state.privileged {
@@ -1734,9 +1718,11 @@ pub fn run_instruction(
                 return !state.yield_flag;
             }
             if let Some(w) = world {
-                let unit = state.eval(&spec.unit);
-                let duration = state.eval(&spec.duration).num();
-                w.apply_effect(spec.clear, &spec.effect, &unit, duration);
+                if let LObject::Status(effect) = state.eval(&spec.effect).objval {
+                    let unit = state.eval(&spec.unit);
+                    let duration = state.eval(&spec.duration).num();
+                    w.apply_effect(spec.clear, effect, &unit, duration);
+                }
             }
         }
         Instr::SpawnWave(natural, x, y) => {
@@ -1798,6 +1784,7 @@ pub fn run_instruction(
                     let key = match state.eval(key).objval {
                         LObject::Item(id) => SetPropKey::Item(id),
                         LObject::Liquid(id) => SetPropKey::Liquid(id),
+                        LObject::Access(field) => SetPropKey::Access(field),
                         LObject::Status(id) => SetPropKey::Status(id),
                         _ => return !state.yield_flag,
                     };
@@ -1825,7 +1812,7 @@ pub fn java_round(value: f64) -> i64 {
 /// `String.valueOf(round(num))` long path, everything else goes through
 /// `String.valueOf(double)`. This implements the official shortest-digit
 /// decimal/scientific switching: plain notation for 1e-3 <= |v| < 1e7,
-/// otherwise `d.dddE<sign><exp>` with at least one fraction digit.
+/// otherwise `d.dddE[-]<exp>` with at least one fraction digit.
 pub fn java_double_to_string(value: f64) -> String {
     if value.is_nan() {
         return "NaN".to_string();
@@ -1881,9 +1868,7 @@ pub fn java_double_to_string(value: f64) -> String {
             out.push_str(".0");
         }
         out.push('E');
-        if exponent >= 0 {
-            out.push('+');
-        } else {
+        if exponent < 0 {
             out.push('-');
         }
         out.push_str(&exponent.abs().to_string());
@@ -1898,6 +1883,7 @@ pub fn java_double_to_string(value: f64) -> String {
 pub fn printi_to_string(value: &LVar, world: Option<&WorldView>) -> String {
     match &value.objval {
         LObject::Item(id) => item_name_from_id(*id).unwrap_or("[object]").to_string(),
+        LObject::Access(field) => field.name().unwrap_or("[object]").to_owned(),
         LObject::Status(id) => crate::game::status::status_name(*id)
             .unwrap_or("[object]")
             .to_string(),
@@ -2039,17 +2025,11 @@ pub fn lvar_content_filter(value: &LVar) -> Option<ContentFilter> {
 }
 
 pub fn format_number(value: f64) -> String {
-    if !value.is_finite() {
-        return "0".to_string();
-    }
-    let rounded = value.round();
-    if (value - rounded).abs() < 1e-9 {
-        format!("{:.0}", rounded)
+    let rounded = java_round(value);
+    if (value - rounded as f64).abs() < 1e-5 {
+        rounded.to_string()
     } else {
-        format!("{:.6}", value)
-            .trim_end_matches('0')
-            .trim_end_matches('.')
-            .to_string()
+        java_double_to_string(value)
     }
 }
 
@@ -2093,25 +2073,41 @@ impl ExecutorState {
     }
 
     fn run_steps(&mut self, view: Option<&WorldView>, effective_budget: usize) -> usize {
-        self.execute(view, effective_budget, false)
+        self.execute(view, effective_budget, None)
     }
 
     /// Map objectives use a single privileged run without a backing building.
     /// A jump inside the program may loop, but falling off the end stops it.
     pub(crate) fn run_script(view: &WorldView, source: &str) {
-        let Some(program) = super::compile(source) else {
+        Self::script(view, source, 99_999, false);
+    }
+
+    pub(crate) fn run_map_filter(view: &WorldView, source: &str, repeat: bool) {
+        Self::script(view, source, 6_249_999, repeat);
+    }
+
+    fn script(view: &WorldView, source: &str, budget: usize, repeat: bool) {
+        let allow = view.world.wave_rules.read().details.allow_logic_data;
+        let Some(program) = super::compile_for(
+            source,
+            true,
+            allow,
+            view.world.game_state.simulation_version,
+        )
+        .0
+        else {
             return;
         };
         let mut state = Self::new(program, vec![]);
         state.privileged = true;
-        state.execute(Some(view), 99_999, true);
+        state.execute(Some(view), budget, Some(repeat));
     }
 
     fn execute(
         &mut self,
         view: Option<&WorldView>,
         effective_budget: usize,
-        script: bool,
+        script_loop: Option<bool>,
     ) -> usize {
         if self.rejected {
             return 0;
@@ -2128,13 +2124,13 @@ impl ExecutorState {
         if let Some(v) = self.vars.get_mut(self.program.this_var) {
             v.isobj = true;
             v.objval = view
-                .filter(|_| !script)
+                .filter(|_| script_loop.is_none())
                 .map(|w| LObject::Building(w.processor_pos))
                 .unwrap_or(LObject::Null);
         }
         // @unit = the ubind-bound unit, or null.
         if let Some(v) = self.vars.get_mut(self.program.unit_var) {
-            v.isobj = self.bound_unit.is_some();
+            v.isobj = true;
             v.objval = self.bound_unit.map(LObject::Unit).unwrap_or(LObject::Null);
         }
         // Official GlobalVars.update() state constants (GlobalVars.java:184-211):
@@ -2173,7 +2169,7 @@ impl ExecutorState {
             }
             let index = self.program.counter_var;
             let saved = self.vars[index].numval;
-            if script && (self.counter >= len || saved < 0.) {
+            if script_loop.is_some_and(|repeat| (!repeat && self.counter >= len) || saved < 0.) {
                 break;
             }
             let next = if self.counter >= len || saved < 0. {
@@ -2249,7 +2245,7 @@ impl ExecutorState {
 /// executor bound to the same unit.
 pub(crate) fn sync_bound_unit_var(state: &mut ExecutorState) {
     if let Some(v) = state.vars.get_mut(state.program.unit_var) {
-        v.isobj = state.bound_unit.is_some();
+        v.isobj = true;
         v.numval = 0.0;
         v.objval = state.bound_unit.map(LObject::Unit).unwrap_or(LObject::Null);
     }

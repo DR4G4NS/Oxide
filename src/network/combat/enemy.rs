@@ -7,7 +7,6 @@ mod deployment;
 pub(crate) use deployment::flyer_origin;
 pub(crate) use deployment::{last_ground_spawn, spawn_effect, spawn_wave, spawn_wave_at};
 
-use crate::network::buildings::power as power_nodes;
 use dashmap::DashMap;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
@@ -26,19 +25,52 @@ use crate::network::world::*;
 use crate::network::combat::damage::apply_unit_armor;
 use crate::network::combat::unit_combat::invalidate_navigation_for_block;
 use crate::network::units::mining::heal_building_for_team;
-use crate::network::wire::encode_build_health_update_frame;
 
 pub(crate) fn hostile_unit_count(world: &DynamicWorld) -> u32 {
+    census(world, |_| {})
+}
+
+fn census(world: &DynamicWorld, mut present: impl FnMut(u8)) -> u32 {
     let wave_team = world.wave_rules.read().wave_team;
-    world
+    let mut counts = |team, kind| {
+        present(team);
+        team == wave_team && crate::game::unit_types::unit_type_is_enemy(kind)
+    };
+    // Logic samples Groups.unit before the update, including falling
+    // aircraft. A passenger never enters that group until it is dropped.
+    let falling = world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .visible_falls()
+        .filter(|wreck| counts(wreck.unit.team, wreck.unit.unit_type))
+        .count();
+    let live = world
         .enemies
         .iter()
-        .filter(|unit| {
-            unit.team == wave_team && crate::game::unit_types::unit_type_is_enemy(unit.unit_type)
-        })
-        .count()
-        .try_into()
-        .unwrap_or(u32::MAX)
+        .filter(|u| counts(u.team, u.unit_type))
+        .count();
+    (live + falling).try_into().unwrap_or(u32::MAX)
+}
+
+/// Logic samples the wave team's group once per server update, even
+/// when paused. The wave clock and next StateSnapshot share this value.
+pub(crate) fn sample_hostiles(world: &DynamicWorld, present: impl FnMut(u8)) -> u32 {
+    let count = census(world, present);
+    world
+        .game_state
+        .enemies_count
+        .store(count, std::sync::atomic::Ordering::Relaxed);
+    count
+}
+
+/// Direct commands and standalone updates do not have a surrounding
+/// frame. During a frame, a spawn or removal becomes visible next time.
+pub(crate) fn refresh_hostiles(world: &DynamicWorld) {
+    if world.strategy.frame_hostiles.lock().is_none() {
+        sample_hostiles(world, |_| {});
+    }
 }
 
 fn packed_tile(tx: i32, ty: i32) -> i32 {
@@ -107,7 +139,7 @@ pub(crate) fn world_to_tile_in_map(coord: f32, extent: i32) -> i32 {
 /// only `allDeep` liquid is a wall; shallow water is costly. Naval prefers
 /// liquid and pays a high cost on land rather than treating every land tile
 /// as equally impassable when a channel exists.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum NavigationClass {
     Ground,
     Legs,
@@ -162,6 +194,8 @@ pub(crate) fn navigation_field_class(
     costs
 }
 
+pub(crate) const CONTROL_GRID_CAPACITY: usize = 8;
+
 /// A bounded cache owned by one world; revisions are local to that world.
 #[derive(Default)]
 pub(crate) struct TowardNavigationCache {
@@ -172,6 +206,21 @@ pub(crate) struct TowardNavigationCache {
 }
 
 impl TowardNavigationCache {
+    /// Share the current grids in eviction order without keeping the
+    /// navigation mutex while copying the sectors of each flow field.
+    pub(crate) fn active_controls(
+        &self,
+        w: &DynamicWorld,
+    ) -> Vec<(NavigationClass, u8, Arc<ControlCosts>)> {
+        if self.revision == w.navigation_revision.load(Ordering::Relaxed)
+            && self.dimensions == (w.width, w.height)
+        {
+            self.controls.clone()
+        } else {
+            Vec::new()
+        }
+    }
+
     fn observe(&mut self, world: &DynamicWorld) {
         let revision = world.navigation_revision.load(Ordering::Relaxed);
         if self.revision != revision || self.dimensions != (world.width, world.height) {
@@ -189,7 +238,6 @@ pub(crate) struct ControlCosts {
     pub flows: parking_lot::Mutex<crate::network::units::unit_orders::flow::Fields>,
     pub terrain: Vec<u32>,
     pub dangerous: Vec<bool>,
-    pub water: Vec<bool>,
 }
 
 pub(crate) fn build_control_costs(
@@ -204,7 +252,6 @@ pub(crate) fn build_control_costs(
             .map(|i| path_cell_cost(world, &cells, i, class, team, true))
             .collect(),
         dangerous: cells.iter().map(|c| c.dangerous).collect(),
-        water: cells.iter().map(|c| !c.ground && !c.solid).collect(),
     }
 }
 
@@ -223,7 +270,7 @@ pub(crate) fn control_costs(
         return costs.clone();
     }
     let costs = Arc::new(build_control_costs(world, class, team));
-    if cache.controls.len() >= 8 {
+    if cache.controls.len() >= CONTROL_GRID_CAPACITY {
         cache.controls.remove(0);
     }
     cache.controls.push((class, team, costs.clone()));
@@ -362,7 +409,7 @@ struct PathCell {
     health: u8,
 }
 
-pub(super) const NO_PATH: u32 = u32::MAX / 4;
+pub(crate) const NO_PATH: u32 = u32::MAX / 4;
 
 /// Snapshot positions before looking up neighbours. No map guards are kept
 /// during field expansion, and every terrain property is evaluated once.
@@ -370,22 +417,31 @@ fn navigation_cells(world: &DynamicWorld) -> Vec<PathCell> {
     use crate::game::content::{block_navigation, building_check_solid};
     let total = (world.width * world.height).max(0) as usize;
     let mut buildings = vec![None; total];
-    let mut apply = |position: i32, block: i16, team: u8, health: f32, door_open: bool| {
+    let mut apply = |position: i32, block: i16, team: u8, health: f32, solid: bool| {
         if let Some(i) = navigation_index(world, position >> 16, i32::from(position as i16)) {
-            buildings[i] = Some((block, team, health, door_open));
+            buildings[i] = Some((block, team, health, solid));
         }
     };
     for building in world.base_buildings.iter() {
         for &pos in std::iter::once(&building.position).chain(&building.occupied) {
-            apply(pos, building.block, building.team, building.health, false);
+            apply(
+                pos,
+                building.block,
+                building.team,
+                building.health,
+                building_check_solid(building.block, false),
+            );
         }
     }
-    for tile in world.tiles.iter() {
-        let health = dynamic_tile_health(&tile);
-        for &pos in std::iter::once(&tile.position).chain(&tile.occupied) {
-            apply(pos, tile.block, tile.team, health, tile.door_open);
-        }
-    }
+    crate::network::buildings::construction::visit_map_cells(world, |pos, tile| {
+        apply(
+            pos,
+            tile.block,
+            tile.team,
+            dynamic_tile_health(tile),
+            tile.check_solid(),
+        );
+    });
     let core_capture = world.wave_rules.read().core_capture;
     let floors_changed = !world.game_state.extras.floor_overrides.is_empty();
     let remembered = world.strategy.near_solid.read();
@@ -398,17 +454,13 @@ fn navigation_cells(world: &DynamicWorld) -> Vec<PathCell> {
             } else {
                 world.floors.get(i).copied().unwrap_or(0)
             };
-            let (block, owner, hp, open) = building.unwrap_or_else(|| {
-                (
-                    world.base_blocks.get(i).copied().unwrap_or(0),
-                    0,
-                    0.0,
-                    false,
-                )
+            let (block, owner, hp, blocked) = building.unwrap_or_else(|| {
+                let block = world.base_blocks.get(i).copied().unwrap_or(0);
+                (block, 0, 0., building_check_solid(block, false))
             });
             let floor = block_navigation(floor_id);
             let nav = block_navigation(block);
-            let solid = floor.solid || nav.solid || building_check_solid(block, open);
+            let solid = floor.solid || blocked;
             PathCell {
                 near_solid: remembered.contains(&i),
                 solid,
@@ -626,7 +678,26 @@ fn build_navigation_grid(
     }
 }
 
+pub(crate) fn base_origins(templates: &[BaseBuildingState]) -> HashMap<i32, i32> {
+    let mut index = HashMap::new();
+    for template in templates {
+        for &cell in &template.occupied {
+            index.insert(cell, template.position);
+        }
+        index.insert(template.position, template.position);
+    }
+    index
+}
+
 pub(crate) fn base_building_at(world: &DynamicWorld, position: i32) -> Option<BaseBuildingState> {
+    if let Some(index) = &world.strategy.base_origins {
+        // Look up current health, owner and existence at the mapped origin.
+        // A template alone never makes a removed building visible again.
+        return world
+            .base_buildings
+            .get(index.get(&position)?)
+            .map(|t| t.clone());
+    }
     world
         .base_buildings
         .iter()
@@ -727,7 +798,7 @@ pub(super) fn damage_structure(
             }
         }
         if damage > 0.0 {
-            tile.health -= if health_mult.abs() < 0.000001 {
+            tile.health -= if health_mult.abs() <= 0.000001 {
                 tile.health + 1.0
             } else {
                 damage / health_mult
@@ -737,30 +808,9 @@ pub(super) fn damage_structure(
         let health = tile.health.max(0.0);
         let destroyed_state = destroyed.then(|| tile.clone());
         drop(tile);
+        world.strategy.health.mark_building(position);
         if let Some(building) = destroyed_state {
-            super::destruction::building_death(world, &building);
-            building_placement::teardown_building_in_place(world, position);
-            crate::network::buildings::plans::destroyed(
-                world,
-                dynamic_building_tombstone(&building),
-            );
-            // A destroyed core must be re-registered: if another core of the
-            // same team survives, it becomes the team's core; otherwise the
-            // team is left coreless (game-over path via damage_team_core).
-            if matches!(building.block, 339..=344) {
-                crate::network::core_inventory::storage::core_destroyed(
-                    world,
-                    building.team,
-                    position,
-                );
-                reregister_team_core(world, building.team);
-            } else {
-                crate::network::core_inventory::storage::storage_removed(
-                    world,
-                    building.team,
-                    building.block,
-                );
-            }
+            remove_dynamic(world, position, building);
         }
         return Some((destroyed, health));
     }
@@ -772,7 +822,7 @@ pub(super) fn damage_structure(
     drop(rules);
     let armor = crate::game::content::block_armor(building.block) * armor_multiplier;
     let damage = apply_unit_armor(damage, armor);
-    building.health -= if health_mult.abs() < 0.000001 {
+    building.health -= if health_mult.abs() <= 0.000001 {
         building.health + 1.0
     } else {
         damage / health_mult
@@ -781,38 +831,87 @@ pub(super) fn damage_structure(
     let health = building.health.max(0.0);
     let destroyed_state = destroyed.then(|| building.clone());
     drop(building);
+    world.strategy.health.mark_building(position);
     if let Some(building) = destroyed_state {
-        building_placement::retire_base_building(world, position);
-        super::destruction::building_death(
-            world,
-            &DynamicTile {
-                position,
-                team: building.team,
-                block: building.block,
-                inventory: building.inventory.clone(),
-                ..Default::default()
-            },
-        );
-        world.weapon_aims.remove(&(true, position));
-        crate::network::buildings::plans::destroyed(world, base_building_tombstone(&building));
-        invalidate_navigation_for_block(world, building.block);
-        if matches!(building.block, 339..=344) {
-            crate::network::core_inventory::storage::core_destroyed(world, building.team, position);
-        } else {
-            crate::network::core_inventory::storage::storage_removed(
-                world,
-                building.team,
-                building.block,
-            );
-        }
-        power_nodes::relink_after_insulated_removed(
-            world,
-            building.position,
-            building.block,
-            &building.occupied,
-        );
+        remove_base(world, position, building);
     }
     Some((destroyed, health))
+}
+
+/// World processors can remove a building irrespective of shielding,
+/// health rules and whether its damage handler normally absorbs hits.
+pub(crate) fn destroy_building(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    position: i32,
+) {
+    let tile = world.tiles.get(&position).map(|t| t.clone());
+    if let Some(t) = tile.filter(|t| t.block != 0) {
+        if crate::game::content::is_core(t.block) {
+            super::cores::destroy(world, out, t.team, position);
+            return;
+        }
+        remove_dynamic(world, position, t);
+    } else {
+        let Some(base) = world.base_buildings.get(&position).map(|t| t.clone()) else {
+            return;
+        };
+        if crate::game::content::is_core(base.block) {
+            super::cores::destroy(world, out, base.team, position);
+            return;
+        }
+        remove_base(world, position, base);
+    }
+    if let Ok(frame) = crate::network::wire::encode_build_destroyed_frame(position) {
+        out.broadcast(frame);
+    }
+}
+
+fn remove_dynamic(world: &DynamicWorld, position: i32, building: DynamicTile) {
+    crate::network::simulation::statistics::destroyed(world, building.team, building.block);
+    super::destruction::building_death(world, &building);
+    building_placement::teardown_building_in_place(world, position);
+    crate::network::buildings::plans::destroyed(world, dynamic_building_tombstone(&building));
+    // A destroyed core must be re-registered: if another core of the
+    // same team survives, it becomes the team's core; otherwise the
+    // team is left coreless (game-over path via damage_team_core).
+    if matches!(building.block, 339..=344) {
+        crate::network::core_inventory::storage::core_destroyed(world, building.team, position);
+        reregister_team_core(world, building.team);
+    } else {
+        crate::network::core_inventory::storage::storage_removed(
+            world,
+            building.team,
+            building.block,
+        );
+    }
+}
+
+fn remove_base(world: &DynamicWorld, position: i32, building: BaseBuildingState) {
+    crate::network::simulation::statistics::destroyed(world, building.team, building.block);
+    building_placement::retire_base_building(world, position);
+    super::destruction::building_death(
+        world,
+        &DynamicTile {
+            position,
+            team: building.team,
+            block: building.block,
+            inventory: building.inventory.clone(),
+            ..Default::default()
+        },
+    );
+    world.weapon_aims.remove(&(true, position));
+    crate::network::buildings::plans::destroyed(world, base_building_tombstone(&building));
+    invalidate_navigation_for_block(world, building.block);
+    if matches!(building.block, 339..=344) {
+        crate::network::core_inventory::storage::core_destroyed(world, building.team, position);
+    } else {
+        crate::network::core_inventory::storage::storage_removed(
+            world,
+            building.team,
+            building.block,
+        );
+    }
 }
 
 pub(crate) fn base_building_tombstone(building: &BaseBuildingState) -> DynamicTile {

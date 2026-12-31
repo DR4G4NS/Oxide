@@ -188,6 +188,9 @@ fn core_builder_retreat_queue_delivery_and_payments() {
                     world.enemies.remove(&threat.unwrap());
                 }
                 step(&world, 1);
+                if t % 83 == 1 {
+                    crate::network::combat::checkpoint::replay::interrupt(&world);
+                }
                 let u = world.enemies.get(&id).unwrap().clone();
                 let (block, _) = super::builder_tests::sample(&world, &u, at, &mut trace);
                 if t == 720 && block == 217 {

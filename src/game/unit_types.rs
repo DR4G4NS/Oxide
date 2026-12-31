@@ -264,6 +264,18 @@ pub fn unit_player_controllable(id: i16) -> bool {
     unit_stats(id).is_some_and(|stats| stats.player_controllable)
 }
 
+/// CommandAI.setStance applies exclusions in arrival order. The stop
+/// action clears orders at the RPC boundary and is never an active bit.
+pub(crate) fn enable_stance(bits: u32, stance: u8) -> u32 {
+    const ITEMS: u32 = ((1 << 30) - 1) & !255;
+    match stance {
+        1..=6 => bits | (1 << stance),
+        7 => (bits & !ITEMS) | (1 << 7),
+        8..=29 => (bits & !(1 << 7)) | (1 << stance),
+        _ => bits,
+    }
+}
+
 /// Official v160.5 internal UnitTypes: hidden `block`, `dummy`, and the generated
 /// `turret-unit-build-tower` created by `BuildTurret.init()`.
 pub fn unit_type_internal(id: i16) -> bool {

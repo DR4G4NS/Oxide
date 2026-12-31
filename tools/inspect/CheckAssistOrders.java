@@ -1,4 +1,3 @@
-import arc.Core;
 import arc.util.Time;
 import java.io.*;
 import java.nio.file.*;
@@ -6,7 +5,7 @@ import mindustry.Vars;
 import mindustry.ai.*;
 import mindustry.content.*;
 import mindustry.core.*;
-import mindustry.entities.EntityCollisions;
+import mindustry.entities.units.BuildPlan;
 import mindustry.game.*;
 import mindustry.gen.*;
 import mindustry.world.*;
@@ -18,12 +17,6 @@ import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 public final class CheckAssistOrders {
     static int tick, ticks, finishes, payments, errors;
     static String label, mismatch;
-    static java.lang.reflect.Field fraction, total, left;
-    static java.lang.reflect.Field field(String name)throws Exception{
-        var f=ConstructBuild.class.getDeclaredField(name);
-        f.setAccessible(true);
-        return f;
-    }
     static void check(DataInputStream in,String field,float expected)throws IOException{
         float actual=in.readFloat();
         if(actual!=expected&&mismatch==null)mismatch=label+" t="+tick+" "+field+" Oxide="+actual+" JAR="+expected;
@@ -87,21 +80,9 @@ public final class CheckAssistOrders {
             u.update();
             tick=t;
             ticks++;
-            check(in,"x",u.x);check(in,"y",u.y);
-            check(in,"vx",u.vel.x);check(in,"vy",u.vel.y);
-            check(in,"rotation",u.rotation);
-            check(in,"elevation",u.elevation);
-            check(in,"plan",u.buildPlan()==null?-1:u.buildPlan().tile().pos());
-            check(in,"block",tile.block().id);
-            int stock=core.items.get(Items.copper);
-            check(in,"copper",stock);
+            int stock=sample(in,u,tile,core);
             if(stock<lastStock)payments+=lastStock-stock;
             lastStock=stock;
-            var b=tile.build instanceof ConstructBuild c?c:null;
-            check(in,"progress",b==null?0:b.progress);
-            check(in,"fraction",b==null?0:((float[])fraction.get(b))[0]);
-            check(in,"total",b==null?0:((float[])total.get(b))[0]);
-            check(in,"left",b==null?0:((int[])left.get(b))[0]);
         }
         if(mismatch!=null){
             errors++;
@@ -112,24 +93,111 @@ public final class CheckAssistOrders {
         if(leader.isAdded())leader.remove();
         u.remove();core.remove();if(tile.build!=null)tile.build.remove();
     }
+    static int sample(DataInputStream in, Unit u, Tile tile, CoreBuild core)throws Exception{
+        check(in,"x",u.x);check(in,"y",u.y);
+        check(in,"vx",u.vel.x);check(in,"vy",u.vel.y);
+        check(in,"rotation",u.rotation);
+        check(in,"elevation",u.elevation);
+        check(in,"plan",u.buildPlan()==null?-1:u.buildPlan().tile().pos());
+        check(in,"block",tile.block().id);
+        int stock=core.items.get(Items.copper);
+        check(in,"copper",stock);
+        var b=tile.build instanceof ConstructBuild c?c:null;
+        check(in,"progress",b==null?0:b.progress);
+        check(in,"fraction",b==null?0:((float[])CheckBuilderOrders.fraction.get(b))[0]);
+        check(in,"total",b==null?0:((float[])CheckBuilderOrders.total.get(b))[0]);
+        check(in,"left",b==null?0:((int[])CheckBuilderOrders.left.get(b))[0]);
+        return stock;
+    }
+    /** A pilot contributes one turn. An autonomous tower does the
+     * remaining work. Read the actor from the retired ConstructBuild. */
+    static void tower(Path dir)throws Exception{
+        int samples=0;
+        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(dir.resolve("tower-helper.bin"))))){
+            samples+=towerTrial(in,1f,1f);
+            samples+=towerTrial(in,0f,1f);
+            samples+=towerTrial(in,1f,0f);
+            if(in.read()!=-1)throw new AssertionError("trailing tower helper data");
+        }
+        if(samples!=307)throw new AssertionError("tower work duration "+samples);
+        System.out.println("Tower helper samples="+samples+" finishes=6");
+    }
+
+    static int towerTrial(DataInputStream in,float rate,float local)throws Exception{
+        Time.clear();
+        Time.time=0;
+        Time.delta=1;
+        var team=Team.sharded;
+        var core=CheckBuildLeaders.arena(team);
+        var tile=Vars.world.tile(44,56);
+        var base=Vars.world.tile(64,64);
+        base.setBlock(Blocks.buildTower,team,0);
+        var tower=(mindustry.world.blocks.defense.BuildTurret.BuildTurretBuild)base.build;
+        var lead=UnitTypes.alpha.create(team);
+        int samples=0;
+        lead.id=in.readInt();
+        lead.set(480f,445f);
+        lead.add();
+        var player=Player.create();
+        player.team(team);
+        player.unit(lead);
+        player.add();
+        for(boolean breaking:new boolean[]{false,true}){
+            label="tower helper rate="+rate+" team="+local+" breaking="+breaking;
+            mismatch=null;
+            lead.addBuild(breaking?new BuildPlan(tile.x,tile.y):new BuildPlan(tile.x,tile.y,0,Blocks.copperWallLarge));
+            team.rules().buildSpeedMultiplier=local;
+            Vars.state.rules.buildSpeedMultiplier=rate;
+            lead.updateBuildLogic();
+            Vars.state.rules.buildSpeedMultiplier=1f;
+            team.rules().buildSpeedMultiplier=1f;
+            if(!(tile.build instanceof ConstructBuild site))throw new AssertionError(label+" could not start");
+            tick=0;
+            check(in,"initial block",tile.blockID());
+            check(in,"initial progress",site.progress);
+            check(in,"initial copper",core.items.get(Items.copper));
+            if(site.lastBuilder!=lead)throw new AssertionError(label+" pilot");
+            int count=in.readUnsignedShort();
+            if(count<2||count>120)throw new AssertionError(label+" duration "+count);
+            for(tick=1;tick<=count;tick++){
+                Time.time+=1f;
+                Vars.state.teams.updateTeamStats();
+                tower.power.status=1f;
+                tower.liquids.set(Liquids.nitrogen,10f);
+                tower.updateConsumption();
+                tower.updateTile();
+                check(in,"block",tile.blockID());
+                check(in,"progress",tile.build==site?site.progress:0f);
+                check(in,"copper",core.items.get(Items.copper));
+                samples++;
+            }
+            byte[] actual=CheckBuildTower.data(in);
+            byte[] expected=CheckBuildLeaders.finish(site,tile);
+            if(mismatch!=null){
+                errors++;
+                System.err.println(mismatch);
+            }
+            if(site.lastBuilder!=lead||!java.util.Arrays.equals(expected,actual)){
+                errors++;
+                System.err.println(label+" finish Oxide="+java.util.HexFormat.of().formatHex(actual)+
+                    " JAR="+java.util.HexFormat.of().formatHex(expected));
+            }
+            lead.clearBuilding();
+            tower.updateConsumption();
+            tower.updateTile();
+        }
+        player.remove();
+        return samples;
+    }
     public static void main(String[] args)throws Exception{
-        Version.init();
-        CheckPathfinder.init(144,144);
-        Vars.collisions=new EntityCollisions();
-        Vars.fogControl=new FogControl();
-        Vars.unitPhysics=new mindustry.async.PhysicsProcess();
-        Core.audio=new arc.mock.MockAudio();
-        Core.camera=new arc.graphics.Camera();
-        Core.graphics=new arc.mock.MockGraphics();
-        Groups.resize(-250,-250,1700,1700);
-        fraction=field("accumulator");
-        total=field("totalAccumulator");
-        left=field("itemsLeft");
+        CheckBuilderOrders.setup();
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"assist-orders.bin"))))){
             for(int kind:new int[]{5,6,7,8,21,22,23,24,35,36,37})
                 for(int mode=0;mode<3;mode++)run(in,kind,mode);
             if(in.read()!=-1)throw new AssertionError("trailing assist data");
         }
+        CheckBuildLeaders.checkAll(Path.of(args[0]));
+        tower(Path.of(args[0]));
         if(errors>0)throw new AssertionError("assist routes with errors "+errors);
         System.out.println("OK assist orders build="+Version.buildString()+" ticks="+ticks+" finishes="+finishes+" copper="+payments);
     }

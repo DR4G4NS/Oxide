@@ -44,6 +44,7 @@ public final class CheckPlayerMining {
     }
 
     static void run(DataInputStream in)throws Exception{
+        boolean managed=in.readBoolean();
         int kind=in.readShort();
         boolean avatar=in.readBoolean();
         int id=in.readInt(),max=in.readInt();
@@ -63,6 +64,7 @@ public final class CheckPlayerMining {
         rules.waves=false;
         rules.enemyCoreBuildRadius=0;
         rules.planet=wall?Planets.erekir:Planets.serpulo;
+        var deltas=managed?new CheckCampaign.Deltas(rules.planet.sectors.get(wall?10:170)):null;
         rules.env=rules.planet.defaultEnv;
         rules.coreIncinerates=false;
         Vars.indexer=new BlockIndexer();
@@ -114,10 +116,16 @@ public final class CheckPlayerMining {
             u.update();
             CheckForce.same("tile",in.readInt(),u.mineTile==null?-1:u.mineTile.pos());
             CheckForce.same("timer",in.readFloat(),u.mineTimer);
-            CheckForce.same("held item",in.readShort(),u.stack.amount==0?-1:u.stack.item.id);
+            CheckForce.same("held item",in.readShort(),u.stack.item.id);
             CheckForce.same("amount",in.readInt(),u.stack.amount);
             CheckForce.same("stock",in.readInt(),core.items.get(item));
             CheckForce.same("secondary stock",in.readInt(),core.items.get(second));
+            if(deltas!=null){
+                CheckForce.same("mine raw",in.readInt(),deltas.produced(item));
+                CheckForce.same("mine net",in.readInt(),deltas.core(item));
+                CheckForce.same("secondary raw",in.readInt(),deltas.produced(second));
+                CheckForce.same("secondary net",in.readInt(),deltas.core(second));
+            }
             toCore+=core.items.get(item)-before;
             pickups+=Math.max(0,u.stack.amount-held);
             if(u.mineTile!=null)beam++;
@@ -138,7 +146,7 @@ public final class CheckPlayerMining {
             while(in.available()>0)run(in);
         }
         if(CheckForce.errors!=0)throw new AssertionError("player mining mismatches "+CheckForce.errors);
-        System.out.printf("OK player mining build=%s cases=%d ticks=%d changes=%d toCore=%d pickups=%d beam=%d quiet=%d%n",
-            Version.buildString(),cases,ticks,swaps,toCore,pickups,beam,quiet);
+        System.out.printf("OK player mining build=%s cases=%d ticks=%d changes=%d toCore=%d pickups=%d beam=%d quiet=%d sectorDeltas=%d%n",
+            Version.buildString(),cases,ticks,swaps,toCore,pickups,beam,quiet,ticks*2);
     }
 }

@@ -88,7 +88,13 @@ public final class CheckDummies {
             Unit before=b.unit;
             if(removed)before.remove();
             configure(b,blob(in));
-            if(before!=null && !removed)before.update();
+            if(before!=null && !removed){
+                before.update();
+                eq("free x",before.x,in.readFloat());
+                eq("free y",before.y,in.readFloat());
+                eq("free vx",before.vel.x,in.readFloat());
+                eq("free vy",before.vel.y,in.readFloat());
+            }
             b.update();
             var u=b.unit;
             u.vel.add(in.readFloat(),in.readFloat());

@@ -33,6 +33,7 @@ import mindustry.net.Packets;
 
 /** Withdraws from and deposits into the core through exact desktop 158.1 RPCs. */
 public final class SmokeItemTransfer158 {
+    private static final SpawnReference avatar = new SpawnReference();
     private static final int CORE = (40 << 16) | 100;
 
     private static Net clientNet() {
@@ -105,9 +106,9 @@ public final class SmokeItemTransfer158 {
                         if (world.size() == streamTotal.get()) {
                             connection.sendTCP(new ConnectConfirmCallPacket());
                         }
-                    } else if (object instanceof PlayerSpawnCallPacket spawn
+                    } else if (avatar.observe(object)
                             && requested.compareAndSet(false, true)) {
-                        unitId.set(2_000_000 + connection.getID());
+                        unitId.set(avatar.id());
                         var localUnit = UnitTypes.alpha.create(Team.sharded);
                         localUnit.id(unitId.get());
                         localUnit.set(320f, 800f);

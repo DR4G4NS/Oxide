@@ -128,10 +128,7 @@ impl Flight {
             })
             .is_some_and(|mut t| inventory_remove(&mut t.inventory, item, amount));
         if taken {
-            unit.items = vec![(item, amount)];
-            if let Some(link) = unit.tether.as_mut() {
-                link.last_item = item;
-            }
+            unit.set_stack(item, amount);
             if let Ok(frame) = encode_take_items_frame(home.position, item, amount, unit.id) {
                 run.out.broadcast(frame);
             }
@@ -143,7 +140,7 @@ impl Flight {
             if due(&mut self.search, run.now, 40.) {
                 self.next(run.stops, unit.team, item, 0);
                 if self.destination.is_none() {
-                    unit.items.clear();
+                    unit.clear_stack();
                 }
             }
             return;
@@ -182,7 +179,7 @@ impl Flight {
         }
         drop(pad);
         if amount > 0 {
-            inventory_remove(&mut unit.items, item, amount);
+            unit.set_stack(item, n - amount);
             if let Ok(frame) = encode_transfer_item_to_frame(
                 unit.id,
                 item,
@@ -201,7 +198,7 @@ impl Flight {
             self.cursor = self.next(run.stops, unit.team, item, self.cursor);
             self.wait = 0.;
             if self.destination.is_none() {
-                unit.items.clear();
+                unit.clear_stack();
             }
         }
     }
@@ -216,6 +213,20 @@ struct Route<'a> {
 }
 
 impl Route<'_> {
+    fn guide(&self, u: &mut EnemyUnit, home: &DynamicTile) {
+        let mut flight = u
+            .tether
+            .as_mut()
+            .and_then(|t| t.flight.take())
+            .unwrap_or_else(|| Flight::new(u.id, self.now));
+        match u.items.iter().copied().find(|&(_, n)| n > 0) {
+            Some((item, n)) => flight.unload(self, u, item, n),
+            None => flight.load(self, u, home),
+        }
+        if let Some(link) = u.tether.as_mut() {
+            link.flight = Some(flight);
+        }
+    }
     fn tick(&self, home: &DynamicTile) -> bool {
         let w = self.world;
         let id = home.stored_amount;
@@ -228,15 +239,7 @@ impl Route<'_> {
         let drag = crate::network::combat::terrain_drag(w, &u);
         integrate_world_velocity(w, self.out, &mut u, self.dt, drag);
         steering::visuals(w, &mut u, None, self.dt);
-        let mut flight = u
-            .tether
-            .as_mut()
-            .and_then(|t| t.flight.take())
-            .unwrap_or_else(|| Flight::new(id, self.now));
-        match u.items.iter().copied().find(|&(_, n)| n > 0) {
-            Some((item, n)) => flight.unload(self, &mut u, item, n),
-            None => flight.load(self, &mut u, home),
-        }
+        self.guide(&mut u, home);
         let Some(mut live) = w
             .enemies
             .get_mut(&id)
@@ -244,9 +247,6 @@ impl Route<'_> {
         else {
             return false;
         };
-        if let Some(link) = u.tether.as_mut() {
-            link.flight = Some(flight);
-        }
         live.tether = u.tether;
         live.items = u.items;
         live.velocity_x = u.velocity_x;
@@ -259,36 +259,102 @@ impl Route<'_> {
     }
 }
 
-pub(crate) fn advance(w: &DynamicWorld, out: &dyn FrameEmit, dt: f32) -> bool {
-    let mut homes = Vec::new();
-    let mut stops = Vec::new();
-    for t in &w.tiles {
-        match t.block {
-            LOADER if t.stored_amount > 0 => homes.push(t.clone()),
-            PAD => stops.push(Stop {
-                id: t.identity(),
-                team: t.team,
-                item: cargo_filter(&t),
-                stale: t.ammo_units > 0.5,
-            }),
-            _ => {}
-        }
-    }
-    if homes.is_empty() {
-        return false;
-    }
+fn locations(w: &DynamicWorld) -> Vec<Stop> {
+    let mut stops: Vec<_> = w
+        .tiles
+        .iter()
+        .filter(|t| t.block == PAD)
+        .map(|t| Stop {
+            id: t.identity(),
+            team: t.team,
+            item: cargo_filter(&t),
+            stale: t.ammo_units > 0.5,
+        })
+        .collect();
     stops.sort_by_key(|s| (s.id.generation, s.id.position as i16, s.id.position >> 16));
-    homes.sort_by_key(|t| t.stored_amount);
+    stops
+}
+
+/// The descent step already integrated position, drag and wobble.
+pub(crate) fn descending(w: &DynamicWorld, out: &dyn FrameEmit, u: &mut EnemyUnit, dt: f32) {
+    let pos = tether::position(Some(w), u);
+    let Some(home) = w
+        .tiles
+        .get(&pos)
+        .filter(|t| t.block == LOADER)
+        .map(|t| t.clone())
+    else {
+        return;
+    };
+    let stops = locations(w);
     let run = Route {
         world: w,
         out,
         stops: &stops,
-        dt: dt.max(0.),
+        dt,
         now: *w.game_state.simulation_time.read(),
     };
+    run.guide(u, &home);
+}
+
+/// Manifolds compete for capacity in Groups.unit order. Share the ordered
+/// stop list for the pass, but read stock and identity again at each drop.
+#[derive(Default)]
+pub(crate) struct Turns {
+    stops: Option<Vec<Stop>>,
+}
+
+impl Turns {
+    pub(crate) fn update(
+        &mut self,
+        w: &DynamicWorld,
+        out: &dyn FrameEmit,
+        u: &EnemyUnit,
+        dt: f32,
+    ) -> bool {
+        // BuildingTetherc runs in this drone's own group slot. A loader
+        // being carried references the empty tile, which can never own it.
+        if tether::position(None, u) == crate::network::economy::payload::EMPTY_TILE {
+            return tether::leave_carrier(w, out, u);
+        }
+        let home = match u.tether.as_deref() {
+            Some(_) => w
+                .tiles
+                .get(&tether::position(None, u))
+                .filter(|t| t.block == LOADER && t.stored_amount == u.id)
+                .map(|t| t.clone()),
+            // A loader restored from a legacy checkpoint may bind by id.
+            None => w
+                .tiles
+                .iter()
+                .find(|t| t.block == LOADER && t.stored_amount == u.id)
+                .map(|t| t.clone()),
+        };
+        let Some(home) = home else { return false };
+        let route = Route {
+            world: w,
+            out,
+            stops: self.stops.get_or_insert_with(|| locations(w)),
+            dt: dt.max(0.),
+            now: *w.game_state.simulation_time.read(),
+        };
+        route.tick(&home)
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn advance(w: &DynamicWorld, out: &dyn FrameEmit, dt: f32) -> bool {
+    let mut turns = Turns::default();
     let mut changed = false;
-    for home in homes {
-        changed |= run.tick(&home);
+    for id in w.updating_unit_ids() {
+        let unit = w
+            .enemies
+            .get(&id)
+            .filter(|u| u.unit_type == MANIFOLD)
+            .map(|u| u.clone());
+        if let Some(u) = unit {
+            changed |= turns.update(w, out, &u, dt);
+        }
     }
     changed
 }

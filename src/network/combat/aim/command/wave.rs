@@ -1,6 +1,7 @@
 //! Autonomous movement and targeting for waves. The mount commands are
 //! computed at the pre-steering pivot. Ground units can then redirect their
 //! *next* lock to a nearby core without redirecting this tick's shot.
+mod fields;
 mod flight;
 mod ground;
 use super::*;
@@ -28,6 +29,8 @@ pub(crate) struct Lanes {
     default_team: u8,
     wave_team: u8,
     waves: bool,
+    random: bool,
+    capture: bool,
     pvp: bool,
     exclusion: f32,
 }
@@ -36,10 +39,16 @@ impl Lanes {
     pub(crate) fn new(world: &DynamicWorld) -> Self {
         let mut cores = Vec::new();
         targeting::visit_cores(world, |c| {
-            if c.team != 0 && c.health > 0. {
+            if c.health > 0. {
                 cores.push(c);
             }
         });
+        // Closest enemy core scans active teams, then each team's
+        // own core list. Keep the insertion order within each team.
+        world
+            .strategy
+            .core_order
+            .sort_by_team(&mut cores, |c| c.team);
         let avoidance = unit_avoidance_requests(world);
         let spawns = world
             .enemy_spawns
@@ -56,6 +65,8 @@ impl Lanes {
             default_team: rules.default_team,
             wave_team: rules.wave_team,
             waves: rules.waves_enabled,
+            random: rules.random_wave_ai,
+            capture: rules.core_capture,
             pvp: rules.pvp,
             exclusion: rules.drop_zone_radius,
         }
@@ -134,10 +145,76 @@ pub(crate) fn drive(
     mut u: EnemyUnit,
     dt: f32,
 ) -> bool {
+    // The physical worker can still have a plan after LogicAI unbinds.
+    // BuilderAI and falling bodies already advanced it on their own turn.
+    crate::network::simulation::units::builder::passive_work(world, out, &mut u, dt);
+    update(world, out, lanes, &mut u, dt, false, None)
+}
+
+/// The native save restores the provider even when the aircraft has
+/// negative health. It already moved once under the wreck's own drag.
+pub(super) fn descending(world: &DynamicWorld, out: &dyn FrameEmit, u: &mut EnemyUnit, dt: f32) {
+    let Some(stats) = unit_stats(u.unit_type) else {
+        return;
+    };
+    match stats.wave_ai {
+        WaveAI::Builder
+            if !crate::network::units::controller::builder_uses_wave_ai(world, u.team) =>
+        {
+            crate::network::simulation::units::builder::descending(world, out, u, dt);
+        }
+        WaveAI::Flying | WaveAI::FlyingFollow | WaveAI::Defender | WaveAI::Builder => {
+            update(world, out, &mut Lanes::new(world), u, dt, true, None);
+        }
+        WaveAI::Cargo => {
+            steering::visuals(world, u, None, dt);
+            crate::network::units::cargo::descending(world, out, u, dt);
+        }
+        WaveAI::No => {}
+        _ => steering::visuals(world, u, None, dt),
+    }
+}
+
+/// A saved CommandAI may still delegate to BuilderAI on the wave team.
+/// Its fallback depends on flight capability, even for an Oct whose
+/// normal wave provider is DefenderAI. Keep the outer command intact.
+pub(crate) fn command_worker(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    lanes: Option<&mut Lanes>,
+    unit: &mut EnemyUnit,
+    dt: f32,
+    descending: bool,
+) {
+    let ai = if crate::game::content::unit_movement(unit.unit_type).flying {
+        WaveAI::Flying
+    } else {
+        WaveAI::Ground
+    };
+    let mut local;
+    let lanes = match lanes {
+        Some(lanes) => lanes,
+        None => {
+            local = Lanes::new(world);
+            &mut local
+        }
+    };
+    update(world, out, lanes, unit, dt, descending, Some(ai));
+}
+
+fn update(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    lanes: &mut Lanes,
+    u: &mut EnemyUnit,
+    dt: f32,
+    descending: bool,
+    fallback: Option<WaveAI>,
+) -> bool {
     let Some(stats) = unit_stats(u.unit_type) else {
         return false;
     };
-    let ai = match stats.wave_ai {
+    let ai = match fallback.unwrap_or(stats.wave_ai) {
         WaveAI::Cargo | WaveAI::Assembler | WaveAI::Missile | WaveAI::No => return false,
         WaveAI::FlyingFollow if lanes.pvp || lanes.wave_team != u.team => WaveAI::Flying,
         WaveAI::Builder => WaveAI::Flying,
@@ -155,7 +232,7 @@ pub(crate) fn drive(
         tracking = Tracking {
             // A BuilderAI creates its fallback on the first update. Its
             // search interval starts there, even late in a running match.
-            scan_time: if stats.wave_ai == WaveAI::Builder {
+            scan_time: if fallback.is_some() || stats.wave_ai == WaveAI::Builder {
                 let mut effects = world.game_state.extras.destruction.lock();
                 let phase = effects.rand.next_float() * 40.;
                 effects.rand.next_float();
@@ -168,17 +245,22 @@ pub(crate) fn drive(
         away = false;
     }
     if matches!(ai, WaveAI::Ground | WaveAI::Hug | WaveAI::Suicide) {
-        lanes.prepare(world, &u);
+        lanes.prepare(world, u);
     }
-    let drag = terrain_drag(world, &u);
-    integrate_world_velocity(world, out, &mut u, dt, drag);
-    crate::network::units::terrain::resolve_footfalls(world, out, u.id, u.team, stats);
+    if !descending {
+        let drag = terrain_drag(world, u);
+        integrate_world_velocity(world, out, u, dt, drag);
+        crate::network::units::terrain::resolve_footfalls(world, out, u.id, u.team, stats);
+        if !crate::network::units::terrain::ensure_passable(world, out, u) {
+            return false;
+        }
+    }
     if ai == WaveAI::FlyingFollow
-        && flight::should_face(world, &u, &guidance, tracking.main, stats, dt)
+        && flight::should_face(world, u, &guidance, tracking.main, stats, dt)
     {
-        crate::network::units::update_flight_wobble(&mut u, now, dt);
+        crate::network::units::update_flight_wobble(u, now, dt);
     } else if ai != WaveAI::Suicide {
-        steering::visuals(world, &mut u, None, dt);
+        steering::visuals(world, u, None, dt);
     }
     let mut view = u.clone();
     (view.velocity_x, view.velocity_y) = velocity(world, u.id, dt);
@@ -196,33 +278,44 @@ pub(crate) fn drive(
         (false, None)
     };
     let mut override_core = None;
-    let mut detonate = false;
+    let mut suicide = None;
     let mut unload = main;
     match ai {
-        WaveAI::Flying => flight::fly(world, lanes, &mut u, stats, main, &mut away, dt),
-        WaveAI::FlyingFollow => flight::follow(world, &mut u, stats, main, &mut guidance, now, dt),
+        WaveAI::Flying => flight::fly(world, lanes, u, stats, main, &mut away, dt),
+        WaveAI::FlyingFollow => flight::follow(world, u, stats, main, &mut guidance, now, dt),
         WaveAI::Defender => {
-            unload = flight::defend(world, lanes, &mut u, &mut tracking, now, dt);
+            unload = flight::defend(world, lanes, u, &mut tracking, &mut guidance, now, dt);
         }
         WaveAI::Suicide => {
-            detonate = ground::suicide(&search, lanes, &mut u, stats, &mut tracking, now);
+            suicide = Some(ground::suicide(
+                &search,
+                lanes,
+                u,
+                stats,
+                &mut tracking,
+                now,
+            ));
         }
         WaveAI::Ground | WaveAI::Hug => {
-            override_core = ground::advance(&search, lanes, &mut u, stats, main, &mut guidance);
+            override_core = ground::advance(&search, lanes, u, stats, main, &mut guidance);
             if let Some(t) = override_core {
                 tracking.main = Some(t.lock);
             }
         }
         _ => unreachable!(),
     }
-    waypoint::commit(world, &u);
+    if !descending {
+        waypoint::commit(world, u);
+    }
     if matches!(ai, WaveAI::Flying | WaveAI::Defender | WaveAI::FlyingFollow) {
-        flight::drop_passenger(world, out, &u, stats, unload);
+        // Unload at the new location but with the heading from before
+        // updateMovement turns the carrier towards its target.
+        flight::drop_passenger(world, out, &view, stats, unload);
     }
     if !matches!(ai, WaveAI::Suicide | WaveAI::Defender) {
-        search.fire(out, &u, scan, main, false, tracking.idle);
+        search.fire(out, u, scan, main, false, &mut tracking);
     }
-    if !world.enemies.contains_key(&u.id) {
+    if !descending && !world.enemies.contains_key(&u.id) {
         return false;
     }
     let mut w = states
@@ -234,6 +327,17 @@ pub(crate) fn drive(
     w.tracking = tracking;
     w.guidance = guidance;
     w.turning_away = away;
+    if let Some(trigger) = suicide {
+        // SuicideAI toggles the weapon controls before the disarm check
+        // decides whether the weapon actually fires.
+        for (mount, weapon) in w.mounts.iter_mut().zip(weapon_mounts(u.unit_type)) {
+            if weapon.controllable {
+                mount.command.rotate = trigger.rotate;
+                mount.command.shoot = trigger.shoot;
+            }
+        }
+        return trigger.shoot && crate::network::combat::unit_combat::unit_can_shoot(u);
+    }
     if let Some(core) = override_core {
         for (mount, weapon) in w.mounts.iter_mut().zip(weapon_mounts(u.unit_type)) {
             if weapon.controllable && bullet_collision(weapon.bullet).ground {
@@ -241,7 +345,7 @@ pub(crate) fn drive(
             }
         }
     }
-    detonate
+    false
 }
 
 /// Exercise a complete first controller tick with the team's real choices,

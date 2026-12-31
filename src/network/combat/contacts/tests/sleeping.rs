@@ -1,3 +1,4 @@
+mod restart;
 use super::*;
 use crate::network::{
     buildings::{
@@ -65,6 +66,12 @@ fn idle_transport_leaves_and_rejoins_the_building_group_during_firing() {
         let mut active = [true; BLOCKS.len()];
         let mut time = 240.;
         for tick in 0..780 {
+            if matches!(
+                tick,
+                1 | 59 | 60 | 84 | 112 | 192 | 271 | 442 | 527 | 606 | 701
+            ) {
+                crate::network::buildings::activity::checkpoint::interrupt(&w);
+            }
             let dt = [1., 0.5, 1.25, 1., 0.75][(tick / 120 + layout) % 5];
             data.write_f(dt).unwrap();
             time += dt;

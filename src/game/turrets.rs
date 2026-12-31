@@ -85,7 +85,7 @@ pub struct OrdnanceStats {
 
 pub static ORDNANCE: &[OrdnanceStats] = &include!(concat!(env!("OUT_DIR"), "/ordnance_stats.rs"));
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct BarrelStats {
     pub block: i16,
     pub phase: usize,
@@ -135,6 +135,27 @@ pub fn ammunition(block: i16) -> &'static [OrdnanceStats] {
     let i = ORDNANCE.partition_point(|a| a.block < block);
     let len = ORDNANCE[i..].partition_point(|a| a.block == block);
     &ORDNANCE[i..i + len]
+}
+
+/// Persist the content reference only. Damage, reload multipliers and
+/// targeting flags always come from the initialized profile.
+pub(crate) mod ammo_id {
+    use super::{ammunition, OrdnanceStats};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(ammo: &OrdnanceStats, s: S) -> Result<S::Ok, S::Error> {
+        (ammo.block, ammo.item, ammo.liquid, ammo.bullet).serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<&'static OrdnanceStats, D::Error> {
+        let (block, item, liquid, bullet) = <(i16, i16, i16, i16)>::deserialize(d)?;
+        ammunition(block)
+            .iter()
+            .find(|a| (a.item, a.liquid, a.bullet) == (item, liquid, bullet))
+            .ok_or_else(|| serde::de::Error::custom("unknown turret ammunition"))
+    }
 }
 
 impl TurretStats {

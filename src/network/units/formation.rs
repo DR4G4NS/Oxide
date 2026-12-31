@@ -20,7 +20,37 @@ use crate::{
 };
 
 type Point = (f32, f32);
-type Member = Entry<i32>;
+type Member = Entry<(i32, i16)>;
+
+/// All three order RPCs and the final multi-packet formation require
+/// command authority. Recheck it when a batch closes, since another
+/// player may have taken control or an aircraft may have landed.
+fn actor(world: &DynamicWorld, team: u8, id: i32) -> Option<(usize, Member)> {
+    let read = |unit: &crate::network::world::EnemyUnit| {
+        (unit.team == team && unit_command_ai_reachable(world, unit)).then(|| {
+            (
+                unit_collision_layer(unit) as usize,
+                Member {
+                    x: unit.x,
+                    y: unit.y,
+                    size: unit_hit_size(unit.unit_type),
+                    value: (id, unit.unit_type),
+                },
+            )
+        })
+    };
+    if let Some(unit) = world.enemies.get(&id) {
+        return read(&unit);
+    }
+    // A native read resets the transient death flag. The controller
+    // can still receive orders while the aircraft is descending.
+    world.descending_controller(id).as_ref().and_then(read)
+}
+
+pub(crate) fn command_type(world: &DynamicWorld, team: u8, id: i32) -> Option<i16> {
+    let (_, unit) = actor(world, team, id)?;
+    Some(unit.value.1)
+}
 
 #[derive(Clone, Copy)]
 pub(crate) enum Eligible {
@@ -54,7 +84,9 @@ pub(crate) fn eligible_target(
             }
         }
         2 => {
-            if let Some(u) = world.enemies.get(&target.id).filter(|u| u.team != team) {
+            if let Some(u) =
+                super::unit_orders::order_target_unit(world, target.id).filter(|u| u.team != team)
+            {
                 if unit_is_grounded(u.elevation) {
                     return Eligible::Ground;
                 }
@@ -214,18 +246,8 @@ pub(crate) fn assign(world: &DynamicWorld, team: u8, batch: CommandBatch) {
         {
             continue;
         }
-        if let Some(u) = world
-            .enemies
-            .get(&id)
-            .filter(|u| u.team == team && unit_command_ai_reachable(world, u))
-        {
-            let layer = unit_collision_layer(&u) as usize;
-            layers[layer].push(Member {
-                x: u.x,
-                y: u.y,
-                size: unit_hit_size(u.unit_type),
-                value: id,
-            });
+        if let Some((layer, member)) = actor(world, team, id) {
+            layers[layer].push(member);
         }
     }
     for (layer, mut group) in layers
@@ -235,10 +257,7 @@ pub(crate) fn assign(world: &DynamicWorld, team: u8, batch: CommandBatch) {
     {
         arrange(world, &mut group);
         for p in group {
-            let id = p.value;
-            let Some(kind) = world.enemies.get(&id).map(|u| u.unit_type) else {
-                continue;
-            };
+            let (id, kind) = p.value;
             let original = (p.x, p.y);
             let mut slot = FormationSlot {
                 original,

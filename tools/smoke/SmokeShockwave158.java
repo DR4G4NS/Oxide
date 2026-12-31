@@ -77,7 +77,8 @@ public final class SmokeShockwave158 {
         AtomicInteger streamTotal = new AtomicInteger(-1);
         AtomicBoolean requested = new AtomicBoolean();
         AtomicBoolean snapshotVerified = new AtomicBoolean();
-        AtomicInteger bullets = new AtomicInteger();
+        AtomicInteger duplicateShots = new AtomicInteger();
+        CountDownLatch intercepted = new CountDownLatch(1);
         CountDownLatch snapshotLatch = new CountDownLatch(1);
 
         client.addListener(new NetListener() {
@@ -115,12 +116,13 @@ public final class SmokeShockwave158 {
                         connection.sendTCP(request);
                     } else if (object instanceof BlockSnapshotCallPacket packet) {
                         packet.handled();
-                        if (packet.amount == 1 && verifyTower(packet)
-                                && snapshotVerified.compareAndSet(false, true)) {
-                            snapshotLatch.countDown();
+                        if (packet.amount == 1 && verifyTower(packet)) {
+                            if (snapshotVerified.compareAndSet(false, true)) snapshotLatch.countDown();
+                            else if (Vars.world.tile(50, 100).build.liquids.get(Liquids.cyanogen) < 15f)
+                                intercepted.countDown();
                         }
                     } else if (object instanceof CreateBulletCallPacket) {
-                        bullets.incrementAndGet();
+                        duplicateShots.incrementAndGet();
                     }
                 } catch (Throwable error) {
                     error.printStackTrace();
@@ -144,14 +146,17 @@ public final class SmokeShockwave158 {
                 throw new AssertionError("ShockwaveTower snapshot was not verified");
             }
             Thread.sleep(1200);
-            if (!client.isConnected() || bullets.get() == 0) {
+            RequestBlockSnapshotCallPacket request = new RequestBlockSnapshotCallPacket();
+            request.pos = TOWER;
+            client.sendTCP(request);
+            if (!intercepted.await(5, TimeUnit.SECONDS) || !client.isConnected() || duplicateShots.get() != 0) {
                 throw new AssertionError(
                     "combat stream failed: connected=" + client.isConnected()
-                        + " bullets=" + bullets.get());
+                        + " duplicate=" + duplicateShots.get());
             }
             System.out.println(
                 "ok shockwaveTower=true officialReadSync=true"
-                    + " cyanogen=true power=true enemyBullets=" + bullets.get());
+                    + " cyanogen=true power=true consumed=true duplicateCalls=0");
         } finally {
             client.stop();
         }

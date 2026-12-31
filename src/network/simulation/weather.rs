@@ -1,7 +1,6 @@
 //! Weather rules run before buildings sample the environment. Each live
 //! entity changes its opacity and affects units during the entity pass.
 use crate::{
-    engine::arc_rand::ArcRand,
     game::weather::{get, Weather, FADE, LIMIT},
     network::{
         combat::{avatar, unit_hit_size},
@@ -9,20 +8,21 @@ use crate::{
         wire::calls::encode_create_weather_frame,
         world::DynamicWorld,
     },
+    state::strategy::sync::Member,
     state::weather::{WeatherEntry, WeatherState},
 };
-use std::sync::atomic::Ordering;
 
 /// PlayEvent shuffles a copy. Preserve the rule order for subsequent ticks.
 pub(crate) fn play(w: &DynamicWorld) {
     let mut rules = w.wave_rules.write();
     let mut state = w.game_state.extras.weather.write();
     *state = WeatherState::default();
-    let (s0, s1) = w.game_state.extras.rand_seeds();
-    if s0 != 0 || s1 != 0 {
-        state.random = (s0 as u64, s1 as u64);
+    let mut events = w.game_state.extras.destruction.lock();
+    #[cfg(test)]
+    {
+        events.weather_start = Some(events.rand.state());
     }
-    let mut random = ArcRand::from_state(state.random.0, state.random.1);
+    let random = &mut events.rand;
     let mut order: Vec<_> = (0..rules.weather.len()).collect();
     for i in (0..order.len()).rev() {
         order.swap(i, random.below(i as u32 + 1) as usize);
@@ -40,17 +40,23 @@ fn spawn(w: &DynamicWorld, state: &mut WeatherState, id: i16, intensity: f32, li
     if state.entries.len() >= LIMIT {
         return;
     }
-    let wind = state.direction();
+    let wind = {
+        let mut events = w.game_state.extras.destruction.lock();
+        let wind = state.direction(&mut events.rand);
+        if state.free == 0 {
+            state.sample(&mut events.rand);
+        } else {
+            state.free -= 1
+        }
+        wind
+    };
     let Ok(frame) = encode_create_weather_frame(id, intensity, life, wind.0, wind.1) else {
         return;
     };
-    if state.free == 0 {
-        state.sample();
-    } else {
-        state.free -= 1
-    }
+    let entity_id = w.next_entity_id();
+    w.strategy.synced.add(Member::Weather(entity_id));
     state.entries.push(WeatherEntry {
-        entity_id: w.next_enemy_id.fetch_add(1, Ordering::Relaxed),
+        entity_id,
         weather_id: id,
         intensity: intensity.clamp(0., 1.),
         remaining: life,
@@ -88,17 +94,24 @@ pub(crate) fn schedule(w: &DynamicWorld, delta: f32) -> bool {
     }
     let mut rules = w.wave_rules.write();
     let mut state = w.game_state.extras.weather.write();
+    rules.weather.retain(|event| get(event.id).is_some());
     for event in &mut rules.weather {
         event.cooldown -= delta;
         if (event.cooldown < 0. || event.always) && !state.active(event.id) {
+            // Weather consumes the same random stream as the unit
+            // controllers created later in this turn. A permanent
+            // event still draws its frequency, but skips duration.
+            let mut events = w.game_state.extras.destruction.lock();
             let duration = if event.always {
                 f32::INFINITY
             } else {
-                event.min_duration + state.sample() * (event.max_duration - event.min_duration)
+                event.min_duration
+                    + state.sample(&mut events.rand) * (event.max_duration - event.min_duration)
             };
             event.cooldown = duration
                 + (event.min_frequency
-                    + state.sample() * (event.max_frequency - event.min_frequency));
+                    + state.sample(&mut events.rand) * (event.max_frequency - event.min_frequency));
+            drop(events);
             spawn(w, &mut state, event.id, event.intensity, duration);
         }
     }
@@ -130,7 +143,7 @@ impl Exposure {
             unit.velocity_x += dx;
             unit.velocity_y += dy;
             if self.affects(unit.elevation) {
-                apply_status_in_world(&mut *unit, w, self.spec.status, self.spec.duration);
+                apply_status_in_world(&mut *unit, w, self.spec.status, self.spec.status_duration);
             }
         }
         // Controlled units already have a body above. Core avatars are
@@ -147,57 +160,75 @@ impl Exposure {
             }
             if self.affects(u.elevation) {
                 if let Some(mut p) = w.players.get_mut(&id) {
-                    apply_status_in_world(&mut *p, w, self.spec.status, self.spec.duration);
+                    apply_status_in_world(&mut *p, w, self.spec.status, self.spec.status_duration);
                 }
             }
         }
     }
 }
 
-pub(crate) fn advance(w: &DynamicWorld, delta: f32) -> bool {
+pub(super) fn recycle(w: &DynamicWorld) {
     let mut state = w.game_state.extras.weather.write();
     state.free = (state.free + state.queued).min(LIMIT);
     state.queued = 0;
-    if state.entries.is_empty() {
-        return false;
+}
+
+pub(super) fn update(w: &DynamicWorld, id: i32, delta: f32) {
+    let mut state = w.game_state.extras.weather.write();
+    let Some(index) = state.entries.iter().position(|entry| entry.entity_id == id) else {
+        return;
+    };
+    let entry = &mut state.entries[index];
+    let Some(spec) = get(entry.weather_id) else {
+        return;
+    };
+    if entry.remaining < FADE {
+        entry.opacity = entry.opacity.min(entry.remaining / FADE);
+    } else {
+        entry.opacity += (1. - entry.opacity) * (0.004 * delta).clamp(0., 1.);
     }
-    let mut effects = vec![];
-    let count = state.entries.len();
-    state.entries.retain_mut(|entry| {
-        let Some(spec) = get(entry.weather_id) else {
-            return false;
-        };
-        if entry.remaining < FADE {
-            entry.opacity = entry.opacity.min(entry.remaining / FADE);
+    entry.remaining -= delta;
+    let speed = spec.force * entry.intensity * delta;
+    let apply = spec.status != 0 && entry.effect_time <= 0.;
+    if apply {
+        entry.effect_time = spec.status_duration - 5.;
+    } else if spec.status != 0 {
+        entry.effect_time -= delta;
+    }
+    let effect = if apply || speed > 0.001 {
+        let impulse = if speed > 0.001 {
+            (entry.wind.0 * speed, entry.wind.1 * speed)
         } else {
-            entry.opacity += (1. - entry.opacity) * (0.004 * delta).clamp(0., 1.);
-        }
-        entry.remaining -= delta;
-        let speed = spec.force * entry.intensity * delta;
-        let apply = spec.status != 0 && entry.effect_time <= 0.;
-        if apply {
-            entry.effect_time = spec.duration - 5.;
-        } else if spec.status != 0 {
-            entry.effect_time -= delta;
-        }
-        if apply || speed > 0.001 {
-            let impulse = if speed > 0.001 {
-                (entry.wind.0 * speed, entry.wind.1 * speed)
-            } else {
-                (0., 0.)
-            };
-            effects.push(Exposure {
-                spec,
-                apply,
-                impulse,
-            });
-        }
-        entry.remaining >= 0.
-    });
-    state.queued = count - state.entries.len();
-    drop(state);
-    for effect in effects {
-        effect.apply(w)
+            (0., 0.)
+        };
+        Some(Exposure {
+            spec,
+            apply,
+            impulse,
+        })
+    } else {
+        None
+    };
+    if entry.remaining < 0. {
+        state.entries.swap_remove(index);
+        state.queued += 1;
+        w.strategy.synced.remove(Member::Weather(id));
     }
-    true
+    drop(state);
+    if let Some(effect) = effect {
+        effect.apply(w);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn advance(w: &DynamicWorld, delta: f32) -> bool {
+    recycle(w);
+    let mut changed = false;
+    w.strategy.synced.update_world(|member, _| {
+        if let Member::Weather(id) = member {
+            update(w, id, delta);
+            changed = true;
+        }
+    });
+    changed
 }

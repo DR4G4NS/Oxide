@@ -30,14 +30,14 @@ pub(crate) fn item_limit(world: &DynamicWorld, t: &DynamicTile, id: i16) -> i32 
             scaled_cost(world, t.team, reconstructor_item_capacity(t.block, id))
         }
         406 | 407 => constructor_item_capacity(t.block, &t.config, id),
-        429 => {
-            let required = block_requirements(341)
+        super::accelerator::BLOCK => {
+            let required = block_requirements(super::accelerator::CORE)
                 .iter()
                 .find(|e| e.0 == id as usize)
                 .map_or(0, |e| e.1);
             required
                 + if t.production_progress >= 1. {
-                    block_stats(341).item_capacity
+                    block_stats(super::accelerator::CORE).item_capacity
                 } else {
                     0
                 }

@@ -162,7 +162,7 @@ public final class ExtractManifest {
         List<Integer> rpcIdx = new ArrayList<>();
         for (int i = 0; i < packetClasses.size; i++) {
             Class<?> cls = (Class<?>) packetClasses.get(i);
-            if (cls.getSimpleName().endsWith("CallPacket")) {
+            if (cls.getSimpleName().matches(".+CallPacket[0-9]*")) {
                 rpcIdx.add(i);
             }
         }

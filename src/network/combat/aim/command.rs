@@ -1,6 +1,8 @@
 //! A command can pursue one body while the individual weapons are
 //! tracking different targets. The last completed displacement drives
 //! lead calculations. Chassis movement only changes the following step.
+mod preference;
+use preference::Preference;
 pub(crate) mod support;
 pub(crate) mod wave;
 use super::{mounts, predict, Point, Target};
@@ -13,7 +15,7 @@ use crate::{
         combat::{targeting, terrain_speed},
         outbound::FrameEmit,
         units::{
-            collision, formation, steering, unit_is_grounded,
+            collision, formation, steering, terrain, unit_is_grounded,
             unit_orders::{advance_unit_order, waypoint},
         },
         world::{DynamicWorld, EnemyUnit, ProjectileHit, UnitOrder},
@@ -27,13 +29,6 @@ struct Sight {
     target: Target,
 }
 
-fn generation(world: &DynamicWorld, hit: ProjectileHit) -> u64 {
-    if let ProjectileHit::Building(p) = hit {
-        return world.tiles.get(&p).map_or(0, |t| t.generation);
-    }
-    0
-}
-
 fn velocity(world: &DynamicWorld, id: i32, dt: f32) -> Point {
     if dt <= 0. {
         return (0., 0.);
@@ -42,46 +37,72 @@ fn velocity(world: &DynamicWorld, id: i32, dt: f32) -> Point {
     (v.0 / dt, v.1 / dt)
 }
 
+/// Coordinates and pooled bullets are Teamc targets without an attack
+/// order. A fresh AI may reuse a mount's reference before its first scan.
+fn retained(
+    world: &DynamicWorld,
+    team: u8,
+    m: &mut crate::state::weapons::Mount,
+    axis: Point,
+    range: f32,
+    dt: f32,
+    keep: bool,
+) -> Option<Target> {
+    if m.logic_point.is_none() && m.logic_bullet.is_none() {
+        return None;
+    }
+    if keep {
+        if let Some((x, y)) = m.logic_point {
+            let t = Target::position(x, y);
+            if t.within(axis, range) {
+                return Some(t);
+            }
+        }
+        if let Some((sample, _)) = m
+            .logic_bullet
+            .and_then(|id| crate::state::destruction::BulletSample::read(world, id))
+        {
+            let mut t = Target::from_bullet(sample);
+            if team != sample.team && t.within(axis, range) {
+                if dt > 0. {
+                    t.velocity = (t.velocity.0 / dt, t.velocity.1 / dt);
+                }
+                return Some(t);
+            }
+        }
+    }
+    m.logic_point = None;
+    m.logic_bullet = None;
+    None
+}
+
 impl Sight {
     fn get(world: &DynamicWorld, team: u8, lock: Lock, dt: f32) -> Option<Self> {
-        if generation(world, lock.hit) != lock.generation {
-            return None;
-        }
-        let mut target = targeting::locked(world, team, lock.hit)?;
+        let mut target = targeting::attack_lock(world, team, lock)?;
         if let ProjectileHit::Unit(id) | ProjectileHit::Player(id) = lock.hit {
-            if world.enemies.get(&id).is_some_and(|u| {
-                unit_stats(u.unit_type).is_some_and(|s| {
-                    !(s.targetable || s.vulnerable_with_payloads && !u.payloads.is_empty())
-                })
-            }) {
-                return None;
-            }
             target.velocity = velocity(world, id, dt);
         }
         Some(Self { lock, target })
     }
 
     fn new(world: &DynamicWorld, team: u8, hit: ProjectileHit, dt: f32) -> Option<Self> {
-        Self::get(
-            world,
-            team,
-            Lock {
-                hit,
-                generation: generation(world, hit),
-            },
-            dt,
-        )
+        Self::get(world, team, targeting::lock_on(world, hit), dt)
     }
 
     fn ordered(world: &DynamicWorld, u: &EnemyUnit, order: &UnitOrder, dt: f32) -> Option<Self> {
+        Self::new(world, u.team, Self::ordered_hit(world, order)?, dt)
+    }
+
+    fn ordered_hit(world: &DynamicWorld, order: &UnitOrder) -> Option<ProjectileHit> {
         let id = order.target_id;
-        let hit = match order.target_kind {
-            2 if world.enemies.contains_key(&id) => ProjectileHit::Unit(id),
-            2 => ProjectileHit::Player(id),
-            1 => ProjectileHit::Building(id),
+        Some(match order.target_kind {
+            2 if !world.enemies.contains_key(&id) && world.players.contains_key(&id) => {
+                ProjectileHit::Player(id)
+            }
+            2 => ProjectileHit::Unit(id),
+            1 if id != -1 => ProjectileHit::Building(id),
             _ => return None,
-        };
-        Self::new(world, u.team, hit, dt)
+        })
     }
 
     fn destination(self, world: &DynamicWorld, u: &EnemyUnit, ram: bool) -> Point {
@@ -91,8 +112,11 @@ impl Sight {
                 && unit_stats(u.unit_type).is_some_and(|s| s.control_path_type != 2)
             {
                 if let Some(b) = targeting::structure(world, self.lock.hit) {
-                    let open = world.tiles.get(&pos).is_some_and(|b| b.door_open);
-                    if building_check_solid(b.block, open) {
+                    let solid = world
+                        .tiles
+                        .get(&pos)
+                        .map_or_else(|| building_check_solid(b.block, false), |t| t.check_solid());
+                    if solid {
                         if let Some(edge) = waypoint::edge(world, u, pos, b.block) {
                             return edge;
                         }
@@ -107,7 +131,7 @@ impl Sight {
 struct Search<'a> {
     world: &'a DynamicWorld,
     unit: &'a EnemyUnit,
-    attack: Option<Sight>,
+    attack: Option<Preference>,
     building: bool,
     flying_ai: bool,
     dt: f32,
@@ -115,8 +139,8 @@ struct Search<'a> {
 
 impl Search<'_> {
     fn choose(&self, at: Point, range: f32, air: bool, ground: bool) -> Option<Sight> {
-        if let Some(t) = self.attack.filter(|t| t.target.within(at, range + 3.)) {
-            return t.target.matches(air, ground).then_some(t);
+        if let Some(preference) = self.attack.filter(|t| t.near(at, range)) {
+            return preference.choose(air, ground);
         }
         let u = self.unit;
         let hit = self.choose_unit(at, range, air, ground);
@@ -131,13 +155,7 @@ impl Search<'_> {
     }
 
     fn choose_unit(&self, at: Point, range: f32, air: bool, ground: bool) -> Option<ProjectileHit> {
-        let u = self.unit;
-        targeting::enemy_unit(self.world, u.team, air, ground, |_, _, t| {
-            let (dx, dy) = (t.point.0 - at.0, t.point.1 - at.1);
-            let d = dx * dx + dy * dy - (t.radius * 2.).powi(2);
-            (d < range * range && dx.abs() < range + t.radius && dy.abs() < range + t.radius)
-                .then_some(d)
-        })
+        targeting::closest_unit(self.world, self.unit.team, at, range, air, ground)
     }
 
     fn recall(&self, lock: Option<Lock>) -> Option<Sight> {
@@ -146,9 +164,13 @@ impl Search<'_> {
 
     fn recall_main(&self, tracking: &mut Tracking, now: f32) -> Option<Sight> {
         let sight = self.recall(tracking.main);
-        if sight.is_none() && tracking.main.is_some() {
-            // AIController.targetInvalidated calls Interval.reset(-1).
-            // At a one-tick step, the next scan runs one interval later.
+        if sight.is_none()
+            && tracking
+                .main
+                .is_some_and(|lock| !targeting::lock_present(self.world, lock))
+        {
+            // Only an invalid body resets the search interval. A carrier
+            // can unload and regain targetability before the next scan.
             tracking.scan_time = now + 1.;
         }
         sight
@@ -165,12 +187,18 @@ impl Search<'_> {
         let origin = (u.x, u.y);
         let main = if scan {
             tracking.scan_time = now;
+            let nearby = self.attack.filter(|t| t.near(origin, s.max_range));
+            if let Some(Preference::Removed(Some(t))) = nearby {
+                // Only an air/ground match would be selected and then
+                // fail the validity check, forcing a search next turn.
+                if t.matches(s.target_air, s.target_ground) {
+                    tracking.scan_time = now + 1.;
+                }
+            }
             if s.auto_find_target
                 || order.stances & (1 << 3) != 0
                 || order.target_x.is_none()
-                || self
-                    .attack
-                    .is_some_and(|t| t.target.within(origin, s.max_range + 3.))
+                || nearby.is_some()
             {
                 self.choose(origin, s.max_range, s.target_air, s.target_ground)
             } else {
@@ -188,24 +216,6 @@ impl Search<'_> {
         (scan, main)
     }
 
-    fn over_bomber_target(&self) -> bool {
-        let u = self.unit;
-        let at = (u.x, u.y);
-        let size = u.hit_size();
-        // Bombers can release over a different ground target. Ignore the
-        // assigned attack target's preference and use the ordinary search.
-        Search {
-            world: self.world,
-            unit: u,
-            attack: None,
-            flying_ai: false,
-            building: false,
-            dt: self.dt,
-        }
-        .choose(at, size, false, true)
-        .is_some()
-    }
-
     fn fire(
         &self,
         out: &dyn FrameEmit,
@@ -213,8 +223,9 @@ impl Search<'_> {
         scan: bool,
         main: Option<Sight>,
         hold: bool,
-        idle: f32,
+        tracking: &mut Tracking,
     ) -> bool {
+        let idle = tracking.idle;
         let view = self.unit;
         let Some(s) = unit_stats(view.unit_type) else {
             return false;
@@ -226,7 +237,7 @@ impl Search<'_> {
             out,
             body,
             self.dt,
-            (view.velocity_x, view.velocity_y),
+            mounts::Shooter::Local,
             |w, m| {
                 if !w.ai_controllable || w.no_attack {
                     return Command {
@@ -252,12 +263,21 @@ impl Search<'_> {
                 };
                 m.lock = sight.map(|t| t.lock);
                 m.idle = idle;
-                if let Some(sight) = sight {
-                    let t = sight.target;
+                let prior = retained(
+                    self.world,
+                    view.team,
+                    m,
+                    axis,
+                    w.range,
+                    self.dt,
+                    !s.single_target && !scan,
+                );
+                if let Some(t) = sight.map(|s| s.target).or(prior) {
                     let point =
                         predict(self.world.game_state.simulation_version, view, t, w.bullet);
                     let rotate = (!self.building && t.within(axis, w.range))
-                        || (s.auto_drop_bombs && self.over_bomber_target());
+                        || (s.auto_drop_bombs
+                            && targeting::bomber_target(self.world, view, &mut tracking.bomber));
                     if rotate {
                         aim = Some(point);
                     }
@@ -378,7 +398,7 @@ fn pursue(world: &DynamicWorld, u: &EnemyUnit, order: &mut UnitOrder, lock: Opti
         ProjectileHit::Building(p) | ProjectileHit::Core(_, p) => (1, p),
     };
     let Some(mut o) = world.unit_orders.get_mut(&u.id).filter(|o| {
-        o.command == 0
+        matches!(o.command, 0 | 5..=9)
             && o.target_kind == 0
             && o.target_x == order.target_x
             && o.target_y == order.target_y
@@ -407,37 +427,138 @@ fn pursue(world: &DynamicWorld, u: &EnemyUnit, order: &mut UnitOrder, lock: Opti
 pub(crate) fn drive(
     world: &DynamicWorld,
     out: &dyn FrameEmit,
-    snapshot: &EnemyUnit,
+    mut snapshot: EnemyUnit,
+    order: UnitOrder,
+    dt: f32,
+    landings: &mut terrain::LandingPass,
+) -> bool {
+    steer(world, out, &mut snapshot, order, dt, Some(landings))
+}
+
+/// An enemy that happens to be nearby does not cancel the boost.
+/// Only the explicit attack target or the current patrol lock can do so.
+pub(crate) fn wants_boost(world: &DynamicWorld, u: &EnemyUnit, main: Option<Lock>) -> bool {
+    let Some((command, stances, hit)) = world
+        .unit_orders
+        .get(&u.id)
+        .map(|o| (o.command, o.stances, Sight::ordered_hit(world, &o)))
+    else {
+        return false;
+    };
+    if command != 5 && stances & (1 << 5) == 0 {
+        return false;
+    }
+    let Some(stats) = unit_stats(u.unit_type) else {
+        return false;
+    };
+    let close = |t: Target| within(u.x, u.y, t.point.0, t.point.1, stats.max_range);
+    let attacking = hit
+        .and_then(|h| targeting::attack_target(world, u.team, h))
+        .is_some_and(close);
+    let patrol = stances & (1 << 3) != 0
+        && main
+            .and_then(|l| targeting::attack_lock(world, u.team, l))
+            .is_some_and(close);
+    !attacking && !patrol
+}
+
+/// Falling bodies have already moved, applied drag and updated their
+/// altitude. Keep them out of the live table during controller updates.
+pub(in crate::network::combat) fn descending(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    unit: &mut EnemyUnit,
+    dt: f32,
+) {
+    if !crate::network::units::unit_uses_command_ai(Some(world), unit) {
+        return wave::descending(world, out, unit, dt);
+    }
+    use crate::network::{
+        simulation::units::{builder, miner},
+        units::unit_orders,
+    };
+    let order = unit_orders::current_order(world, unit);
+    support::work_command(world, unit, order.command);
+    match order.command {
+        1 => {
+            steering::visuals(world, unit, None, dt);
+            support::repair_work(world, out, unit, &order, dt, true);
+        }
+        2 | 3 if crate::network::units::controller::builder_uses_wave_ai(world, unit.team) => {
+            wave::command_worker(world, out, None, unit, dt, true);
+        }
+        2 | 3 => builder::descending_command(world, out, unit, order.command, dt),
+        4 => miner::descending(world, out, unit, dt),
+        _ => {
+            steering::visuals(world, unit, None, dt);
+            steer(world, out, unit, order, dt, None);
+        }
+    }
+}
+
+fn finish(world: &DynamicWorld, out: &dyn FrameEmit, order: &UnitOrder) {
+    if order.command == 9 {
+        crate::network::simulation::payloads::transfer(world, out, order);
+    } else {
+        advance_unit_order(world, order.unit_id);
+    }
+}
+
+fn steer(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    u: &mut EnemyUnit,
     mut order: UnitOrder,
     dt: f32,
+    landings: Option<&mut terrain::LandingPass>,
 ) -> bool {
-    let Some(s) = unit_stats(snapshot.unit_type) else {
+    let descending = landings.is_none();
+    let Some(s) = unit_stats(u.unit_type) else {
         return false;
     };
     let weapons = &world.game_state.extras.weapons;
     let (mut tracking, mut away) = weapons
-        .get(&snapshot.id)
-        .filter(|w| w.kind == snapshot.unit_type)
+        .get(&u.id)
+        .filter(|w| w.kind == u.unit_type)
         .map(|w| (w.tracking, w.turning_away))
         .unwrap_or_default();
-    pursue(world, snapshot, &mut order, tracking.main, dt);
-    let mut u = snapshot.clone();
-    waypoint::begin(world, out, &mut u, dt);
-    let stepped = crate::network::units::terrain::resolve_footfalls(world, out, u.id, u.team, s);
+    let before = (u.x, u.y, u.velocity_x, u.velocity_y, u.rotation);
+    pursue(world, u, &mut order, tracking.main, dt);
+    let stepped = if descending {
+        false
+    } else {
+        if waypoint::prepare(world, out, u, &mut order, dt) {
+            return true;
+        }
+        crate::network::units::terrain::resolve_footfalls(world, out, u.id, u.team, s)
+    };
     let mut view = u.clone();
     (view.velocity_x, view.velocity_y) = velocity(world, u.id, dt);
-    let mut attack = Sight::ordered(world, &u, &order, dt);
+    let mut attack = Sight::ordered(world, u, &order, dt);
+    // Older orders can name a friendly payload receiver by building ID.
+    // Treat it as a destination, like the snapped position sent by clients.
+    let receiver = order.command == 5
+        && order.target_kind == 1
+        && order.target_x.is_some()
+        && order.target_y.is_some()
+        && targeting::structure(world, ProjectileHit::Building(order.target_id))
+            .is_some_and(|b| b.team == u.team && b.health > 0.);
+    let preference = Preference::at_search(world, &order, attack, &mut tracking);
     let search = Search {
         world,
         unit: &view,
-        attack,
+        attack: preference.filter(|_| !receiver),
         flying_ai: false,
         building: false,
         dt,
     };
     let (scan, main) = search.scan(&mut tracking, &order);
-    let invalid = order.target_kind != 0 && attack.is_none();
-    if invalid || (order.target_x.is_none() && attack.is_none() && !order.queue.is_empty()) {
+    let invalid = order.target_kind != 0 && attack.is_none() && !receiver;
+    if invalid
+        || (order.target_x.is_none()
+            && attack.is_none()
+            && (!order.queue.is_empty() || order.command == 9))
+    {
         if invalid {
             // Never enqueue the former location of a destroyed attack
             // target as a new patrol waypoint.
@@ -446,20 +567,26 @@ pub(crate) fn drive(
                 .get_mut(&u.id)
                 .filter(|o| o.target_id == order.target_id && o.target_kind == order.target_kind)
             {
-                live.target_x = None;
-                live.target_y = None;
+                if live.command == 9 {
+                    // A loop can wait for cargo before advancing the queue.
+                    // The expired attack must still disappear this tick.
+                    crate::network::units::clear_order_active_target(&mut live);
+                } else {
+                    live.target_x = None;
+                    live.target_y = None;
+                }
             }
         }
-        advance_unit_order(world, u.id);
+        finish(world, out, &order);
         if let Some(live) = world.unit_orders.get(&u.id) {
             order = live.clone();
         }
-        attack = Sight::ordered(world, &u, &order, dt);
+        attack = Sight::ordered(world, u, &order, dt);
     }
     let ram = order.stances & (1 << 4) != 0;
     let hold = order.stances & (1 << 1) != 0;
     let destination = if let Some(t) = attack {
-        let shared = t.destination(world, &u, ram);
+        let shared = t.destination(world, u, ram);
         if let Some(mut live) = world
             .unit_orders
             .get_mut(&u.id)
@@ -473,7 +600,14 @@ pub(crate) fn drive(
         order.target_x.zip(order.target_y)
     };
     if let Some(shared) = destination {
-        let goal = formation::destination(world, u.id, shared);
+        let (goal, at_receiver, accepts) = if order.command == 5 {
+            waypoint::receiver(world, u, &order, shared)
+        } else {
+            (formation::destination(world, u.id, shared), false, false)
+        };
+        let waiting = at_receiver
+            || order.command == 5 && within(u.x, u.y, goal.0, goal.1, 4.)
+            || order.command == 9 && within(u.x, u.y, goal.0, goal.1, 10.);
         let engage = s.range - 10.;
         let within_target = |r| {
             attack.is_some_and(|t| within(view.x, view.y, t.target.point.0, t.target.point.1, r))
@@ -492,29 +626,41 @@ pub(crate) fn drive(
                     s.range - 2.,
                 )
             });
-        let centered = attack.is_some_and(|t| {
-            matches!(
-                t.lock.hit,
-                ProjectileHit::Building(_) | ProjectileHit::Core(..)
-            ) && !s.circle_target
-                && within_target(t.target.radius * 0.9)
-        });
+        let centered = !s.circle_target
+            && match attack {
+                Some(t)
+                    if matches!(
+                        t.lock.hit,
+                        ProjectileHit::Building(_) | ProjectileHit::Core(..)
+                    ) =>
+                {
+                    within_target(t.target.radius * 0.9)
+                }
+                _ => order.command != 5 && waypoint::over_building(world, u, shared),
+            };
         let (point, moving, arrive, unreachable) = if grounded && engaged {
             (goal, true, order.queue.is_empty(), false)
         } else {
-            waypoint::route(world, &u, &order, goal, shared, !patrol_stop && !centered)
+            waypoint::route(
+                world,
+                u,
+                &order,
+                goal,
+                if order.command == 5 { goal } else { shared },
+                !waiting && !patrol_stop && !centered,
+            )
         };
         let defending = crate::network::combat::rts::defense(world, &order);
         let rejected = grounded
             && !engaged
             && !ram
-            && crate::network::combat::rts::reject_path(world, &u, &order, goal, unreachable);
+            && crate::network::combat::rts::reject_path(world, u, &order, goal, unreachable);
         let mut facing = main;
         if !rejected && moving {
             if let Some(t) = attack.filter(|_| s.circle_target) {
                 tracking.main = Some(t.lock);
                 facing = Some(t);
-                attack_circle(world, &mut u, t.target, &mut away, dt);
+                attack_circle(world, u, t.target, &mut away, dt);
             } else {
                 let radius = if engaged || (!grounded && !ram && attack.is_some()) {
                     engage
@@ -524,13 +670,13 @@ pub(crate) fn drive(
                 let smooth = if u.elevation >= 0.09 { 40. } else { 100. };
                 steering::toward(
                     world,
-                    &mut u,
+                    u,
                     point,
                     steering::Approach {
                         radius,
                         smooth,
                         keep: false,
-                        arrive,
+                        arrive: arrive || order.command == 9,
                     },
                     dt,
                 );
@@ -556,25 +702,39 @@ pub(crate) fn drive(
                 && (reached || !within_target(s.range))
             {
                 let angle = arc_angle(goal.0 - u.x, goal.1 - u.y);
-                steering::look(&mut u, angle, dt);
+                steering::look(u, angle, dt);
             } else {
-                face(world, &view, &mut u, facing, dt);
+                face(world, &view, u, facing, dt);
             }
             let covered = matches!(defending, Some(Defense::Position(..)))
                 && within(u.x, u.y, goal.0, goal.1, engage * 0.9);
-            if covered || (attack.is_none() || reached) && waypoint::at_goal(&u, goal, false) {
-                advance_unit_order(world, u.id);
+            let exact = order.command == 7 && order.queue.is_empty();
+            if (covered || (attack.is_none() || reached) && waypoint::at_goal(u, goal, exact))
+                && !(accepts && order.queue.is_empty())
+            {
+                // A loop drops cargo from the pose after wobble and facing.
+                if order.command == 9 && !descending {
+                    waypoint::commit(world, u);
+                }
+                finish(world, out, &order);
             }
         }
     } else if let Some(t) = main {
         if s.circle_target && !hold {
-            attack_circle(world, &mut u, t.target, &mut away, dt);
+            attack_circle(world, u, t.target, &mut away, dt);
         } else {
-            face(world, &view, &mut u, main, dt);
+            face(world, &view, u, main, dt);
         }
     }
-    waypoint::commit(world, &u);
-    let fired = search.fire(out, &u, scan, main, hold, tracking.idle);
+    let old_height = u.elevation;
+    if let Some(index) = landings {
+        if s.can_boost {
+            let request = wants_boost(world, u, tracking.main);
+            u.elevation = index.next_elevation(world, u, request, dt);
+        }
+        waypoint::commit(world, u);
+    }
+    let fired = search.fire(out, u, scan, main, hold, &mut tracking);
     if let Some(mut w) = weapons.get_mut(&u.id) {
         w.tracking = tracking;
         w.turning_away = away;
@@ -584,11 +744,6 @@ pub(crate) fn drive(
         || destination.is_some()
         || main.is_some()
         || fired
-        || (
-            snapshot.x,
-            snapshot.y,
-            snapshot.velocity_x,
-            snapshot.velocity_y,
-            snapshot.rotation,
-        ) != (u.x, u.y, u.velocity_x, u.velocity_y, u.rotation)
+        || u.elevation != old_height
+        || before != (u.x, u.y, u.velocity_x, u.velocity_y, u.rotation)
 }

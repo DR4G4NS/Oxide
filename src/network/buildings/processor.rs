@@ -7,6 +7,7 @@ use super::{
     config,
     data::{BuildingData, Object},
 };
+use crate::engine::world_stream::entity_content::EntityContent;
 use crate::logic::{ExecutorState, Instr, LObject, LogicContainer, LOGIC_MAX_COMPRESSED};
 use crate::network::{
     codec::{Reads, Writes},
@@ -23,6 +24,8 @@ pub struct Processor {
     pub(crate) variables: Vec<(String, Object)>,
     pub(crate) waits: Vec<(u16, f32)>,
     pub(crate) accumulator: f32,
+    #[serde(skip)]
+    pub(crate) efficiency: f32,
     pub(crate) rate: i16,
     pub(crate) tag: Option<String>,
     pub(crate) icon: u16,
@@ -159,6 +162,18 @@ fn translate(raw: &[u8], pos: i32, relative: bool) -> Result<Vec<u8>> {
 }
 
 pub(crate) fn write_tail(out: &mut Vec<u8>, tile: &DynamicTile) -> Result<()> {
+    write_tail_revision(out, tile, 5)
+}
+
+/// The manual desktop 158 probe also exports unprivileged revision 4 processors.
+pub(crate) fn write_tail_revision(
+    out: &mut Vec<u8>,
+    tile: &DynamicTile,
+    revision: u8,
+) -> Result<()> {
+    if !matches!(revision, 4 | 5) {
+        return Err(invalid());
+    }
     let bytes = match config::logic_payload(&tile.config) {
         Some(raw) => translate(raw, tile.position, false)?,
         None => LogicContainer::default().compress()?,
@@ -176,7 +191,9 @@ pub(crate) fn write_tail(out: &mut Vec<u8>, tile: &DynamicTile) -> Result<()> {
         out.extend_from_slice(value.bytes());
     }
     out.write_i(0)?;
-    out.write_s(saved_rate(tile.block, p.rate))?;
+    if revision >= 5 || tile.block == 443 {
+        out.write_s(saved_rate(tile.block, p.rate))?;
+    }
     out.write_typeio_string(p.tag.as_deref())?;
     out.write_s(p.icon as i16)?;
     out.write_s(p.waits.len() as i16)?;
@@ -195,7 +212,12 @@ fn count(input: &mut Cursor<&[u8]>, max: usize) -> Result<usize> {
     Ok(n as usize)
 }
 
-pub(crate) fn read_tail(tile: &mut DynamicTile, raw: &[u8], revision: u8) -> Result<()> {
+pub(crate) fn read_tail(
+    tile: &mut DynamicTile,
+    raw: &[u8],
+    revision: u8,
+    ids: &EntityContent,
+) -> Result<()> {
     if revision > 5 || budget(tile.block) == 0 {
         return Err(invalid());
     }
@@ -228,9 +250,7 @@ pub(crate) fn read_tail(tile: &mut DynamicTile, raw: &[u8], revision: u8) -> Res
     let vars = count(&mut input, MAX_VARS)?;
     for _ in 0..vars {
         let name = input.read_utf()?;
-        let value = Object::try_from(crate::network::decoders::read_typeio_object_raw(
-            &mut input,
-        )?)?;
+        let value = Object::try_from(crate::engine::typeio::read_saved_object(&mut input, ids)?)?;
         p.variables.push((name, value));
     }
     let memory = count(&mut input, 65536)?;

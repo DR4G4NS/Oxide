@@ -4,6 +4,7 @@ use super::{
     data::BuildingData,
     distribution::{invalid, selection},
 };
+use crate::engine::world_stream::entity_content::EntityContent;
 use crate::{
     game::{
         building::{pad, PadStats},
@@ -20,7 +21,11 @@ use crate::{
         world::{DynamicTile, DynamicWorld},
     },
 };
+pub(crate) mod carried;
+mod shipping;
 use serde::{Deserialize, Serialize};
+pub(super) use shipping::retire;
+#[cfg(test)]
 use std::collections::HashMap;
 use std::io::{Cursor, Result};
 
@@ -68,6 +73,7 @@ pub(crate) fn allowed(world: &DynamicWorld, team: u8, raw: &[u8]) -> bool {
     if !(rules.editor
         || rules.infinite_resources
         || rules.allow_edit_world_processors
+        || rules.details.sector.is_some()
         || (team != rules.default_team && !rules.pvp && team != 0))
     {
         return false;
@@ -77,6 +83,7 @@ pub(crate) fn allowed(world: &DynamicWorld, team: u8, raw: &[u8]) -> bool {
         Some(None) => true,
         Some(Some(i)) => item_stats(i).is_some_and(|s| {
             !s.removed
+                && (rules.details.sector.is_none() || shipping::unlocked(world, i))
                 && match rules.planet.as_str() {
                     "serpulo" => s.serpulo,
                     "erekir" => s.erekir,
@@ -110,13 +117,18 @@ pub(crate) fn initialize(world: &DynamicWorld, position: i32, raw: &[u8]) {
     }
 }
 
-pub(crate) fn read(t: &mut DynamicTile, raw: &[u8], revision: u8) -> Result<()> {
+pub(crate) fn read(
+    t: &mut DynamicTile,
+    raw: &[u8],
+    revision: u8,
+    ids: &EntityContent,
+) -> Result<()> {
     let mut c = Cursor::new(raw);
-    let item = selection(c.read_s()?, config::CONTENT_ITEM)?;
+    let item = selection(ids.item(c.read_s()?)?, config::CONTENT_ITEM)?;
     let mut state = Landing::idle(c.read_i()?);
     state.cooldown = c.read_f()?;
     if revision >= 1 {
-        state.arriving = c.read_s()?;
+        state.arriving = ids.item(c.read_s()?)?;
         state.timer = c.read_f()?;
         state.liquid_removed = c.read_f()?;
     }
@@ -199,7 +211,7 @@ fn remove(t: &mut DynamicTile, liquid: i16, n: f32) {
     }
 }
 
-fn launch(t: &mut DynamicTile, s: &PadStats, dt: f32, power: f32) -> bool {
+fn launch(t: &mut DynamicTile, s: &PadStats, dt: f32, power: f32) -> (bool, Vec<(i16, i32)>) {
     let scaled = dt * t.modifiers.time_scale;
     let active = launch_efficiency(t, s, scaled, power);
     let mut changed =
@@ -214,15 +226,14 @@ fn launch(t: &mut DynamicTile, s: &PadStats, dt: f32, power: f32) -> bool {
         changed = true;
     }
     // A charged pad can fire when the last item arrives without using
-    // further power. In custom games the payload leaves this map.
+    // further power. Custom games also create the timed payload.
     if t.production_progress >= s.duration
         && inventory_total(&t.inventory) >= block_stats(t.block).item_capacity
     {
-        t.inventory.clear();
         t.production_progress = 0.;
-        changed = true;
+        return (true, std::mem::take(&mut t.inventory));
     }
-    changed
+    (changed, Vec::new())
 }
 
 impl Landing {
@@ -270,22 +281,38 @@ impl Landing {
         attempts
     }
 
-    fn schedule(&mut self, t: &DynamicTile) -> bool {
+    fn ready(&self, t: &DynamicTile) -> Option<i16> {
         if self.arriving >= 0
             || self.cooldown > 0.
             || self.sample != Some(1.)
             || inventory_total(&t.inventory) != 0
         {
-            return false;
+            return None;
         }
-        let Some(item) = config::selected_item(&t.config).flatten() else {
-            return false;
-        };
+        config::selected_item(&t.config).flatten()
+    }
+
+    fn begin_descent(&mut self, item: i16) {
         self.cooldown = 1.;
         self.arriving = item;
         self.timer = 0.;
         self.liquid_removed = 0.;
-        true
+    }
+}
+
+fn receipt(world: &DynamicWorld, team: u8, item: i16) {
+    let amount = block_stats(428).item_capacity;
+    crate::network::simulation::campaign::produced(world, team, 0, item, amount);
+    if let Some(f) = world.game_state.extras.campaign.lock().freight() {
+        f.receive(item, amount);
+    }
+}
+
+fn notify(out: &dyn FrameEmit, pos: i32) {
+    if let Ok(frame) =
+        frame_generated_packet(LANDING_PAD_LANDED_PACKET_ID, &pos.to_be_bytes(), false)
+    {
+        out.broadcast(frame);
     }
 }
 
@@ -300,34 +327,92 @@ fn reserve(t: &mut DynamicTile, attempts: usize) -> DynamicTile {
     batch
 }
 
-pub(crate) fn advance(
+fn release(world: &DynamicWorld, team: u8, at: (f32, f32), mut cargo: Vec<(i16, i32)>) {
+    cargo.retain(|(_, n)| *n > 0);
+    cargo.sort_unstable_by_key(|(item, _)| *item);
+    // Launch sound pitch shares the random stream.
+    world.game_state.extras.destruction.lock().rand.next_float();
+    crate::network::simulation::campaign::add_launch(
+        world,
+        crate::state::launch::Flight {
+            id: world.next_entity_id(),
+            team,
+            cargo,
+            at,
+            lifetime: 120.,
+            elapsed: 0.,
+            smoke_at: 0.,
+        },
+    );
+}
+
+pub(crate) fn in_flight(
     world: &DynamicWorld,
-    out: &dyn FrameEmit,
+    t: &mut DynamicTile,
     dt: f32,
-    power: &HashMap<i32, f32>,
-) -> bool {
-    let mut pads: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|t| matches!(t.block, 426..=428))
-        .map(|t| (t.generation, t.position, t.block))
-        .collect();
-    pads.sort_unstable();
-    let mut changed = false;
-    for (generation, pos, block) in pads {
+    at: (f32, f32),
+) -> (f32, bool) {
+    let Some(spec) = pad(t.block) else {
+        return (0., false);
+    };
+    let (busy, cargo) = launch(t, spec, dt, t.power_stored);
+    if !cargo.is_empty() {
+        release(world, t.team, at, cargo);
+    }
+    (sample(t, t.power_stored), busy)
+}
+
+/// The first LandingPadBuild in Groups.build resolves the previous
+/// frame's requests. Later pads may append new requests for the next one.
+#[derive(Default)]
+pub(crate) struct Turns {
+    queue: Option<shipping::Queue>,
+    started: bool,
+}
+
+impl Turns {
+    pub(crate) fn update(
+        &mut self,
+        world: &DynamicWorld,
+        out: &dyn FrameEmit,
+        tile: &DynamicTile,
+        dt: f32,
+        power: f32,
+    ) -> bool {
+        let (pos, generation, block) = (tile.position, tile.generation, tile.block);
+        let owner = if block == 428 {
+            let rules = world.wave_rules.read();
+            rules.details.sector.as_ref().map(|_| rules.default_team)
+        } else {
+            None
+        };
+        if let Some(owner) = owner.filter(|_| !self.started) {
+            self.started = true;
+            self.queue = shipping::Queue::advance(world, out, dt, owner, None);
+        }
         let Some(s) = pad(block) else {
-            continue;
+            return false;
         };
         let Some(mut live) = world
             .tiles
             .get_mut(&pos)
             .filter(|t| t.block == block && t.generation == generation)
         else {
-            continue;
+            return false;
         };
         if block != 428 {
-            changed |= launch(&mut live, s, dt, power.get(&pos).copied().unwrap_or(0.));
-            continue;
+            let (busy, payload) = launch(&mut live, s, dt, power);
+            if !payload.is_empty() {
+                let team = live.team;
+                drop(live);
+                release(
+                    world,
+                    team,
+                    super::construction::building_world_center(pos, block),
+                    payload,
+                );
+            }
+            return busy;
         }
         let mut state = Landing::of(&live);
         if state.arriving < 0
@@ -339,11 +424,16 @@ pub(crate) fn advance(
             if state.sample != Some(sample) {
                 state.sample = Some(sample);
                 live.building_data = Some(Box::new(BuildingData::Landing(state)));
-                changed = true;
+                return true;
             }
-            continue;
+            return false;
         }
+        let arrival = state.arriving;
+        let team = live.team;
         let attempts = state.update(&mut live, s, dt);
+        if arrival >= 0 && state.arriving < 0 && Some(team) == owner {
+            receipt(world, team, arrival);
+        }
         if attempts > 0 {
             // Reserve one candidate per item and attempt while locked. This
             // prevents a simultaneous withdrawal from spending the same item.
@@ -353,24 +443,59 @@ pub(crate) fn advance(
             let Some(current) = world.tiles.get_mut(&pos).filter(|b| {
                 b.identity() == cargo.identity() && b.block == block && b.team == cargo.team
             }) else {
-                continue;
+                return true;
             };
             live = current;
             for (id, n) in cargo.inventory {
                 inventory_add(&mut live.inventory, id, n);
             }
         }
-        let landed = state.schedule(&live);
-        live.building_data = Some(Box::new(BuildingData::Landing(state)));
-        changed = true;
-        drop(live);
-        if landed {
-            if let Ok(frame) =
-                frame_generated_packet(LANDING_PAD_LANDED_PACKET_ID, &pos.to_be_bytes(), false)
-            {
-                out.broadcast(frame);
+        let mut landed = false;
+        let mut reserve = None;
+        if let Some(item) = state.ready(&live) {
+            if Some(team) != owner {
+                state.begin_descent(item);
+                landed = true;
+            } else if let Some(queue) = &self.queue {
+                reserve = Some((queue, item));
             }
         }
+        live.building_data = Some(Box::new(BuildingData::Landing(state)));
+        drop(live);
+        if let Some((queue, item)) = reserve {
+            queue.request(world, pos, generation, item);
+        }
+        if arrival >= 0 {
+            // The headless descent makes a cooling-effect roll on every
+            // update including touchdown. It shares the global Arc RNG.
+            world.game_state.extras.destruction.lock().rand.next_float();
+        }
+        if landed {
+            notify(out, pos);
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn advance(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    dt: f32,
+    power: &HashMap<i32, f32>,
+) -> bool {
+    let mut pads: Vec<_> = world
+        .tiles
+        .iter()
+        .filter(|t| !t.modifiers.editor_placed && matches!(t.block, 426..=428))
+        .map(|t| t.clone())
+        .collect();
+    pads.sort_unstable_by_key(|t| (t.generation, t.position));
+    let mut turns = Turns::default();
+    let mut changed = false;
+    for tile in pads {
+        let energy = power.get(&tile.position).copied().unwrap_or(0.);
+        changed |= turns.update(world, out, &tile, dt, energy);
     }
     changed
 }

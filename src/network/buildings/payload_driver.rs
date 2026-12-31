@@ -14,7 +14,7 @@ use crate::{
     network::{
         economy::{
             apply_move_in, building_center, configured_link, move_out_payload,
-            valid_payload_mass_driver_link,
+            payload::flight::LineTurn, valid_payload_mass_driver_link,
         },
         outbound::FrameEmit,
         world::{CarriedPayload, DynamicTile, DynamicWorld},
@@ -81,9 +81,10 @@ impl Launcher {
                     other.length = s.translation;
                     other.loaded = true;
                     other.delay = s.delay;
+                    let (dx, dy) = offset_degrees(other.angle, other.length);
+                    data.cargo_offset = Some((dx, dy));
                     if let Some(CarriedPayload::Unit(u)) = target.payload.as_deref_mut() {
                         let (x, y) = building_center(link, t.block);
-                        let (dx, dy) = offset_degrees(other.angle, other.length);
                         u.x = x + dx;
                         u.y = y + dy;
                         u.rotation = self.angle;
@@ -195,13 +196,14 @@ pub(crate) fn advance(
     let mut order: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|q| matches!(q.block, 402 | 403))
         .map(|q| (q.generation, q.position))
         .collect();
     order.sort_unstable();
     let mut changed = false;
     for (generation, pos) in order {
-        let Some(mut t) = world
+        let Some(t) = world
             .tiles
             .get(&pos)
             .filter(|q| q.generation == generation && matches!(q.block, 402 | 403))
@@ -209,34 +211,47 @@ pub(crate) fn advance(
         else {
             continue;
         };
-        super::payload_production::update_storage_payload(&mut t);
-        let mut state = Motion::get(&t).launcher.unwrap_or_default();
-        let output = state.tick(
-            world,
-            &mut t,
-            dt,
-            power.get(&pos).copied().unwrap_or_default(),
-        );
-        let mut motion = Motion::get(&t);
-        motion.launcher = Some(state);
-        let delta = t.modifiers.time_scale * dt;
-        if let Some(mut live) = world
-            .tiles
-            .get_mut(&pos)
-            .filter(|b| b.identity() == t.identity() && b.block == t.block && b.team == t.team)
-        {
-            changed |= live.payload.is_some()
-                || live.payload_rotation != t.payload_rotation
-                || live.config != t.config
-                || Motion::get(&live) != motion;
-            live.config = t.config;
-            live.payload_rotation = t.payload_rotation;
-            live.payload = t.payload;
-            motion.store(&mut live);
-        }
-        if output {
-            changed |= move_out_payload(world, out, pos, delta);
-        }
+        let energy = power.get(&t.position).copied().unwrap_or_default();
+        changed |= update(world, out, t, dt, energy);
+    }
+    changed
+}
+
+pub(super) fn update(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    mut t: DynamicTile,
+    dt: f32,
+    energy: f32,
+) -> bool {
+    let mut changed = false;
+    let pos = t.position;
+    let before = Motion::get(&t);
+    let center = before.center(&t);
+    let mut state = before.launcher.unwrap_or_default();
+    let work = LineTurn::step(world, out, &mut t.payload, dt, center);
+    let output = state.tick(world, &mut t, dt, energy);
+    let mut motion = Motion::get(&t);
+    motion.launcher = Some(state);
+    let delta = t.modifiers.time_scale * dt;
+    if let Some(mut live) = world
+        .tiles
+        .get_mut(&pos)
+        .filter(|b| b.identity() == t.identity() && b.block == t.block && b.team == t.team)
+    {
+        changed |= live.payload.is_some()
+            || live.payload_rotation != t.payload_rotation
+            || live.config != t.config
+            || Motion::get(&live) != motion;
+        live.config = t.config;
+        live.payload_rotation = t.payload_rotation;
+        live.payload = t.payload;
+        motion.store(&mut live);
+        drop(live);
+        work.commit(world, out);
+    }
+    if output {
+        changed |= move_out_payload(world, out, pos, delta);
     }
     changed
 }

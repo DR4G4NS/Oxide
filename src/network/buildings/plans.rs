@@ -25,17 +25,6 @@ pub(crate) fn detach_player_plans(world: &DynamicWorld, unit: i32, actor: i32) {
 
 pub(crate) fn pause_player_build_queue(world: &DynamicWorld, session: &SessionPlayer) {
     detach_player_plans(world, session.unit_id, session.id);
-    if let ControlledUnit::Standard(unit_id) = session.controlled_unit {
-        if let Some(mut unit) = world.enemies.get_mut(&unit_id).filter(|u| {
-            u.authority
-                == (crate::network::world::UnitAuthority::Player {
-                    player_id: session.id,
-                })
-        }) {
-            unit.update_building = false;
-            unit.build_plans.clear();
-        }
-    }
 }
 
 pub(crate) fn sync_unit_build_plans(
@@ -43,9 +32,10 @@ pub(crate) fn sync_unit_build_plans(
     player: &SessionPlayer,
     plans: &[BuildPlan],
     update_building: bool,
+    credit: Option<f32>,
 ) {
     if let ControlledUnit::Building(position) = player.controlled_unit {
-        super::build_tower::receive(world, position, player, plans, update_building);
+        super::build_tower::receive(world, position, player, plans, update_building, credit);
         return;
     }
     let ControlledUnit::Standard(unit_id) = player.controlled_unit else {
@@ -72,6 +62,15 @@ pub(crate) fn sync_unit_build_plans(
 /// visual mounts. An order can stay queued while paused or out of range.
 pub(crate) fn active_build_target(world: &DynamicWorld, unit: &EnemyUnit) -> Option<(f32, f32)> {
     let plan = unit.build_plans.first().filter(|_| unit.update_building)?;
+    if !plan.breaking
+        && !super::construction::sites::unlocked(world, unit.team, plan.block)
+        && !world
+            .tiles
+            .get(&plan.position)
+            .is_some_and(|t| super::construction::is_construct_block(t.block))
+    {
+        return None;
+    }
     let block = if plan.breaking {
         super::construction::effective_block(world, plan.position)
     } else {
@@ -127,6 +126,7 @@ pub(crate) fn destroyed(world: &DynamicWorld, mut tile: DynamicTile) {
         tile.stored_amount = 0;
     }
     let team = tile.team;
+    super::construction::index_deletion(world, pos, &tile.occupied);
     world.tiles.insert(pos, tile);
     if let Some(b) = plan {
         super::construction::add_team_plan(world, team, b);

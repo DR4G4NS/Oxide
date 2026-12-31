@@ -32,7 +32,7 @@ use crate::network::protocol::*;
 use crate::network::units::controller::unit_is_player_controlled;
 use crate::network::units::unit_orders::advance_unit_order;
 use crate::network::units::*;
-use crate::network::wire::encode::{encode_unit_spawn_payload, frame_generated_packet};
+use crate::network::wire::encode::frame_generated_packet;
 use crate::network::wire::tile_config::broadcast_placement_power_configs;
 use crate::network::world::*;
 use crate::state::game_state::GameState;
@@ -95,19 +95,16 @@ pub fn simulate_payload_carriers(
     out: &dyn crate::network::outbound::FrameEmit,
     dt: f32,
 ) -> bool {
-    use crate::network::economy::payload::{pickup_nearest, pickup_underneath};
-    use crate::network::units::unit_orders::waypoint;
     let mut changed = false;
     for id in world.active_unit_ids() {
-        let Some(mut order) = world
+        if !world
             .unit_orders
             .get(&id)
-            .filter(|o| matches!(o.command, 6..=9))
-            .map(|o| o.clone())
-        else {
+            .is_some_and(|o| matches!(o.command, 6..=9))
+        {
             continue;
         };
-        let Some(mut carrier) = world.enemies.get(&id).map(|u| u.clone()) else {
+        let Some(carrier) = world.enemies.get(&id).map(|u| u.clone()) else {
             continue;
         };
         if unit_is_player_controlled(world, id)
@@ -117,49 +114,50 @@ pub fn simulate_payload_carriers(
         {
             continue;
         }
-        if order.payload_cooldown > 0. {
-            order.payload_cooldown = (order.payload_cooldown - dt.max(0.)).max(0.);
-            if let Some(mut live) = world.unit_orders.get_mut(&id) {
-                live.payload_cooldown = order.payload_cooldown;
-            }
-        }
-        let drag = terrain_drag(world, &carrier);
-        integrate_world_velocity(world, out, &mut carrier, dt, drag);
-        if let Some(mut live) = world.enemies.get_mut(&id) {
-            (live.x, live.y) = (carrier.x, carrier.y);
-            (live.velocity_x, live.velocity_y) = (carrier.velocity_x, carrier.velocity_y);
-        }
-        let close = order.target_x.zip(order.target_y).is_none_or(|(x, y)| {
-            let (dx, dy) = (x - carrier.x, y - carrier.y);
-            dx * dx + dy * dy < 1.
-        });
-        match order.command {
-            6 => {
-                if let Some(frame) = pickup_nearest(world, id, 1.) {
-                    out.broadcast(frame);
-                }
-            }
-            7 if close => {
-                if let Some(frame) = pickup_underneath(world, id, true) {
-                    out.broadcast(frame);
-                }
-            }
-            8 => {
-                unload_one(world, out, &carrier);
-            }
-            _ => {}
-        }
-        let arrived = waypoint::cargo(world, carrier, &order, dt);
-        if arrived {
-            if order.command == 9 {
-                transfer(world, out, &order);
-            } else if order.target_x.is_some() || !order.queue.is_empty() {
-                advance_unit_order(world, id);
-            }
-        }
+        crate::network::units::unit_orders::drive_order(world, out, &carrier, dt);
         changed = true;
     }
     changed
+}
+
+/// Called between integration and targeting. Pickup and drop read the
+/// live pose, while the armament still needs last frame's displacement.
+pub(crate) fn handle_payload(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    carrier: &EnemyUnit,
+    order: &mut UnitOrder,
+    dt: f32,
+) {
+    use crate::network::economy::payload::{pickup_nearest, pickup_underneath};
+    let id = carrier.id;
+    crate::network::units::unit_orders::waypoint::commit(world, carrier);
+    if order.payload_cooldown > 0. {
+        order.payload_cooldown = (order.payload_cooldown - dt.max(0.)).max(0.);
+        if let Some(mut live) = world.unit_orders.get_mut(&id) {
+            live.payload_cooldown = order.payload_cooldown;
+        }
+    }
+    let close = order.target_x.zip(order.target_y).is_none_or(|(x, y)| {
+        let (dx, dy) = (x - carrier.x, y - carrier.y);
+        dx * dx + dy * dy < 1.
+    });
+    match order.command {
+        6 => {
+            if let Some(frame) = pickup_nearest(world, id, 1.) {
+                out.broadcast(frame);
+            }
+        }
+        7 if close => {
+            if let Some(frame) = pickup_underneath(world, id, true) {
+                out.broadcast(frame);
+            }
+        }
+        8 => {
+            unload_one(world, out, carrier);
+        }
+        _ => {}
+    }
 }
 
 fn unload_one(
@@ -170,7 +168,9 @@ fn unload_one(
     let Some(attempt) = crate::network::economy::payload::drop_last(world, carrier) else {
         return false;
     };
-    out.broadcast(attempt.frame);
+    for frame in attempt.frames {
+        out.broadcast(frame);
+    }
     if let Some(changes) = attempt.placement {
         let actor_id = world
             .player_sessions
@@ -186,7 +186,7 @@ fn unload_one(
 /// Stay in the same transfer phase until all cargo is released or
 /// at least one passenger has boarded. The next endpoint may be
 /// reached before the cooldown expires, especially on short routes.
-fn transfer(
+pub(crate) fn transfer(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
     order: &UnitOrder,

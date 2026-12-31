@@ -11,19 +11,59 @@ use crate::game::{
 };
 use crate::network::{
     outbound::FrameEmit,
-    world::{DynamicWorld, EnemyUnit},
+    world::{DynamicWorld, EnemyUnit, SessionPlayer},
 };
 use crate::state::weapons::Command;
 
 type Point = (f32, f32);
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Target {
-    pub point: Point,
-    pub velocity: Point,
-    pub radius: f32,
-    pub elevation: f32,
+/// The unit-level aim is latched by its controller. Each mount may have a
+/// separate target. A newly added body has not chosen either one yet.
+pub(crate) fn focus(world: &DynamicWorld, id: i32, controller: Option<&SessionPlayer>) -> Point {
+    if let Some(player) = controller {
+        if crate::network::units::interpolation::awaiting_input(world, player) {
+            return (0., 0.);
+        }
+        return player
+            .weapon_aim
+            .unwrap_or((player.mouse_x, player.mouse_y));
+    }
+    world
+        .weapon_aims
+        .get(&(false, id))
+        .map_or((0., 0.), |point| *point)
 }
+
+/// Firing exposes the unit to other teams even outside the current field.
+/// Use the same trigger reported in the synchronized weapon state.
+pub(crate) fn firing(
+    world: &DynamicWorld,
+    u: &EnemyUnit,
+    controller: Option<&SessionPlayer>,
+) -> bool {
+    if let Some(player) = controller {
+        return player.shooting
+            && !crate::network::units::interpolation::awaiting_input(world, player);
+    }
+    if let Some(c) = world.game_state.extras.logic_controls.get(&u.id) {
+        return c.shooting;
+    }
+    if u.restored_activity
+        .as_ref()
+        .is_some_and(|activity| activity.shooting)
+    {
+        return true;
+    }
+    world
+        .game_state
+        .extras
+        .weapons
+        .get(&u.id)
+        .filter(|w| w.kind == u.unit_type)
+        .is_some_and(|w| w.firing())
+}
+
+pub(crate) use crate::state::weapons::Target;
 
 impl Target {
     pub fn flying(self) -> bool {
@@ -68,8 +108,34 @@ impl Target {
             .get(&id)
             .filter(|u| u.health > 0.0)
             .map(|u| Self::unit(&u));
-        found.or_else(|| super::avatar::body(world, id).as_ref().map(Self::unit))
+        found
+            .or_else(|| super::avatar::body(world, id).as_ref().map(Self::unit))
+            .or_else(|| world.restored_flight_target(id).as_ref().map(Self::unit))
     }
+    /// LogicAI holds the raw displacement across orders and even after
+    /// removal. Only the subsequent intercept divides by the current delta.
+    pub(crate) fn sample_unit(world: &DynamicWorld, id: i32) -> Option<Self> {
+        let mut target = Self::lookup(world, id)?;
+        if let Some(step) = crate::network::units::collision::last_step(world, id) {
+            target.velocity = step;
+        }
+        Some(target)
+    }
+    pub(crate) fn sample_bullet(world: &DynamicWorld, id: i32) -> Option<Self> {
+        let (motion, _) = crate::state::destruction::BulletSample::read(world, id)?;
+        Some(Self::from_bullet(motion))
+    }
+    fn from_bullet(motion: crate::state::destruction::BulletSample) -> Self {
+        Self {
+            point: (motion.x, motion.y),
+            velocity: motion.delta,
+            radius: motion
+                .kind
+                .map_or(0., |kind| bullet_collision(kind).hit_size * 0.5),
+            elevation: 0.,
+        }
+    }
+
     pub fn within(self, origin: Point, range: f32) -> bool {
         crate::game::within(
             origin.0,
@@ -79,6 +145,40 @@ impl Target {
             range + self.radius,
         )
     }
+}
+
+/// Predict once from the displacement sampled at the start of the
+/// current turn. A processor can ask for this point between gun updates.
+pub(crate) fn turret_position(
+    origin: Point,
+    target: Target,
+    s: &crate::game::turrets::TurretStats,
+    bullet: i16,
+    delta: f32,
+) -> Option<Point> {
+    let speed = bullet_stats(bullet)?.speed;
+    let mut point = target.point;
+    if s.predict && speed >= 0.01 && delta > 0. {
+        let shift = if s.accurate_delay && !s.turn_charging {
+            s.charge / delta
+        } else {
+            0.0
+        };
+        let offset = (
+            point.0 + target.velocity.0 * shift,
+            point.1 + target.velocity.1 * shift,
+        );
+        point = lead(
+            origin,
+            offset,
+            (target.velocity.0 / delta, target.velocity.1 / delta),
+            speed,
+        );
+        if point == (0.0, 0.0) {
+            point = target.point;
+        }
+    }
+    Some(point)
 }
 
 /// Earliest strictly positive intersection with the projectile's expanding circle.
@@ -115,6 +215,22 @@ pub(crate) fn predict(
     target: Target,
     bullet: i16,
 ) -> Point {
+    predict_step(
+        version,
+        unit,
+        target,
+        bullet,
+        ((unit.velocity_x, unit.velocity_y), 1.),
+    )
+}
+
+fn predict_step(
+    version: SimulationVersion,
+    unit: &EnemyUnit,
+    target: Target,
+    bullet: i16,
+    (source, dt): (Point, f32),
+) -> Point {
     let Some(b) = bullet_stats(bullet) else {
         return target.point;
     };
@@ -123,23 +239,69 @@ pub(crate) fn predict(
     }
     let (mut x, mut y) = target.velocity;
     if b.keep_velocity {
-        x -= unit.velocity_x;
-        y -= unit.velocity_y;
+        x -= source.0;
+        y -= source.1;
     }
-    lead((unit.x, unit.y), target.point, (x, y), b.speed)
+    lead((unit.x, unit.y), target.point, (x / dt, y / dt), b.speed)
 }
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Orders {
     pub target: Option<Target>,
     /// LogicAI can aim at a point or at a specific body regardless of the weapon's mask.
-    pub logic: bool,
+    pub logic: Option<LogicOrder>,
+    /// A boosting LogicAI still looks at its target with the trigger held.
+    pub boost: bool,
     pub shoot: bool,
     /// Hold-fire still allows the mount to rotate and track.
     pub hold: bool,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct LogicOrder {
+    turn: crate::network::units::LogicTurn,
+    lock: Option<crate::state::weapons::Lock>,
+    bullet: Option<i32>,
+}
+
 impl Orders {
+    pub(crate) fn logic(
+        world: &DynamicWorld,
+        target: Option<Target>,
+        aim: crate::state::game_state::LogicAim,
+        boost: bool,
+        turn: crate::network::units::LogicTurn,
+    ) -> Self {
+        use crate::state::weapons::{Lock, ProjectileHit};
+        let lock = aim
+            .unit
+            .map(|id| {
+                let hit = if world.players.contains_key(&id) && !world.enemies.contains_key(&id) {
+                    ProjectileHit::Player(id)
+                } else {
+                    ProjectileHit::Unit(id)
+                };
+                super::targeting::lock_on(world, hit)
+            })
+            .or_else(|| {
+                aim.building.map(|(pos, generation)| Lock {
+                    hit: ProjectileHit::Building(pos),
+                    generation,
+                })
+            });
+        Self {
+            target,
+            logic: Some(LogicOrder {
+                turn,
+                lock,
+                bullet: aim.bullet,
+            }),
+            boost,
+            shoot: aim.shoot,
+            hold: false,
+        }
+    }
+
     pub fn attack(target: Target) -> Self {
         Self {
             target: Some(target),
@@ -148,24 +310,36 @@ impl Orders {
         }
     }
 
-    fn command(self, world: &DynamicWorld, unit: &EnemyUnit, w: &MountStats) -> Option<Command> {
+    fn command(
+        self,
+        world: &DynamicWorld,
+        unit: &EnemyUnit,
+        w: &MountStats,
+        step: (Point, f32),
+    ) -> Option<Command> {
         let target = self.target?;
         let stats = unit_stats(unit.unit_type)?;
         if !w.ai_controllable || w.no_attack {
             return None;
         }
         let collision = bullet_collision(w.bullet);
-        if !self.logic && !stats.single_target && !target.matches(collision.air, collision.ground) {
+        if self.logic.is_none()
+            && !stats.single_target
+            && !target.matches(collision.air, collision.ground)
+        {
             return None;
         }
         let at = mounts::axis(unit, w);
         let in_range = target.within(at, w.range);
-        let bombing = stats.auto_drop_bombs
-            && !target.flying()
-            && target.within((unit.x, unit.y), super::unit_hit_size(unit.unit_type) * 0.5);
-        let rotate = self.shoot && (in_range || bombing);
+        let rotate = self.shoot && !(self.boost && stats.can_boost) && in_range;
         Some(Command {
-            aim: predict(world.game_state.simulation_version, unit, target, w.bullet),
+            aim: predict_step(
+                world.game_state.simulation_version,
+                unit,
+                target,
+                w.bullet,
+                step,
+            ),
             rotate,
             shoot: rotate && !self.hold,
         })
@@ -176,23 +350,13 @@ impl Orders {
 pub(crate) struct Result {
     pub changed: bool,
     pub shooting: bool,
+    pub rotation: Option<f32>,
 }
 
 pub(crate) fn drive(
     world: &DynamicWorld,
     out: &dyn FrameEmit,
     unit: &EnemyUnit,
-    order: Orders,
-    delta: f32,
-) -> Result {
-    control(world, out, unit, unit, order, delta)
-}
-
-fn control(
-    world: &DynamicWorld,
-    out: &dyn FrameEmit,
-    unit: &EnemyUnit,
-    body: &EnemyUnit,
     order: Orders,
     delta: f32,
 ) -> Result {
@@ -204,23 +368,58 @@ fn control(
     let Some(first) = weapons.first() else {
         return Result::default();
     };
-    if order.target.is_none() && !world.game_state.extras.weapons.contains_key(&unit.id) {
+    if order.target.is_none()
+        && order.logic.is_none()
+        && !world.game_state.extras.weapons.contains_key(&unit.id)
+    {
         return Result::default();
     }
-    let mut shooter = body.clone();
-    let first_aim = order.command(world, unit, first);
-    let turn = order.target.is_some_and(|t| {
-        if order.logic {
-            order.shoot && stats.omni_movement && !first.ignore_rotation
-        } else {
+    let mut shooter = unit.clone();
+    // A push can move the muzzle in a different direction from the
+    // velocity inherited by a launched bullet. Keep the latter untouched.
+    let step = if order.logic.is_some() && delta > 0. {
+        (
+            crate::network::units::collision::last_step(world, unit.id)
+                .unwrap_or((unit.velocity_x, unit.velocity_y)),
+            delta,
+        )
+    } else {
+        ((unit.velocity_x, unit.velocity_y), 1.)
+    };
+    let request = order.command(world, unit, first, step).map(|c| c.aim);
+    let look = if order
+        .logic
+        .is_some_and(|c| c.turn == crate::network::units::LogicTurn::LastAim)
+    {
+        // The mount has a final aim, but LogicAI returned before looking
+        // toward that point in updateMovement.
+        None
+    } else if order.logic.is_some() {
+        // targetp may clear the target while still asking the chassis to
+        // turn toward the first mount. Its aim survives the target change.
+        (order.shoot && stats.omni_movement && !first.ignore_rotation).then(|| {
+            request.unwrap_or_else(|| {
+                world
+                    .game_state
+                    .extras
+                    .weapons
+                    .get(&unit.id)
+                    .and_then(|a| a.mounts.first().map(|m| m.command.aim))
+                    .unwrap_or_default()
+            })
+        })
+    } else {
+        request.filter(|_| {
             (stats.omni_movement || stats.mech)
                 && !stats.circle_target
                 && stats.face_target
-                && t.within((unit.x, unit.y), stats.max_range)
-        }
-    });
-    if let Some(cmd) = first_aim.filter(|_| turn) {
-        let angle = arc_angle(cmd.aim.0 - unit.x, cmd.aim.1 - unit.y);
+                && order
+                    .target
+                    .is_some_and(|t| t.within((unit.x, unit.y), stats.max_range))
+        })
+    };
+    if let Some((x, y)) = look {
+        let angle = arc_angle(x - unit.x, y - unit.y);
         let amount = stats.rotate_speed * delta * unit.status_aggregate().speed;
         shooter.rotation = mounts::turn(unit.rotation, angle, amount);
         if let Some(mut current) = world.enemies.get_mut(&unit.id) {
@@ -229,14 +428,44 @@ fn control(
     }
     let mut shooting = false;
     let mut aim = None;
+    let states = &world.game_state.extras.weapons;
+    let mut bomber = if stats.auto_drop_bombs {
+        states
+            .get(&unit.id)
+            .filter(|a| a.kind == unit.unit_type)
+            .and_then(|a| a.tracking.bomber)
+    } else {
+        None
+    };
     let changed = mounts::update_with(
         world,
         out,
         &shooter,
         delta,
-        (unit.velocity_x, unit.velocity_y),
+        mounts::Shooter::Local,
         |w, m| {
-            if let Some(cmd) = order.command(world, unit, w) {
+            if w.ai_controllable && !w.no_attack {
+                let independent = order.logic.filter(|_| !stats.single_target);
+                m.lock = independent.and_then(|c| c.lock);
+                m.logic_bullet = independent.and_then(|c| c.bullet);
+                m.logic_point = order
+                    .target
+                    .filter(|t| {
+                        independent.is_some()
+                            && m.lock.is_none()
+                            && m.logic_bullet.is_none()
+                            && t.radius == 0.
+                    })
+                    .map(|t| t.point);
+            }
+            if let Some(mut cmd) = order.command(world, unit, w, step) {
+                if stats.auto_drop_bombs
+                    && !cmd.rotate
+                    && super::targeting::bomber_target(world, unit, &mut bomber)
+                {
+                    cmd.rotate = true;
+                    cmd.shoot = !order.hold;
+                }
                 m.idle = 0.0;
                 if cmd.rotate {
                     aim = Some(cmd.aim);
@@ -262,10 +491,21 @@ fn control(
             }
         },
     );
-    if let Some(aim) = aim.or_else(|| first_aim.map(|c| c.aim)) {
+    if stats.auto_drop_bombs {
+        if let Some(mut arm) = states.get_mut(&unit.id) {
+            arm.tracking.bomber = bomber;
+        }
+    }
+    // The controller points each mount toward the predicted target. The
+    // unit-level aim stays at the last in-range request while fire is off.
+    if let Some(aim) = aim {
         world.weapon_aims.insert((false, unit.id), aim);
     }
-    Result { changed, shooting }
+    Result {
+        changed,
+        shooting,
+        rotation: look.map(|_| shooter.rotation),
+    }
 }
 
 pub(crate) fn pointer(unit: &EnemyUnit, point: Point) -> Point {
@@ -310,47 +550,10 @@ pub(super) fn acquire_at(
     if range <= 0.0 {
         return None;
     }
-    let mut best: Option<(f32, f32, i32, Target)> = None;
-    let mut consider = |other: &EnemyUnit| {
-        if other.team == team || other.team == 0 || other.health <= 0.0 {
-            return;
-        }
-        if unit_stats(other.unit_type).is_none_or(|s| {
-            !(s.targetable || s.vulnerable_with_payloads && !other.payloads.is_empty())
-        }) {
-            return;
-        }
-        let t = Target::unit(other);
-        if !t.matches(air, ground) {
-            return;
-        }
-        let (dx, dy) = (other.x - at.0, other.y - at.1);
-        let d2 = dx * dx + dy * dy - (t.radius * 2.0).powi(2);
-        if d2 >= range * range || dx.abs() >= range + t.radius || dy.abs() >= range + t.radius {
-            return;
-        }
-        let priority = crate::game::unit_types::unit_target_priority(other.unit_type);
-        if best.is_none_or(|(prev, d, id, _)| {
-            priority > prev || (priority == prev && (d2, other.id) < (d, id))
-        }) {
-            best = Some((priority, d2, other.id, t));
-        }
+    let hit = super::targeting::closest_unit(world, team, at, range, air, ground)?;
+    use crate::network::world::ProjectileHit;
+    let (ProjectileHit::Unit(id) | ProjectileHit::Player(id)) = hit else {
+        return None;
     };
-    for candidate in world.enemies.iter() {
-        consider(&candidate);
-    }
-    if air {
-        let ids: Vec<_> = world
-            .players
-            .iter()
-            .filter(|p| !p.dead && p.team != team)
-            .map(|p| p.unit_id)
-            .collect();
-        for id in ids {
-            if let Some(body) = super::avatar::body(world, id) {
-                consider(&body);
-            }
-        }
-    }
-    best.map(|(_, _, id, t)| (id, t))
+    super::targeting::locked(world, team, hit).map(|target| (id, target))
 }

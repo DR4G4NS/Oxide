@@ -10,12 +10,19 @@ use crate::network::economy::spec::{
     offset_position,
 };
 use crate::network::units::*;
-use crate::network::wire::encode::{encode_unit_spawn_payload, frame_generated_packet};
+use crate::network::wire::encode::{encode_unit_spawn_frame, frame_generated_packet};
 use crate::network::wire::tile_config::configured_unit_command;
 use crate::network::world::*;
 use dashmap::DashMap;
 
 use super::*;
+pub(super) mod production;
+#[cfg(test)]
+pub(crate) use production::{simulate_reconstructors, simulate_unit_factories};
+mod pilot;
+pub(crate) use pilot::{embark, logic_enter};
+mod technology;
+pub(crate) use technology::{accepts_upgrade, choose_initial_plan};
 
 use crate::game::{building::payload as payload_stats, offset_degrees, turn};
 use crate::network::buildings::payload::Motion;
@@ -66,7 +73,11 @@ pub(crate) fn initialize_received_unit_payload(
     place_held_unit(tile);
     if is_unit_payload_block(tile.block) {
         if let Some(CarriedPayload::Unit(u)) = tile.payload.as_deref() {
-            tile.production_progress = 0.;
+            // A reconstructor keeps the fractional work left by the
+            // previous upgrade, including while waiting for its next unit.
+            if reconstructor_recipe(tile.block).is_none() {
+                tile.production_progress = 0.;
+            }
             tile.stored_amount = i32::from(u.unit_type) + 1;
         }
     } else if matches!(tile.block, 404 | 405) {
@@ -113,7 +124,10 @@ fn front_position(tile: &DynamicTile) -> i32 {
 /// The block then animates its sliders. UnitBlock.dumpPayload calls dump
 /// directly at that sampled position.
 fn place_held_unit(tile: &mut DynamicTile) {
-    let (x, y) = building_center(tile.position, tile.block);
+    place_held_at(tile, building_center(tile.position, tile.block));
+}
+
+fn place_held_at(tile: &mut DynamicTile, (x, y): (f32, f32)) {
     let (dx, dy) = unit_block_pay_vector(tile);
     if let Some(CarriedPayload::Unit(unit)) = tile.payload.as_deref_mut() {
         unit.x = x + dx;
@@ -122,14 +136,22 @@ fn place_held_unit(tile: &mut DynamicTile) {
             unit.mech_base_rotation.get_or_insert(unit.rotation);
         }
         unit.rotation = tile.payload_rotation;
+    } else if matches!(tile.block, 402..=409 | 416 | 417) && tile.payload.is_some() {
+        let mut motion = Motion::get(tile);
+        motion.cargo_offset = Some((dx, dy));
+        motion.store(tile);
     }
 }
 
 pub(crate) fn apply_move_in(tile: &mut DynamicTile, delta: f32) -> bool {
+    move_in_at(tile, delta, building_center(tile.position, tile.block))
+}
+
+pub(crate) fn move_in_at(tile: &mut DynamicTile, delta: f32, center: (f32, f32)) -> bool {
     let Some(spec) = payload_stats(tile.block).filter(|_| tile.payload.is_some()) else {
         return false;
     };
-    place_held_unit(tile);
+    place_held_at(tile, center);
     if !matches!(tile.block, 404 | 405 | 417) {
         let dest_rot = if spec.rotate {
             f32::from(tile.rotation) * 90.
@@ -143,27 +165,39 @@ pub(crate) fn apply_move_in(tile: &mut DynamicTile, delta: f32) -> bool {
     has_arrived(tile)
 }
 
-fn apply_move_out_slide(tile: &mut DynamicTile, delta: f32) -> (f32, f32) {
+fn apply_move_out_slide(
+    tile: &mut DynamicTile,
+    delta: f32,
+    carrier: Option<(f32, f32)>,
+) -> (f32, f32) {
     let spec = payload_stats(tile.block).expect("payload output block");
     let dest = output_dest(tile);
     let dest_rot = f32::from(tile.rotation) * 90.0;
-    // A catch-up step represents multiple ticks. Sample the held unit on
-    // the last tick of the slide, even if the elapsed delta spans the trip.
     let start = unit_block_pay_vector(tile);
-    let ticks = ((start.0 - dest.0).hypot(start.1 - dest.1) / spec.speed)
-        .ceil()
-        .max(1.0);
-    let before = if is_unit_payload_block(tile.block) {
-        (delta.min(ticks) - 1.0).max(0.0)
+    // PayloadBlock samples the held body once at the start of the update.
+    // A slow frame or a projector can advance the slide by several ticks
+    // while the receiver still sees that original body position.
+    let before = if carrier.is_none()
+        && is_unit_payload_block(tile.block)
+        && delta > crate::state::clock::MAX_SERVER_DELTA * tile.modifiers.time_scale
+    {
+        // Legacy batch callers can request an entire trip at once. Only
+        // such a batch spans more than one possible host update.
+        let ticks = ((start.0 - dest.0).hypot(start.1 - dest.1) / spec.speed).ceil();
+        (delta.min(ticks) - 1.).max(0.)
     } else {
         0.
     };
-    if before > 0.0 {
+    if before > 0. {
         let offset = approach_vec(start, dest, spec.speed * before);
         set_pay_vector(tile, offset.0, offset.1);
         tile.payload_rotation = turn(tile.payload_rotation, dest_rot, spec.rotate_speed * before);
     }
-    place_held_unit(tile);
+    if let Some(center) = carrier {
+        place_held_at(tile, center);
+    } else {
+        place_held_unit(tile);
+    }
     tile.payload_rotation = turn(
         tile.payload_rotation,
         dest_rot,
@@ -178,10 +212,8 @@ pub(crate) fn unit_allowed_in_payloads(unit_type: i16) -> bool {
     crate::game::unit_types::unit_stats(unit_type).is_some_and(|stats| stats.allowed_in_payloads)
 }
 
-pub(crate) fn unit_spawned_by_core(unit_type: i16) -> bool {
-    // Official core ships spawn with spawnedByCore=true: Serpulo
-    // alpha/beta/gamma and Erekir evoke/incite/emanate.
-    matches!(unit_type, 35..=37 | 58..=60)
+pub(crate) fn is_core_ship_type(unit_type: i16) -> bool {
+    (339..=344).any(|block| crate::game::unit_types::core_block_unit_type(block) == Some(unit_type))
 }
 
 fn unit_tile_position(unit: &EnemyUnit) -> i32 {
@@ -276,10 +308,7 @@ pub(crate) fn front_accepts_payload(
             if input_face == Some(front.rotation % 4) {
                 return false;
             }
-            let Some(output) = reconstructor_upgrade(front.block, unit.unit_type) else {
-                return false;
-            };
-            return !world.wave_rules.read().unit_banned(output);
+            return accepts_upgrade(world, front, unit.unit_type, false);
         }
     }
     false
@@ -300,13 +329,21 @@ pub(crate) fn move_out_payload(
             return false;
         }
         let point = unit_block_pay_vector(&tile);
-        (apply_move_out_slide(&mut tile, delta_ticks.max(0.0)), point)
+        (
+            apply_move_out_slide(&mut tile, delta_ticks.max(0.0), None),
+            point,
+        )
     } else {
         return false;
     };
     let Some(snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
         return false;
     };
+    if let Some(CarriedPayload::Unit(unit)) = snapshot.payload.as_deref() {
+        if unit.live_output() {
+            unit.move_output(world, false);
+        }
+    }
     let (px, py) = unit_block_pay_vector(&snapshot);
     let (dx, dy) = (px - dest.0, py - dest.1);
     let distance = (dx * dx + dy * dy).sqrt();
@@ -318,10 +355,9 @@ pub(crate) fn move_out_payload(
     let can_move = front.as_ref().is_some_and(|t| {
         payload_stats(t.block).is_some_and(|s| s.outputs_payload || s.accepts_payload)
     });
-    let can_dump = front.as_ref().is_none_or(|front| {
-        !crate::game::content::building_check_solid(front.block, front.door_open)
-            || front.position == snapshot.position
-    });
+    let can_dump = front
+        .as_ref()
+        .is_none_or(|front| !front.check_solid() || front.position == snapshot.position);
     if can_dump && !can_move {
         if let Some(cargo) = snapshot.payload.as_deref() {
             let point = match cargo {
@@ -349,7 +385,9 @@ pub(crate) fn move_out_payload(
             .filter(|b| b.identity() == snapshot.identity())
         {
             sender.stored_amount = 0;
-            if !matches!(sender.block, 406 | 407) {
+            // A building handoff clears the passenger. Only a world
+            // deployment invokes UnitBlock.spawned and resets its progress.
+            if !matches!(sender.block, 406 | 407) && reconstructor_recipe(sender.block).is_none() {
                 sender.production_progress = 0.;
             }
         }
@@ -380,18 +418,19 @@ pub(crate) fn move_out_payload(
     if is_unit_payload_block(snapshot.block) {
         release_held_unit(world, out, &snapshot, unit);
     } else {
-        super::payload::launch_unit_payload(&mut unit);
+        super::payload::launch_unit_payload(world, &mut unit);
         insert_released_unit(world, out, &snapshot, unit);
     }
     true
 }
 
+#[cfg(test)]
 pub(crate) fn simulate_factories(
     world: &DynamicWorld,
     delta_ticks: f32,
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
-    super::crafting::run(world, delta_ticks, power, super::crafting::dry)
+    super::active::isolated(world, delta_ticks, power, super::crafting::dry)
 }
 
 pub(crate) struct SeparatorSpec {
@@ -414,12 +453,13 @@ pub(crate) fn separator_spec(block: i16) -> Option<SeparatorSpec> {
     })
 }
 
+#[cfg(test)]
 pub(crate) fn simulate_separators(
     world: &DynamicWorld,
     delta_ticks: f32,
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
-    super::separation::run(world, delta_ticks, power)
+    super::active::isolated(world, delta_ticks, power, |id| matches!(id, 193 | 194))
 }
 
 #[derive(Clone, Copy)]
@@ -490,16 +530,9 @@ pub(crate) fn unit_factory_item_capacity(block: i16, item: i16) -> i32 {
         .unwrap_or(0)
 }
 
-/// Shared consumption gate for the power graph and client prediction. The
-/// held payload is authoritative; `stored_amount` is only a legacy marker.
-pub(crate) fn unit_block_consumption_ready(
-    tile: &DynamicTile,
-    rules: &WaveRules,
-    tick: f32,
-) -> bool {
-    if !tile.enabled || !rules.activate_unit_factories(tile.team, tick) {
-        return false;
-    }
+/// Resources are checked even while the output is occupied or the
+/// reconstructor is waiting for a unit. A cleared plan has no item cost.
+pub(super) fn stocked(tile: &DynamicTile, rules: &WaveRules, dt: f32) -> bool {
     let cost = rules.unit_cost_multiplier.max(0.0)
         * rules.team_rule(tile.team).unit_cost_multiplier.max(0.0);
     let has_items = |items: &[(i16, i32)]| {
@@ -508,149 +541,38 @@ pub(crate) fn unit_block_consumption_ready(
         })
     };
     if let Some(recipe) = reconstructor_recipe(tile.block) {
+        return has_items(recipe.items)
+            && (recipe.liquid_rate <= 0.0
+                || cost == 0.0
+                || stored_liquid_amount(tile, recipe.liquid_id)
+                    > recipe.liquid_rate * dt * cost * 1e-7);
+    }
+    unit_factory_recipe(tile.block, &tile.config).is_none_or(|plan| has_items(plan.requirements))
+}
+
+/// Shared consumption gate for the power graph and client prediction. The
+/// held payload is authoritative; `stored_amount` is only a legacy marker.
+pub(crate) fn unit_block_consumption_ready(
+    world: Option<&DynamicWorld>,
+    tile: &DynamicTile,
+    rules: &WaveRules,
+    tick: f64,
+) -> bool {
+    if !tile.enabled
+        || !rules.activate_unit_factories(tile.team, tick)
+        || !(rules.team_rule(tile.team).cheat || stocked(tile, rules, tile.modifiers.time_scale))
+    {
+        return false;
+    }
+    if reconstructor_recipe(tile.block).is_some() {
         let Some(CarriedPayload::Unit(unit)) = tile.payload.as_deref() else {
             return false;
         };
-        return reconstructor_upgrade(tile.block, unit.unit_type).is_some()
-            && !rules.unit_banned(unit.unit_type)
-            && has_items(recipe.items)
-            && (recipe.liquid_rate <= 0.0
-                || cost == 0.0
-                || stored_liquid_amount(tile, recipe.liquid_id) > 0.0);
+        return technology::held_upgrade(world, rules, tile, unit.unit_type).is_some();
     }
     tile.payload.is_none()
         && unit_factory_recipe(tile.block, &tile.config)
-            .is_some_and(|plan| !rules.unit_banned(plan.unit_type) && has_items(plan.requirements))
-}
-
-pub(crate) fn simulate_unit_factories(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    delta_ticks: f32,
-    power: &std::collections::HashMap<i32, f32>,
-) -> bool {
-    let keys: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|tile| matches!(tile.block, 377..=379 | 386..=388))
-        .map(|tile| *tile.key())
-        .collect();
-    let mut changed = false;
-    for key in keys {
-        let Some(snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
-            continue;
-        };
-        if !snapshot.enabled {
-            continue;
-        }
-        if snapshot.payload.is_some() {
-            // Official UnitFactoryBuild.updateTile: `shouldConsume` is false
-            // while a payload is held, `progress = 0`, and `moveOutPayload`
-            // runs every tick. Completion happens *after* moveOut, so a
-            // payload created this tick does not slide until the next tick.
-            if let Some(mut factory) = world.tiles.get_mut(&key) {
-                factory.production_progress = 0.0;
-            }
-            changed |= move_out_payload(world, out, key, delta_ticks);
-            continue;
-        }
-        // A configurable factory stays deselected when a ban is lifted.
-        // A single-plan fabricator tries plan zero again on each tick.
-        let fixed = matches!(snapshot.block, 386..=388);
-        let config: &[u8] = if fixed { &[] } else { &snapshot.config };
-        let Some(plan) = unit_factory_recipe(snapshot.block, config) else {
-            if snapshot.production_progress != 0.0 {
-                if let Some(mut factory) = world.tiles.get_mut(&key) {
-                    factory.production_progress = 0.0;
-                    changed = true;
-                }
-            }
-            continue;
-        };
-        let rules = world.wave_rules.read();
-        if rules.unit_banned(plan.unit_type) {
-            if !crate::network::wire::tile_config::factory_plan_deselected(&snapshot.config) {
-                if let Some(mut factory) = world.tiles.get_mut(&key) {
-                    factory.config = crate::network::wire::tile_config::factory_plan_config(-1);
-                    changed = true;
-                }
-            }
-            continue;
-        }
-        if fixed && crate::network::wire::tile_config::factory_plan_deselected(&snapshot.config) {
-            if let Some(mut factory) = world.tiles.get_mut(&key) {
-                factory.config.clear();
-                changed = true;
-            }
-        }
-        let tick = *world.game_state.simulation_time.read();
-        if !rules.activate_unit_factories(snapshot.team, tick) {
-            continue;
-        }
-        // A7: official UnitFactory consumes `Math.round(amount *
-        // Rules.unitCost(team))` (ConsumeItems.trigger JAR offsets 23-52;
-        // Rules.unitCost offsets 0-16 = unitCostMultiplier * TeamRule
-        // .unitCostMultiplier; UnitFactory.lambda$initCapacities$6 wires it
-        // as the Consume multiplier).
-        let cost_multiplier = rules.unit_cost_multiplier.max(0.0)
-            * rules.team_rule(snapshot.team).unit_cost_multiplier;
-        let requirements: Vec<(i16, i32)> = plan
-            .requirements
-            .iter()
-            .map(|(item, amount)| {
-                (
-                    *item,
-                    (*amount as f32 * cost_multiplier.max(0.0)).round().max(0.0) as i32,
-                )
-            })
-            .collect();
-        if !requirements
-            .iter()
-            .all(|(item, amount)| inventory_count(&snapshot.inventory, *item) >= *amount)
-        {
-            continue;
-        }
-        let efficiency = power.get(&key).copied().unwrap_or(0.0);
-        if efficiency <= 0.0 {
-            continue;
-        }
-        // A7: official progress advances by `edelta() *
-        // Rules.unitBuildSpeed(team)` (UnitFactory$UnitFactoryBuild.updateTile
-        // JAR offsets 93-117; Rules.unitBuildSpeed offsets 0-16 =
-        // unitBuildSpeedMultiplier * TeamRule.unitBuildSpeedMultiplier).
-        let build_speed_multiplier = rules.unit_build_speed_multiplier.max(0.0)
-            * rules.team_rule(snapshot.team).unit_build_speed_multiplier;
-        // DashMap: snapshot overdrive before the factory get_mut.
-        let time_scale = snapshot.modifiers.time_scale;
-        changed = true;
-        if let Some(mut factory) = world.tiles.get_mut(&key) {
-            factory.production_progress +=
-                delta_ticks * time_scale * efficiency * build_speed_multiplier.max(0.0);
-            if factory.production_progress >= plan.build_time {
-                // Official: `progress %= 1f`, then `payload = new UnitPayload`,
-                // `payVector.setZero()`, consume. Cap is checked at dump,
-                // not at create (UnitPayload.dump / Units.canCreate).
-                factory.production_progress %= 1.0;
-                for (item, amount) in &requirements {
-                    if *amount <= 0 {
-                        continue;
-                    }
-                    let removed = inventory_remove(&mut factory.inventory, *item, *amount);
-                    debug_assert!(removed, "validated unit-factory inputs disappeared");
-                }
-                factory.payload_accum.clear();
-                factory.production_progress =
-                    factory.production_progress.clamp(0.0, plan.build_time);
-                drop(factory);
-                if let Some(unit) = create_unit_for_block(world, &snapshot, plan.unit_type) {
-                    if let Some(mut factory) = world.tiles.get_mut(&key) {
-                        factory.payload = Some(Box::new(CarriedPayload::Unit(unit)));
-                    }
-                }
-            }
-        }
-    }
-    changed
+            .is_some_and(|plan| !rules.unit_banned(plan.unit_type))
 }
 
 pub(crate) fn create_unit_for_block(
@@ -658,77 +580,18 @@ pub(crate) fn create_unit_for_block(
     factory: &DynamicTile,
     unit_type: i16,
 ) -> Option<EnemyUnit> {
-    let spec = enemy_spec(unit_type)?;
-    world.game_state.game_stats.write().units_created += 1;
-    let id = world.next_enemy_id.fetch_add(1, Ordering::Relaxed);
-    // UnitType.create leaves a new payload at the origin until its first
-    // updatePayload. Direct spawns get their release coordinates below.
-    let mut unit = EnemyUnit {
-        id,
-        unit_type,
-        entity_class: spec.entity_class,
-        team: factory.team,
-        x: 0.0,
-        y: 0.0,
-        health: spec.health,
-        rotation: 0.0,
-        shield: crate::network::combat::abilities::initial_shield(
-            world,
-            spec.unit_type,
-            factory.team,
-        ),
-        status_effect: -1,
-        status_duration: f32::MAX,
-        statuses: Vec::new(),
-        velocity_x: 0.0,
-        velocity_y: 0.0,
-        elevation: 0.0,
-        payloads: Vec::new(),
-        flag: 0.0,
-        items: Vec::new(),
-        mine_progress: 0.0,
-        attack_reload: 0.0,
-        secondary_attack_reload: 0.0,
-        tertiary_attack_reload: 0.0,
-        quaternary_attack_reload: 0.0,
-        move_speed: spec.speed,
-        attack_damage: spec.attack_damage,
-        attack_reload_time: spec.attack_reload,
-        attack_range: spec.attack_range,
-        authority: crate::network::world::UnitAuthority::DefaultAi,
-        build_plans: Vec::new(),
-        update_building: true,
-        missile_retarget: 0.0,
-        missile_target: None,
-        missile_shooter: None,
-        navanax_emp_reload: [0.0; 2],
-        navanax_emp_side: [false; 2],
-        navanax_lasers: Default::default(),
-        missile_source_position: None,
-        missile_source_generation: None,
-        missile_time: 0.0,
-        status_agg: Default::default(),
-        mech_base_rotation: crate::network::units::steering::initial_base(spec.unit_type),
-        tether: None,
-        ability_runtime: None,
-        ability_data: crate::game::unit_types::unit_stats(spec.unit_type).map_or_else(
-            Vec::new,
-            |stats| {
-                stats.initial_abilities(crate::network::combat::unit_health_rule(
-                    world,
-                    factory.team,
-                ))
-            },
-        ),
-        drown_progress: 0.0,
-        stored_order: None,
-    };
-    // P0-01: factory allies are born with their team's default controller
-    // (CommandAI for player-commandable teams).
-    unit.authority = crate::network::units::default_unit_authority(world, &unit);
-    if crate::game::content::unit_movement(unit_type).flying {
-        unit.elevation = 1.0;
-    }
+    let unit = new_passenger(world, factory, unit_type)?;
+    crate::network::simulation::statistics::produced(world, factory.team, unit_type);
+    Some(unit)
+}
+
+// World processors can insert passengers without a production event.
+pub(super) fn new_passenger(
+    world: &DynamicWorld,
+    factory: &DynamicTile,
+    unit_type: i16,
+) -> Option<EnemyUnit> {
+    let mut unit = passenger_body(world, unit_type, factory.team, world.next_entity_id(), 0.)?;
     if unit_uses_command_ai(Some(world), &unit) {
         unit.stored_order = Some(Box::new(factory_spawn_order(world, factory, &unit)));
     }
@@ -744,9 +607,11 @@ fn factory_spawn_order(world: &DynamicWorld, factory: &DynamicTile, unit: &Enemy
         default_unit_command(unit.unit_type)
     };
     let mut order = fresh_command_order(unit.id, command);
-    if let Some(target) = world.building_commands.get(&factory.position) {
-        order.target_x = Some(target.target_x);
-        order.target_y = Some(target.target_y);
+    if factory.modifiers.carried.is_none() {
+        if let Some(target) = world.building_commands.get(&factory.position) {
+            order.target_x = Some(target.target_x);
+            order.target_y = Some(target.target_y);
+        }
     }
     order
 }
@@ -757,23 +622,25 @@ fn insert_released_unit(
     factory: &DynamicTile,
     mut unit: EnemyUnit,
 ) {
+    crate::network::combat::guidance::released(world, unit.id, &unit);
     // Old checkpoints kept the order separately. New payloads carry the
     // controller they received on creation, even after a rally edit.
     if let Some(mut order) = unit.stored_order.take() {
         order.unit_id = unit.id;
         world.unit_orders.insert(unit.id, *order);
-    } else if !world.unit_orders.contains_key(&unit.id) {
+    } else if !world.unit_orders.contains_key(&unit.id) && unit_uses_command_ai(Some(world), &unit)
+    {
+        // Only a commandable passenger can inherit a factory rally. Wave
+        // units with their own AI retain it even when a rally is configured.
         world
             .unit_orders
             .insert(unit.id, factory_spawn_order(world, factory, &unit));
     }
-    world.register_unit_group(unit.id);
-    world.enemies.insert(unit.id, unit.clone());
-    // dashmap-guard: allow DM900 reason="encode_unit_spawn_payload reads rules and payload fields only; it does not access building_commands"
-    if let Ok(payload) = encode_unit_spawn_payload(world, &unit) {
-        if let Ok(frame) = frame_generated_packet(UNIT_SPAWN_PACKET_ID, &payload, false) {
-            out.broadcast(frame);
-        }
+    world.register_body(&unit);
+    world.publish_passenger(unit.clone());
+    // dashmap-guard: allow DM900 reason="encode_unit_spawn_frame reads rules and payload fields only; it does not access building_commands"
+    if let Ok(frame) = encode_unit_spawn_frame(world, &unit) {
+        out.broadcast(frame);
     }
 }
 
@@ -783,8 +650,13 @@ fn release_held_unit(
     factory: &DynamicTile,
     mut unit: EnemyUnit,
 ) {
-    super::payload::launch_unit_payload(&mut unit);
-    insert_released_unit(world, out, factory, unit);
+    let released = unit.live_output();
+    super::payload::launch_unit_payload(world, &mut unit);
+    if released {
+        production::airborne::announce_again(world, out, &unit);
+    } else {
+        insert_released_unit(world, out, factory, unit);
+    }
     // Official UnitBlock.dumpPayload: Call.unitBlockSpawn(tile) after a
     // successful dump. TypeIO.writeTile is the packed i32 position.
     if let Ok(frame) = encode_unit_block_spawn_frame(factory.position) {
@@ -826,62 +698,121 @@ pub(crate) fn spawn_factory_unit(
     };
     (unit.x, unit.y) = factory_unit_spawn_position(factory);
     unit.rotation = f32::from(factory.rotation) * 90.0;
-    // An assembler can finish over another payload receiver. This is
-    // direct entry, with the receiving building itself as the source.
-    if matches!(factory.block, 393..=395) {
-        if let Some(receiver) =
-            dynamic_at(world, unit_tile_position(&unit)).filter(|t| t.team == factory.team)
-        {
-            if store_direct(world, &receiver, unit.clone()) {
-                return;
-            }
-        }
+    if !matches!(factory.block, 393..=395) {
+        insert_released_unit(world, out, factory, unit);
+        return;
     }
-    insert_released_unit(world, out, factory, unit);
+    // UnitAssembler samples the output position before trying to hand
+    // the passenger to a receiver. Only a world entry initializes its legs.
+    {
+        let mut state = world.game_state.extras.destruction.lock();
+        unit.x += state.rand.range(0.001);
+        unit.y += state.rand.range(0.001);
+    }
+    let received = dynamic_at(world, unit_tile_position(&unit))
+        .filter(|t| t.team == factory.team)
+        .is_some_and(|target| store_direct(world, &target, unit.clone()));
+    if !received {
+        initial_legs(world, &unit, false);
+        insert_released_unit(world, out, factory, unit);
+    }
+    // The create sound pitch is evaluated on headless hosts as well.
+    world.game_state.extras.destruction.lock().rand.next_float();
 }
 
 pub(crate) fn default_unit_command(unit_type: i16) -> u8 {
     crate::game::unit_types::unit_stats(unit_type).map_or(0, |stats| stats.default_command)
 }
 
-/// TeamData.unitCap is the rules cap plus the sum of every live core's
-/// modifier. Unlike the old port this applies equally to every team.
+/// Guards for a new production request. Types exempt from caps also
+/// bypass bans. The cap may be reduced below the live count.
 pub(crate) fn can_create_unit(world: &DynamicWorld, team: u8, unit_type: i16) -> bool {
-    // Exact v159.7 Units.canCreate: `!type.useUnitCap ||
-    // (countType(type) < getCap(team) && !type.isBanned())`. The short
-    // circuit intentionally bypasses both cap and ban checks for types whose
-    // canonical UnitType metadata has useUnitCap=false.
+    has_room_for(world, team, unit_type, 0)
+}
+
+fn has_room_for(world: &DynamicWorld, team: u8, unit_type: i16, pending: usize) -> bool {
     if !crate::game::unit_types::unit_type_use_unit_cap(unit_type) {
         return true;
     }
     let cap = team_unit_cap(world, team);
-    // DynamicWorld.enemies is the authoritative collection for simulated
-    // non-player units. PlayerCombatState is player lifecycle state (its
-    // status adapter reports core Alpha, type 35), not a per-unit TeamData
-    // collection used by factory/spawn counts in this server model.
-    let count = world
-        .enemies
-        .iter()
-        .map(|unit| count_unit_type_with_payloads(&unit, team, unit_type))
-        .sum::<usize>();
-    count < usize::try_from(cap.max(0)).unwrap_or(usize::MAX)
+    team_unit_count(world, team, unit_type) + pending < cap as usize
         && !world.wave_rules.read().unit_banned(unit_type)
 }
 
-pub(crate) fn count_unit_type_with_payloads(unit: &EnemyUnit, team: u8, unit_type: i16) -> usize {
-    // Teams.updateTeamStats counts units carried by live units recursively.
-    // Building payloads remain outside the count until released.
-    usize::from(unit.team == team && unit.unit_type == unit_type)
-        + unit
-            .payloads
+/// Teams.updateTeamStats walks the live bodies and their passengers.
+/// A pilot controlling another unit or a building has no extra hull.
+/// Payloads still inside a building do not count until released.
+pub(crate) fn team_unit_count(world: &DynamicWorld, team: u8, kind: i16) -> usize {
+    // Killed aircraft still occupy their group slot until they land.
+    let falling: usize = world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .visible_falls()
+        .map(|wreck| count_unit_type_with_payloads(&wreck.unit, team, kind))
+        .sum();
+    // Unit.add undoes its count immediately even though destruction is
+    // posted. Copy the short queue before looking at individual bodies.
+    let pending: std::collections::HashSet<_> = world
+        .game_state
+        .extras
+        .pending_cap_deaths
+        .lock()
+        .iter()
+        .copied()
+        .collect();
+    let ordinary = falling
+        + world
+            .enemies
             .iter()
-            .map(|payload| match payload {
-                CarriedPayload::Unit(carried) => {
-                    count_unit_type_with_payloads(carried, team, unit_type)
-                }
-                CarriedPayload::Build(_) => 0,
+            .filter(|u| pending.is_empty() || !pending.contains(u.key()))
+            .map(|u| count_unit_type_with_payloads(&u, team, kind))
+            .sum::<usize>();
+    if world.players.is_empty() {
+        return ordinary;
+    }
+
+    // Release every combat guard before querying an active session.
+    let core_type = is_core_ship_type(kind);
+    let pilots = world
+        .players
+        .iter()
+        .filter(|p| !p.dead && p.health > 0.)
+        .filter_map(|p| {
+            let hull = core_type
+                && p.team == team
+                && crate::network::combat::avatar::core_ship_type(world, &p) == kind;
+            let n = usize::from(hull) + passengers(&p.payloads, team, kind);
+            (n > 0).then_some((p.unit_id, p.player_id, n))
+        })
+        .collect::<Vec<_>>();
+    ordinary
+        + pilots
+            .into_iter()
+            .filter(|&(id, owner, _)| {
+                world
+                    .player_sessions
+                    .get(&id)
+                    .is_some_and(|s| s.id == owner && s.controlled_unit == ControlledUnit::Core)
             })
+            .map(|(_, _, n)| n)
             .sum::<usize>()
+}
+
+fn count_unit_type_with_payloads(unit: &EnemyUnit, team: u8, kind: i16) -> usize {
+    usize::from(unit.team == team && unit.unit_type == kind)
+        + passengers(&unit.payloads, team, kind)
+}
+
+fn passengers(payloads: &[CarriedPayload], team: u8, kind: i16) -> usize {
+    payloads
+        .iter()
+        .map(|payload| match payload {
+            CarriedPayload::Unit(carried) => count_unit_type_with_payloads(carried, team, kind),
+            CarriedPayload::Build(_) => 0,
+        })
+        .sum()
 }
 
 pub(crate) fn core_unit_modifier(block: i16) -> i32 {
@@ -895,17 +826,12 @@ pub(crate) fn core_unit_modifier(block: i16) -> i32 {
 }
 
 pub(crate) fn team_unit_cap(world: &DynamicWorld, team: u8) -> i32 {
-    if world.sharded_unit_cap == i32::MAX {
-        return i32::MAX;
-    }
     let rules = world.wave_rules.read();
-    if rules.disable_unit_cap {
+    if rules.disable_unit_cap || team == 6 {
         return i32::MAX;
     }
-    // Official Units.getCap: wave team is uncapped outside PvP.
-    if team == rules.wave_team
-        && *world.game_state.mode.read() != crate::state::game_state::GameMode::Pvp
-    {
+    // Units.getCap exempts the campaign wave team even if PvP is set.
+    if team == rules.wave_team && (!rules.pvp || rules.details.sector.is_some()) {
         return i32::MAX;
     }
     // Official Units.getCap: `unitCapVariable ? unitCap + team.unitCap : unitCap`.
@@ -921,27 +847,22 @@ pub(crate) fn team_unit_cap(world: &DynamicWorld, team: u8) -> i32 {
 }
 
 pub(crate) fn sharded_unit_cap(
-    rules: &str,
+    rules: &WaveRules,
     buildings: &[crate::engine::world_stream::NetworkBuilding],
 ) -> i32 {
-    let parsed = crate::network::units::parse_wave_rules(rules);
-    if parsed.disable_unit_cap {
+    if rules.disable_unit_cap {
         return i32::MAX;
     }
-    let rule_cap = parsed.unit_cap.max(0);
-    if !parsed.unit_cap_variable {
-        return rule_cap;
+    // Signed offsets on campaign maps reduce the core bonus. Clamp
+    // only the combined cap, matching the live team calculation.
+    let rule_cap = rules.unit_cap;
+    if !rules.unit_cap_variable {
+        return rule_cap.max(0);
     }
     let core_modifier = buildings
         .iter()
         .filter(|building| building.team == 1)
-        .map(|building| match building.block {
-            339 => 8,
-            340 => 16,
-            341 => 24,
-            342..=344 => 15,
-            _ => 0,
-        })
+        .map(|building| core_unit_modifier(building.block))
         .sum::<i32>();
     rule_cap.saturating_add(core_modifier).max(0)
 }
@@ -1034,10 +955,7 @@ pub(crate) fn entry_destination(t: &DynamicTile, unit: &EnemyUnit) -> bool {
 
 fn within_entry_range(world: &DynamicWorld, unit: &EnemyUnit, t: &DynamicTile) -> bool {
     let movement = crate::game::content::unit_movement(unit.unit_type);
-    if unit.elevation < 0.001
-        && !movement.allow_leg_step
-        && crate::game::content::building_check_solid(t.block, t.door_open)
-    {
+    if unit.elevation < 0.001 && !movement.allow_leg_step && t.check_solid() {
         let (x, y) = building_center(t.position, t.block);
         let limit = f32::from(block_size(t.block)) * 8. * 0.7 + movement.hit_size * 0.5;
         let (dx, dy) = (unit.x - x, unit.y - y);
@@ -1045,6 +963,16 @@ fn within_entry_range(world: &DynamicWorld, unit: &EnemyUnit, t: &DynamicTile) -
     } else {
         unit_on_building_footprint(world, unit, t)
     }
+}
+
+fn can_enter(world: &DynamicWorld, t: &DynamicTile, unit: &EnemyUnit) -> bool {
+    !unit.spawned_by_core
+        && unit_allowed_in_payloads(unit.unit_type)
+        && t.payload.is_none()
+        && entry_destination(t, unit)
+        && (reconstructor_recipe(t.block).is_none()
+            || accepts_upgrade(world, t, unit.unit_type, true))
+        && within_entry_range(world, unit, t)
 }
 
 /// CommandAI checks canControlSelect and the same acceptPayload used by
@@ -1095,14 +1023,11 @@ pub(crate) fn admit(
     let Some(t) = dynamic_at(world, pos.unwrap_or_else(|| unit_tile_position(&unit))) else {
         return false;
     };
-    if !entry_destination(&t, &unit)
-        || t.payload.is_some()
-        || !unit_allowed_in_payloads(unit.unit_type)
-        || unit_spawned_by_core(unit.unit_type)
-        || !within_entry_range(world, &unit, &t)
-    {
+    if !can_enter(world, &t, &unit) {
         return false;
     }
+    let kind = unit.unit_type;
+    unit.pack_activity(world, None);
     unit.authority = UnitAuthority::Command;
     unit.stored_order = Some(Box::new(UnitOrder {
         unit_id: id,
@@ -1116,6 +1041,7 @@ pub(crate) fn admit(
         out.broadcast(frame);
     }
     world.enemies.remove(&id);
+    crate::network::combat::guidance::carried(world, kind, id, id, None);
     world.unregister_unit_group(id);
     crate::network::units::detach_unit_control(world, id);
     true
@@ -1123,7 +1049,7 @@ pub(crate) fn admit(
 
 fn store_direct(world: &DynamicWorld, t: &DynamicTile, unit: EnemyUnit) -> bool {
     let (x, y, angle) = (unit.x, unit.y, unit.rotation);
-    let cargo = CarriedPayload::Unit(unit);
+    let cargo = unit.into_passenger();
     if !front_accepts_payload(world, t, t, &cargo) {
         return false;
     }
@@ -1152,13 +1078,17 @@ pub(crate) fn encode_unit_entered_payload_frame(
     unit_id: i32,
     position: i32,
 ) -> std::io::Result<Vec<u8>> {
+    entry_frame(UNIT_ENTERED_PAYLOAD_PACKET_ID, unit_id, position)
+}
+
+fn entry_frame(packet: u8, unit_id: i32, position: i32) -> std::io::Result<Vec<u8>> {
     use crate::network::codec::Writes;
 
     let mut payload = Vec::with_capacity(9);
     payload.write_b(2)?; // TypeIO Unit: ordinary synced unit
     payload.write_i(unit_id)?;
     payload.write_i(position)?;
-    frame_generated_packet(UNIT_ENTERED_PAYLOAD_PACKET_ID, &payload, false)
+    frame_generated_packet(packet, &payload, false)
 }
 
 /// `UnitBlockSpawnCallPacket` (id 146): TypeIO.writeTile — packed i32 position.
@@ -1169,127 +1099,6 @@ pub(crate) fn encode_unit_block_spawn_frame(position: i32) -> std::io::Result<Ve
     let mut payload = Vec::with_capacity(4);
     payload.write_i(position)?;
     frame_generated_packet(UNIT_BLOCK_SPAWN_PACKET_ID, &payload, false)
-}
-
-pub(crate) fn simulate_reconstructors(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    delta_ticks: f32,
-    power: &std::collections::HashMap<i32, f32>,
-) -> bool {
-    let keys: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|tile| reconstructor_recipe(tile.block).is_some())
-        .map(|tile| *tile.key())
-        .collect();
-    let mut changed = false;
-    for key in keys {
-        let Some(snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
-            continue;
-        };
-        let Some(recipe) = reconstructor_recipe(snapshot.block) else {
-            continue;
-        };
-        let Some(CarriedPayload::Unit(held)) = snapshot.payload.as_deref() else {
-            continue;
-        };
-        let rules = world.wave_rules.read();
-        let input_type = held.unit_type;
-        let time_scale = snapshot.modifiers.time_scale;
-        let delta = delta_ticks.max(0.0) * time_scale;
-        // acceptPayload checks the output ban at insertion. A payload
-        // already in the machine uses hasUpgrade, which checks the input.
-        let upgrade = reconstructor_upgrade(snapshot.block, input_type)
-            .filter(|_| !rules.unit_banned(input_type));
-        let Some(output_type) = upgrade else {
-            drop(rules);
-            if let Some(mut tile) = world.tiles.get_mut(&key) {
-                tile.payload_progress = 0.0;
-            }
-            changed |= move_out_payload(world, out, key, delta);
-            continue;
-        };
-        let active = snapshot.enabled
-            && rules
-                .activate_unit_factories(snapshot.team, *world.game_state.simulation_time.read());
-        let cost_multiplier = rules.unit_cost_multiplier.max(0.0)
-            * rules.team_rule(snapshot.team).unit_cost_multiplier;
-        let requirements: Vec<(i16, i32)> = recipe
-            .items
-            .iter()
-            .map(|(item, amount)| {
-                (
-                    *item,
-                    (*amount as f32 * cost_multiplier.max(0.0)).round().max(0.0) as i32,
-                )
-            })
-            .collect();
-        let has_items = requirements
-            .iter()
-            .all(|(item, amount)| inventory_count(&snapshot.inventory, *item) >= *amount);
-        let build_speed_multiplier = rules.unit_build_speed_for(snapshot.team).max(0.0);
-        drop(rules);
-        // Building.updateConsumption first computes all fractions with
-        // unit efficiency, then applies the minimum (including power).
-        let need = recipe.liquid_rate * delta * cost_multiplier;
-        let available = stored_liquid_amount(&snapshot, recipe.liquid_id);
-        let liquid_fraction = if need > 0.0 {
-            (available / need).clamp(0.0, 1.0)
-        } else {
-            1.0
-        };
-        let efficiency = if active && has_items {
-            power
-                .get(&key)
-                .copied()
-                .unwrap_or(0.0)
-                .clamp(0.0, 1.0)
-                .min(liquid_fraction)
-        } else {
-            0.0
-        };
-        let edelta = delta * efficiency;
-        if let Some(mut reconstructor) = world.tiles.get_mut(&key) {
-            changed = true;
-            if recipe.liquid_rate > 0.0 {
-                reconstructor.payload_progress = efficiency;
-                if efficiency > 0.0 {
-                    // Consumption precedes updateTile, including the ticks
-                    // that move the input from the edge to the centre.
-                    let remaining =
-                        (available - recipe.liquid_rate * edelta * cost_multiplier).max(0.0);
-                    super::liquids::set_crafter_liquid(
-                        &mut reconstructor,
-                        recipe.liquid_id,
-                        remaining,
-                    );
-                }
-            }
-            if !apply_move_in(&mut reconstructor, delta) {
-                continue;
-            }
-            reconstructor.production_progress += edelta * build_speed_multiplier;
-            if reconstructor.production_progress >= recipe.build_time {
-                // Official: replace `payload.unit`, `progress %= 1f`, consume.
-                // The upgraded type has no further upgrade, so later ticks
-                // take the moveOut branch. Cap is checked at dump.
-                reconstructor.production_progress %= 1.0;
-                for (item, amount) in &requirements {
-                    let removed = inventory_remove(&mut reconstructor.inventory, *item, *amount);
-                    debug_assert!(removed, "validated reconstructor inputs disappeared");
-                }
-                drop(reconstructor);
-                if let Some(unit) = create_unit_for_block(world, &snapshot, output_type) {
-                    if let Some(mut reconstructor) = world.tiles.get_mut(&key) {
-                        reconstructor.payload = Some(Box::new(CarriedPayload::Unit(unit)));
-                        reconstructor.stored_amount = i32::from(output_type) + 1;
-                    }
-                }
-            }
-        }
-    }
-    changed
 }
 
 pub(crate) fn encode_unit_despawn_frame_legacy(unit_id: i32) -> std::io::Result<Vec<u8>> {
@@ -1343,12 +1152,13 @@ pub(crate) fn liquid_factory_recipe(block: i16) -> Option<LiquidFactoryRecipe> {
     })
 }
 
+#[cfg(test)]
 pub(crate) fn simulate_liquid_factories(
     world: &DynamicWorld,
     delta_ticks: f32,
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
-    super::crafting::run(world, delta_ticks, power, super::crafting::wet)
+    super::active::isolated(world, delta_ticks, power, super::crafting::wet)
 }
 
 pub(crate) fn dump_factory_output(world: &DynamicWorld, key: i32, item: i16) -> bool {

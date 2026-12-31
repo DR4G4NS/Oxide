@@ -12,6 +12,7 @@ use crate::network::combat::{
     avatar,
     secondary::{Owner, Shot},
 };
+use crate::state::destruction::BulletSample;
 
 #[derive(Clone, Debug)]
 pub struct Spec {
@@ -61,10 +62,7 @@ impl WorldView<'_> {
             None
         };
         let parent = if let LObject::Bullet(id) = source.objval {
-            self.world
-                .projectiles
-                .get(&id)
-                .map(|p| (p.team, p.motion.map(|m| (m.vx, m.vy))))
+            BulletSample::read(self.world, id).map(|(p, _)| (p.team, Some((p.vx, p.vy))))
         } else {
             None
         };
@@ -104,7 +102,18 @@ impl WorldView<'_> {
         Some(
             created
                 .filter(|_| stats.spawn_unit < 0)
-                .map_or(LObject::Null, LObject::Bullet),
+                .map_or(LObject::Null, |id| {
+                    let handle = self
+                        .world
+                        .game_state
+                        .extras
+                        .destruction
+                        .lock()
+                        .timers
+                        .references
+                        .expose(id);
+                    LObject::Bullet(handle)
+                }),
         )
     }
 
@@ -115,78 +124,74 @@ impl WorldView<'_> {
         } else {
             SensorValue::Obj(LObject::Null)
         };
-        let Some(p) = self.world.projectiles.get(&id) else {
-            return unavailable;
-        };
-        let (Some(m), Some(b)) = (p.motion, bullet_stats(p.bullet_id)) else {
-            return unavailable;
-        };
-        let v = match access {
-            Rotation => m.initial_angle,
-            Health => p.damage,
-            MaxHealth => b.damage,
-            X => m.x / 8.,
-            Y => m.y / 8.,
-            VelocityX => m.vx * 60. / 8.,
-            VelocityY => m.vy * 60. / 8.,
-            Dead => 0.,
-            Team => f32::from(p.team),
-            Range => b.range,
-            ShootX => p.aim_x / 8.,
-            ShootY => p.aim_y / 8.,
-            Speed => b.speed * 60. / 8.,
-            Size => bullet_collision(p.bullet_id).hit_size / 8.,
-            Color => return SensorValue::Num(super::control::team_color(p.team)),
-            BulletLifetime => p.total_ticks,
-            BulletTime => m.age,
-            _ => return SensorValue::Obj(LObject::Null),
-        };
-        SensorValue::Num(f64::from(v))
+        BulletSample::read(self.world, id)
+            .and_then(|(sample, live)| sample.sense(access, live))
+            .map_or(unavailable, SensorValue::Num)
     }
 
     pub(super) fn set_bullet_prop(&self, id: i32, key: &SetPropKey, value: &LVar) {
         use LAccess::*;
         let SetPropKey::Access(key) = key else { return };
-        let Some(mut p) = self.world.projectiles.get_mut(&id) else {
-            return;
+        BulletSample::edit(self.world, id, |m| {
+            let n = value.num();
+            match key {
+                Health => m.damage = n as f32,
+                X => m.x = n as f32 * 8.,
+                Y => m.y = n as f32 * 8.,
+                VelocityX => m.vx = (n * 8. / 60.) as f32,
+                VelocityY => m.vy = (n * 8. / 60.) as f32,
+                // BulletComp.setProp writes the stored angle, independently of velocity.
+                Rotation => m.angle = n as f32,
+                Team => {
+                    m.team = if let LObject::Team(t) = value.objval {
+                        t
+                    } else {
+                        n as i32 as u8
+                    }
+                }
+                Speed => {
+                    let length2 = m.vx * m.vx + m.vy * m.vy;
+                    let speed = n as f32 * 8.;
+                    let target = speed * speed;
+                    if length2 > 0. && length2 != target {
+                        let ratio = (target / length2).sqrt();
+                        m.vx *= ratio;
+                        m.vy *= ratio;
+                    }
+                }
+                BulletLifetime => m.life = n as f32,
+                BulletTime => m.age = n as f32,
+                _ => {}
+            }
+        });
+    }
+}
+
+impl BulletSample {
+    fn sense(self, access: LAccess, live: bool) -> Option<f64> {
+        use LAccess::*;
+        // A free slot has no bullet type. Keep the measurements which
+        // still exist on the object and leave type-dependent ones unset.
+        let n = match access {
+            Rotation => self.angle,
+            Health => self.damage,
+            MaxHealth => bullet_stats(self.kind?)?.damage,
+            X => self.x / 8.,
+            Y => self.y / 8.,
+            VelocityX => self.vx * 60. / 8.,
+            VelocityY => self.vy * 60. / 8.,
+            Dead => f32::from(!live),
+            Team => f32::from(self.team),
+            Range => bullet_stats(self.kind?)?.range,
+            ShootX => self.aim.0 / 8.,
+            ShootY => self.aim.1 / 8.,
+            Speed => bullet_stats(self.kind?)?.speed * 60. / 8.,
+            Size => bullet_collision(self.kind?).hit_size / 8.,
+            Color => return Some(super::control::team_color(self.team)),
+            BulletLifetime => self.life,
+            BulletTime => self.age,
+            _ => return None,
         };
-        let Some(mut m) = p.motion else { return };
-        let n = value.num();
-        match key {
-            Health => p.damage = n as f32,
-            X => m.x = n as f32 * 8.,
-            Y => m.y = n as f32 * 8.,
-            VelocityX => m.vx = (n * 8. / 60.) as f32,
-            VelocityY => m.vy = (n * 8. / 60.) as f32,
-            // BulletComp.setProp writes the stored angle, independently of velocity.
-            Rotation => m.initial_angle = n as f32,
-            Team => {
-                p.team = if let LObject::Team(t) = value.objval {
-                    t
-                } else {
-                    n as i32 as u8
-                }
-            }
-            Speed => {
-                let length2 = m.vx * m.vx + m.vy * m.vy;
-                let speed = n as f32 * 8.;
-                let target = speed * speed;
-                if length2 > 0. && length2 != target {
-                    let ratio = (target / length2).sqrt();
-                    m.vx *= ratio;
-                    m.vy *= ratio;
-                }
-            }
-            BulletLifetime => {
-                p.total_ticks = n as f32;
-                p.remaining_ticks = p.total_ticks - m.age;
-            }
-            BulletTime => {
-                m.age = n as f32;
-                p.remaining_ticks = p.total_ticks - m.age;
-            }
-            _ => return,
-        }
-        p.motion = Some(m);
+        Some(f64::from(n))
     }
 }

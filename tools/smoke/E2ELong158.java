@@ -58,6 +58,7 @@ import mindustry.world.Tile;
  *   E2E VERIFY_FAIL <reason>
  */
 public final class E2ELong158 {
+    private static final SpawnReference avatar = new SpawnReference();
     // Economy layout near the maze core (tile 40,100; core nucleus 5x5 at
     // x=38..42 y=98..102).  {x, y, block, rotation}
     static final int[][] ECONOMY = {
@@ -132,7 +133,7 @@ public final class E2ELong158 {
             boolean shooting) {
         ClientSnapshotCallPacket snapshot = new ClientSnapshotCallPacket();
         snapshot.snapshotID = snapshotId;
-        snapshot.unitID = 2_000_000 + connection.getID();
+        snapshot.unitID = avatar.id();
         snapshot.dead = false;
         snapshot.x = 320f;
         snapshot.y = 800f;
@@ -244,6 +245,7 @@ public final class E2ELong158 {
 
             @Override
             public synchronized void received(Connection connection, Object object) {
+                avatar.observe(object);
                 if (object instanceof Packets.StreamBegin begin) {
                     streamId.set(begin.id);
                     streamTotal.set(begin.total);
@@ -261,6 +263,7 @@ public final class E2ELong158 {
                         Thread sender = new Thread(() -> {
                             int id = 1;
                             try {
+                                avatar.await();
                                 while (!Thread.currentThread().isInterrupted()) {
                                     connection.sendUDP(snapshot(
                                         connection, id++, plans.get(), shooting.get()));

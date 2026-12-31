@@ -153,6 +153,7 @@ impl Frame {
                 },
             );
         }
+        let mut mixed = [false; 256];
         let mut players: Vec<_> = w
             .players
             .iter()
@@ -173,21 +174,21 @@ impl Frame {
             if possessed_unit_id(w, id).is_some() {
                 continue;
             }
-            if let Some(size) = avatar::hittable_size(kind, loaded) {
-                insert(
-                    team,
-                    size,
-                    Body {
-                        id: ProjectileHit::Player(id),
-                        current: (x, y),
-                        last: previous.get(&id).copied().unwrap_or((x, y)),
-                        elevation: 1.,
-                        hittable: true,
-                    },
-                );
-            }
+            mixed[team as usize] = true;
+            insert(
+                team,
+                unit_hit_size(kind),
+                Body {
+                    id: ProjectileHit::Player(id),
+                    current: (x, y),
+                    last: previous.get(&id).copied().unwrap_or((x, y)),
+                    elevation: 1.,
+                    hittable: avatar::hittable_size(kind, loaded).is_some(),
+                },
+            );
         }
         for b in wrecks::physics_bodies(w) {
+            mixed[b.team as usize] = true;
             insert(
                 b.team,
                 unit_hit_size(b.kind),
@@ -196,7 +197,7 @@ impl Frame {
                     current: b.position,
                     last: b.previous,
                     elevation: b.elevation,
-                    hittable: true,
+                    hittable: b.hittable,
                 },
             );
         }
@@ -204,6 +205,17 @@ impl Frame {
             teams
                 .into_iter()
                 .map(|(team, mut units)| {
+                    // Pilots and falling hulls share Groups.unit slots with
+                    // autonomous units. Only these teams need a merge.
+                    if mixed[team as usize] && units.len() > 1 {
+                        let order = w.unit_group_order.lock();
+                        units.sort_by_cached_key(|entry| match entry.value.id {
+                            ProjectileHit::Unit(id) | ProjectileHit::Player(id) => {
+                                order.slot(id).unwrap_or(usize::MAX)
+                            }
+                            _ => usize::MAX,
+                        });
+                    }
                     let tree = Index::team(w, &units);
                     for u in &mut units {
                         (u.x, u.y) = u.value.current;
@@ -212,6 +224,24 @@ impl Frame {
                 })
                 .collect(),
         )
+    }
+
+    /// Intersect the unit index without checking projectile eligibility.
+    /// Lightning can branch to a body even when it cannot damage it.
+    pub(super) fn nearby_enemies(
+        &self,
+        team: u8,
+        area: [f32; 4],
+        mut visit: impl FnMut(i32, Point, f32),
+    ) {
+        for layer in self.0.iter().filter(|l| l.team != team) {
+            layer.tree.visit_rect(&layer.units, area, &mut |entry| {
+                let b = entry.value;
+                if let ProjectileHit::Unit(id) | ProjectileHit::Player(id) = b.id {
+                    visit(id, b.current, b.elevation);
+                }
+            });
+        }
     }
 
     pub(super) fn contacts(

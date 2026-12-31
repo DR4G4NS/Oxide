@@ -63,21 +63,56 @@ fn respawn_waits_for_the_pilots_own_core_and_releases_replaced_blocks() {
     let mut counts = [0usize; 6];
     for team in [1, 5] {
         for block in 339..=344 {
-            for mode in 0..8 {
+            for mode in 0..10 {
                 run(&mut trace, &mut counts, team, block, mode);
             }
         }
     }
-    assert_eq!(counts, [40320, 72, 96, 10412, 24, 6864]);
+    assert_eq!(counts, [50400, 72, 120, 13948, 24, 8592]);
     if let Some(dir) = std::env::var_os("OXIDE_RESPAWN_FIXTURES") {
         std::fs::write(std::path::Path::new(&dir).join("respawn.bin"), trace).unwrap();
     }
 }
 
+mod docking;
+mod possession;
+mod selection;
+mod teams;
+
+fn register_pilot(
+    world: &DynamicWorld,
+    actor: &crate::network::world::SessionPlayer,
+    team: u8,
+    kind: i16,
+) {
+    let old = actor.unit_id;
+    world.players.insert(
+        old,
+        PlayerCombatState {
+            core_kind: Some(kind),
+            flag: 3.,
+            payloads: vec![],
+            uuid: actor.uuid.clone(),
+            player_id: actor.id,
+            unit_id: old,
+            x: 0.,
+            y: 0.,
+            health: 150.,
+            shield: 2.,
+            status_effect: -1,
+            status_duration: 0.,
+            statuses: vec![],
+            dead: false,
+            respawn_timer: 0.,
+            team,
+        },
+    );
+}
+
 fn run(data: &mut Vec<u8>, counts: &mut [usize; 6], team: u8, block: i16, mode: usize) {
     let mut world = authority_world();
     world.floors.fill(33);
-    let fixture = [349, 266, 350, 355, -1, 252, -1, 358][mode];
+    let fixture = [349, 266, 350, 355, -1, 252, -1, 358, 349, 355][mode];
     let extra = match mode {
         3 => 339,
         4 => block,
@@ -115,29 +150,9 @@ fn run(data: &mut Vec<u8>, counts: &mut [usize; 6], team: u8, block: i16, mode: 
     let mut actor = session(1);
     actor.color = -1;
     actor.name = "pilot".into();
-    let old = actor.unit_id;
+    let mut old = actor.unit_id;
     world.next_player_unit_id.store(old, Ordering::Relaxed);
-    world.players.insert(
-        old,
-        PlayerCombatState {
-            core_kind: Some(35),
-            flag: 3.,
-            payloads: vec![],
-            uuid: actor.uuid.clone(),
-            player_id: actor.id,
-            unit_id: old,
-            x: 0.,
-            y: 0.,
-            health: 150.,
-            shield: 2.,
-            status_effect: -1,
-            status_duration: 0.,
-            statuses: vec![],
-            dead: false,
-            respawn_timer: 0.,
-            team,
-        },
-    );
+    register_pilot(&world, &actor, team, 35);
     let tower = DynamicTile {
         position: SITE,
         team,
@@ -175,7 +190,56 @@ fn run(data: &mut Vec<u8>, counts: &mut [usize; 6], team: u8, block: i16, mode: 
     actor.carried_item = 0;
     actor.carried_amount = 2;
     world.player_sessions.insert(old, actor.clone());
-    if let ControlledUnit::Standard(id) = controlled {
+    if mode >= 8 {
+        use crate::network::wire::encode::encode_player_disconnect_frames;
+        unregister_team_core(&world, team, MAIN).unwrap();
+        // Losing the core leaves the controller intact until the pilot exits.
+        assert_eq!(
+            super::controller::controlling_player_for_building(&world, SITE),
+            Some(actor.id)
+        );
+        let mut bytes = Vec::new();
+        write_player_body(&mut bytes, &actor, team, 150., (actor.x, actor.y), false).unwrap();
+        data.write_s(bytes.len() as i16).unwrap();
+        data.extend(bytes);
+        let frames = encode_player_disconnect_frames(&actor, &world).unwrap();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(
+            read_packet(&frames[0][2..]).unwrap()[0],
+            crate::network::protocol::PLAYER_DISCONNECT_PACKET_ID
+        );
+        world.player_sessions.remove(&old);
+        assert!(super::controller::controlling_player_for_building(&world, SITE).is_none());
+        let (_, mut profile) = world.players.remove(&old).unwrap();
+        actor = session(2);
+        actor.uuid = profile.uuid.clone();
+        actor.name = "pilot".into();
+        actor.color = -1;
+        actor.building = false;
+        old = actor.unit_id;
+        profile.unit_id = old;
+        profile.player_id = actor.id;
+        world.next_player_unit_id.store(old + 1, Ordering::Relaxed);
+        if mode == 8 {
+            super::respawn::join_without_core(&mut profile);
+        }
+        world
+            .player_profiles
+            .insert(profile.uuid.clone(), profile.clone());
+        world.players.insert(old, profile);
+        // Also cover a core disappearing while NetworkIO is still loading.
+        super::respawn::confirm_join(&world, &actor);
+        let profile = world.players.get(&old).unwrap().clone();
+        assert!(profile.dead);
+        assert_eq!((profile.shield, profile.health, profile.flag), (0., 0., 0.));
+        assert_eq!(
+            encode_player_disconnect_frames(&actor, &world)
+                .unwrap()
+                .len(),
+            1
+        );
+        world.player_sessions.insert(old, actor.clone());
+    } else if let ControlledUnit::Standard(id) = controlled {
         kill_enemy(&world, &NOOP, id);
     } else {
         if matches!(mode, 0 | 7) {
@@ -198,7 +262,7 @@ fn run(data: &mut Vec<u8>, counts: &mut [usize; 6], team: u8, block: i16, mode: 
     let mut id = old;
     for step in 1..=STEPS {
         match (mode, step) {
-            (1, 76) | (5, 111) => core(&world, team, MAIN, block),
+            (1 | 8 | 9, 76) | (5, 111) => core(&world, team, MAIN, block),
             (2, 146) => world.wave_rules.write().env = 1,
             (4, 10) => {
                 unregister_team_core(&world, team, SECOND);
@@ -229,7 +293,8 @@ fn run(data: &mut Vec<u8>, counts: &mut [usize; 6], team: u8, block: i16, mode: 
         let pilot = world.player_sessions.get(&id).unwrap().clone();
         assert_eq!(pilot.controlled_unit, ControlledUnit::Core);
         assert_eq!((pilot.carried_item, pilot.carried_amount), (-1, 0));
-        assert!(!pilot.shooting && !pilot.building && pilot.weapon_aim.is_none());
+        assert!(!pilot.shooting && pilot.weapon_aim.is_none());
+        assert_eq!(pilot.building, !new.dead);
         assert_eq!(new.dead, !replaced);
         assert_eq!(new.team, team);
         data.write_bool(spawned).unwrap();
@@ -245,6 +310,7 @@ fn run(data: &mut Vec<u8>, counts: &mut [usize; 6], team: u8, block: i16, mode: 
         }
         if spawned {
             data.write_i(id).unwrap();
+            data.write_bool(pilot.building).unwrap();
             data.write_s(new.core_kind.unwrap()).unwrap();
             for value in [
                 new.x,
@@ -255,6 +321,16 @@ fn run(data: &mut Vec<u8>, counts: &mut [usize; 6], team: u8, block: i16, mode: 
                 pilot.velocity_y,
             ] {
                 data.write_f(value).unwrap();
+            }
+            if mode >= 8 {
+                assert_eq!(world.players.len(), 1);
+                assert_eq!(world.player_sessions.len(), 1);
+                assert_eq!(
+                    crate::network::wire::encode::encode_player_disconnect_frames(&pilot, &world)
+                        .unwrap()
+                        .len(),
+                    2
+                );
             }
             let guns = world.game_state.extras.weapons.get(&id).unwrap();
             data.write_b(guns.mounts.len() as u8).unwrap();
@@ -273,3 +349,7 @@ fn run(data: &mut Vec<u8>, counts: &mut [usize; 6], team: u8, block: i16, mode: 
     }
     assert!(replaced);
 }
+mod joining;
+mod limits;
+mod origins;
+mod reload;

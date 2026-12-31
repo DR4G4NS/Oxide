@@ -340,7 +340,7 @@ fn run_unlink_trace(world: &DynamicWorld) -> [PowerTimingSnapshot; 4] {
 }
 
 fn run_beam_trace(world: &DynamicWorld) -> [PowerTimingSnapshot; 4] {
-    use crate::network::buildings::placement::after_placement;
+    use crate::network::buildings::construction::rebuild_footprints;
     use crate::network::economy::refresh_beam_power_links;
     let solar = parity_pos(5, 10);
     let beam = parity_pos(6, 10);
@@ -353,8 +353,11 @@ fn run_beam_trace(world: &DynamicWorld) -> [PowerTimingSnapshot; 4] {
             tile.liquid_amount = 10.0;
         }
         world.tiles.insert(position, tile);
-        after_placement(world, position, &[]);
     }
+    // ParPowerTiming158.resetWorld starts without a building spatial
+    // index. Its setup has no power-source laser across the beam. Load
+    // that initial topology directly, without live placement autolinks.
+    rebuild_footprints(world);
     refresh_beam_power_links(world);
     let mut last_eff = std::collections::HashMap::new();
     for _ in 0..3 {

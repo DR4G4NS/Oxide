@@ -4,10 +4,13 @@
 //! `spawn_runtime_commands` task that executes console/runtime commands
 //! (save/load/map cycle/team ops/kick) against the world store.
 
+mod moderation;
+mod restore;
+mod rounds;
+mod rules;
+
 use crate::network::combat::enemy::cancel_transient_world_actions;
 use crate::network::combat::enemy::hostile_unit_count;
-use crate::network::listener::apply_loaded_team_cores;
-use crate::network::listener::apply_loaded_team_items;
 use crate::network::listener::mode_transition_rules;
 use crate::network::listener::*;
 use crate::network::protocol::*;
@@ -62,25 +65,6 @@ pub(crate) fn reconcile_mode_transition_actions(
     result
 }
 
-/// Mode-specific wave spawn set. Official WaveSpawner emits Attack-mode
-/// waves from the wave team's cores in addition to the map's `Blocks.spawn`
-/// overlays (the fresh-host path in `wire/bootstrap.rs` does the same).
-/// Re-deriving this on every runtime mode switch keeps `world.enemy_spawns`
-/// consistent with the new mode instead of leaking Attack spawn points into
-/// Survival waves or losing them when entering Attack.
-pub(crate) fn mode_enemy_spawns(
-    base_spawns: Vec<(i16, i16)>,
-    buildings: &[crate::engine::world_stream::NetworkBuilding],
-    mode: GameMode,
-    wave_team: u8,
-) -> Vec<(i16, i16)> {
-    let mut spawns = base_spawns;
-    if mode == GameMode::Attack {
-        extend_attack_spawns_for_team(&mut spawns, buildings, wave_team);
-    }
-    spawns
-}
-
 /// Commits the world-state half of a runtime `SetMode` switch. The caller
 /// holds `persistence_lock`. Pending ConstructBlocks are left in place so
 /// `ConstructBlock.construct` can re-read the new `infiniteResources` flag.
@@ -98,15 +82,12 @@ pub(crate) fn apply_mode_switch_world_state(
     *world.wave_rules.write() = next_rules;
     crate::network::buildings::area::changed(world, previous, next);
     crate::network::simulation::objectives::restore_flags(world, &[]);
-    world.game_state.infinite_resources.store(
-        world.wave_rules.read().infinite_resources,
-        Ordering::Relaxed,
-    );
+    world.wave_rules.read().publish_settings(&world.game_state);
     // Official Logic.play(): the first wave countdown uses the newly
     // selected rules' initial spacing.
     *world.game_state.wave_time.write() = world.wave_rules.read().initial_wave_spacing;
-    // Spawn set follows the new mode: entering Attack gains the wave team's
-    // cores as spawn points, leaving Attack drops them again.
+    // A rules update keeps live marker order. The mode controls whether
+    // a wave also uses the current core list.
     *world.enemy_spawns.write() = next_enemy_spawns;
     let mut removed_wave_units = 0usize;
     if matches!(
@@ -151,6 +132,7 @@ pub(crate) fn apply_mode_switch_world_state(
     // re-host (destroying the switched world) after roundExtraTime ticks —
     // previously only Sandbox cleared it, so Survival/PvP/Attack switches
     // corrupted the running world whenever a previous game had ended.
+    *world.strategy.winner.lock() = None;
     world.game_state.game_over.store(false, Ordering::Relaxed);
     *world.game_state.game_stats.write() = Default::default();
     removed_wave_units
@@ -210,6 +192,7 @@ fn list_save_slots(base: &Path) -> std::io::Result<Vec<String>> {
             files.push(name);
         }
     }
+    files.extend(crate::network::wire::persistence::autosave::list(base)?);
     files.sort();
     Ok(files)
 }
@@ -217,19 +200,50 @@ fn list_save_slots(base: &Path) -> std::io::Result<Vec<String>> {
 pub fn spawn_runtime_commands(
     store: WorldStore,
     connections: Arc<DashMap<i32, PendingConnection>>,
-    mut receiver: tokio::sync::mpsc::UnboundedReceiver<RuntimeCommand>,
+    receiver: tokio::sync::mpsc::UnboundedReceiver<RuntimeCommand>,
     admin: crate::state::administration::Administration,
 ) {
+    spawn_host_commands(store, connections, receiver, admin, None)
+}
+
+pub(crate) fn spawn_host_commands(
+    store: WorldStore,
+    connections: Arc<DashMap<i32, PendingConnection>>,
+    mut receiver: tokio::sync::mpsc::UnboundedReceiver<RuntimeCommand>,
+    admin: crate::state::administration::Administration,
+    mut service: Option<crate::network::listener::hosting::Service>,
+) {
     tokio::spawn(async move {
+        let finished = store
+            .load()
+            .game_state
+            .round_finished
+            .clone()
+            .unwrap_or_default();
+        let mut rotation = None;
         // Votes expire in real time, including while simulation is paused.
         let mut timer = tokio::time::interval(std::time::Duration::from_millis(100));
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             let command = tokio::select! {
-                next = receiver.recv() => match next {
-                    Some(c) => c,
-                    None => break,
-                },
+                biased;
+                () = finished.notified() => {
+                    if let rounds::Action::Close = rounds::settle_hosted_round(&store, &connections, &admin, &mut rotation) {
+                        if let Some(service) = &mut service {
+                            service.stop().await;
+                        }
+                        info!("Game over, no next map. Stopped server.");
+                    }
+                    continue;
+                }
+                () = rounds::wait_for_rotation(&rotation) => {
+                    if let rounds::Action::Close = rounds::load_scheduled_round(&store, &connections, &admin, &mut rotation) {
+                        if let Some(service) = &mut service {
+                            service.stop().await;
+                        }
+                    }
+                    continue;
+                }
                 _ = timer.tick() => {
                     let now = std::time::Instant::now();
                     if admin.vote_due(now) {
@@ -237,9 +251,82 @@ pub fn spawn_runtime_commands(
                     }
                     continue;
                 }
+                next = receiver.recv() => match next {
+                    Some(c) => c,
+                    None => break,
+                },
             };
+            // Admission and map publication share a lock. Wait for the
+            // socket owners outside it so pending teardowns can finish.
+            if let RuntimeCommand::Stop(reply) = command {
+                rotation = None;
+                let count = {
+                    let _boundary = store.transition.lock();
+                    crate::network::session::stop_hosting(&store.load(), &connections, &admin)
+                };
+                if let Some(service) = &mut service {
+                    service.stop().await;
+                }
+                let _ = reply.send(count);
+                continue;
+            }
+            let pending = if let Some(host) = &service {
+                match host.reserve_game_port(&command).await {
+                    Ok(value) => value,
+                    Err(err) => {
+                        warn!("Cannot reopen game sockets: {err}");
+                        continue;
+                    }
+                }
+            } else {
+                None
+            };
+            let _boundary = store.transition.lock();
             let world = store.load();
             match command {
+                RuntimeCommand::Campaign(request) => {
+                    use crate::state::CampaignCommand;
+                    let result = match request {
+                        CampaignCommand::Play { sector, map } => {
+                            crate::network::wire::bootstrap::campaign::play(
+                                &store,
+                                &connections,
+                                &sector,
+                                map.as_deref(),
+                            )
+                            .map(|status| {
+                                format!(
+                                    "campaign playing {} clients={}",
+                                    status.map_name, status.restreamed
+                                )
+                            })
+                        }
+                        CampaignCommand::Launch { sector, selection } => {
+                            crate::network::wire::bootstrap::campaign::launch_sector(
+                                &store,
+                                &connections,
+                                &sector,
+                                selection,
+                            )
+                            .map(|status| {
+                                format!(
+                                    "campaign launched {} clients={}",
+                                    status.map_name, status.restreamed
+                                )
+                            })
+                        }
+                        other => crate::network::simulation::campaign::command(
+                            &world,
+                            &connections,
+                            other,
+                        ),
+                    };
+                    match result {
+                        Ok(text) => info!("{}", text),
+                        Err(e) => warn!("Campaign command failed: {}", e),
+                    }
+                }
+                RuntimeCommand::Stop(_) => unreachable!("handled before locking the world"),
                 RuntimeCommand::Shutdown(reply) => {
                     *store.shutdown.lock() = Some(reply);
                     break;
@@ -285,202 +372,23 @@ pub fn spawn_runtime_commands(
                     }
                 }
                 RuntimeCommand::LoadMsav(slot) => {
-                    let result = save_slot_path(&world.save_path, &slot).and_then(|path| {
-                        let path = path.with_extension("msav");
-                        let save = std::fs::read(path)?;
-                        crate::network::wire::bootstrap::resume_match(
-                            &store,
-                            &connections,
-                            save,
-                            &slot,
-                            Some(&admin),
-                        )
-                    });
-                    match result {
-                        Ok(status) => info!(
-                            "Resumed .msav slot '{}' on '{}' for {} players",
-                            slot, status.map_name, status.restreamed
-                        ),
-                        Err(err) => warn!("Could not load .msav slot '{}': {}", slot, err),
-                    }
+                    restore::restore_slot(
+                        restore::Slot::Native(slot),
+                        &store,
+                        &connections,
+                        &admin,
+                    );
                 }
                 RuntimeCommand::Load(slot) => {
-                    let result = save_slot_path(&world.save_path, &slot).and_then(|path| {
-                        let loaded = load_tiles(&path, Some((world.width, world.height)))?;
-                        if loaded
-                            .map_name
-                            .as_ref()
-                            .is_some_and(|name| name != &*world.game_state.map_name.read())
-                        {
-                            return Err(Error::new(
-                                ErrorKind::InvalidData,
-                                "save slot belongs to a different map",
-                            ));
-                        }
-                        let _guard = world.persistence_lock.lock();
-                        world.tiles.clear();
-                        crate::network::wire::persistence::apply_loaded_tiles(&world, &loaded);
-                        apply_loaded_team_cores(&world, &loaded);
-                        apply_loaded_team_items(&world, &loaded);
-                        apply_loaded_wave_rules(&world, &loaded);
-                        apply_wave_rules_overrides(&world, &admin);
-                        world.enemies.clear();
-                        world.unit_group_order.lock().clear();
-                        let mut next_enemy_id = 3_000_000;
-                        for enemy in loaded.enemies {
-                            next_enemy_id = next_enemy_id.max(enemy.id.saturating_add(1));
-                            let enemy_id = enemy.id;
-                            world.enemies.insert(enemy_id, enemy);
-                            world.register_unit_group(enemy_id);
-                        }
-                        world.players.clear();
-                        world.player_sessions.clear();
-                        world.player_profiles.clear();
-                        for player in loaded.players {
-                            world.player_profiles.insert(player.uuid.clone(), player);
-                        }
-                        world.building_commands.clear();
-                        for command in loaded.building_commands {
-                            world.building_commands.insert(command.position, command);
-                        }
-                        world.unit_orders.clear();
-                        world.strategy.units.clear();
-                        world.strategy.commanders.clear();
-                        world.strategy.bases.lock().clear();
-                        for order in loaded.unit_orders {
-                            world.unit_orders.insert(order.unit_id, order);
-                        }
-                        world.next_enemy_id.store(next_enemy_id, Ordering::Relaxed);
-                        cancel_transient_world_actions(&world);
-                        world.game_state.extras.builders.clear();
-                        world.game_state.extras.ground_contacts.clear();
-                        world.game_state.extras.logic_controls.clear();
-                        *world.game_state.extras.physics.lock() = Default::default();
-                        world.game_state.extras.unit_motion.lock().clear();
-                        world.game_state.extras.command_batches.lock().clear();
-                        world.game_state.extras.formation_slots.clear();
-                        world.game_state.extras.entry_targets.clear();
-                        world.game_state.extras.path_requests.clear();
-                        world.strategy.near_solid.write().clear();
-                        world.game_state.extras.payload_transfers.clear();
-                        world.game_state.extras.logic_transfer_times.clear();
-                        world.game_state.extras.pending_mined_items.lock().clear();
-                        world.puddles.clear();
-                        crate::network::wire::persistence::apply_loaded_puddles(
-                            &world,
-                            &loaded.puddles,
-                        );
-                        crate::network::wire::persistence::apply_loaded_fires(
-                            &world,
-                            &loaded.fires,
-                        );
-                        crate::network::wire::weather::restore_checkpoint(&world, loaded.weather);
-                        *world.strategy.markers.write() = loaded.markers;
-                        *world.strategy.fog.write() = loaded.static_fog.unwrap_or_default();
-                        crate::network::fog::update(&world, 3.);
-                        world.restore_payload_ids();
-                        world.restore_assembler_drones(loaded.assembler_drones);
-                        *world.team_build_plans.write() = loaded.team_build_plans;
-                        crate::network::simulation::remaining::restore_pending_from_construct(
-                            &world,
-                        );
-                        if let Some(items) = loaded.core_items {
-                            *world.game_state.core_items.write() = items;
-                        }
-                        if crate::network::core_inventory::normalize_loaded_inventories(
-                            &world,
-                            loaded.core_team_order.is_some(),
-                        ) {
-                            world.persistence_dirty.store(true, Ordering::Relaxed);
-                        }
-                        if let Some(simulation_time) = loaded.simulation_time {
-                            world.game_state.simulation_time.restore(simulation_time);
-                        }
-                        *world.game_state.game_stats.write() = loaded.game_stats.clone();
-                        if let Some(wave) = loaded.wave {
-                            world.game_state.wave.store(wave, Ordering::Relaxed);
-                        }
-                        if let Some(wave_time) = loaded.wave_time {
-                            *world.game_state.wave_time.write() = wave_time;
-                        }
-                        // Game-over is ephemeral runtime state: a console
-                        // `load` never restores a finished game.
-                        world
-                            .game_state
-                            .enemies_count
-                            .store(hostile_unit_count(&world), Ordering::Relaxed);
-                        world.navigation_revision.fetch_add(1, Ordering::Relaxed);
-                        persist_tiles(
-                            &world.save_path,
-                            &world.tiles,
-                            &world.game_state,
-                            &world.enemies,
-                            &world.base_buildings,
-                            &world.player_profiles,
-                            &world.building_commands,
-                            &world.unit_orders,
-                            &world.team_build_plans.read(),
-                            world.as_ref(),
-                            &world.logic_flags,
-                            &world.puddles,
-                            checkpoint_rules_json(&world),
-                        )?;
-                        Ok(path)
-                    });
-                    match result {
-                        Ok(path) => {
-                            info!("Loaded runtime world from {}", path.display());
-                            if let Ok(payload) = encode_typeio_string(
-                                "[accent]World loaded by console; reconnecting is required.",
-                            ) {
-                                if let Ok(frame) =
-                                    frame_generated_packet(KICK_PACKET_ID, &payload, false)
-                                {
-                                    broadcast(&connections, frame);
-                                }
-                            }
-                        }
-                        Err(err) => warn!("Could not load slot '{}': {}", slot, err),
-                    }
+                    restore::restore_slot(restore::Slot::Json(slot), &store, &connections, &admin);
                 }
+                RuntimeCommand::LoadAutosave => match restore::automatic(&world) {
+                    Ok(slot) => restore::restore_slot(slot, &store, &connections, &admin),
+                    Err(err) => warn!("Could not select an autosave: {err}"),
+                },
                 RuntimeCommand::Kick { target, reason } => {
-                    use crate::network::packets::KickReason;
-                    let wanted = target.to_lowercase();
-                    let mut matched = 0;
-                    let sessions: Vec<_> = world
-                        .player_sessions
-                        .iter()
-                        .map(|player| (player.id, player.uuid.clone(), player.name.clone()))
-                        .collect();
-                    for (id, uuid, name) in sessions {
-                        let Some(connection) = connections
-                            .get(&connection_for_player(id))
-                            .map(|entry| entry.value().clone())
-                        else {
-                            continue;
-                        };
-                        let ip = connection.ip.to_string();
-                        if name.to_lowercase() != wanted && ip != target && uuid != target {
-                            continue;
-                        }
-                        if !connection.disconnect(reason.clone()) {
-                            continue;
-                        }
-                        matched += 1;
-                        admin.handle_kicked(&uuid, &ip, reason.cooldown());
-                        let notice = match reason {
-                            KickReason::Kick => {
-                                format!("[scarlet]{name}[scarlet] has been kicked by the server.")
-                            }
-                            KickReason::Banned => format!("[scarlet]{name} has been banned."),
-                            _ => continue,
-                        };
-                        if let Ok(frame) = encode_typeio_string(&notice).and_then(|payload| {
-                            frame_generated_packet(SEND_MESSAGE_PACKET_ID, &payload, false)
-                        }) {
-                            broadcast(&connections, frame);
-                        }
-                    }
+                    let matched =
+                        moderation::kick_sessions(&store, &connections, &admin, &target, reason);
                     if matched == 0 {
                         warn!("No matching player for kick '{}'", target);
                     }
@@ -518,17 +426,56 @@ pub fn spawn_runtime_commands(
                     };
                     let _guard = world.persistence_lock.lock();
                     if crate::network::core_inventory::fill_core_items(&world, team) {
+                        crate::network::simulation::campaign::discoveries(&world, &connections);
                         info!("Core filled.");
                     } else {
                         warn!("That team has no cores.");
                     }
                 }
                 RuntimeCommand::GameOver => {
-                    world.game_state.game_over.store(true, Ordering::Relaxed);
                     // Winner is the waveTeam (enemy team 2) like the official
                     // `gameover` command: ServerControl fires
-                    // GameOverEvent(state.rules.waveTeam) -> Call.gameOver.
-                    emit_game_over_packet(&world, &connections);
+                    // GameOverEvent(state.rules.waveTeam) -> Call.updateGameOver.
+                    if !world.game_state.is_hosting.load(Ordering::Acquire) {
+                        warn!("Not playing a map.");
+                        continue;
+                    }
+                    if let Some(signal) = world.game_state.round_finished.as_ref().filter(|_| {
+                        world.game_state.game_over.load(Ordering::Acquire) && rotation.is_some()
+                    }) {
+                        // A forced end during the grace period replaces that
+                        // timer. It does not charge a campaign loss twice.
+                        let enemy = world.wave_rules.read().wave_team;
+                        *world.strategy.winner.lock() = Some(enemy);
+                        signal.notify_one();
+                    } else {
+                        emit_game_over_packet(&world, &connections);
+                    }
+                    info!("Force Game Over triggered.");
+                }
+                RuntimeCommand::Waves(wave) => {
+                    if let Some(wave) = wave {
+                        world.game_state.wave.store(wave, Ordering::Relaxed);
+                        *world.game_state.wave_time.write() = 3600.;
+                        info!("Wave counter set to {wave}.");
+                    } else {
+                        *world.game_state.wave_time.write() = 0.;
+                        info!("Next wave will dispatch on the next simulation tick.");
+                    }
+                    world.persistence_dirty.store(true, Ordering::Release);
+                }
+                RuntimeCommand::WaveTimer { value, seconds } => {
+                    let ticks = if seconds { value * 60. } else { value };
+                    if !ticks.is_finite() {
+                        warn!("Wave countdown must be finite.");
+                        continue;
+                    }
+                    *world.game_state.wave_time.write() = ticks;
+                    world.persistence_dirty.store(true, Ordering::Release);
+                    info!(
+                        "Wave countdown set to {ticks:.0} ticks ({value} {}).",
+                        if seconds { "seconds" } else { "ticks" }
+                    );
                 }
                 RuntimeCommand::SpawnEnemy { unit, count, x, y } => {
                     let Some(unit_type) = parse_unit_type(&unit) else {
@@ -538,7 +485,7 @@ pub fn spawn_runtime_commands(
                         );
                         continue;
                     };
-                    let spawned = spawn_enemy_units(&world, unit_type, count, x, y);
+                    let spawned = spawn_enemy_units(&world, &connections, unit_type, count, x, y);
                     if spawned == 0 {
                         // B13: strict mode rejects unit spawns without an
                         // enemy_spec instead of silently dropping them (same
@@ -587,27 +534,26 @@ pub fn spawn_runtime_commands(
                         warn!("No connected player matched '{}'", player);
                         continue;
                     };
-                    let Some(mut combat) = world.players.get_mut(&session.unit_id) else {
+                    if !crate::network::wire::auth::assign_player_team(&world, session, team_id) {
                         warn!("Player '{}' has no live combat state", session.name);
                         continue;
-                    };
-                    combat.team = team_id;
-                    let profile = combat.clone();
-                    drop(combat);
-                    world
-                        .player_profiles
-                        .insert(session.uuid.clone(), profile.clone());
+                    }
                     let _ = crate::network::wire::transfer::broadcast_player_snapshot(
                         session,
                         &world,
                         &connections,
                     );
-                    world.persistence_dirty.store(true, Ordering::Relaxed);
                     info!("Assigned player '{}' to team {}", session.name, team_id);
                 }
                 RuntimeCommand::NextMap => {
-                    let mode = format!("{:?}", *world.game_state.mode.read()).to_lowercase();
-                    match admin.advance_map() {
+                    let current_mode = *world.game_state.mode.read();
+                    let previous = world.game_state.map_name.read().clone();
+                    let mode = format!("{current_mode:?}").to_lowercase();
+                    match admin.next_round(
+                        current_mode,
+                        &previous,
+                        world.game_state.campaign_archive.as_ref(),
+                    ) {
                         Some(next) => {
                             info!("Console `nextmap` -> hosting '{}'", next);
                             if let Err(err) =
@@ -620,6 +566,7 @@ pub fn spawn_runtime_commands(
                     }
                 }
                 RuntimeCommand::Pause(paused) => {
+                    world.strategy.activity.lock().empty_pause = false;
                     // Manual pause/resume: clear the auto-pause marker so the
                     // PvP auto-pause logic never overrides an explicit
                     // console command (official `pause`/`resume`).
@@ -634,77 +581,23 @@ pub fn spawn_runtime_commands(
                     );
                 }
                 RuntimeCommand::SetRule { key, value } => {
-                    // Encode first. An invalid rule or an oversized snapshot
-                    // must leave both the live world and the override file intact.
-                    let (frame, previous_area, next_area) = {
-                        let mut current = world.wave_rules.write();
-                        let mut next = current.clone();
-                        if let Some(value) = value.as_ref() {
-                            if let Err(error) = next.set_global_rule(&key, value) {
-                                warn!("Cannot change rule '{key}': {error}");
-                                continue;
-                            }
-                        }
-                        let encoded = crate::network::wire::bootstrap::client_visible_rules_json(
-                            &world, &next,
-                        )
-                        .and_then(|json| {
-                            if json.len() > u16::MAX as usize {
-                                return Err(Error::new(
-                                    ErrorKind::InvalidInput,
-                                    "rules exceed world UTF limit",
-                                ));
-                            }
-                            crate::network::wire::encode_set_rules_frame(&json)
-                        });
-                        let frame = match encoded {
-                            Ok(frame) => frame,
-                            Err(error) => {
-                                warn!("Cannot broadcast rule '{key}': {error}");
-                                continue;
-                            }
-                        };
-                        match value {
-                            Some(value) => {
-                                if let Err(error) = admin.apply_rules_override(&key, value) {
-                                    warn!("Cannot store rule '{key}': {error}");
-                                    continue;
-                                }
-                            }
-                            None => {
-                                // ServerControl.rules removes the global entry.
-                                // Its current value lasts until the next play.
-                                if !admin.remove_rules_override(&key) {
-                                    warn!("No global rule '{key}' to remove");
-                                    continue;
-                                }
-                            }
-                        }
-                        world
-                            .game_state
-                            .infinite_resources
-                            .store(next.infinite_resources, Ordering::Relaxed);
-                        if current.core_capture != next.core_capture
-                            || current.wave_team != next.wave_team
-                        {
-                            world.navigation_revision.fetch_add(1, Ordering::Relaxed);
-                        }
-                        let previous_area = crate::network::buildings::area::Area::from(&*current);
-                        let next_area = crate::network::buildings::area::Area::from(&next);
-                        *current = next;
-                        world.persistence_dirty.store(true, Ordering::Relaxed);
-                        (frame, previous_area, next_area)
-                    };
-                    crate::network::buildings::area::changed(&world, previous_area, next_area);
-                    if key == "objectiveFlags" {
-                        crate::network::simulation::objectives::restore_flags(&world, &[]);
-                    }
-                    for connection in connections.iter() {
-                        enqueue_outbound(&connection, frame.clone(), true);
-                    }
-                    info!("Updated global rule '{key}'");
+                    rules::change(&world, &admin, connections.as_ref(), &key, value, false);
+                }
+                RuntimeCommand::PatchTeams(value) => {
+                    rules::change(
+                        &world,
+                        &admin,
+                        connections.as_ref(),
+                        "teams",
+                        Some(value),
+                        true,
+                    );
                 }
                 RuntimeCommand::SetMode { mode } => {
+                    if crate::network::simulation::campaign::managed(&world) {
+                        warn!("Use host to leave the active campaign before changing mode");
+                        continue;
+                    }
                     let game_mode = GameMode::from_name(&mode);
                     let Some(game_mode) = game_mode else {
                         warn!("Unknown game mode '{}'; leaving mode unchanged", mode);
@@ -727,47 +620,11 @@ pub fn spawn_runtime_commands(
                         }
                     };
                     crate::network::wire::bootstrap::apply_global_rules(&mut next_rules, &admin);
-                    // Mode-specific spawn set, decoded from the same map
-                    // template as the rules so an unreadable template aborts
-                    // before any mutation.
-                    let next_enemy_spawns = match crate::engine::world_stream::inspect_map(
-                        &world.network_template,
-                    ) {
-                        Ok(base_map) => mode_enemy_spawns(
-                            base_map.enemy_spawns(),
-                            &base_map.buildings,
-                            game_mode,
-                            next_rules.wave_team,
-                        ),
-                        Err(err) => {
-                            warn!(
-                                "SetMode: cannot decode map spawns from template ({}); leaving mode unchanged",
-                                err
-                            );
-                            continue;
-                        }
-                    };
-                    let sessions: Vec<SessionPlayer> = world
-                        .player_sessions
-                        .iter()
-                        .map(|entry| entry.value().clone())
-                        .collect();
-                    // Pre-compute team reassignments (reads current state).
-                    let mut reassignments: Vec<(SessionPlayer, u8, (f32, f32))> = Vec::new();
-                    for session in &sessions {
-                        let current_team = world
-                            .players
-                            .get(&session.unit_id)
-                            .map(|combat| combat.team)
-                            .unwrap_or(1);
-                        let team = if game_mode == GameMode::Pvp {
-                            assign_team_for_join(&world, &session.uuid, current_team)
-                        } else {
-                            1
-                        };
-                        let (spawn_x, spawn_y) = core_world_for_team(&world, team);
-                        reassignments.push((session.clone(), team, (spawn_x, spawn_y)));
-                    }
+                    let next_enemy_spawns =
+                        crate::network::wire::bootstrap::generation::ordered_markers(
+                            &world,
+                            &world.enemy_spawns.read(),
+                        );
                     // Vanilla `Call.setRules` (id 119). WorldDataBegin plus a
                     // full world restream is the host-map path. ConstructBlock
                     // re-reads `infiniteResources` every update, so pending
@@ -806,6 +663,10 @@ pub fn spawn_runtime_commands(
                     // rules, and cancelling left the client's ghost with no
                     // BeginPlace (tile.build is already ConstructBuild).
                     let transition_guard = world.persistence_lock.lock();
+                    use crate::network::simulation::teams::assignment;
+                    let sessions = assignment::ordered_sessions(&world);
+                    let teams = assignment::reload(&world, &world, &next_rules, &sessions);
+                    let pvp = next_rules.pvp;
 
                     // Commit: mode, live rules, spawn set, authority flags,
                     // teams (see apply_mode_switch_world_state for the full
@@ -817,7 +678,8 @@ pub fn spawn_runtime_commands(
                         next_enemy_spawns,
                     );
                     let mut player_snapshots = Vec::new();
-                    for (session, team, (spawn_x, spawn_y)) in reassignments {
+                    for (mut session, team) in sessions.into_iter().zip(teams) {
+                        let (spawn_x, spawn_y) = core_world_for_team(&world, team);
                         let Some(mut combat) = world.players.get_mut(&session.unit_id) else {
                             continue;
                         };
@@ -835,10 +697,15 @@ pub fn spawn_runtime_commands(
                             .player_profiles
                             .insert(session.uuid.clone(), profile.clone());
                         if team_changed {
+                            session.x = spawn_x;
+                            session.y = spawn_y;
+                            world
+                                .player_sessions
+                                .insert(session.unit_id, session.clone());
                             player_snapshots.push(session);
                         }
                     }
-                    if game_mode == GameMode::Pvp {
+                    if pvp {
                         // Entering PvP: release any manual pause; the
                         // auto-pause (waiting for both teams) takes over.
                         world.game_state.is_paused.store(false, Ordering::Relaxed);
@@ -875,12 +742,18 @@ pub fn spawn_runtime_commands(
                     info!("Game mode switched to {:?}", game_mode);
                 }
             }
+            if let (Some(sockets), Some(host)) = (pending, &mut service) {
+                if store.load().game_state.is_hosting.load(Ordering::Acquire) {
+                    host.listen(sockets, &store, &connections, &admin);
+                }
+            }
         }
     });
 }
 
 #[cfg(test)]
 mod tests {
+    mod operator;
     use super::*;
     use crate::network::world::{
         DynamicWorld, EnemyUnit, PlayerCombatState, SessionPlayer, UnitAuthority,
@@ -888,6 +761,74 @@ mod tests {
     use dashmap::DashMap;
     use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64};
     use std::sync::Arc;
+
+    fn mode_enemy_spawns(
+        base: Vec<(i16, i16)>,
+        buildings: &[crate::engine::world_stream::NetworkBuilding],
+        mode: GameMode,
+        team: u8,
+    ) -> Vec<(i16, i16)> {
+        let mut world = test_world();
+        for (x, y) in base {
+            world.overlays[y as usize * 40 + x as usize] = 1;
+        }
+        for b in buildings {
+            crate::network::world::register_team_core(
+                &world,
+                b.team,
+                crate::network::world::TeamCore {
+                    position: b.position,
+                    block: b.block,
+                    health: b.health,
+                    max_health: b.health,
+                },
+            );
+        }
+        let mut rules = world.wave_rules.read().clone();
+        rules.attack_mode = mode == GameMode::Attack;
+        rules.wave_team = team;
+        *world.enemy_spawns.write() = crate::network::wire::bootstrap::generation::markers(&world);
+        crate::network::units::console_spawns(&world, &rules)
+    }
+
+    #[test]
+    fn mode_switch_keeps_selected_spawns_when_the_template_had_more() {
+        let mut world = test_world();
+        world.overlays[45] = 1;
+        world.overlays[42] = 1;
+        world
+            .game_state
+            .extras
+            .overlay_overrides
+            .insert((2 << 16) | 1, 0);
+        world
+            .game_state
+            .extras
+            .overlay_overrides
+            .insert((9 << 16) | 3, 1);
+        crate::network::world::register_team_core(
+            &world,
+            2,
+            crate::network::world::TeamCore {
+                position: (2 << 16) | 1,
+                block: 339,
+                health: 4000.,
+                max_health: 4000.,
+            },
+        );
+        let mut rules = world.wave_rules.read().clone();
+        rules.attack_mode = true;
+        rules.waves_spawn_at_cores = false;
+        let spawns = crate::network::units::console_spawns;
+        *world.enemy_spawns.write() = crate::network::wire::bootstrap::generation::markers(&world);
+        assert_eq!(spawns(&world, &rules), [(5, 1), (9, 3)]);
+        rules.waves_spawn_at_cores = true;
+        assert_eq!(spawns(&world, &rules), [(5, 1), (9, 3), (2, 1)]);
+        let refresh = crate::network::wire::bootstrap::generation::ordered_markers;
+        assert_eq!(refresh(&world, &[(9, 3), (5, 1)]), [(9, 3), (5, 1)]);
+        assert_eq!(refresh(&world, &[(9, 3), (9, 3)]), [(5, 1), (9, 3)]);
+        assert_eq!(refresh(&world, &[(9, 3), (2, 1)]), [(5, 1), (9, 3)]);
+    }
 
     fn test_world() -> DynamicWorld {
         let state = crate::state::game_state::GameState::new();
@@ -920,8 +861,8 @@ mod tests {
             building_commands: DashMap::new(),
             unit_orders: DashMap::new(),
             next_player_unit_id: AtomicI32::new(2_500_000),
-            next_enemy_id: AtomicI32::new(3_000_100),
-            unit_group_order: parking_lot::Mutex::new(Vec::new()),
+            next_enemy_id: AtomicI32::new(3_000_100).into(),
+            unit_group_order: Default::default(),
             strategy: Default::default(),
             projectiles: DashMap::new(),
             pending_projectiles: Default::default(),
@@ -947,14 +888,95 @@ mod tests {
             logic_flags: DashMap::new(),
             logic_executors: DashMap::new(),
             logic_display_commands: DashMap::new(),
-            base_drill_progress: DashMap::new(),
-            base_factory_progress: DashMap::new(),
-            base_mender_progress: DashMap::new(),
             team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
             wave_rules: parking_lot::RwLock::new(crate::network::units::WaveRules::default()),
             puddles: crate::network::buildings::puddles::PuddleSystem::new(),
             building_last_damage: DashMap::new(),
         }
+    }
+
+    #[test]
+    fn rejected_serialization_leaves_the_previous_live_and_saved_rule() {
+        use crate::network::outbound::capture::CapturedPackets;
+        use crate::state::administration::Administration;
+        use rand::{distributions::Alphanumeric, Rng, SeedableRng};
+        use serde_json::json;
+
+        let path =
+            std::env::temp_dir().join(format!("oxide-frame-{:016x}.json", rand::random::<u64>()));
+        let admin = Administration::with_file(path.clone());
+        let out = CapturedPackets::default();
+        let mut world = test_world();
+        world.network_template = Arc::new(include_bytes!("../dummy_world.dat").to_vec());
+        let set = |s: &str| rules::change(&world, &admin, &out, "mission", Some(json!(s)), false);
+        set("orbit");
+        let before = world.wave_rules.read().clone();
+        let saved = std::fs::read(&path).unwrap();
+        let dense: String = rand::rngs::StdRng::seed_from_u64(1609)
+            .sample_iter(Alphanumeric)
+            .take(26_000)
+            .map(char::from)
+            .collect();
+        for mission in [dense, "🪐".repeat(8192)] {
+            world.persistence_dirty.store(false, Ordering::Relaxed);
+            set(&mission);
+            assert_eq!(out.0.lock().len(), 1);
+            assert_eq!(*world.wave_rules.read(), before);
+            assert!(!world.persistence_dirty.load(Ordering::Relaxed));
+            assert_eq!(admin.stored_rules().values["mission"], "orbit");
+            assert_eq!(std::fs::read(&path).unwrap(), saved);
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn rule_storage_failure_keeps_the_last_override_and_sends_no_frame() {
+        use crate::network::outbound::capture::CapturedPackets;
+        use crate::state::administration::Administration;
+        use serde_json::json;
+        use std::fs;
+
+        let dir = std::env::temp_dir().join(format!("oxide-global-{:016x}", rand::random::<u64>()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("admin.json");
+        let saved = dir.join("previous.json");
+        let admin = Administration::with_file(path.clone());
+        let out = CapturedPackets::default();
+        let mut world = test_world();
+        world.network_template = Arc::new(include_bytes!("../dummy_world.dat").to_vec());
+        let assign = |value| rules::change(&world, &admin, &out, "teams", value, false);
+        let first = json!({"1":{"cheat":true}});
+        assign(Some(first.clone()));
+        assert_eq!(out.0.lock().len(), 1);
+        let before = world.wave_rules.read().clone();
+        assert!(before.team_rule(1).cheat);
+        let revision = world.navigation_revision.load(Ordering::Relaxed);
+        world.persistence_dirty.store(false, Ordering::Relaxed);
+
+        // Force the final rename to fail, even when the test runs as root.
+        fs::rename(&path, &saved).unwrap();
+        fs::create_dir(&path).unwrap();
+        for value in [Some(json!({"7":{"rtsAi":true}})), None] {
+            assign(value);
+            assert_eq!(out.0.lock().len(), 1);
+            assert_eq!(*world.wave_rules.read(), before);
+            assert_eq!(world.navigation_revision.load(Ordering::Relaxed), revision);
+            assert!(!world.persistence_dirty.load(Ordering::Relaxed));
+            assert_eq!(admin.stored_rules().values["teams"], first);
+            assert!(admin.stored_rules().replace_teams);
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        }
+
+        fs::remove_dir(&path).unwrap();
+        fs::rename(&saved, &path).unwrap();
+        assign(None);
+        assert_eq!(out.0.lock().len(), 2);
+        assert_eq!(*world.wave_rules.read(), before);
+        assert!(Administration::with_file(path.clone())
+            .rules_overrides_snapshot()
+            .is_empty());
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
     }
 
     #[tokio::test]
@@ -1020,7 +1042,7 @@ mod tests {
         assert!(state.team_items.is_empty());
         assert_eq!(state.wave.load(Ordering::Relaxed), 2);
         assert_eq!(*state.wave_time.read(), 3712.);
-        assert_eq!(state.game_stats.read().waves_lasted, 1);
+        assert_eq!(state.game_stats.read().waves_lasted, 0);
         fill("crux");
         fill("team#227");
         sync().await;
@@ -1075,11 +1097,14 @@ mod tests {
             missile_retarget: 0.0,
             missile_target: None,
             missile_shooter: None,
+            missile_intent: None,
             navanax_emp_reload: [0.0; 2],
             navanax_emp_side: [false; 2],
             navanax_lasers: Default::default(),
             missile_source_position: None,
             missile_source_generation: None,
+            spawned_by_core: false,
+            missile_clock: None,
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
@@ -1087,6 +1112,7 @@ mod tests {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         }
     }
@@ -1239,8 +1265,24 @@ mod tests {
             vec![(5, 5), (9, 9)],
             "entering Attack adds the wave team's core spawn"
         );
-        apply_mode_switch_world_state(&world, GameMode::Attack, survival_rules(), attack_spawns);
-        assert_eq!(world.enemy_spawns.read().len(), base_spawns.len() + 1);
+        let mut next_rules = survival_rules();
+        next_rules.attack_mode = true;
+        next_rules.waves_spawn_at_cores = true;
+        crate::network::world::register_team_core(
+            &world,
+            next_rules.wave_team,
+            crate::network::world::TeamCore {
+                position: (9 << 16) | 9,
+                block: 344,
+                health: 100.,
+                max_health: 100.,
+            },
+        );
+        apply_mode_switch_world_state(&world, GameMode::Attack, next_rules, base_spawns.clone());
+        assert_eq!(*world.enemy_spawns.read(), base_spawns);
+        let anchors = crate::network::units::console_spawns(&world, &world.wave_rules.read());
+        assert_eq!(anchors, attack_spawns);
+        assert_eq!(anchors.len(), base_spawns.len() + 1);
 
         // --- Hop 4: Attack -> Survival ---
         apply_mode_switch_world_state(

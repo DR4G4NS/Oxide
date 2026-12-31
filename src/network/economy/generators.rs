@@ -4,9 +4,7 @@
 use super::{attributes, crafting, inventory_remove, stored_liquid_amount, support::lerp_delta};
 use crate::game::reactor::reactor;
 use crate::network::{
-    combat::enemy::damage_building,
-    outbound::FrameEmit,
-    wire::encode::{encode_build_destroyed_frame, encode_build_health_update_frame},
+    combat::enemy::damage_building, outbound::FrameEmit, wire::encode::encode_build_destroyed_frame,
 };
 use crate::{
     game::{
@@ -214,12 +212,6 @@ pub(super) fn production(w: &DynamicWorld, t: &DynamicTile, dt: f32) -> f32 {
     state.production
 }
 
-/// Use a local Arc stream so unrelated entity iteration cannot move a
-/// generator's blast check to another frame.
-pub(crate) fn spark_seed(w: &DynamicWorld, pos: i32) -> i64 {
-    (i64::from(pos) << 32) | i64::from(w.game_state.simulation_time.read().to_bits())
-}
-
 fn explosive_input(w: &DynamicWorld, t: &DynamicTile, dt: f32) -> bool {
     if !matches!(t.block, 308 | 310) || !w.wave_rules.read().reactor_explosions {
         return false;
@@ -233,7 +225,12 @@ fn explosive_input(w: &DynamicWorld, t: &DynamicTile, dt: f32) -> bool {
         return false;
     };
     let chance = dt * 0.06 * (super::item_explosiveness(id) - 0.5).clamp(0., 1.);
-    crate::engine::arc_rand::ArcRand::new(spark_seed(w, t.position)).next_float() < chance
+    w.game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .chance(f64::from(chance))
 }
 
 pub(super) fn advance(
@@ -307,21 +304,29 @@ fn cycle(
     let mut changed = false;
     if state.efficiency > 0. && !cheat && explosive_input(w, t, dt) {
         if let Some(out) = out {
-            if let Some((gone, hp)) = damage_building(w, t.position, 4.) {
-                let frame = if gone {
-                    encode_build_destroyed_frame(t.position)
-                } else {
-                    encode_build_health_update_frame(&[(t.position, hp)])
-                };
-                if let Ok(frame) = frame {
-                    out.broadcast(frame);
-                }
+            let hit = damage_building(w, t.position, 4.);
+            w.game_state
+                .extras
+                .destruction
+                .lock()
+                .rand
+                .effect_position();
+            if let Some((gone, _)) = hit {
                 if gone {
+                    if let Ok(frame) = encode_build_destroyed_frame(t.position) {
+                        out.broadcast(frame);
+                    }
                     return None;
                 }
                 changed = true;
             }
         } else {
+            w.game_state
+                .extras
+                .destruction
+                .lock()
+                .rand
+                .effect_position();
             t.health = (t.health - 4.).max(0.);
             changed = true;
             if t.health <= 0. {
@@ -361,11 +366,19 @@ fn cycle(
             spec.warmup,
             delta,
         );
+        // Flux vapor checks its chance at the center of the reactor.
+        w.game_state.extras.destruction.lock().rand.next_float();
         state.heat = received;
     } else if let Some(defaults) = fuel(t.block, -1) {
         let valid = state.efficiency > 0.;
         state.warmup = lerp_delta(state.warmup, f32::from(valid), defaults.warmup, delta);
         if valid {
+            w.game_state
+                .extras
+                .destruction
+                .lock()
+                .rand
+                .effect_delta(f64::from(0.01f32), delta);
             if !cheat {
                 for &(id, rate) in &recipe(t.block).unwrap().liquids {
                     let left = stored_liquid_amount(t, id) - rate * (dt * state.efficiency);
@@ -377,6 +390,12 @@ fn cycle(
                 state.duration = f.duration;
             }
             if stats.has_items && state.time <= 0. {
+                w.game_state
+                    .extras
+                    .destruction
+                    .lock()
+                    .rand
+                    .effect_position();
                 if let Some((id, _)) = item {
                     inventory_remove(&mut t.inventory, id, 1);
                     t.stored_item = id;
@@ -394,6 +413,15 @@ fn cycle(
             );
         }
     } else {
+        if t.enabled && state.production > 0.1 && matches!(t.block, 309 | 320) {
+            let chance = if t.block == 309 { 0.011f32 } else { 0.04f32 };
+            w.game_state
+                .extras
+                .destruction
+                .lock()
+                .rand
+                .effect_delta(f64::from(chance), delta);
+        }
         state.warmup = if t.enabled { state.production } else { 0. };
     }
     if t.enabled || !stats.no_update_disabled {
@@ -405,7 +433,7 @@ fn cycle(
                 changed |= extra != 0.;
                 if out.is_some() && amount + extra > 0.0001 {
                     let adj = neighbors(w, t);
-                    changed |= crafting::dump_liquid(w, t, &crafting::Craft::default(), &adj, id);
+                    changed |= crafting::dump_liquid(w, t, 0, &adj, id);
                 }
             }
         }
@@ -423,10 +451,37 @@ fn cycle(
     ))
 }
 
+/// Reactors with heat inputs (323, 324) are advanced by the heat network.
+pub(crate) fn building_turn(block: i16) -> bool {
+    matches!(block, 308..=316 | 320..=322)
+}
+
+pub(crate) fn update(
+    w: &DynamicWorld,
+    out: &dyn FrameEmit,
+    t: DynamicTile,
+    delta: f32,
+    supply: f32,
+) -> bool {
+    if !matches!(t.block, 315 | 316) {
+        return advance(w, out, t, delta, 0.);
+    }
+    let pos = t.position;
+    let (changed, critical) = crate::network::buildings::reactor::advance(w, t, delta, supply);
+    if critical && damage_building(w, pos, f32::MAX).is_some_and(|q| q.0) {
+        if let Ok(frame) = encode_build_destroyed_frame(pos) {
+            out.broadcast(frame);
+        }
+        return true;
+    }
+    changed
+}
+
 pub(crate) fn run(w: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
     let mut keys: Vec<_> = w
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|t| matches!(t.block,308..=314|320..=322))
         .map(|t| (t.generation, t.position))
         .collect();

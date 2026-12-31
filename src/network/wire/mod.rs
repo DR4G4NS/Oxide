@@ -3,21 +3,24 @@
 
 pub(crate) mod calls;
 pub(crate) mod encode;
+pub(crate) mod previews;
+pub(crate) mod registration;
+pub(crate) mod snapshots;
 pub(crate) mod visibility;
 pub(crate) mod weather;
+#[cfg(test)]
+pub(crate) use encode::encode_enemy_entity_snapshots;
 pub(crate) use encode::{
-    batch_block_snapshot_entries, block_snapshot_requires_world, coalesce_build_health,
-    encode_block_snapshot, encode_block_snapshot_entry, encode_block_snapshots,
-    encode_block_snapshots_with_threshold, encode_build_destroyed_frame,
-    encode_build_health_update_frame, encode_construct_block_snapshot,
-    encode_construct_block_snapshot_with_previous, encode_construct_block_snapshot_with_progress,
-    encode_debug_status_client, encode_enemy_entity_snapshots,
-    encode_enemy_entity_snapshots_visible_to, encode_initial_entity_snapshot,
-    encode_initial_entity_snapshot_in, encode_player_disconnect_frames, encode_set_rules_frame,
-    encode_state_snapshot, encode_state_snapshot_for, encode_unit_spawn_payload,
-    finish_block_snapshot_batch, frame_generated_packet, max_synced_plans, state_snapshot_teams,
-    take_coalesced_build_health, write_puddle_sync, write_unit_plans_queue, write_unit_sync,
-    ENEMY_SNAPSHOT_BATCH_BYTES, PUDDLE_ENTITY_CLASS_ID,
+    batch_block_snapshot_entries, block_snapshot_requires_world, encode_block_snapshot,
+    encode_block_snapshot_entry, encode_block_snapshots, encode_block_snapshots_with_threshold,
+    encode_build_destroyed_frame, encode_build_health_update_frame,
+    encode_construct_block_snapshot, encode_construct_block_snapshot_with_previous,
+    encode_construct_block_snapshot_with_progress, encode_debug_status_client,
+    encode_initial_entity_snapshot, encode_initial_entity_snapshot_in,
+    encode_player_disconnect_frames, encode_set_rules_frame, encode_state_snapshot,
+    encode_state_snapshot_for, finish_block_snapshot_batch, frame_generated_packet,
+    max_synced_plans, state_snapshot_teams, write_puddle_sync, write_unit_plans_queue,
+    write_unit_sync, ENEMY_SNAPSHOT_BATCH_BYTES, PUDDLE_ENTITY_CLASS_ID,
 };
 
 pub(crate) mod auth;
@@ -28,10 +31,9 @@ pub(crate) use auth::{
 
 pub(crate) mod transfer;
 pub(crate) use transfer::{
-    broadcast_player_snapshot, broadcast_respawn, deposit_player_inventory,
-    encode_take_items_frame, encode_transfer_item_to_frame, enemy_weapon_mount_count,
-    item_storage_target, nearest_opposing_unit, player_can_transfer, respawn_session_player,
-    unit_clear_session_player, withdraw_items_to_player, ItemStorageTarget,
+    broadcast_player_snapshot, broadcast_respawn, encode_take_items_frame,
+    encode_transfer_item_to_frame, enemy_weapon_mount_count, item_storage_target,
+    respawn_session_player, unit_clear_session_player, ItemStorageTarget,
 };
 pub(crate) mod tile_config;
 pub(crate) use tile_config::{
@@ -46,18 +48,17 @@ pub(crate) use client_snapshot::{
 };
 pub(crate) mod unit_control;
 pub(crate) use unit_control::{
-    apply_unit_control, building_control_select_allowed, encode_unit_building_control_select_frame,
-    encode_unit_despawn_frame, encode_unit_reference, is_controllable_block,
-    request_block_snapshot_target, resolve_controllable_building, unit_control_allowed,
-    SnapshotTarget,
+    apply_unit_control, encode_unit_building_control_select_frame, encode_unit_despawn_frame,
+    encode_unit_reference, is_controllable_block, request_block_snapshot_target,
+    resolve_controllable_building, unit_control_allowed, SnapshotTarget,
 };
 pub(crate) mod bootstrap;
 pub(crate) use bootstrap::{
     apply_game_mode_to_wave_rules, apply_wave_rules_overrides, assign_team_for_join,
     emit_game_over_packet, emit_game_over_packet_with_winner, enforce_strict_spawn_groups,
-    extend_attack_spawns, extend_attack_spawns_for_team, fresh_world_from_template,
-    fresh_world_from_template_for_mode, host_map, mode_transition_rules, network_building_tile,
-    parse_team_id, resolve_host_map, HostMapResult, HostMapSource, HOST_MAP_EVENTS,
+    fresh_world_from_template, fresh_world_from_template_for_mode, host_map, mode_transition_rules,
+    network_building_tile, parse_team_id, resolve_host_map, HostMapResult, HostMapSource,
+    HOST_MAP_EVENTS,
 };
 pub(crate) mod persistence;
 pub(crate) use persistence::{

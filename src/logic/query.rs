@@ -208,6 +208,7 @@ impl WorldView<'_> {
 
     pub(super) fn fetch(
         &self,
+        state: &mut super::ExecutorState,
         kind: FetchKind,
         team: u8,
         index: i32,
@@ -217,16 +218,12 @@ impl WorldView<'_> {
         let i = index as usize;
         let item = match kind {
             Player | PlayerCount => {
-                let list = players(self.world, Some(team));
+                let (count, item) =
+                    super::roster::players(self.world, team, (kind == Player).then_some(i));
                 if kind == PlayerCount {
-                    return SensorValue::Num(list.len() as f64);
+                    return SensorValue::Num(count as f64);
                 }
-                list.get(i).map(|&(_, id, body, dead)| match body {
-                    ControlledUnit::Building(p) => LObject::Building(p),
-                    ControlledUnit::Standard(u) => LObject::Unit(u),
-                    ControlledUnit::Core if !dead => LObject::Unit(id),
-                    ControlledUnit::Core => LObject::Null,
-                })
+                item
             }
             Core | CoreCount => {
                 let list = team_core_snapshot(self.world, team);
@@ -241,13 +238,16 @@ impl WorldView<'_> {
                 } else {
                     None
                 };
-                let list = units(self.world, Some(team), filter)
-                    .remove(&team)
-                    .unwrap_or_default();
-                if kind == UnitCount {
-                    return SensorValue::Num(list.len() as f64);
-                }
-                list.get(i).map(|e| LObject::Unit(e.value))
+                return super::roster::units(self.world, team, filter, |units| {
+                    if kind == UnitCount {
+                        return SensorValue::Num(units.len() as f64);
+                    }
+                    let Some(body) = units.get(i) else {
+                        return SensorValue::Obj(LObject::Null);
+                    };
+                    state.remember_binding(body.id, team, body.kind);
+                    SensorValue::Obj(LObject::Unit(body.id))
+                });
             }
             Build | BuildCount => {
                 let filter = if let LObject::Block(k) = filter {

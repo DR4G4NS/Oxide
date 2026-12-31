@@ -64,12 +64,17 @@ public final class CheckPilotProperties {
         CheckUnitProperties.set(LAccess.flag,-1234.875);
         CheckUnitProperties.set(LAccess.speed,28.5);
         CheckUnitProperties.set(LAccess.armor,3.75);
+        for(int id:new int[]{0,1,16}){
+            CheckUnitProperties.set(Vars.content.item(id),id==1?-1:0);
+            CheckLogicControl.stack(in,u,"empty "+type.name);
+            if(core)readShip(in,u,player);
+        }
         CheckUnitProperties.set(Vars.content.item(1),33.5);
         for(float value:new float[]{u.health,u.shield,u.x,u.y,u.vel.x,u.vel.y,u.rotation})
             CheckUnitProperties.same("body",in.readFloat(),value);
         CheckUnitProperties.same("flag",in.readDouble(),u.flag);
         CheckUnitProperties.same("count",in.readInt(),u.stack.amount);
-        CheckUnitProperties.same("item",in.readShort(),u.stack.amount==0?-1:u.stack.item.id);
+        CheckUnitProperties.same("item",in.readShort(),u.stack.item.id);
         CheckUnitProperties.dynamic(in);
         var status=Vars.content.statusEffects().get(1);
         for(double seconds:new double[]{2.5,1.25,0.}){

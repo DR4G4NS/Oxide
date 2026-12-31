@@ -9,6 +9,7 @@ use crate::network::{
     },
     world::{registered_core_teams, team_core_snapshot, DynamicWorld, EnemyUnit, ProjectileHit},
 };
+use crate::state::weapons::Lock;
 
 type Point = (f32, f32);
 
@@ -63,7 +64,10 @@ pub(super) fn visit_cores(world: &DynamicWorld, mut emit: impl FnMut(Structure))
             });
         }
     }
-    if !registered && world.core_position >= 0 {
+    // A legacy single-core fixture only has a spawn and a health mirror.
+    // On a map the mirror belongs to Sharded, even if the default team is
+    // someone else and has just lost its last core.
+    if !world.strategy.map_has_cores && !registered && world.core_position >= 0 {
         let block = effective_block(world, world.core_position);
         emit(Structure {
             pos: world.core_position,
@@ -101,21 +105,196 @@ pub(super) fn structure(world: &DynamicWorld, hit: ProjectileHit) -> Option<Stru
     s.filter(|t| t.health > 0.0 && t.block > 0)
 }
 
+/// Occupation of a tile can change between two AI target searches.
+pub(super) fn lock_on(world: &DynamicWorld, hit: ProjectileHit) -> Lock {
+    let generation = match hit {
+        ProjectileHit::Building(pos) | ProjectileHit::Core(_, pos) => {
+            world.tiles.get(&pos).map_or(0, |t| t.generation)
+        }
+        _ => 0,
+    };
+    Lock { hit, generation }
+}
+
+pub(super) fn resolve_lock(world: &DynamicWorld, team: u8, lock: Lock) -> Option<Target> {
+    if lock_on(world, lock.hit).generation != lock.generation {
+        return None;
+    }
+    locked(world, team, lock.hit)
+}
+
+/// A friendly or temporarily untargetable object still exists. A destroyed
+/// object resets the controller's search timer even if a new building
+/// occupies the same cell.
+pub(super) fn lock_present(world: &DynamicWorld, lock: Lock) -> bool {
+    lock_on(world, lock.hit).generation == lock.generation
+        && registered_target(world, lock.hit).is_some()
+}
+
+pub(super) fn registered_target(world: &DynamicWorld, hit: ProjectileHit) -> Option<Target> {
+    locked_if(world, None, hit, |_| true)
+}
+
+/// Command, missile and autonomous weapon locks retain a building
+/// instance. A later occupier of its tile is a different target.
+pub(super) fn attack_lock(world: &DynamicWorld, team: u8, lock: Lock) -> Option<Target> {
+    if lock_on(world, lock.hit).generation != lock.generation {
+        return None;
+    }
+    attack_target(world, team, lock.hit)
+}
+
+/// Check cargo on every weapon update. A carrier can pick up or release
+/// its payload between scans. This also applies to player-controlled ships.
+pub(super) fn attack_target(world: &DynamicWorld, team: u8, hit: ProjectileHit) -> Option<Target> {
+    locked_if(world, Some(team), hit, |u| {
+        super::avatar::targetable(u.unit_type, !u.payloads.is_empty())
+    })
+}
+
 pub(super) fn locked(world: &DynamicWorld, team: u8, hit: ProjectileHit) -> Option<Target> {
+    locked_if(world, Some(team), hit, |_| true)
+}
+
+fn locked_if(
+    world: &DynamicWorld,
+    exclude: Option<u8>,
+    hit: ProjectileHit,
+    accept: impl Fn(&EnemyUnit) -> bool,
+) -> Option<Target> {
     match hit {
         ProjectileHit::Unit(id) => world
             .enemies
             .get(&id)
-            .filter(|u| u.team != team && u.health > 0.0)
-            .map(|u| Target::unit(&u)),
+            .filter(|u| Some(u.team) != exclude && u.health > 0.0 && accept(u))
+            .map(|u| Target::unit(&u))
+            .or_else(|| {
+                world
+                    .restored_flight_target(id)
+                    .filter(|u| Some(u.team) != exclude && accept(u))
+                    .as_ref()
+                    .map(Target::unit)
+            }),
         ProjectileHit::Player(id) => super::avatar::body(world, id)
-            .filter(|u| u.team != team)
+            .filter(|u| Some(u.team) != exclude && accept(u))
             .as_ref()
             .map(Target::unit),
         _ => structure(world, hit)
-            .filter(|s| s.team != team)
+            .filter(|s| Some(s.team) != exclude)
             .map(|s| s.target()),
     }
+}
+
+/// ClosestEnemy and turret scans stop at the first equally ranked
+/// candidate. Walk the spatial index only on a tie, after all map
+/// guards are released. Most searches need just the single winner.
+pub(super) struct Choice<T> {
+    leader: Option<(f32, f32, i32, T)>,
+    equal: std::collections::BTreeMap<i32, T>,
+}
+
+impl<T: Copy> Choice<T> {
+    pub(super) fn new() -> Self {
+        Self {
+            leader: None,
+            equal: Default::default(),
+        }
+    }
+
+    pub(super) fn offer(&mut self, priority: f32, cost: f32, key: i32, entry: T) {
+        if let Some((old, score, first, candidate)) = self.leader {
+            if priority == old && cost == score {
+                self.equal.insert(first, candidate);
+                self.equal.insert(key, entry);
+                return;
+            }
+            if !(priority > old || priority == old && cost < score) {
+                return;
+            }
+            self.equal.clear();
+        }
+        self.leader = Some((priority, cost, key, entry));
+    }
+
+    pub(super) fn finish_buildings(
+        self,
+        world: &DynamicWorld,
+        view: &super::flight_index::FlightIndex,
+        area: [f32; 4],
+        allow: impl Fn(u8) -> bool,
+    ) -> Option<T> {
+        self.finish(|visit| {
+            if let Some(sites) = world.strategy.target_sites.read().as_ref() {
+                sites.visit_rect(area, allow, visit);
+                return;
+            }
+            view.visit_buildings_in_rect(world, area, allow, |s| visit(s.value.pos));
+        })
+    }
+
+    fn finish(self, visit: impl FnOnce(&mut dyn FnMut(i32))) -> Option<T> {
+        let (_, _, _, first) = self.leader?;
+        if self.equal.is_empty() {
+            return Some(first);
+        }
+        let mut result = None;
+        visit(&mut |key| {
+            if result.is_none() {
+                result = self.equal.get(&key).copied();
+            }
+        });
+        // Entries outside the world bounds are not indexed. Fall back
+        // deterministically for detached worlds without a valid tree.
+        result.or_else(|| self.equal.first_key_value().map(|(_, v)| *v))
+    }
+}
+
+pub(super) fn closest_unit(
+    world: &DynamicWorld,
+    team: u8,
+    at: Point,
+    range: f32,
+    air: bool,
+    ground: bool,
+) -> Option<ProjectileHit> {
+    nearby_unit(world, team, at, range, air, |t| t.matches(air, ground))
+}
+
+/// Flight and team decide acquisition. Once a target is underneath the
+/// bomber, a change of allegiance or elevation alone does not release it.
+pub(super) fn bomber_target(
+    world: &DynamicWorld,
+    unit: &EnemyUnit,
+    cached: &mut Option<Lock>,
+) -> bool {
+    let at = (unit.x, unit.y);
+    let size = unit.hit_size();
+    if cached.is_some_and(|lock| {
+        lock_on(world, lock.hit).generation == lock.generation
+            && registered_target(world, lock.hit).is_some_and(|t| t.within(at, size * 0.5))
+    }) {
+        return true;
+    }
+    *cached = nearby_unit(world, unit.team, at, size, false, |t| !t.flying())
+        .or_else(|| find_building(world, unit.team, at, size, false, true).map(Structure::id))
+        .map(|hit| lock_on(world, hit));
+    cached.is_some()
+}
+
+fn nearby_unit(
+    world: &DynamicWorld,
+    team: u8,
+    at: Point,
+    range: f32,
+    air: bool,
+    accepts: impl Fn(Target) -> bool,
+) -> Option<ProjectileHit> {
+    best_unit(world, team, air, accepts, |_, _, t| {
+        let (dx, dy) = (t.point.0 - at.0, t.point.1 - at.1);
+        let d = dx * dx + dy * dy - (t.radius * 2.).powi(2);
+        (d < range * range && dx.abs() < range + t.radius && dy.abs() < range + t.radius)
+            .then_some(d)
+    })
 }
 
 /// Both standard and tractor turrets prioritize the unit type before the
@@ -166,13 +345,12 @@ fn best_unit(
         return None;
     }
     let fog = {
-        let mode = *world.game_state.mode.read();
         let rules = world.wave_rules.read();
-        rules.fog && !rules.team_is_ai(team, mode, rules.pvp)
+        rules.fog && !rules.is_ai_team(team)
     };
-    let mut best: Option<(f32, f32, i32, ProjectileHit)> = None;
+    let mut best = Choice::new();
     let mut consider = |u: &EnemyUnit, hit: ProjectileHit| {
-        if u.team == team || u.team == 0 || u.health <= 0.0 {
+        if u.team == team || u.team == 0 {
             return;
         }
         let Some(body) = unit_stats(u.unit_type) else {
@@ -192,13 +370,14 @@ fn best_unit(
             return;
         }
         let priority = unit_target_priority(u.unit_type);
-        if best.is_none_or(|(prev, old, id, _)| {
-            priority > prev || (priority == prev && (score, u.id) < (old, id))
-        }) {
-            best = Some((priority, score, u.id, hit));
-        }
+        best.offer(priority, score, u.id, hit);
     };
     for u in world.enemies.iter() {
+        if u.health > 0. {
+            consider(&u, ProjectileHit::Unit(u.id));
+        }
+    }
+    for u in world.restored_flight_targets() {
         consider(&u, ProjectileHit::Unit(u.id));
     }
     if air {
@@ -214,7 +393,16 @@ fn best_unit(
             }
         }
     }
-    best.map(|v| v.3)
+    best.finish(|visit| {
+        // The caller already applied the weapon's range and target mask.
+        let bounds = [
+            -250.,
+            -250.,
+            world.width as f32 * 8. + 500.,
+            world.height as f32 * 8. + 500.,
+        ];
+        super::sweep::Frame::new(world).nearby_enemies(team, bounds, |id, _, _| visit(id));
+    })
 }
 
 fn visible(world: &DynamicWorld, team: u8, target: Target) -> bool {
@@ -246,9 +434,14 @@ pub(super) fn building_matching(
     friend: bool,
     eligible: impl Fn(Structure) -> bool,
 ) -> Option<Structure> {
-    let mut best: Option<(f32, f32, Structure)> = None;
+    let capture = !friend && world.wave_rules.read().core_capture;
+    let mut best = Choice::new();
     let consider = |s: Structure| {
-        if s.team == 0 || (s.team == team) != friend || s.health <= 0.0 || s.block <= 0 {
+        if (s.team == 0 && !capture)
+            || (s.team == team) != friend
+            || s.health <= 0.0
+            || s.block <= 0
+        {
             return;
         }
         let b = block_stats(s.block);
@@ -258,16 +451,48 @@ pub(super) fn building_matching(
         let t = s.target();
         let d = (t.point.0 - at.0).hypot(t.point.1 - at.1) - t.radius;
         let priority = if friend { 0.0 } else { b.target_priority };
-        if d < range
-            && best.is_none_or(|(p, old, v)| {
-                priority > p || (priority == p && (d, s.pos) < (old, v.pos))
-            })
-        {
-            best = Some((priority, d, s));
+        if d < range && (friend || crate::network::fog::discovered(world, team, s.pos, b.size)) {
+            best.offer(priority, d, s.pos, s);
         }
     };
-    visit_structures(world, consider);
-    best.map(|(_, _, s)| s)
+    visit_in_range(
+        world,
+        at,
+        range,
+        |side| (side != 0 || capture) && (side == team) == friend,
+        consider,
+    );
+    best.finish_buildings(
+        world,
+        &super::flight_index::FlightIndex::default(),
+        [at.0 - range, at.1 - range, range * 2., range * 2.],
+        |side| (side == team) == friend,
+    )
+}
+
+/// The registered quadtree keeps building origins in sync with placement,
+/// capture and removal. Only use it to narrow the candidates. Read health
+/// and ownership from the current world after dropping the index guard.
+fn visit_in_range(
+    world: &DynamicWorld,
+    at: Point,
+    range: f32,
+    allow: impl Fn(u8) -> bool,
+    mut consider: impl FnMut(Structure),
+) {
+    let positions = crate::network::units::nearby::sites::candidates(world, at, range, allow);
+    let Some(positions) = positions else {
+        return visit_structures(world, consider);
+    };
+    for pos in positions {
+        if let Some(s) = structure(world, ProjectileHit::Building(pos)) {
+            if !is_core_block(s.block) {
+                consider(s);
+            }
+        }
+    }
+    // Core health belongs to the team registry, including legacy spawns.
+    visit_cores(world, consider);
 }
 
 /// Visit every root building once, including static buildings and all cores.
@@ -321,3 +546,6 @@ pub(super) fn at_tile(world: &DynamicWorld, pos: i32) -> Option<Structure> {
     });
     found
 }
+
+#[cfg(test)]
+mod tests;

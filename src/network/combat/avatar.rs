@@ -59,6 +59,7 @@ pub(super) fn body_for(
     let kind = core_ship_type(world, &combat);
     Some(EnemyUnit {
         id,
+        spawned_by_core: true,
         unit_type: kind,
         entity_class: unit_stats(kind)?.entity_class,
         move_speed: unit_stats(kind)?.speed,
@@ -79,7 +80,7 @@ pub(super) fn body_for(
         authority: UnitAuthority::Player {
             player_id: session.id,
         },
-        items: if amount > 0 {
+        items: if amount > 0 || item > 0 {
             vec![(item, amount)]
         } else {
             vec![]
@@ -97,9 +98,14 @@ pub(crate) fn update(
     let Some(mut unit) = body(world, session.unit_id) else {
         return false;
     };
-    let aim = session
-        .weapon_aim
-        .unwrap_or_else(|| super::aim::pointer(&unit, (session.mouse_x, session.mouse_y)));
+    let waiting = crate::network::units::interpolation::awaiting_input(world, session);
+    let aim = if waiting {
+        (0., 0.)
+    } else {
+        session
+            .weapon_aim
+            .unwrap_or_else(|| super::aim::pointer(&unit, (session.mouse_x, session.mouse_y)))
+    };
     let builder = crate::game::mounts::weapon_mounts(unit.unit_type)
         .iter()
         .any(|m| m.no_attack && !m.repair_beam);
@@ -114,7 +120,7 @@ pub(crate) fn update(
             unit.update_building = q.updating;
         }
     }
-    let shooting = session.shooting && aim.0.is_finite() && aim.1.is_finite();
+    let shooting = !waiting && session.shooting && aim.0.is_finite() && aim.1.is_finite();
     if !shooting && !builder && !world.game_state.extras.weapons.contains_key(&unit.id) {
         return false;
     }
@@ -124,6 +130,41 @@ pub(crate) fn update(
         rotate: shooting,
     };
     mounts::update(world, out, &unit, command, delta)
+}
+
+/// A possessed unit already has its own status pass. A fatal effect on
+/// a core ship uses the normal death path after releasing the player guard.
+pub(crate) fn tick_status(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    id: i32,
+    dt: f32,
+) -> (bool, Option<i16>) {
+    use crate::network::units::{status_kind, StatusContainer};
+    if world
+        .player_sessions
+        .get(&id)
+        .is_some_and(|s| s.controlled_unit != ControlledUnit::Core)
+    {
+        return (false, None);
+    }
+    let Some(mut current) = world
+        .players
+        .get_mut(&id)
+        .filter(|p| !p.dead && (p.status_effect >= 0 || !p.statuses.is_empty()))
+    else {
+        return (false, None);
+    };
+    let kind = status_kind(&*current, world);
+    let rule = super::unit_health_rule(world, current.team);
+    let status = current.tick_status_damage(dt, kind, rule);
+    let fatal = status.lethal || current.health <= 0.;
+    drop(current);
+    if fatal && super::damage::apply_core_hit(world, out, id, super::damage::CoreHit::LethalStatus)
+    {
+        return (true, Some(kind));
+    }
+    (status.changed, None)
 }
 
 pub(super) fn targetable(kind: i16, loaded: bool) -> bool {
@@ -169,4 +210,22 @@ pub(super) fn damage_avatar(
         effect
     };
     super::damage_player(world, out, id, amount, effect, duration)
+}
+
+/// A repulsion moves the controlled body and the position used by combat.
+pub(super) fn move_body(world: &DynamicWorld, u: &EnemyUnit) {
+    if let Some(mut session) = world
+        .player_sessions
+        .get_mut(&u.id)
+        .filter(|s| s.controlled_unit == ControlledUnit::Core)
+    {
+        session.x = u.x;
+        session.y = u.y;
+        session.velocity_x = u.velocity_x;
+        session.velocity_y = u.velocity_y;
+    }
+    if let Some(mut p) = world.players.get_mut(&u.id) {
+        p.x = u.x;
+        p.y = u.y;
+    }
 }

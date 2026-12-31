@@ -75,6 +75,16 @@ impl Op {
         )
     }
 
+    pub fn apply_values(&self, a: &LVar, b: &LVar) -> f64 {
+        match self {
+            Op::Equal => u8::from(Cond::Equal.test(a, b)).into(),
+            Op::NotEqual => u8::from(Cond::NotEqual.test(a, b)).into(),
+            Op::StrictEqual => u8::from(Cond::StrictEqual.test(a, b)).into(),
+            _ if self.unary() => self.apply_unary(a.num()),
+            _ => self.apply(a.num(), b.num()),
+        }
+    }
+
     pub fn apply(&self, a: f64, b: f64) -> f64 {
         use Op::*;
         match self {
@@ -95,28 +105,21 @@ impl Op {
             GreaterThan => (a > b) as i64 as f64,
             GreaterThanEq => (a >= b) as i64 as f64,
             StrictEqual => 0.0, // never used (OpI handles it specially)
-            Shl => ((a as i64) << (b as i64)) as f64,
-            Shr => ((a as i64) >> (b as i64)) as f64,
-            Ushr => (((a as u64) >> (b as u64)) as i64) as f64,
+            Shl => (a as i64).wrapping_shl(b as i64 as u32) as f64,
+            Shr => (a as i64).wrapping_shr(b as i64 as u32) as f64,
+            Ushr => (a as i64 as u64).wrapping_shr(b as i64 as u32) as i64 as f64,
             Or => ((a as i64) | (b as i64)) as f64,
             And => ((a as i64) & (b as i64)) as f64,
             Xor => ((a as i64) ^ (b as i64)) as f64,
             Not => !(a as i64) as f64,
             Max => a.max(b),
             Min => a.min(b),
-            Angle => {
+            Angle => crate::game::arc_angle(a as f32, b as f32).into(),
+            AngleDiff => crate::game::angle_distance(a as f32, b as f32).into(),
+            Len => {
                 let (x, y) = (a as f32, b as f32);
-                let deg = y.atan2(x).to_degrees();
-                (if deg < 0.0 { deg + 360.0 } else { deg }) as f64
+                (x * x + y * y).sqrt().into()
             }
-            AngleDiff => {
-                let mut diff = (a - b).abs() % 360.0;
-                if diff > 180.0 {
-                    diff = 360.0 - diff;
-                }
-                diff
-            }
-            Len => ((a * a + b * b) as f32).sqrt() as f64,
             Noise => simplex_raw2d(a, b),
             Abs | Sign | Log | Log10 | Floor | Ceil | Round | Sqrt | Rand | Sin | Cos | Tan
             | Asin | Acos | Atan => {
@@ -129,21 +132,31 @@ impl Op {
     pub fn apply_unary(&self, a: f64) -> f64 {
         use Op::*;
         match self {
+            Not => (!(a as i64)) as f64,
             Abs => a.abs(),
+            Sign if a == 0.0 => a,
             Sign => a.signum(),
             Log => a.ln(),
             Log10 => a.log10(),
             Floor => a.floor(),
             Ceil => a.ceil(),
-            Round => a.round(),
+            // Nearest long with ties towards positive infinity. Keep
+            // large integral doubles intact and saturate outside signed long.
+            Round => {
+                (if a - a.floor() >= 0.5 {
+                    a.ceil()
+                } else {
+                    a.floor()
+                }) as i64 as f64
+            }
             Sqrt => a.sqrt(),
             Rand => rand::random::<f64>() * a,
-            Sin => (a * std::f64::consts::PI / 180.0).sin(),
-            Cos => (a * std::f64::consts::PI / 180.0).cos(),
-            Tan => (a * std::f64::consts::PI / 180.0).tan(),
-            Asin => a.asin() * 180.0 / std::f64::consts::PI,
-            Acos => a.acos() * 180.0 / std::f64::consts::PI,
-            Atan => a.atan() * 180.0 / std::f64::consts::PI,
+            Sin => a.to_radians().sin(),
+            Cos => a.to_radians().cos(),
+            Tan => a.to_radians().tan(),
+            Asin => a.asin().to_degrees(),
+            Acos => a.acos().to_degrees(),
+            Atan => a.atan().to_degrees(),
             _ => 0.0,
         }
     }
@@ -153,74 +166,7 @@ fn simplex_raw2d(x: f64, y: f64) -> f64 {
     simplex_raw2d_seeded(0, x, y)
 }
 
-/// Arc `Simplex.raw2d(seed, x, y)` (audit M22).
-pub(crate) fn simplex_raw2d_seeded(seed: i32, x: f64, y: f64) -> f64 {
-    const F2: f64 = 0.5 * (1.7320508075688772 - 1.0);
-    const G2: f64 = (3.0 - 1.7320508075688772) / 6.0;
-    const GRAD3: [[i32; 3]; 12] = [
-        [1, 1, 0],
-        [-1, 1, 0],
-        [1, -1, 0],
-        [-1, -1, 0],
-        [1, 0, 1],
-        [-1, 0, 1],
-        [1, 0, -1],
-        [-1, 0, -1],
-        [0, 1, 1],
-        [0, -1, 1],
-        [0, 1, -1],
-        [0, -1, -1],
-    ];
-    let s = (x + y) * F2;
-    let i = simplex_fastfloor(x + s);
-    let j = simplex_fastfloor(y + s);
-    let t = (i + j) as f64 * G2;
-    let x0 = x - (i as f64 - t);
-    let y0 = y - (j as f64 - t);
-    let (i1, j1) = if x0 > y0 { (1, 0) } else { (0, 1) };
-    let x1 = x0 - i1 as f64 + G2;
-    let y1 = y0 - j1 as f64 + G2;
-    let x2 = x0 - 1.0 + 2.0 * G2;
-    let y2 = y0 - 1.0 + 2.0 * G2;
-    let ii = i & 255;
-    let jj = j & 255;
-    let gi0 = (simplex_perm(seed, ii + simplex_perm(seed, jj)) % 12) as usize;
-    let gi1 = (simplex_perm(seed, ii + i1 + simplex_perm(seed, jj + j1)) % 12) as usize;
-    let gi2 = (simplex_perm(seed, ii + 1 + simplex_perm(seed, jj + 1)) % 12) as usize;
-    let n0 = simplex_corner(GRAD3[gi0], x0, y0);
-    let n1 = simplex_corner(GRAD3[gi1], x1, y1);
-    let n2 = simplex_corner(GRAD3[gi2], x2, y2);
-    70.0 * (n0 + n1 + n2)
-}
-
-fn simplex_corner(g: [i32; 3], x: f64, y: f64) -> f64 {
-    let mut t = 0.5 - x * x - y * y;
-    if t < 0.0 {
-        0.0
-    } else {
-        t *= t;
-        t * t * (f64::from(g[0]) * x + f64::from(g[1]) * y)
-    }
-}
-
-fn simplex_perm(seed: i32, x: i32) -> i32 {
-    let mut x = (x & 255).wrapping_mul(0x45d9f3b);
-    x = (simplex_ushr(x, 16) ^ x).wrapping_mul(0x45d9f3bi32.wrapping_add(seed));
-    x = simplex_ushr(x, 16) ^ x;
-    x & 0xff
-}
-
-fn simplex_ushr(x: i32, n: u32) -> i32 {
-    ((x as u32) >> n) as i32
-}
-
-fn simplex_fastfloor(x: f64) -> i32 {
-    if x > 0.0 {
-        x as i32
-    } else {
-        x as i32 - 1
-    }
-}
+use crate::engine::simplex::simplex_raw2d_seeded;
 
 /// Jump conditions (ConditionOp.java).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -239,6 +185,8 @@ impl Cond {
     pub fn test(&self, a: &LVar, b: &LVar) -> bool {
         use Cond::*;
         match self {
+            Equal if a.isobj && b.isobj => a.objval == b.objval,
+            NotEqual if a.isobj && b.isobj => a.objval != b.objval,
             StrictEqual => {
                 a.isobj == b.isobj
                     && ((a.isobj && a.objval == b.objval) || (!a.isobj && a.numval == b.numval))
@@ -260,7 +208,7 @@ impl Cond {
     }
 }
 
-/// LAccess sensor items (phase 1 subset).
+/// Properties, controls and legacy Oxide sensor aliases.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LAccess {
     Health,
@@ -314,6 +262,8 @@ pub enum LAccess {
     Timescale,
     VelocityX,
     VelocityY,
+    Shoot,
+    Shootp,
     ShootX,
     ShootY,
     CameraX,
@@ -355,6 +305,50 @@ pub enum LAccess {
 }
 
 impl LAccess {
+    // TypeIO indexes the official enumeration, independent of our private
+    // order and extra aliases accepted in old Oxide source.
+    fn fields() -> &'static [(Self, &'static str)] {
+        static TABLE: std::sync::LazyLock<Vec<(LAccess, &str)>> = std::sync::LazyLock::new(|| {
+            include_str!("../game/logic_access.tsv")
+                .lines()
+                .skip(1)
+                .enumerate()
+                .map(|(i, line)| {
+                    let (id, name) = line.split_once('\t').expect("logic access row");
+                    assert_eq!(id.parse::<usize>().unwrap(), i);
+                    (LAccess::parse(name).expect("logic access field"), name)
+                })
+                .collect()
+        });
+        &TABLE
+    }
+
+    pub(crate) fn from_id(id: i16) -> Option<Self> {
+        Self::fields()
+            .get(usize::try_from(id).ok()?)
+            .map(|row| row.0)
+    }
+
+    pub(crate) fn id(self) -> Option<i16> {
+        Self::fields()
+            .iter()
+            .position(|row| row.0 == self)
+            .map(|i| i as i16)
+    }
+
+    pub(crate) fn name(self) -> Option<&'static str> {
+        Self::fields()
+            .iter()
+            .find(|row| row.0 == self)
+            .map(|row| row.1)
+    }
+
+    pub(crate) fn global(symbol: &str) -> Option<Self> {
+        let name = symbol.strip_prefix('@')?;
+        let field = Self::parse(name)?;
+        (field.name() == Some(name)).then_some(field)
+    }
+
     pub fn parse(token: &str) -> Option<LAccess> {
         Some(match token.trim_start_matches('@') {
             "health" => LAccess::Health,
@@ -405,6 +399,8 @@ impl LAccess {
             "timescale" => LAccess::Timescale,
             "velocityX" => LAccess::VelocityX,
             "velocityY" => LAccess::VelocityY,
+            "shoot" => LAccess::Shoot,
+            "shootp" => LAccess::Shootp,
             "shootX" => LAccess::ShootX,
             "shootY" => LAccess::ShootY,
             "cameraX" => LAccess::CameraX,
@@ -542,118 +538,11 @@ impl LookupKind {
     }
 }
 
-/// Item content id from a name token (official Items registry order:
-/// copper 0, lead 1, metaglass 2, graphite 3, sand 4, coal 5, titanium 6,
-/// thorium 7, scrap 8, silicon 9, plastanium 10, phase-fabric 11,
-/// surge-alloy 12, spore-pod 13, blast-compound 14, pyratite 15,
-/// beryllium 16, tungsten 17, oxide 18, carbide 19, fissile-matter 20,
-/// dormant-cyst 21).
-pub fn item_id_from_name(name: &str) -> i16 {
-    match name {
-        "copper" => 0,
-        "lead" => 1,
-        "metaglass" => 2,
-        "graphite" => 3,
-        "sand" => 4,
-        "coal" => 5,
-        "titanium" => 6,
-        "thorium" => 7,
-        "scrap" => 8,
-        "silicon" => 9,
-        "plastanium" => 10,
-        "phase-fabric" => 11,
-        "surge-alloy" => 12,
-        "spore-pod" => 13,
-        "blast-compound" => 14,
-        "pyratite" => 15,
-        "beryllium" => 16,
-        "tungsten" => 17,
-        "oxide" => 18,
-        "carbide" => 19,
-        "fissile-matter" => 20,
-        "dormant-cyst" => 21,
-        _ => 0,
-    }
-}
-
-/// Official v158.1 unit content name by id. Delegates to the single unit
-/// content registry (`src/game/unit_types.rs`) so the logic domain never
-/// owns a second unit table (ARCHITECTURE.md: inversion of dependencies).
-pub fn unit_name_from_id(id: i16) -> Option<&'static str> {
-    crate::game::unit_types::unit_name_from_id(id)
-}
-
-/// Official v158.1 item content name by id (jar dump).
-pub fn item_name_from_id(id: i16) -> Option<&'static str> {
-    Some(match id {
-        0 => "copper",
-        1 => "lead",
-        2 => "metaglass",
-        3 => "graphite",
-        4 => "sand",
-        5 => "coal",
-        6 => "titanium",
-        7 => "thorium",
-        8 => "scrap",
-        9 => "silicon",
-        10 => "plastanium",
-        11 => "phase-fabric",
-        12 => "surge-alloy",
-        13 => "spore-pod",
-        14 => "blast-compound",
-        15 => "pyratite",
-        16 => "beryllium",
-        17 => "tungsten",
-        18 => "oxide",
-        19 => "carbide",
-        20 => "fissile-matter",
-        21 => "dormant-cyst",
-        _ => return None,
-    })
-}
-
-/// Reverse of `liquid_name_from_id`. Unknown names return `None` (unlike
-/// `item_id_from_name`, which collapses misses to copper).
-pub fn liquid_id_from_name(name: &str) -> Option<i16> {
-    Some(match name {
-        "water" => 0,
-        "slag" => 1,
-        "oil" => 2,
-        "cryofluid" => 3,
-        "neoplasm" => 4,
-        "arkycite" => 5,
-        "gallium" => 6,
-        "ozone" => 7,
-        "hydrogen" => 8,
-        "nitrogen" => 9,
-        "cyanogen" => 10,
-        _ => return None,
-    })
-}
-
-/// Reverse of `item_name_from_id`. Unknown names return `None`.
-pub fn try_item_id_from_name(name: &str) -> Option<i16> {
-    let id = item_id_from_name(name);
-    (item_name_from_id(id) == Some(name)).then_some(id)
-}
-
-/// Official v158.1 liquid content name by id (jar dump).
-pub fn liquid_name_from_id(id: i16) -> Option<&'static str> {
-    Some(match id {
-        0 => "water",
-        1 => "slag",
-        2 => "oil",
-        3 => "cryofluid",
-        4 => "neoplasm",
-        5 => "arkycite",
-        6 => "gallium",
-        7 => "ozone",
-        8 => "hydrogen",
-        9 => "nitrogen",
-        10 => "cyanogen",
-        _ => return None,
-    })
-}
+pub use crate::game::resources::{
+    item_id_from_name, item_name_from_id, liquid_id_from_name, liquid_name_from_id,
+    try_item_id_from_name,
+};
+pub use crate::game::unit_types::unit_name_from_id;
 
 #[cfg(test)]
 mod simplex_tests {

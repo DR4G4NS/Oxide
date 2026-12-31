@@ -2,10 +2,16 @@
 //! share one clock. Resupply with the normal insertion path every tick.
 use super::*;
 use crate::network::combat::unit_combat::simulate_missile_units;
+use crate::network::{buildings::payload_production::fresh_build, economy::payload::flight};
 use std::sync::atomic::Ordering;
 
 #[test]
 fn scathe_live_ammunition_tracks_guidance_impact_fragments_and_reloads() {
+    scathe(false);
+    scathe(true);
+}
+
+fn scathe(moving: bool) {
     for version in [SimulationVersion::Current, SimulationVersion::Previous] {
         let mut trace = vec![];
         let mut counts = [0usize; 7];
@@ -21,7 +27,6 @@ fn scathe_live_ammunition_tracks_guidance_impact_fragments_and_reloads() {
                 w.overlays = vec![0; cells];
                 w.base_blocks = vec![0; cells];
                 w.base_centers = vec![false; cells];
-                w.game_state.extras.destruction.lock().rand.set_seed(1111);
                 let pos = (64 << 16) | 96;
                 let s = turret(374).unwrap();
                 let (x, y) = building_world_center(pos, s.block);
@@ -35,12 +40,30 @@ fn scathe_live_ammunition_tracks_guidance_impact_fragments_and_reloads() {
                     ..Default::default()
                 };
                 store::ensure(&mut tile, s);
-                w.tiles.insert(pos, tile);
+                if moving {
+                    w.wave_rules.write().unit_payload_update = true;
+                    let mut carrier = crate::network::combat::tests::enemy_unit(52);
+                    carrier.team = 1;
+                    carrier.unit_type = 24;
+                    carrier.elevation = 1.;
+                    carrier.health = 24000.;
+                    carrier.payloads = vec![fresh_build(&w, 1, s.block).unwrap()];
+                    let CarriedPayload::Build(b) = &mut carrier.payloads[0] else {
+                        unreachable!()
+                    };
+                    b.tile.health = 320.;
+                    store::ensure(&mut b.tile, s);
+                    w.enemies.insert(carrier.id, carrier);
+                } else {
+                    w.tiles.insert(pos, tile);
+                }
                 let mut u = crate::network::combat::tests::enemy_unit(43);
                 u.health = 100000.;
                 u.shield = 9.;
                 crate::network::units::StatusContainer::refresh_status_aggregate(&mut u);
                 w.enemies.insert(u.id, u);
+                // Match the JAR seed after creating the turret controller.
+                w.game_state.extras.destruction.lock().rand.set_seed(1111);
                 trace.write_s(a.item).unwrap();
                 trace.write_s(a.bullet).unwrap();
                 let mut shots = 0;
@@ -64,12 +87,44 @@ fn scathe_live_ammunition_tracks_guidance_impact_fragments_and_reloads() {
                         .write_i(w.next_enemy_id.load(Ordering::Relaxed))
                         .unwrap();
                     crate::network::combat::mounts::advance_scheduled(&w, &NOOP, 1.);
-                    let mut tile = w.tiles.get(&pos).unwrap().clone();
-                    while store::insert(&mut tile, a.item) {}
-                    driver::step(&w, &NOOP, tile, 1., driver::Phase::Building(1.));
+                    // A unit and a projectile may have the same numeric ID.
+                    // Put an unrelated projectile in that slot for the launch.
+                    let slot = w.next_enemy_id.load(Ordering::Relaxed);
+                    let other =
+                        crate::network::combat::tests::lightning_test_projectile(slot, 0, 0.);
+                    assert!(w.projectiles.insert(slot, other).is_none());
+                    let tile = if moving {
+                        let carrier = {
+                            let mut u = w.enemies.get_mut(&52).unwrap();
+                            u.x = x + (tick % 120 - 60i32).abs() as f32 * 0.25;
+                            u.y = y + (tick % 160 - 80i32).abs() as f32 * 0.5;
+                            let CarriedPayload::Build(b) = &mut u.payloads[0] else {
+                                unreachable!()
+                            };
+                            while store::insert(&mut b.tile, a.item) {}
+                            u.clone()
+                        };
+                        trace.write_f(carrier.x).unwrap();
+                        trace.write_f(carrier.y).unwrap();
+                        flight::apply(&w, &NOOP, &carrier, 1.);
+                        let u = w.enemies.get(&52).unwrap();
+                        let CarriedPayload::Build(b) = &u.payloads[0] else {
+                            unreachable!()
+                        };
+                        b.tile.clone()
+                    } else {
+                        let mut tile = w.tiles.get(&pos).unwrap().clone();
+                        while store::insert(&mut tile, a.item) {}
+                        driver::step(&w, &NOOP, tile, 1., driver::Phase::Building(1.));
+                        w.tiles.get(&pos).unwrap().clone()
+                    };
+                    let (_, other) = w.projectiles.remove(&slot).unwrap();
+                    assert_eq!(
+                        other.target_id, -1,
+                        "Scathe retargeted a different projectile"
+                    );
                     simulate_missile_units(&w, &NOOP, 1.);
                     simulate_projectiles(&w, &NOOP, 1.);
-                    let tile = w.tiles.get(&pos).unwrap().clone();
                     let state = tile.turret.as_ref().unwrap();
                     let c = &state.control;
                     let (hp, shield) = {
@@ -98,9 +153,7 @@ fn scathe_live_ammunition_tracks_guidance_impact_fragments_and_reloads() {
                     missiles.sort_by_key(|u| u.id);
                     trace.write_s(missiles.len() as i16).unwrap();
                     for m in missiles {
-                        let age = crate::game::unit_types::unit_missile_lifetime(m.unit_type)
-                            .unwrap()
-                            - m.missile_time;
+                        let age = m.timed_kill().age;
                         trace.write_i(m.id).unwrap();
                         trace.write_s(m.unit_type).unwrap();
                         for v in [
@@ -168,7 +221,58 @@ fn scathe_live_ammunition_tracks_guidance_impact_fragments_and_reloads() {
         } else {
             8334
         };
-        assert_eq!(counts, [9, 19800, 24, 9438, 5239, bodies, 225]);
-        save(&format!("scathe-{}.bin", version.name()), trace);
+        let name = if moving {
+            let air_bodies = if version == SimulationVersion::Current {
+                8351
+            } else {
+                8492
+            };
+            assert_eq!(counts, [9, 19800, 24, 10872, 6701, air_bodies, 225]);
+            "air-scathe"
+        } else {
+            assert_eq!(counts, [9, 19800, 24, 9438, 5239, bodies, 225]);
+            "scathe"
+        };
+        save(&format!("{name}-{}.bin", version.name()), trace);
     }
+}
+
+#[test]
+fn identical_launchers_keep_distinct_flights_at_the_shared_empty_tile() {
+    use crate::network::{
+        buildings::placement::{attach_building_to_world, detach_building_from_world},
+        combat::{guidance, projectiles::spawn_launcher_unit, tests::insert_wall_at_team},
+        economy::payload::EMPTY_TILE,
+    };
+    let (w, _) = test_world();
+    let start = (184., 80.);
+    let take = |pos| {
+        insert_wall_at_team(&w, pos, 374, 1, 1200.);
+        w.weapon_aims.insert((true, pos), start);
+        let id = spawn_launcher_unit(&w, 186, 1, None, Some(pos), 128., 128., 90.).unwrap();
+        let mut gun = detach_building_from_world(&w, pos).unwrap();
+        gun.position = EMPTY_TILE;
+        let m = w.enemies.get(&id).unwrap();
+        assert_ne!(gun.generation, 0);
+        assert_eq!(m.missile_source_generation, Some(gun.generation));
+        assert_eq!(m.missile_source_position, Some(EMPTY_TILE));
+        (gun, id)
+    };
+    let (a, first) = take((8 << 16) | 8);
+    let (b, second) = take((8 << 16) | 22);
+    assert_ne!(a.generation, b.generation);
+    let read = |id| {
+        let m = w.enemies.get(&id).unwrap().clone();
+        guidance::intent(&w, &m).unwrap().aim
+    };
+    guidance::aim(&w, &a, start, (240., 72.));
+    assert_eq!(read(first), (240., 72.));
+    assert_eq!(read(second), start);
+    let dest = (23 << 16) | 8;
+    attach_building_to_world(&w, a, dest).unwrap();
+    assert_eq!(read(first), (240., 72.));
+    guidance::aim(&w, &b, start, (264., 120.));
+    w.weapon_aims.insert((true, dest), (232., 120.));
+    assert_eq!(read(second), (264., 120.));
+    assert_eq!(read(first), (232., 120.));
 }

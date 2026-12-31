@@ -106,12 +106,15 @@ public final class CheckBarriers {
             Vars.state.teams.updateTeamStats();
             u.deltaX=in.readFloat();
             u.deltaY=in.readFloat();
+            Time.delta=in.readFloat();
+            arc.math.Mathf.rand.setSeed(125);
             shield.update(owner);
             check("arc data",shield.data);
             if(in.readBoolean()!=u.isAdded())throw new AssertionError(key+" removed");
             if(u.isAdded()){
                 check("x",u.x);check("y",u.y);
                 check("vx",u.vel.x);check("vy",u.vel.y);
+                check("push random",arc.math.Mathf.rand.nextFloat());
                 if(x!=u.x||y!=u.y)pushed++;
                 u.remove();
             }else safe++;

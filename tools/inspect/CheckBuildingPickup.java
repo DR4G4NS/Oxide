@@ -109,6 +109,53 @@ public final class CheckBuildingPickup {
             }
         }
     }
+    // Keep the official world running while Oxide reopens its JSON checkpoint.
+    // A vacant tile must agree in the simulation and the late-join map.
+    static int relocations, cells, landed, blocked;
+    static void move(DataInputStream in,Block block)throws Exception{
+        if(in.readShort()!=block.id)throw new AssertionError("relocation order "+block);
+        var probes=new int[in.readInt()];
+        for(int i=0;i<probes.length;i++)probes[i]=in.readInt();
+        var team=Team.sharded;
+        for(int y=0;y<144;y++)for(int x=0;x<144;x++)
+            Vars.world.tiles.set(x,y,new mindustry.world.Tile(x,y,33,0,0));
+        var home=Vars.world.tile(44,104);
+        var destination=Vars.world.tile(32,94);
+        home.setBlock(block,team,0);
+        destination.setBlock(Blocks.copperWallLarge,team,0);
+        var oct=Vars.content.unit(24).create(team);
+        var carrier=(Payloadc)oct;
+        int step=0;
+        for(int op:new int[]{0,1,2,3,4,2,3,2,1,2,3,2}){
+            var at=step>=3 && step<10?destination:home;
+            oct.set(at.worldx()+block.offset,at.worldy()+block.offset);
+            boolean ok=true;
+            if(op==1){
+                var b=at.build;
+                ok=b!=null && b.canPickup() && carrier.canPickup(b);
+                if(ok)carrier.pickup(b);
+            }else if(op==3){
+                ok=carrier.dropLastPayload();
+                if(ok)landed++;else blocked++;
+            }else if(op==4){
+                destination.remove();
+            }
+            boolean rust=in.readBoolean();
+            int cargo=in.readUnsignedByte();
+            if(ok!=rust || carrier.payloads().size!=cargo)
+                fail(block,"relocation","step="+step+" JAR="+ok+" cargo="+carrier.payloads().size+" Rust="+rust+"/"+cargo);
+            for(int p:probes){
+                var t=Vars.world.tile(p);
+                int actual=t.block().id, origin=t.build==null?-1:t.build.pos();
+                int sim=in.readShort(),link=in.readInt(),join=in.readShort();
+                if(sim!=actual || link!=origin || join!=actual)
+                    fail(block,"occupancy","step="+step+" at="+t.x+","+t.y+" JAR="+actual+"/"+origin+" Rust="+sim+"/"+link+"/"+join);
+                cells++;
+            }
+            step++;
+            relocations++;
+        }
+    }
     public static void main(String[] args)throws Exception{
         mindustry.graphics.CacheLayer.init();
         CheckBuilderOrders.setup();
@@ -116,8 +163,12 @@ public final class CheckBuildingPickup {
             for(Block block:Vars.content.blocks())if(block.hasBuilding())verify(in,block);
             if(in.read()!=-1)throw new AssertionError("trailing blocks");
         }
+        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"relocation.bin"))))){
+            for(int id:new int[]{216,217,245,257,266,306,307,345,346,349})move(in,Vars.content.block(id));
+            if(in.read()!=-1)throw new AssertionError("trailing relocations");
+        }
         if(!errors.isEmpty())throw new AssertionError(errors.size()+" divergent blocks");
         System.out.println("OK pickup build="+Version.buildString()+" blocks="+blocks+" attempts="+attempts
-            +" admitted="+accepted+" bodies="+bodies);
+            +" admitted="+accepted+" bodies="+bodies+" steps="+relocations+" landed="+landed+" blocked="+blocked+" cells="+cells);
     }
 }

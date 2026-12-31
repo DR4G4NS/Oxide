@@ -4,7 +4,11 @@ use crate::network::world::DynamicWorld;
 
 pub(crate) use crate::state::physics::Entry;
 
-#[derive(Clone, Copy)]
+pub(crate) mod sites;
+const CAPACITY: usize = 5;
+const MIN_SIDE: f32 = 10.;
+
+#[derive(Clone, Copy, Debug)]
 pub(super) struct Region {
     left: f32,
     bottom: f32,
@@ -49,6 +53,13 @@ impl Region {
             width: world.width as f32 * 8. + 2. * margin,
             height: world.height as f32 * 8. + 2. * margin,
         }
+    }
+
+    fn intersects(&self, other: Self) -> bool {
+        self.left < other.left + other.width
+            && self.left + self.width > other.left
+            && self.bottom < other.bottom + other.height
+            && self.bottom + self.height > other.bottom
     }
 
     fn overlaps<T>(&self, entry: &Entry<T>) -> bool {
@@ -100,8 +111,11 @@ impl Index {
         mut residents: Vec<usize>,
         mode: Mode,
     ) -> Self {
-        const CAPACITY: usize = 5;
-        let min_size = if mode == Mode::Formation { 0. } else { 10. };
+        let min_size = if mode == Mode::Formation {
+            0.
+        } else {
+            MIN_SIDE
+        };
         let mut children = Vec::new();
         if residents.len() > CAPACITY && region.width > min_size && region.height > min_size {
             let mut branches: [Vec<usize>; 4] = Default::default();
@@ -161,22 +175,17 @@ impl Index {
         visit: &mut impl FnMut(&Entry<T>),
     ) {
         let [left, bottom, width, height] = rect;
-        for child in &self.children {
-            let r = child.region;
-            if left < r.left + r.width
-                && left + width > r.left
-                && bottom < r.bottom + r.height
-                && bottom + height > r.bottom
-            {
-                child.visit_rect(units, rect, visit);
-            }
-        }
         let area = Region {
             left,
             bottom,
             width,
             height,
         };
+        for child in &self.children {
+            if area.intersects(child.region) {
+                child.visit_rect(units, rect, visit);
+            }
+        }
         for &i in &self.residents {
             if area.overlaps(&units[i]) {
                 visit(&units[i]);
@@ -299,6 +308,26 @@ pub(crate) struct Health {
     pub kind: i16,
     pub hp: f32,
     pub max: f32,
+}
+
+/// Partition before movement and test current hitboxes. Allies that do
+/// not qualify for a particular ability or order still split tree nodes.
+pub(crate) fn visit_allies(
+    world: &DynamicWorld,
+    entries: &[Entry<Health>],
+    rect: [f32; 4],
+    mut visit: impl FnMut(&Entry<Health>),
+) {
+    let mut sampled = entries.to_vec();
+    {
+        let motion = world.game_state.extras.unit_motion.lock();
+        for entry in &mut sampled {
+            if let Some(sample) = motion.get(&entry.value.id).filter(|_| !entry.value.core) {
+                (entry.x, entry.y) = sample.position;
+            }
+        }
+    }
+    Index::team(world, &sampled).visit_rect(entries, rect, &mut visit);
 }
 
 pub(crate) fn allied_health(world: &DynamicWorld, team: u8) -> Vec<Entry<Health>> {

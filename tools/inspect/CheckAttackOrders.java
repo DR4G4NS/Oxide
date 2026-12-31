@@ -66,6 +66,7 @@ public final class CheckAttackOrders {
         java.lang.reflect.Field stamp=null;
         int since=0;
         routes++;
+        boolean reported=false;
         for(int t=1;t<=duration;t++){
             arc.Events.fire(mindustry.game.EventType.Trigger.update);
             Vars.state.updateId++;
@@ -92,7 +93,7 @@ public final class CheckAttackOrders {
             u.update();
             CheckPathfinder.work();
             ticks++;
-            String mismatch=null;
+            String mismatch=CheckUnitFocus.compare(in,u,t);
             if(automatic){
                 int count=in.readUnsignedByte(),idTarget=in.readInt();
                 int locked=ai.attackTarget==null?-1:ai.attackTarget.id();
@@ -114,11 +115,10 @@ public final class CheckAttackOrders {
                 if(mismatch==null && (m.shoot || m.rotate!=rotate || (rotate && (m.aimX!=x||m.aimY!=y))))
                     mismatch="mount "+index+" Oxide=("+rotate+","+x+","+y+") JAR=("+m.rotate+","+m.aimX+","+m.aimY+","+m.shoot+")";
             }
-            if(mismatch!=null){
+            if(mismatch!=null && !reported){
                 System.err.println(u.type+" #"+mode+" t="+t+" "+mismatch);
                 errors++;
-                in.skipNBytes((duration-t)*(32L+mounts.length*9L+(automatic?13:mode<2?8:0)));
-                break;
+                reported=true;
             }
         }
         u.remove();
@@ -135,13 +135,17 @@ public final class CheckAttackOrders {
         Core.graphics=new arc.mock.MockGraphics();
         Groups.resize(-250,-250,1400,1400);
         for(String name:args.length>1?new String[]{args[1]}:new String[]{"pursuit","watch"}){
-            routes=ticks=rotations=errors=0;
+            routes=ticks=rotations=errors=CheckUnitFocus.samples=0;
             var file=Path.of(args[0],name+"-"+Version.buildString()+".bin");
             try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))){
                 while(in.available()>0)trace(in);
             }
             if(errors>0)throw new AssertionError(errors+" routes differ out of "+routes);
-            System.out.println("OK "+name+" build="+Version.buildString()+" routes="+routes+" ticks="+ticks+" rotations="+rotations);
+            System.out.println("OK "+name+" build="+Version.buildString()+" routes="+routes+" ticks="+ticks+" rotations="+rotations+" sync="+CheckUnitFocus.samples);
+        }
+        if (args.length == 1) {
+            CheckReacquire.run(args[0]);
+            CheckCommandBoost.compare(Path.of(args[0]));
         }
     }
 }

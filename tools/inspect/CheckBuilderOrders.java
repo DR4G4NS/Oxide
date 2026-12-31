@@ -44,7 +44,7 @@ public final class CheckBuilderOrders {
         check(in,"left",b==null?0:((int[])left.get(b))[0]);
         return stock;
     }
-    static void run(DataInputStream in,int kind,int mode)throws Exception{
+    static CoreBuild arena(int mode){
         Vars.state=new GameState();
         Vars.state.rules.unitCap=1000;
         Vars.state.rules.waves=false;
@@ -63,6 +63,10 @@ public final class CheckBuilderOrders {
         Vars.indexer.addIndex(start);
         Vars.state.teams.registerCore(core);
         core.items.set(Items.copper,mode==2?5:500);
+        return core;
+    }
+    static void run(DataInputStream in,int kind,int mode)throws Exception{
+        var core = arena(mode);
         var u=Vars.content.unit(kind).create(Team.sharded);
         u.set(480f,445f);
         u.rotation=137f;
@@ -129,6 +133,7 @@ public final class CheckBuilderOrders {
             if(in.read()!=-1)throw new AssertionError("trailing builder data");
         }
         if(errors>0)throw new AssertionError("builder routes with errors "+errors);
+        CheckWorkerLift.compare(Path.of(args[0]), "builder");
         System.out.println("OK builder orders build="+Version.buildString()+" ticks="+ticks+" finishes="+finishes+" copper="+payments);
     }
 }

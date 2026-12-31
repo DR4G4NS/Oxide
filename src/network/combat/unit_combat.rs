@@ -1,4 +1,9 @@
-//! Unit combat: collision, weapon volleys/fire, effective stats.
+//! Unit collision, terrain, effective stats and missile controllers.
+
+#[cfg(test)]
+mod legacy;
+#[cfg(test)]
+pub(crate) use legacy::*;
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
@@ -14,16 +19,20 @@ use crate::network::units::*;
 use crate::network::world::*;
 use dashmap::DashMap;
 
-use crate::network::buildings::construction::dynamic_at;
+use crate::network::buildings::construction::collision_block;
 use crate::network::buildings::snapshot::dynamic_tile_health;
 use crate::network::combat::enemy::{base_building_at, navigation_index};
 use crate::network::units::unit_orders::unit_build_speed;
 
 pub(crate) fn unit_collision_layer(unit: &EnemyUnit) -> u8 {
-    let movement = crate::game::content::unit_movement(unit.unit_type);
+    collision_layer_at(unit.unit_type, unit.elevation)
+}
+
+pub(crate) fn collision_layer_at(kind: i16, elevation: f32) -> u8 {
+    let movement = crate::game::content::unit_movement(kind);
     if movement.allow_leg_step && movement.leg_physics_layer {
         1
-    } else if !unit_is_grounded(unit.elevation) {
+    } else if !unit_is_grounded(elevation) {
         2
     } else {
         0
@@ -36,12 +45,15 @@ pub(crate) fn collision_position_passable(
     x: f32,
     y: f32,
 ) -> bool {
+    passable_at(world, unit.unit_type, unit.elevation, x, y)
+}
+
+pub(crate) fn passable_at(world: &DynamicWorld, kind: i16, elevation: f32, x: f32, y: f32) -> bool {
     use crate::game::content::{block_navigation, building_check_solid, unit_movement};
     use crate::network::combat::enemy::{tile_is_leg_solid, world_to_tile};
-    let movement = unit_movement(unit.unit_type);
-    if (unit.elevation >= 0.09 && !movement.allow_leg_step)
-        || crate::game::unit_types::unit_stats(unit.unit_type)
-            .is_some_and(|stats| !stats.ground_solidity)
+    let movement = unit_movement(kind);
+    if (elevation >= 0.09 && !movement.allow_leg_step)
+        || crate::game::unit_types::unit_stats(kind).is_some_and(|stats| !stats.ground_solidity)
     {
         return true;
     }
@@ -51,10 +63,13 @@ pub(crate) fn collision_position_passable(
     };
     let position = (tile_x << 16) | (tile_y as u16 as i32);
     let floor_id = crate::network::combat::floor_at_tile(world, tile_x, tile_y);
-    let (block, open) = dynamic_at(world, position)
-        .map(|tile| (tile.block, tile.door_open))
-        .or_else(|| base_building_at(world, position).map(|building| (building.block, false)))
-        .unwrap_or_else(|| (world.base_blocks.get(index).copied().unwrap_or(0), false));
+    let (block, solid) = collision_block(world, position).unwrap_or_else(|| {
+        let block = base_building_at(world, position).map_or_else(
+            || world.base_blocks.get(index).copied().unwrap_or(0),
+            |building| building.block,
+        );
+        (block, building_check_solid(block, false))
+    });
     if movement.allow_leg_step {
         return !tile_is_leg_solid(
             block,
@@ -63,7 +78,7 @@ pub(crate) fn collision_position_passable(
         );
     }
     let floor = block_navigation(floor_id);
-    !floor.solid && !building_check_solid(block, open) && (!movement.naval || floor.liquid)
+    !floor.solid && !solid && (!movement.naval || floor.liquid)
 }
 
 /// Navigation fields only depend on solid building occupancy/health. Belts,
@@ -72,492 +87,6 @@ pub(crate) fn collision_position_passable(
 pub(crate) fn invalidate_navigation_for_block(world: &DynamicWorld, block: i16) {
     if crate::game::content::block_navigation(block).solid || matches!(block, 228 | 229 | 239) {
         world.navigation_revision.fetch_add(1, Ordering::Relaxed);
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum AlliedWeaponFire {
-    Projectile(EnemyProjectileVolley),
-}
-
-pub(crate) fn generic_unit_weapon_volley(
-    unit: &EnemyUnit,
-    weapon: crate::game::content::UnitWeapon,
-) -> EnemyProjectileVolley {
-    // Keep the richer hand-audited definitions (homing, inaccuracy and
-    // special pierce caps) whenever this is the unit's primary mount. The
-    // generated TSV supplies every remaining side mount and every Erekir
-    // weapon, which used to fall through to invisible instant damage.
-    if let Some(primary) = enemy_projectile_volley(unit.unit_type) {
-        if primary.bullet_id == weapon.bullet_id {
-            return primary;
-        }
-    }
-
-    let (direct_damage, splash_damage, splash_radius) = match weapon.bullet_id {
-        // Spawn-unit launchers have no terminal splash of their own. Direct
-        // carriers spawn at fire; Quell103 delegates to its104 fragment later.
-        // Damage belongs to the spawned missile's own death weapon.
-        92 | 103 | 106 => (weapon.damage, 0.0, 0.0),
-        _ => (
-            weapon.damage,
-            weapon.splash_damage,
-            weapon.splash_radius.max(0.0),
-        ),
-    };
-    // A speed-zero entry is a beam/rail/bomb whose range is encoded in its
-    // BulletType rather than in this export. Giving the server-side flight a
-    // derived speed preserves the official lifetime and reaches exactly the
-    // unit's authoritative attack range; CreateBullet still uses the
-    // client's registered BulletType and velocityScale=1.
-    let speed = if weapon.speed <= 0.0 {
-        unit.attack_range / weapon.lifetime.max(1.0)
-    } else {
-        weapon.speed
-    };
-    EnemyProjectileVolley {
-        bullet_id: weapon.bullet_id,
-        shots: weapon.shots,
-        mirrored_mounts: if weapon.mirror { 2 } else { 1 },
-        mount_offset: weapon.mount_x,
-        direct_damage,
-        splash_damage,
-        splash_radius,
-        speed,
-        lifetime: weapon.lifetime.max(1.0),
-        inaccuracy: 0.0,
-        velocity_random: 0.0,
-        homing_range: 0.0,
-        homing_power: 0.0,
-        homing_delay: -1.0,
-
-        collides_air: true,
-        collides_ground: true,
-        heals: false,
-        status_effect: weapon.status_effect,
-        status_duration: weapon.status_duration,
-        pierce_units: if weapon.pierce_units { u8::MAX } else { 0 },
-        pierce_buildings: if weapon.pierce_buildings { u8::MAX } else { 0 },
-    }
-}
-
-pub(crate) fn unit_weapon_timer(unit: &EnemyUnit, index: usize) -> f32 {
-    match index {
-        0 => unit.attack_reload,
-        1 => unit.secondary_attack_reload,
-        2 => unit.tertiary_attack_reload,
-        _ => unit.quaternary_attack_reload,
-    }
-}
-
-pub(crate) fn set_unit_weapon_timer(unit: &mut EnemyUnit, index: usize, value: f32) {
-    match index {
-        0 => unit.attack_reload = value,
-        1 => unit.secondary_attack_reload = value,
-        2 => unit.tertiary_attack_reload = value,
-        _ => unit.quaternary_attack_reload = value,
-    }
-}
-
-/// Vanilla WeaponsComp counts down and stays at 0 (ready). Counting up, that
-/// is a cap at `reload`. Extra idle time must not dump as simultaneous shots
-/// (ASTRA E06).
-pub(crate) fn accumulate_weapon_timer(timer: f32, delta: f32, reload: f32) -> f32 {
-    let reload = reload.max(0.0001);
-    (timer + delta.max(0.0)).min(reload)
-}
-
-pub(crate) fn take_weapon_shot(timer: &mut f32, reload: f32) -> bool {
-    let reload = reload.max(0.0001);
-    if *timer >= reload {
-        *timer = 0.0;
-        true
-    } else {
-        false
-    }
-}
-
-/// Advance every mount's reload without firing, capped at each weapon's period.
-pub(crate) fn accumulate_unit_weapon_timers(unit: &mut EnemyUnit, delta_ticks: f32) {
-    accumulate_idle_weapon_timers(unit, delta_ticks);
-}
-
-pub(crate) fn accumulate_wave_weapon_timers(unit: &mut EnemyUnit, delta_ticks: f32) {
-    accumulate_idle_weapon_timers(unit, delta_ticks);
-}
-
-fn accumulate_idle_weapon_timers(unit: &mut EnemyUnit, delta_ticks: f32) {
-    let delta = effective_unit_reload_delta(unit, delta_ticks);
-    if unit.unit_type == 34 {
-        collect_navanax_emp_mounts(unit, delta, false);
-    }
-    let weapons = crate::game::content::unit_weapons(unit.unit_type);
-    if weapons.is_empty() {
-        unit.attack_reload =
-            accumulate_weapon_timer(unit.attack_reload, delta, unit.attack_reload_time);
-        return;
-    }
-    for (index, weapon) in weapons.iter().copied().take(4).enumerate() {
-        let reload = (weapon.reload * if weapon.mirror { 2.0 } else { 1.0 }).max(0.0001);
-        let timer = accumulate_weapon_timer(unit_weapon_timer(unit, index), delta, reload);
-        set_unit_weapon_timer(unit, index, timer);
-    }
-}
-
-pub(crate) fn drain_weapon_timer(
-    timer: &mut f32,
-    reload: f32,
-    fire: AlliedWeaponFire,
-    out: &mut Vec<AlliedWeaponFire>,
-) {
-    drain_weapon_timer_n(timer, reload, fire, out, usize::MAX);
-}
-
-fn drain_weapon_timer_n(
-    timer: &mut f32,
-    reload: f32,
-    fire: AlliedWeaponFire,
-    out: &mut Vec<AlliedWeaponFire>,
-    max_bursts: usize,
-) {
-    let reload = reload.max(0.0001);
-    if max_bursts == 1 {
-        // Runtime updates fire at most once and discard overshoot, as a
-        // countdown reset to reload would. Idle credit is never a backlog.
-        *timer = timer.min(reload);
-    }
-    let mut bursts = 0;
-    while *timer >= reload && bursts < max_bursts {
-        *timer -= reload;
-        out.push(fire);
-        bursts += 1;
-    }
-}
-
-pub(crate) fn collect_allied_weapon_fire(
-    unit: &mut EnemyUnit,
-    delta_ticks: f32,
-    target_distance: f32,
-) -> Option<Vec<AlliedWeaponFire>> {
-    collect_allied_weapon_fire_n(unit, delta_ticks, target_distance, usize::MAX)
-}
-
-/// One burst per mount: the 60 Hz server tick. Large `delta_ticks` must not
-/// dump idle overcharge as simultaneous volleys (ASTRA E06 / factory fire).
-pub(crate) fn collect_allied_weapon_fire_tick(
-    unit: &mut EnemyUnit,
-    delta_ticks: f32,
-    target_distance: f32,
-) -> Option<Vec<AlliedWeaponFire>> {
-    collect_allied_weapon_fire_n(unit, delta_ticks, target_distance, 1)
-}
-
-fn collect_allied_weapon_fire_n(
-    unit: &mut EnemyUnit,
-    delta_ticks: f32,
-    _target_distance: f32,
-    max_bursts: usize,
-) -> Option<Vec<AlliedWeaponFire>> {
-    let damage_multiplier = effective_unit_damage_multiplier(unit);
-    let can_shoot = unit_can_shoot(unit);
-    let delta_ticks = effective_unit_reload_delta(unit, delta_ticks);
-    let mut fire = Vec::new();
-    match unit.unit_type {
-        18 => {
-            unit.attack_reload += delta_ticks;
-            unit.secondary_attack_reload += delta_ticks;
-            unit.tertiary_attack_reload += delta_ticks;
-            drain_weapon_timer_n(
-                &mut unit.attack_reload,
-                40.0,
-                AlliedWeaponFire::Projectile(ANTUMBRA_MISSILE),
-                &mut fire,
-                max_bursts,
-            );
-            drain_weapon_timer_n(
-                &mut unit.secondary_attack_reload,
-                70.0,
-                AlliedWeaponFire::Projectile(ANTUMBRA_MISSILE),
-                &mut fire,
-                max_bursts,
-            );
-            drain_weapon_timer_n(
-                &mut unit.tertiary_attack_reload,
-                24.0,
-                AlliedWeaponFire::Projectile(ANTUMBRA_CANNON),
-                &mut fire,
-                max_bursts,
-            );
-        }
-        3 => {
-            unit.attack_reload += delta_ticks;
-            unit.secondary_attack_reload += delta_ticks;
-            unit.tertiary_attack_reload += delta_ticks;
-            drain_weapon_timer_n(
-                &mut unit.attack_reload,
-                90.0,
-                AlliedWeaponFire::Projectile(SCEPTER_BOLT),
-                &mut fire,
-                max_bursts,
-            );
-            drain_weapon_timer_n(
-                &mut unit.secondary_attack_reload,
-                24.0,
-                AlliedWeaponFire::Projectile(SCEPTER_MOUNT),
-                &mut fire,
-                max_bursts,
-            );
-            drain_weapon_timer_n(
-                &mut unit.tertiary_attack_reload,
-                30.0,
-                AlliedWeaponFire::Projectile(SCEPTER_MOUNT),
-                &mut fire,
-                max_bursts,
-            );
-        }
-        13 => {
-            unit.attack_reload += delta_ticks;
-            unit.secondary_attack_reload += delta_ticks;
-            unit.tertiary_attack_reload += delta_ticks;
-            unit.quaternary_attack_reload += delta_ticks;
-            drain_weapon_timer_n(
-                &mut unit.attack_reload,
-                90.0,
-                AlliedWeaponFire::Projectile(ARKYID_ARTILLERY),
-                &mut fire,
-                max_bursts,
-            );
-            drain_weapon_timer_n(
-                &mut unit.secondary_attack_reload,
-                18.0,
-                AlliedWeaponFire::Projectile(volley_with_mount_offset(ARKYID_SAP, 4.0)),
-                &mut fire,
-                max_bursts,
-            );
-            drain_weapon_timer_n(
-                &mut unit.tertiary_attack_reload,
-                28.0,
-                AlliedWeaponFire::Projectile(volley_with_mount_offset(ARKYID_SAP, 9.0)),
-                &mut fire,
-                max_bursts,
-            );
-            drain_weapon_timer_n(
-                &mut unit.quaternary_attack_reload,
-                44.0,
-                AlliedWeaponFire::Projectile(volley_with_mount_offset(ARKYID_SAP, 14.0)),
-                &mut fire,
-                max_bursts,
-            );
-        }
-        19 => {
-            unit.attack_reload += delta_ticks;
-            unit.secondary_attack_reload += delta_ticks;
-            unit.tertiary_attack_reload += delta_ticks;
-            drain_weapon_timer_n(
-                &mut unit.attack_reload,
-                90.0,
-                AlliedWeaponFire::Projectile(ECLIPSE_LASER),
-                &mut fire,
-                max_bursts,
-            );
-            drain_weapon_timer_n(
-                &mut unit.secondary_attack_reload,
-                18.0,
-                AlliedWeaponFire::Projectile(volley_with_mount_offset(ECLIPSE_FLAK, 11.0)),
-                &mut fire,
-                max_bursts,
-            );
-            drain_weapon_timer_n(
-                &mut unit.tertiary_attack_reload,
-                24.0,
-                AlliedWeaponFire::Projectile(volley_with_mount_offset(ECLIPSE_FLAK, 20.0)),
-                &mut fire,
-                max_bursts,
-            );
-        }
-        12 | 14 | 22 | 25..=28 => {
-            let ((primary_reload, primary), (secondary_reload, secondary)) =
-                naval_weapon_volleys(unit.unit_type).unwrap();
-            unit.attack_reload += delta_ticks;
-            unit.secondary_attack_reload += delta_ticks;
-            drain_weapon_timer_n(
-                &mut unit.attack_reload,
-                primary_reload,
-                AlliedWeaponFire::Projectile(primary),
-                &mut fire,
-                max_bursts,
-            );
-            drain_weapon_timer_n(
-                &mut unit.secondary_attack_reload,
-                secondary_reload,
-                AlliedWeaponFire::Projectile(secondary),
-                &mut fire,
-                max_bursts,
-            );
-        }
-        8 => {
-            unit.attack_reload += delta_ticks;
-            drain_weapon_timer_n(
-                &mut unit.attack_reload,
-                155.0,
-                AlliedWeaponFire::Projectile(VELA_BEAM),
-                &mut fire,
-                max_bursts,
-            );
-        }
-        30 => {
-            unit.attack_reload += delta_ticks;
-            drain_weapon_timer_n(
-                &mut unit.attack_reload,
-                44.0,
-                AlliedWeaponFire::Projectile(RETUSA_BOLT),
-                &mut fire,
-                max_bursts,
-            );
-            let previous = unit.tertiary_attack_reload.max(0.0);
-            let current = previous + delta_ticks;
-            unit.tertiary_attack_reload = current;
-            unit.secondary_attack_reload = current % 90.0;
-            for _ in 0..retusa_mine_shots_between(previous, current) {
-                fire.push(AlliedWeaponFire::Projectile(RETUSA_MINE));
-            }
-        }
-        34 => {
-            unit.secondary_attack_reload += delta_ticks;
-            for volley in collect_navanax_emp_mounts(unit, delta_ticks, can_shoot) {
-                fire.push(AlliedWeaponFire::Projectile(volley));
-            }
-        }
-        _ => {
-            let weapons = crate::game::content::unit_weapons(unit.unit_type);
-            if weapons.is_empty() {
-                return None;
-            }
-            // The official controllable set has at most four independent
-            // reload groups. Navanax's four synchronized plasma lasers are
-            // handled above as one group.
-            debug_assert!(weapons.len() <= 4);
-            for (index, weapon) in weapons.iter().copied().take(4).enumerate() {
-                let volley = generic_unit_weapon_volley(unit, weapon);
-                // The TSV is pre-init. UnitType.init doubles each mirrored
-                // mount's reload; our volley represents the pair together.
-                let reload = (weapon.reload * if weapon.mirror { 2.0 } else { 1.0 }).max(0.0001);
-                let mut timer = unit_weapon_timer(unit, index) + delta_ticks.max(0.0);
-                if max_bursts == 1 {
-                    timer = timer.min(reload);
-                }
-                let mut bursts = 0;
-                while timer >= reload && bursts < max_bursts {
-                    timer -= reload;
-                    fire.push(AlliedWeaponFire::Projectile(volley));
-                    bursts += 1;
-                }
-                set_unit_weapon_timer(unit, index, timer);
-            }
-        }
-    }
-    for shot in &mut fire {
-        let AlliedWeaponFire::Projectile(volley) = shot;
-        *volley = scaled_projectile_volley(*volley, damage_multiplier);
-    }
-    if !can_shoot {
-        fire.clear();
-    }
-    Some(fire)
-}
-
-/// Player-triggered subset of a unit's mounts. Autonomous repair beams,
-/// point-defense and Navanax's four auto-target plasma lasers keep running in
-/// their dedicated simulations and must not be redirected by the mouse.
-pub(crate) fn collect_manual_weapon_fire(
-    unit: &mut EnemyUnit,
-    delta_ticks: f32,
-    target_distance: f32,
-) -> Option<Vec<AlliedWeaponFire>> {
-    if unit.unit_type != 34 {
-        return collect_allied_weapon_fire_tick(unit, delta_ticks, target_distance);
-    }
-    let mut fire = Vec::new();
-    let multiplier = effective_unit_damage_multiplier(unit);
-    let delta = effective_unit_reload_delta(unit, delta_ticks);
-    let can_shoot = unit_can_shoot(unit);
-    for volley in collect_navanax_emp_mounts(unit, delta, can_shoot) {
-        fire.push(AlliedWeaponFire::Projectile(scaled_projectile_volley(
-            volley, multiplier,
-        )));
-    }
-    Some(fire)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_allied_weapon_fire(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    fires: &[AlliedWeaponFire],
-    shooter_id: i32,
-    target_id: i32,
-    target_position: Option<i32>,
-    source_x: f32,
-    source_y: f32,
-    target_x: f32,
-    target_y: f32,
-) {
-    spawn_weapon_fire_for_team(
-        world,
-        out,
-        fires,
-        shooter_id,
-        target_id,
-        target_position,
-        source_x,
-        source_y,
-        target_x,
-        target_y,
-        1,
-    );
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_weapon_fire_for_team(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    fires: &[AlliedWeaponFire],
-    shooter_id: i32,
-    target_id: i32,
-    target_position: Option<i32>,
-    source_x: f32,
-    source_y: f32,
-    target_x: f32,
-    target_y: f32,
-    team: u8,
-) {
-    for fire in fires {
-        match fire {
-            AlliedWeaponFire::Projectile(volley) => {
-                // Vanilla Weapon.mirror: every mount (the flipped copy has its
-                // local muzzle x negated) fires the full shot pattern.
-                for mount in 0..crate::network::combat::volley_mount_count(*volley) {
-                    let lateral = crate::network::combat::volley_mount_lateral(*volley, mount);
-                    for volley_shot in 0..volley.shots {
-                        spawn_unit_projectile_for_team(
-                            world,
-                            out,
-                            shooter_id,
-                            target_id,
-                            target_position,
-                            *volley,
-                            source_x,
-                            source_y,
-                            target_x,
-                            target_y,
-                            lateral,
-                            volley_shot,
-                            team,
-                        );
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -643,15 +172,6 @@ pub(crate) fn effective_unit_damage_multiplier(unit: &EnemyUnit) -> f32 {
     crate::network::units::StatusContainer::status_aggregate(unit).damage
 }
 
-pub(crate) fn scaled_projectile_volley(
-    mut volley: EnemyProjectileVolley,
-    multiplier: f32,
-) -> EnemyProjectileVolley {
-    volley.direct_damage *= multiplier;
-    volley.splash_damage *= multiplier;
-    volley
-}
-
 pub(crate) fn effective_unit_speed(unit: &EnemyUnit) -> f32 {
     effective_unit_speed_on_floor(unit, None)
 }
@@ -670,7 +190,7 @@ pub(crate) fn player_strafe(unit_type: i16, rotation: f32, velocity: (f32, f32))
 }
 
 pub(crate) fn player_speed(world: &DynamicWorld, unit: &EnemyUnit) -> f32 {
-    let floor = floor_id_under_unit(world, unit.x, unit.y);
+    let floor = terrain::movement_floor(world, unit.x, unit.y);
     let speed = speed_on_floor(unit, Some(floor), true);
     speed * ground_slowdown(world, unit)
 }
@@ -725,7 +245,7 @@ pub(crate) fn terrain_speed(world: &DynamicWorld, unit: &EnemyUnit) -> f32 {
     let floor = if unit.elevation >= 0.09 {
         0
     } else {
-        floor_id_under_unit(world, unit.x, unit.y)
+        terrain::movement_floor(world, unit.x, unit.y)
     };
     effective_unit_speed_on_floor(unit, Some(floor)) * ground_slowdown(world, unit)
 }
@@ -747,7 +267,7 @@ fn ground_slowdown(world: &DynamicWorld, unit: &EnemyUnit) -> f32 {
 
 pub(crate) fn terrain_drag(world: &DynamicWorld, unit: &EnemyUnit) -> f32 {
     let floor_drag = if unit_is_grounded(unit.elevation) {
-        crate::game::content::floor_drag_multiplier(floor_id_under_unit(world, unit.x, unit.y))
+        crate::game::content::floor_drag_multiplier(terrain::movement_floor(world, unit.x, unit.y))
     } else {
         1.0
     };
@@ -780,37 +300,6 @@ pub(crate) fn unit_hit_size(unit_type: i16) -> f32 {
     }
 }
 
-/// Initialized 160.5 EMP mounts: two independent 130-tick reloads. Preserve
-/// sequential half-reload side flips (the old side gates the current shot).
-/// Oracle Weapon.update trace: 1/0, 66/1, 132/0, 197/1, 263/0.
-pub(crate) fn collect_navanax_emp_mounts(
-    unit: &mut EnemyUnit,
-    delta: f32,
-    shooting: bool,
-) -> Vec<EnemyProjectileVolley> {
-    let mut shots = Vec::new();
-    for index in 0..2 {
-        let previous = unit.navanax_emp_reload[index];
-        unit.navanax_emp_reload[index] = (previous - delta.max(0.0)).max(0.0);
-        let side = unit.navanax_emp_side[index];
-        let flipped = index == 1;
-        if side == flipped && unit.navanax_emp_reload[index] <= 65.0 && previous > 65.0 {
-            unit.navanax_emp_side[0] = !unit.navanax_emp_side[0];
-            unit.navanax_emp_side[1] = !unit.navanax_emp_side[1];
-        }
-        if shooting && side == flipped && unit.navanax_emp_reload[index] <= 0.0001 {
-            unit.navanax_emp_reload[index] = 130.0;
-            let mut volley = enemy_projectile_volley(34).unwrap();
-            volley.mirrored_mounts = 1;
-            if flipped {
-                volley.mount_offset = -volley.mount_offset;
-            }
-            shots.push(volley);
-        }
-    }
-    shots
-}
-
 /// MissileAI has a forward-flight controller, not GroundAI/CommandAI pursuit.
 /// Velocity integration precedes steering; owner loss leaves the last heading.
 pub(crate) fn simulate_missile_units(
@@ -822,7 +311,7 @@ pub(crate) fn simulate_missile_units(
     // Simultaneous detonations share the random generator. Observe group
     // order and re-read each live body after earlier impacts.
     for id in world.active_unit_ids() {
-        let Some(mut missile) = world
+        let Some(missile) = world
             .enemies
             .get(&id)
             .filter(|u| u.entity_class == 39)
@@ -831,119 +320,120 @@ pub(crate) fn simulate_missile_units(
             continue;
         };
         changed = true;
-        let Some(spec) = crate::game::unit_types::unit_missile_spec(missile.unit_type) else {
-            continue;
-        };
-        let aim = if let Some(owner) = missile.missile_shooter {
-            world
-                .enemies
-                .get(&owner)
-                .filter(|u| u.health > 0.0)
-                .map(|u| u.clone())
-                .and_then(|u| current_unit_weapon_aim(world, &u))
-        } else if let Some(position) = missile.missile_source_position {
-            let alive = world.tiles.get(&position).is_some_and(|t| {
-                t.block != 0
-                    && t.health > 0.0
-                    && Some(t.generation) == missile.missile_source_generation
-            }) || (missile.missile_source_generation == Some(u64::MAX)
-                && world
-                    .base_buildings
-                    .get(&position)
-                    .is_some_and(|b| b.health > 0.0));
-            alive
-                .then(|| world.weapon_aims.get(&(true, position)).map(|a| *a))
-                .flatten()
-        } else {
-            None
-        };
-        let unit_type = missile.unit_type;
-        crate::network::units::integrate_unit_velocity_drag(
-            &mut missile,
-            unit_type,
-            delta,
-            world.wave_rules.read().drag_multiplier,
-        );
-        // MissileAI inherits the flight visuals step. Wobble changes the
-        // actual impact position, and prefRotation follows the dragged velocity.
-        crate::network::units::steering::visuals(world, &mut missile, None, delta);
-        let elapsed = (spec.lifetime - missile.missile_time).max(0.0);
-        if elapsed >= spec.homing_delay {
-            if let Some((x, y)) = aim {
-                let desired = crate::game::arc_angle(x - missile.x, y - missile.y);
-                crate::network::units::steering::look(&mut missile, desired, delta);
-            }
-        }
-        let acceleration = if spec.acceleration_time > 0.0 {
-            (elapsed / spec.acceleration_time).min(1.0).powi(2)
-        } else {
-            1.0
-        };
-        let speed = effective_unit_speed(&missile) * acceleration;
-        let radians = missile.rotation.to_radians();
-        crate::network::units::logic_move_at(
-            &mut missile,
-            crate::game::arc_cos(radians) * speed,
-            crate::game::arc_sin(radians) * speed,
-            delta,
-        );
-        let position = ((super::world_to_tile(missile.x)) << 16)
-            | (super::world_to_tile(missile.y) as u16 as i32);
-        let aimed_position = aim
-            .map(|(x, y)| (super::world_to_tile(x) << 16) | (super::world_to_tile(y) as u16 as i32))
-            .map(|p| dynamic_at(world, p).map(|b| b.position).unwrap_or(p));
-        let hittable = |block, team, center| {
-            spec.target_ground
-                && team != missile.team
-                && (!crate::game::content::block_under_bullets(block)
-                    || aimed_position == Some(center))
-        };
-        missile.missile_retarget -= delta;
-        if missile.missile_retarget <= 0.0 {
-            missile.missile_target =
-                missile_proximity_target(world, &missile, spec, aimed_position);
-            missile.missile_retarget = 4.0;
-        }
-        let proximity = missile
-            .missile_target
-            .and_then(|target| {
-                let size = match target {
-                    ProjectileHit::Unit(id) => world.enemies.get(&id).map(|u| u.hit_size()),
-                    ProjectileHit::Player(id) => world.players.get(&id).map(|p| {
-                        crate::game::content::unit_movement(
-                            crate::network::combat::avatar::core_ship_type(world, &p),
-                        )
-                        .hit_size
-                    }),
-                    ProjectileHit::Building(p) | ProjectileHit::Core(_, p) => dynamic_at(world, p)
-                        .map(|b| f32::from(crate::game::content::block_size(b.block)) * 8.0)
-                        .or_else(|| {
-                            super::base_building_at(world, p)
-                                .map(|b| f32::from(crate::game::content::block_size(b.block)) * 8.0)
-                        }),
-                }
-                .unwrap_or(0.0);
-                weapon_target_position(world, target, missile.team).map(|(x, y)| {
-                    (x - missile.x).hypot(y - missile.y) <= spec.weapon_range + size / 2.0
-                })
-            })
-            .unwrap_or(false)
-            && unit_can_shoot(&missile);
-        let contact = dynamic_at(world, position)
-            .is_some_and(|b| b.block != 0 && hittable(b.block, b.team, b.position))
-            || super::base_building_at(world, position)
-                .is_some_and(|b| hittable(b.block, b.team, b.position));
-        // TimedKill runs last. Include the final displacement in the
-        // explosion and expose the pre-update age to homing and acceleration.
-        missile.missile_time -= delta.max(0.);
-        let expired = missile.missile_time <= 0.;
-        let id = missile.id;
-        world.enemies.insert(id, missile);
-        if expired || contact || proximity {
-            super::kill_enemy(world, out, id);
-        }
+        missile_turn(world, out, delta, missile);
     }
     changed
+}
+
+pub(crate) fn missile_turn(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    delta: f32,
+    mut missile: EnemyUnit,
+) {
+    let Some(spec) = crate::game::unit_types::unit_missile_spec(missile.unit_type) else {
+        return;
+    };
+    let intent = super::guidance::intent(world, &missile);
+    let unit_type = missile.unit_type;
+    crate::network::units::integrate_unit_velocity_drag(
+        &mut missile,
+        unit_type,
+        delta,
+        world.wave_rules.read().drag_multiplier,
+    );
+    // MissileAI inherits the flight visuals step. Wobble changes the
+    // actual impact position, and prefRotation follows the dragged velocity.
+    crate::network::units::steering::visuals(world, &mut missile, None, delta);
+    let mut clock = missile.timed_kill();
+    let elapsed = clock.age;
+    if elapsed >= spec.homing_delay {
+        if let Some(MissileIntent {
+            aim: (x, y),
+            alive: true,
+        }) = intent
+        {
+            let desired = crate::game::arc_angle(x - missile.x, y - missile.y);
+            crate::network::units::steering::look(&mut missile, desired, delta);
+        }
+    }
+    let acceleration = if spec.acceleration_time > 0.0 {
+        (elapsed / spec.acceleration_time).min(1.0).powi(2)
+    } else {
+        1.0
+    };
+    let speed = effective_unit_speed(&missile) * acceleration;
+    let radians = missile.rotation.to_radians();
+    crate::network::units::logic_move_at(
+        &mut missile,
+        crate::game::arc_cos(radians) * speed,
+        crate::game::arc_sin(radians) * speed,
+        delta,
+    );
+    let position =
+        ((super::world_to_tile(missile.x)) << 16) | (super::world_to_tile(missile.y) as u16 as i32);
+    // Aiming at a belt makes it eligible at acquisition. Passing
+    // over it between scans only detonates if it is the current lock.
+    // MissileAI samples Arc time, which can round in either direction,
+    // and begins with a ready interval. Import old checkpoint countdowns
+    // relative to the previous turn.
+    let now = *world.game_state.simulation_time.read();
+    let scan = clock
+        .scan_time
+        .get_or_insert(if missile.missile_retarget > 0. {
+            (now - delta) - (4. - missile.missile_retarget)
+        } else {
+            now - 5.
+        });
+    if super::aim::command::support::due(scan, now, 4.) {
+        let aimed = intent.and_then(|i| {
+            let (x, y) = i.aim;
+            let key = (super::world_to_tile(x) << 16) | (super::world_to_tile(y) as u16 as i32);
+            super::targeting::at_tile(world, key).map(|s| s.pos)
+        });
+        missile.missile_target = missile_proximity_target(world, &missile, spec, aimed)
+            .map(|hit| super::targeting::lock_on(world, hit));
+    }
+    let target = missile
+        .missile_target
+        .and_then(|lock| super::targeting::attack_lock(world, missile.team, lock));
+    if target.is_none()
+        && missile
+            .missile_target
+            .take()
+            .is_some_and(|lock| !super::targeting::lock_present(world, lock))
+    {
+        // Resetting the interval with -1 puts its origin one tick ahead.
+        // A subsequent sub-tick step observes a clock rewind.
+        *scan = now + 1.;
+    }
+    missile.missile_retarget = (4. - (now - *scan)).max(0.);
+    let proximity = unit_can_shoot(&missile)
+        && target.is_some_and(|t| {
+            crate::game::within(
+                missile.x,
+                missile.y,
+                t.point.0,
+                t.point.1,
+                spec.weapon_range + t.radius,
+            )
+        });
+    let contact = spec.target_ground
+        && super::targeting::at_tile(world, position).is_some_and(|building| {
+            building.team != missile.team
+                && (!crate::game::content::block_under_bullets(building.block)
+                    || missile
+                        .missile_target
+                        .is_some_and(|lock| lock.hit == building.id()))
+        });
+    // TimedKill runs last. Include the final displacement in the
+    // explosion and expose the pre-update age to homing and acceleration.
+    let expired = clock.advance(&mut missile, delta);
+    let id = missile.id;
+    world.enemies.insert(id, missile);
+    if expired || contact || proximity {
+        super::kill_enemy(world, out, id);
+    }
 }
 
 pub(crate) fn missile_proximity_target(
@@ -952,103 +442,40 @@ pub(crate) fn missile_proximity_target(
     spec: crate::game::unit_types::MissileSpec,
     aimed: Option<i32>,
 ) -> Option<ProjectileHit> {
-    let mut candidates = Vec::new();
-    for unit in world.enemies.iter() {
-        let movement = crate::game::content::unit_movement(unit.unit_type);
-        if unit.team == 0
-            || unit.team == missile.team
-            || unit.health <= 0.0
-            || unit.entity_class == 39
-            || !super::avatar::targetable(unit.unit_type, !unit.payloads.is_empty())
-            || !unit_check_target(unit.elevation, spec.target_air, spec.target_ground)
-        {
-            continue;
-        }
-        let dx = unit.x - missile.x;
-        let dy = unit.y - missile.y;
-        // Strict UnitTree rectangle overlap precedes the adjusted circle test.
-        let broadphase = spec.target_range + movement.hit_size / 2.0;
-        if dx.abs() >= broadphase || dy.abs() >= broadphase {
-            continue;
-        }
-        let distance = dx.powi(2) + dy.powi(2) - movement.hit_size.powi(2);
-        if distance < spec.target_range.powi(2) {
-            candidates.push((
-                crate::game::unit_types::unit_target_priority(unit.unit_type),
-                distance,
-                ProjectileHit::Unit(unit.id),
-            ));
-        }
-    }
-    if spec.target_air {
-        for player in world.players.iter() {
-            if player.team == 0
-                || player.team == missile.team
-                || player.dead
-                || possessed_unit_id(world, *player.key()).is_some()
+    let range = spec.target_range;
+    let unit = super::targeting::enemy_unit(
+        world,
+        missile.team,
+        spec.target_air,
+        spec.target_ground,
+        |u, _, target| {
+            let dx = target.point.0 - missile.x;
+            let dy = target.point.1 - missile.y;
+            // The unit tree first intersects a square. Only then does
+            // closestEnemy subtract the full hit size squared from the cost.
+            if u.entity_class == 39
+                || dx.abs() >= range + target.radius
+                || dy.abs() >= range + target.radius
             {
-                continue;
+                return None;
             }
-            let unit_type = crate::network::combat::avatar::core_ship_type(world, &player);
-            if !super::avatar::targetable(unit_type, !player.payloads.is_empty()) {
-                continue;
-            }
-            let size = crate::game::content::unit_movement(unit_type).hit_size;
-            let dx = player.x - missile.x;
-            let dy = player.y - missile.y;
-            if dx.abs() >= spec.target_range + size / 2.0
-                || dy.abs() >= spec.target_range + size / 2.0
-            {
-                continue;
-            }
-            let distance = dx.powi(2) + dy.powi(2) - size.powi(2);
-            if distance < spec.target_range.powi(2) {
-                candidates.push((
-                    crate::game::unit_types::unit_target_priority(unit_type),
-                    distance,
-                    ProjectileHit::Player(*player.key()),
-                ));
-            }
-        }
+            let cost = dx * dx + dy * dy - (target.radius * 2.).powi(2);
+            (cost < range * range).then_some(cost)
+        },
+    );
+    if unit.is_some() || !spec.target_ground || missile.team == 0 {
+        return unit;
     }
-    if let Some((_, _, target)) = candidates
-        .into_iter()
-        .max_by(|a, b| a.0.total_cmp(&b.0).then_with(|| b.1.total_cmp(&a.1)))
-    {
-        return Some(target);
-    }
-    if !spec.target_ground {
-        return None;
-    }
-    let mut buildings = Vec::new();
-    let mut candidate = |position, block, team, health| {
-        if team == missile.team
-            || health <= 0.0
-            || block == 0
-            || (crate::game::content::block_under_bullets(block) && aimed != Some(position))
-        {
-            return;
-        }
-        let x = (position >> 16) as i16 as f32 * 8.0;
-        let y = position as i16 as f32 * 8.0;
-        let distance = (x - missile.x).hypot(y - missile.y)
-            - f32::from(crate::game::content::block_size(block)) * 4.0;
-        if distance < spec.target_range {
-            buildings.push((
-                building_target_priority(block),
-                distance,
-                ProjectileHit::Building(position),
-            ));
-        }
-    };
-    for b in world.tiles.iter() {
-        candidate(b.position, b.block, b.team, b.health);
-    }
-    for b in world.base_buildings.iter() {
-        candidate(b.position, b.block, b.team, b.health);
-    }
-    buildings
-        .into_iter()
-        .max_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.total_cmp(&a.1)))
-        .map(|(_, _, t)| t)
+    super::targeting::building_matching(
+        world,
+        missile.team,
+        (missile.x, missile.y),
+        range,
+        false,
+        |building| {
+            !crate::game::content::block_under_bullets(building.block)
+                || aimed == Some(building.pos)
+        },
+    )
+    .map(|building| building.id())
 }

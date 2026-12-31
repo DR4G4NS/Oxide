@@ -81,20 +81,27 @@ public final class CheckUnitEntry {
                 var b=tile.build;
                 for(var type:Vars.content.units()){
                     var u=type.create(Team.sharded);
-                    u.spawnedByCore=type.id>=35 && type.id<=37 || type.id>=58 && type.id<=60;
-                    for(int i=0;i<12;i++){
-                        u.set(in.readFloat(),in.readFloat());
-                        boolean oxide=in.readBoolean();
-                        boolean jar=type.allowedInPayloads && b.canControlSelect(u) && b.acceptPayload(b,new UnitPayload(u));
-                        if(oxide!=jar)throw new AssertionError(block+" "+type+" #"+i+" at "+u.x+","+u.y+" Oxide="+oxide+" JAR="+jar);
-                        if(jar)entered++;
-                        tests++;
+                    boolean coreShip=type.id>=35 && type.id<=37 || type.id>=58 && type.id<=60;
+                    for(int source=0;source<(coreShip?2:1);source++){
+                        u.spawnedByCore=source==1;
+                        for(int i=0;i<12;i++){
+                            u.set(in.readFloat(),in.readFloat());
+                            boolean oxide=in.readBoolean();
+                            boolean jar=type.allowedInPayloads && b.canControlSelect(u) && b.acceptPayload(b,new UnitPayload(u));
+                            if(oxide!=jar)throw new AssertionError(block+" "+type+" #"+i+" core="+u.spawnedByCore+" at "+u.x+","+u.y+" Oxide="+oxide+" JAR="+jar);
+                            if(jar)entered++;
+                            tests++;
+                        }
                     }
                 }
                 tile.setAir();
             }
         }
+        CheckLogicEntry.check(Path.of(args[0]));
         int steps=approaches(Path.of(args[0],"entry-routes.bin"));
+        CheckLogicFreight.check(Path.of(args[0]));
+        CheckCarrierRemoval.check(Path.of(args[0]));
+        CheckPassengerOrders.check(Path.of(args[0]));
         System.out.println("OK unit entry build="+Version.buildString()+" tests="+tests+" entered="+entered+" steps="+steps);
     }
 }

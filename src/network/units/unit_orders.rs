@@ -1,8 +1,6 @@
 //! Unit-orders domain. The listener adapter re-exports these through
 //! crate::network::listener::*.
 
-use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -16,14 +14,11 @@ use crate::network::world::*;
 use dashmap::DashMap;
 
 use crate::network::buildings::construction::dynamic_at;
-use crate::network::combat::enemy::{base_building_at, control_costs, navigation_index};
+use crate::network::combat::enemy::{base_building_at, navigation_index};
 use crate::network::combat::unit_combat::{
     effective_unit_build_speed, invalidate_navigation_for_block,
 };
-use crate::network::units::mining::choose_navigation_step;
-use crate::network::wire::{
-    broadcast_placement_power_configs, encode_block_snapshot, nearest_opposing_unit,
-};
+use crate::network::wire::{broadcast_placement_power_configs, encode_block_snapshot};
 
 pub(crate) mod flow;
 pub(crate) mod waypoint;
@@ -45,9 +40,15 @@ pub(crate) fn control_clear_line(
     from: (f32, f32),
     to: (f32, f32),
     size: f32,
+    start_in_area: bool,
 ) -> bool {
-    let near = (from.0 - to.0).hypot(from.1 - to.1) < 20.0;
-    control_ray(world, terrain, from, to, size, near)
+    let dx = from.0 - to.0;
+    let dy = from.1 - to.1;
+    let near = dx * dx + dy * dy < 20.0 * 20.0;
+    // For the long ray, both endpoints being inside the same rectangle
+    // implies that every visited cell is inside. A short collision sweep
+    // uses the physical terrain even when the unit is outside the area.
+    (near || start_in_area) && control_ray(world, terrain, from, to, size, near)
 }
 
 fn control_ray(
@@ -132,171 +133,6 @@ fn segment_touches_tile(start: (f32, f32), end: (f32, f32), tile: (i32, i32), ra
     true
 }
 
-/// Immediate direct destination or the next waypoint for a commanded unit.
-pub(crate) fn ordered_unit_path(
-    world: &DynamicWorld,
-    unit: &EnemyUnit,
-    target_x: f32,
-    target_y: f32,
-) -> PathfindResult {
-    const IMPASSABLE: u32 = u32::MAX / 4;
-    let flying = unit.elevation >= 0.09;
-    if flying {
-        return PathfindResult {
-            should_move: true,
-            dest_x: target_x,
-            dest_y: target_y,
-            next: None,
-            unreachable: false,
-        };
-    }
-    let class = NavigationClass::for_control(unit.unit_type);
-    let start_x = crate::network::combat::enemy::world_to_tile_in_map(unit.x, world.width);
-    let start_y = crate::network::combat::enemy::world_to_tile_in_map(unit.y, world.height);
-    let goal_x = world_to_tile(target_x);
-    let goal_y = world_to_tile(target_y);
-    let Some(start) = navigation_index(world, start_x, start_y) else {
-        return PathfindResult {
-            should_move: false,
-            dest_x: target_x,
-            dest_y: target_y,
-            next: None,
-            unreachable: true,
-        };
-    };
-    let Some(goal) = navigation_index(world, goal_x, goal_y) else {
-        return PathfindResult {
-            should_move: false,
-            dest_x: target_x,
-            dest_y: target_y,
-            next: None,
-            unreachable: true,
-        };
-    };
-    let grid = control_costs(world, class, unit.team);
-    if start == goal
-        || control_clear_line(
-            world,
-            &grid.terrain,
-            (unit.x, unit.y),
-            (target_x, target_y),
-            unit_hit_size(unit.unit_type),
-        )
-    {
-        return PathfindResult {
-            should_move: true,
-            dest_x: target_x,
-            dest_y: target_y,
-            next: None,
-            unreachable: false,
-        };
-    }
-    // Entering a payload block must reach its footprint, not an isolated
-    // center surrounded by the block's own solid tiles. Only the destination
-    // payload acceptor is traversable for this command. Other obstacles remain.
-    let payload_destination = world
-        .unit_orders
-        .get(&unit.id)
-        .is_some_and(|order| order.command == 5)
-        .then(|| dynamic_at(world, (goal_x << 16) | (goal_y as u16 as i32)))
-        .flatten()
-        .filter(|tile| entry_destination(tile, unit))
-        .map(|tile| {
-            let mut positions = tile.occupied.clone();
-            positions.push(tile.position);
-            positions
-        });
-    let avoids_hazards = crate::game::unit_types::unit_stats(unit.unit_type)
-        .is_some_and(|stats| stats.can_drown)
-        && !grid.dangerous[start];
-    let passable_cost = |index: usize, x: i32, y: i32| {
-        let position = (x << 16) | (y as u16 as i32);
-        if payload_destination
-            .as_ref()
-            .is_some_and(|cells| cells.contains(&position))
-        {
-            return 1;
-        }
-        if index != start
-            && (grid.terrain[index] >= 7000
-                || (class == NavigationClass::Naval && !grid.water[index])
-                || (avoids_hazards && grid.dangerous[index]))
-        {
-            return IMPASSABLE;
-        }
-        grid.terrain[index].min(6999)
-    };
-    // Keep an inaccessible target as the search origin (e.g. an attack on
-    // a wall), but never enter its tile unless the command can pass it.
-    let goal_passable = passable_cost(goal, goal_x, goal_y) < IMPASSABLE;
-
-    let total = (world.width * world.height).max(0) as usize;
-    let mut costs = vec![IMPASSABLE; total];
-    let mut pending = BinaryHeap::new();
-    let heuristic = |x: i32, y: i32| (x - start_x).unsigned_abs() + (y - start_y).unsigned_abs();
-    costs[goal] = 0;
-    pending.push((Reverse(heuristic(goal_x, goal_y)), Reverse(0u32), goal));
-    while let Some((_, Reverse(cost), index)) = pending.pop() {
-        if cost != costs[index] {
-            continue;
-        }
-        if index == start {
-            break;
-        }
-        let x = index as i32 % world.width;
-        let y = index as i32 / world.width;
-        for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-            let nx = x + dx;
-            let ny = y + dy;
-            let Some(next) = navigation_index(world, nx, ny) else {
-                continue;
-            };
-            let step = passable_cost(next, nx, ny);
-            if step >= IMPASSABLE {
-                continue;
-            }
-            let candidate = cost.saturating_add(step).min(IMPASSABLE);
-            if candidate < costs[next] {
-                costs[next] = candidate;
-                let priority = candidate.saturating_add(heuristic(nx, ny));
-                pending.push((Reverse(priority), Reverse(candidate), next));
-            }
-        }
-    }
-    if costs[start] >= IMPASSABLE {
-        return PathfindResult {
-            should_move: false,
-            dest_x: target_x,
-            dest_y: target_y,
-            next: None,
-            unreachable: true,
-        };
-    }
-    if !goal_passable {
-        costs[goal] = IMPASSABLE;
-    }
-    let Some(next) = choose_navigation_step(&costs, world.width, world.height, start) else {
-        return PathfindResult {
-            should_move: false,
-            dest_x: target_x,
-            dest_y: target_y,
-            next: None,
-            unreachable: true,
-        };
-    };
-    let next_x = next as i32 % world.width;
-    let next_y = next as i32 / world.width;
-    let dest_x = next_x as f32 * 8.0;
-    let dest_y = next_y as f32 * 8.0;
-    PathfindResult {
-        should_move: true,
-        dest_x,
-        dest_y,
-        next: Some((next_x, next_y)),
-        unreachable: false,
-    }
-}
-
 pub(crate) fn unit_mining(world: &DynamicWorld, id: i32) -> bool {
     world
         .game_state
@@ -345,50 +181,144 @@ pub(crate) fn drive_order(
     snapshot: &EnemyUnit,
     delta_ticks: f32,
 ) -> bool {
-    // CommandAI.updateUnit's invalidation sweep (CommandAI.java:136-139)
-    // runs every update, before anything consumes a target: queued Healthc
-    // entries (buildings, units) that are no longer valid leave the queue.
-    prune_invalid_queued_targets(world, snapshot.id);
-    let order = world
+    let order = current_order(world, snapshot);
+    drive_current(
+        world,
+        out,
+        snapshot.clone(),
+        order,
+        delta_ticks,
+        &mut terrain::LandingPass::default(),
+    )
+}
+
+/// Read the whole turn under one short guard. A later queue edit must
+/// not require scanning the world while a unit_orders shard is locked.
+pub(crate) fn current_order(world: &DynamicWorld, snapshot: &EnemyUnit) -> UnitOrder {
+    world
         .unit_orders
         .get(&snapshot.id)
         .map(|o| o.clone())
         .unwrap_or_else(|| {
             fresh_command_order(snapshot.id, default_unit_command(snapshot.unit_type))
-        });
+        })
+}
+
+pub(crate) fn drives_chassis(order: &UnitOrder) -> bool {
+    order.command == 1 || (matches!(order.command, 0 | 5..=9) && order.rts_kind())
+}
+
+pub(crate) fn drive_current(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    snapshot: EnemyUnit,
+    mut order: UnitOrder,
+    delta_ticks: f32,
+    landings: &mut terrain::LandingPass,
+) -> bool {
+    prune_invalid_queued_targets(world, &mut order);
     if order.command == 1 {
         return crate::network::combat::aim::command::support::repair(
             world,
             out,
-            snapshot,
+            &snapshot,
             &order,
             delta_ticks,
         );
     }
-    if order.command == 5 && order.target_kind <= 1 {
-        waypoint::enter(world, out, snapshot, &order, delta_ticks);
-        return true;
+    drives_chassis(&order)
+        && crate::network::combat::aim::command::drive(
+            world,
+            out,
+            snapshot,
+            order,
+            delta_ticks,
+            landings,
+        )
+}
+
+/// The controller sees Groups.unit, including player avatars. Copy only
+/// the fields used at order reception. Payloads, inventory and weapon
+/// runtime can be large and are irrelevant to air/ground eligibility.
+pub(crate) struct OrderedUnit {
+    // Group membership is sufficient to accept a packet. Only the
+    // controller turn checks Healthc.isValid and drops a dead target.
+    valid: bool,
+    pub team: u8,
+    pub elevation: f32,
+    pub x: f32,
+    pub y: f32,
+}
+
+pub(crate) fn order_target_unit(world: &DynamicWorld, id: i32) -> Option<OrderedUnit> {
+    if let Some(u) = world.enemies.get(&id) {
+        return Some(OrderedUnit {
+            valid: u.health > 0.,
+            team: u.team,
+            elevation: u.elevation,
+            x: u.x,
+            y: u.y,
+        });
     }
-    order.command == 0
-        && order.target_kind <= 2
-        && crate::network::combat::aim::command::drive(world, out, snapshot, order, delta_ticks)
+    if world
+        .player_sessions
+        .get(&id)
+        .is_some_and(|s| s.controlled_unit == ControlledUnit::Core)
+    {
+        if let Some(p) = world.players.get(&id).filter(|p| !p.dead && p.health > 0.) {
+            return Some(OrderedUnit {
+                valid: true,
+                team: p.team,
+                elevation: 1.,
+                x: p.x,
+                y: p.y,
+            });
+        }
+    }
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .visible_falls()
+        .find(|w| w.unit.id == id)
+        .map(|w| OrderedUnit {
+            valid: w.controller_active,
+            team: w.unit.team,
+            elevation: w.elevation,
+            x: w.unit.x,
+            y: w.unit.y,
+        })
+}
+
+/// A replacement at the same tile is a new Building instance. Invalidate
+/// references while retiring the previous instance, before another order
+/// can name the replacement. Leave their slots occupied until the normal
+/// controller turn, including the queue's capacity and patrol semantics.
+pub(crate) fn retire_order_target(world: &DynamicWorld, position: i32) {
+    for mut order in world.unit_orders.iter_mut() {
+        if order.target_kind == 1 && order.target_id == position {
+            order.target_kind = UnitOrderTarget::RETIRED_BUILDING;
+        }
+        for next in &mut order.queue {
+            if next.kind == 1 && next.id == position {
+                next.kind = UnitOrderTarget::RETIRED_BUILDING;
+            }
+        }
+    }
 }
 
 pub(crate) fn order_target_building_exists(world: &DynamicWorld, position: i32) -> bool {
-    dynamic_at(world, position).is_some_and(|tile| tile.block != 0)
-        || base_building_at(world, position).is_some()
+    position != -1
+        && (dynamic_at(world, position).is_some_and(|tile| tile.block != 0)
+            || base_building_at(world, position).is_some())
 }
 
 pub(crate) fn ordered_opposing_building(
     world: &DynamicWorld,
     unit: &EnemyUnit,
+    position: i32,
 ) -> Option<(i32, f32, f32)> {
-    let order = world.unit_orders.get(&unit.id)?;
-    if order.target_kind != 1 {
-        return None;
-    }
-    let position = order.target_id;
-    drop(order);
     if let Some(tile) = dynamic_at(world, position) {
         return (tile.block != 0 && tile.team != unit.team).then_some((
             tile.position,
@@ -422,7 +352,7 @@ pub(crate) fn advance_unit_order(world: &DynamicWorld, unit_id: i32) {
         // authority; logic kinds 6-9 belong to the (later) LogicAI model
         // and stay untouched.
         let was_active_rts =
-            order.target_kind <= 2 && (order.target_x.is_some() || order.target_id >= 0);
+            order.rts_kind() && (order.target_kind != 0 || order.target_x.is_some());
         clear_order_active_target(&mut order);
         drop(order);
         world.game_state.extras.formation_slots.remove(&unit_id);
@@ -445,6 +375,9 @@ pub(crate) fn advance_unit_order(world: &DynamicWorld, unit_id: i32) {
     }
     let next = order.queue.remove(0);
     let target = (next.x, next.y);
+    // finishPath has consumed the previous position, even if the next
+    // attack will only acquire a destination on the following turn.
+    clear_order_active_target(&mut order);
     set_order_active_target(&mut order, next);
     drop(order);
     if let Some(team) = world.enemies.get(&unit_id).map(|u| u.team) {
@@ -461,41 +394,31 @@ pub(crate) fn advance_unit_order(world: &DynamicWorld, unit_id: i32) {
 /// Lazily called from [`apply_ordered_unit_movement`] — the Rust
 /// counterpart of the CommandAI update tick.
 ///
-/// Guard discipline (project rule): the validity decision touches
-/// `world.tiles`/`world.enemies`, so it runs WITHOUT any `unit_orders`
-/// guard. Pass 1 copies the queue out under a short read guard, pass 2
-/// decides which entries died, pass 3 re-acquires a short write guard and
-/// removes exactly those entries — concurrent queue appends survive.
-pub(crate) fn prune_invalid_queued_targets(world: &DynamicWorld, unit_id: i32) {
-    // Pass 1: short-lived read guard, copy the queue out.
-    let queue = world
-        .unit_orders
-        .get(&unit_id)
-        .map(|order| order.queue.clone())
-        .unwrap_or_default();
-    // Pass 2: no guards held — inspect tiles and enemies.
-    let invalid: Vec<(u8, i32)> = queue
+/// Check the copied queue without holding a guard. Prune only the
+/// invalid targets from the live queue so unrelated appends survive.
+pub(crate) fn prune_invalid_queued_targets(world: &DynamicWorld, sampled: &mut UnitOrder) {
+    if sampled.queue.is_empty() {
+        return;
+    }
+    let invalid: Vec<(u8, i32)> = sampled
+        .queue
         .iter()
         .filter_map(|target| match target.kind {
+            UnitOrderTarget::RETIRED_BUILDING => Some((target.kind, target.id)),
             1 => (!order_target_building_exists(world, target.id)).then_some((1, target.id)),
-            2 => {
-                let alive = world
-                    .enemies
-                    .get(&target.id)
-                    .is_some_and(|unit| unit.health > 0.0);
-                (!alive).then_some((2, target.id))
-            }
+            2 => order_target_unit(world, target.id)
+                .is_none_or(|u| !u.valid)
+                .then_some((2, target.id)),
             _ => None,
         })
         .collect();
     if invalid.is_empty() {
         return;
     }
-    // Pass 3: short-lived write guard; remove only the entries found dead.
-    if let Some(mut order) = world.unit_orders.get_mut(&unit_id) {
-        order
-            .queue
-            .retain(|target| !invalid.contains(&(target.kind, target.id)));
+    let valid = |target: &UnitOrderTarget| !invalid.contains(&(target.kind, target.id));
+    sampled.queue.retain(valid);
+    if let Some(mut order) = world.unit_orders.get_mut(&sampled.unit_id) {
+        order.queue.retain(valid);
     }
 }
 
@@ -504,26 +427,6 @@ pub(crate) fn unit_has_stance(world: &DynamicWorld, unit_id: i32, stance: u8) ->
         .unit_orders
         .get(&unit_id)
         .is_some_and(|order| order.stances & (1_u32 << stance) != 0)
-}
-
-pub(crate) fn boost_should_land_near_target(world: &DynamicWorld, unit: &EnemyUnit) -> bool {
-    if let Some(order) = world.unit_orders.get(&unit.id) {
-        let target = match order.target_kind {
-            // dashmap-guard: allow DM900 reason="ordered_opposing_building does not mutate unit_orders while this shared order guard is live"
-            1 => ordered_opposing_building(world, unit).map(|(_, x, y)| (x, y)),
-            2 => world
-                .enemies
-                .get(&order.target_id)
-                .and_then(|target| (target.team != unit.team).then_some((target.x, target.y))),
-            _ if order.stances & (1_u32 << 3) != 0 => order.target_x.zip(order.target_y),
-            _ => None,
-        };
-        if let Some((x, y)) = target {
-            return (x - unit.x).hypot(y - unit.y) <= unit.attack_range;
-        }
-    }
-    nearest_opposing_unit(world, unit.team, unit.x, unit.y)
-        .is_some_and(|(_, x, y)| (x - unit.x).hypot(y - unit.y) <= unit.attack_range)
 }
 
 pub(crate) const BUILDER_RANGE: f32 = 220.0;

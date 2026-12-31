@@ -1,5 +1,6 @@
 //! Shared subclass data in UnitBlock snapshots and map saves. The surrounding
 //! Building base and the MSAV chunk revision belong to the respective callers.
+use crate::engine::world_stream::entity_content::EntityContent;
 use crate::network::codec::{Reads, Writes};
 use crate::network::economy::assembly::Cycle;
 use crate::network::economy::{
@@ -19,6 +20,18 @@ pub(crate) struct UnitBlockLinks {
 }
 
 impl UnitBlockLinks {
+    pub(crate) fn from_core(t: &DynamicTile, revision: u8, data: &[u8]) -> Option<Self> {
+        if revision == 0 {
+            return None;
+        }
+        let mut input = Cursor::new(data);
+        let command = read_rally(&mut input, t.position).ok()??;
+        Some(Self {
+            command: Some(command),
+            drones: Vec::new(),
+        })
+    }
+
     pub(crate) fn from_source(t: &DynamicTile) -> Option<Self> {
         let (target_x, target_y) = super::payload::Motion::get(t).command?;
         Some(Self {
@@ -32,6 +45,18 @@ impl UnitBlockLinks {
     }
 }
 
+fn read_rally(input: &mut Cursor<&[u8]>, position: i32) -> Result<Option<BuildingCommand>> {
+    let target_x = input.read_f()?;
+    let target_y = input.read_f()?;
+    Ok(
+        (target_x.is_finite() && target_y.is_finite()).then_some(BuildingCommand {
+            position,
+            target_x,
+            target_y,
+        }),
+    )
+}
+
 fn invalid(message: &'static str) -> Error {
     Error::new(ErrorKind::InvalidData, message)
 }
@@ -40,7 +65,7 @@ fn plan_time(block: i16, tier: usize) -> f32 {
     assembler_plan(block, tier.min(1)).map_or(1.0, |(_, time, _)| time)
 }
 
-fn stack_type(content: i16) -> u8 {
+pub(crate) fn stack_type(content: i16) -> u8 {
     // The six unit IDs in both tiers of the three vanilla recipes have
     // no overlap with the legal wall inputs. PayloadSeq stores the type.
     if matches!(content, 38 | 39 | 43 | 44 | 49 | 50) {
@@ -74,6 +99,7 @@ pub(crate) fn write_tail(
             let tier = world.map_or(0, |w| assembler_tier(w, tile));
             out.write_f(Cycle::progress(tile, plan_time(tile.block, tier)))?;
             let drones = world
+                .filter(|_| !Cycle::pending_drones(tile))
                 .map(|w| w.assembler_drone_ids(tile.position))
                 .unwrap_or_default();
             out.write_b(drones.len().min(4) as u8)?;
@@ -115,12 +141,16 @@ pub(crate) fn write_tail(
 
 /// Decode into a temporary record. Install links only after all tiles exist,
 /// when module adjacency can determine the actual assembler production time.
-pub(crate) fn read_tail(tile: &mut DynamicTile, bytes: &[u8]) -> Result<UnitBlockLinks> {
+pub(crate) fn read_tail(
+    tile: &mut DynamicTile,
+    bytes: &[u8],
+    ids: &EntityContent,
+) -> Result<UnitBlockLinks> {
     if bytes.is_empty() {
         return Ok(UnitBlockLinks::default());
     }
     let mut input = Cursor::new(bytes);
-    let links = read(tile, &mut input, None, 0)?;
+    let links = read(tile, &mut input, None, 0, ids)?;
     if input.position() != bytes.len() as u64 {
         return Err(invalid("trailing unit building bytes"));
     }
@@ -134,8 +164,9 @@ pub(crate) fn read_embedded(
     input: &mut Cursor<&[u8]>,
     revision: u8,
     depth: usize,
+    ids: &EntityContent,
 ) -> Result<()> {
-    read(tile, input, Some(revision), depth).map(|_| ())
+    read(tile, input, Some(revision), depth, ids).map(|_| ())
 }
 
 fn read(
@@ -143,6 +174,7 @@ fn read(
     input: &mut Cursor<&[u8]>,
     revision: Option<u8>,
     depth: usize,
+    ids: &EntityContent,
 ) -> Result<UnitBlockLinks> {
     let mut links = UnitBlockLinks::default();
     let end = input.get_ref().len() as u64;
@@ -158,7 +190,7 @@ fn read(
     } else {
         vec![x, y]
     };
-    tile.payload = crate::engine::save_io::read_payload_at_depth(input, depth)?.map(Box::new);
+    tile.payload = crate::engine::save_io::read_saved_payload(input, depth, ids)?.map(Box::new);
     if tile.block == 396
         || revision.is_none() && input.position() == end
         || revision == Some(0) && matches!(tile.block,380..=383|389..=392)
@@ -191,7 +223,12 @@ fn read(
         tile.payload_inventory.clear();
         for _ in 0..count.unsigned_abs() {
             let kind = if count < 0 { input.read_b()? } else { 1 };
-            let id = input.read_s()?;
+            let raw = input.read_s()?;
+            let id = match kind {
+                1 => ids.block(raw)?,
+                6 => ids.unit(raw)?,
+                _ => return Err(invalid("invalid assembler payload type")),
+            };
             let amount = input.read_i()?;
             if kind != stack_type(id)
                 || !crate::game::content::valid_content_id(kind, id)
@@ -210,19 +247,15 @@ fn read(
     if revision.map_or(input.position() < end, |v| {
         v >= if assembler { 1 } else { 2 }
     }) {
-        let target_x = input.read_f()?;
-        let target_y = input.read_f()?;
-        if target_x.is_finite() && target_y.is_finite() {
-            links.command = Some(BuildingCommand {
-                position: tile.position,
-                target_x,
-                target_y,
-            });
-        }
+        links.command = read_rally(input, tile.position)?;
     }
     if !assembler && revision.map_or(input.position() < end, |v| v >= 3) {
         let id = input.read_b()?;
-        tile.factory_command = (id <= 9).then_some(id);
+        tile.factory_command = if id == 255 {
+            None
+        } else {
+            ids.content(16, i16::from(id)).map(|id| id as u8)
+        };
     }
     Ok(links)
 }

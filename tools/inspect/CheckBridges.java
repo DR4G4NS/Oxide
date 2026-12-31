@@ -43,7 +43,9 @@ public final class CheckBridges {
         CheckTerrain.init();
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"bridges.bin"))))){
             final int y=16;
-            for(int block:new int[]{262,263,293,294}){
+            for(int block:new int[]{262,263,293,294,293,294}){
+                int fluid=in.readShort();
+                var production=fluid==0?null:new TraceProduction();
                 var f=Vars.world.tile(15,y);
                 f.setBlock(Vars.content.block(413),Team.sharded,0);
                 var a=place(block,16,y);
@@ -69,7 +71,7 @@ public final class CheckBridges {
                         if(ok!=in.readBoolean())throw new AssertionError("admission "+block+" tick "+tick);
                         if(ok)a.handleItem(f.build,item);
                     }else{
-                        var liquid=Vars.content.liquid(0);
+                        var liquid=Vars.content.liquid(fluid);
                         if(drain)b.liquids.remove(liquid,3.5f);
                         float filled=a.acceptLiquid(f.build,liquid) ? Math.min(5.25f,a.block.liquidCapacity-a.liquids.get(liquid)):0;
                         CheckTerrain.equal("liquid "+block+" tick "+tick,in.readFloat(),filled);
@@ -79,10 +81,12 @@ public final class CheckBridges {
                     b.update();
                     a=check(in,a,tick);
                     b=check(in,b,tick);
+                    if(production!=null)production.compare(in,"bridge="+block+" t="+tick);
                 }
             }
             if(in.read()!=-1)throw new AssertionError("trailing fixture");
         }
-        System.out.println("OK bridges build="+Version.buildString()+" ticks=3840 bodies=7680 reloads=16");
+        TraceProduction.report();
+        System.out.println("OK bridges build="+Version.buildString()+" ticks=5760 bodies=11520 reloads=24");
     }
 }

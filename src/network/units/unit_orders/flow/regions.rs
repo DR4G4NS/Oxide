@@ -1,6 +1,6 @@
 //! Coarse routing between walkable spans of adjacent 12×12 sectors.
 //! Only the selected corridor is needed for the initial cost propagation.
-use super::{navigation_index, Cell, DynamicWorld, INF};
+use super::{navigation_index, Bounds, Cell, DynamicWorld, INF};
 use std::collections::HashMap;
 pub(super) const SIDE: i32 = 12;
 const SQUARE: usize = (SIDE * SIDE) as usize;
@@ -98,9 +98,15 @@ pub(super) struct Network(HashMap<Cell, Zone>);
 struct Map<'a> {
     world: &'a DynamicWorld,
     cost: &'a [u32],
+    limits: Option<Bounds>,
 }
 impl Map<'_> {
     fn terrain(&self, (x, y): Cell) -> u32 {
+        // Entrance selection and paths between entrances use the command
+        // limits. The gradient within opened regions uses raw terrain.
+        if self.limits.is_some_and(|v| !v.contains((x, y))) {
+            return INF;
+        }
         navigation_index(self.world, x, y).map_or(INF, |i| self.cost[i])
     }
 
@@ -202,10 +208,15 @@ impl Network {
         &mut self,
         world: &DynamicWorld,
         cost: &[u32],
+        limits: Option<Bounds>,
         from: Cell,
         to: Cell,
     ) -> Option<Vec<Cell>> {
-        let map = Map { world, cost };
+        let map = Map {
+            world,
+            cost,
+            limits,
+        };
         let first = self.nearest(&map, from)?;
         let last = self.nearest(&map, to)?;
         let mut q = Open::from(first);

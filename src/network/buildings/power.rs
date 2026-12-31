@@ -5,7 +5,7 @@
 //! create them. Keeping this lifecycle out of packet handling lets player,
 //! logic-unit and future plugin placement paths share the same invariant.
 
-use crate::network::economy::{power_graph_components, power_role, PowerRole};
+use crate::network::economy::{power_graph_components, power_role, power_role_vertices, rewire};
 use crate::network::world::{DynamicTile, DynamicWorld};
 
 pub fn node_spec(block: i16) -> Option<(f32, usize)> {
@@ -30,10 +30,9 @@ pub fn valid_configuration(config: &[u8]) -> bool {
     matches!(config, [1, _, _, _, _])
         || matches!(config, [7, _, _, _, _, _, _, _, _])
         || matches!(config, [8, count, rest @ ..]
-            // PowerSource is the largest official PowerNode at 100 links.
-            // Keep the wire bound aligned with node_spec so a valid source
-            // schematic is never rejected or silently truncated.
-            if *count <= 100 && rest.len() == *count as usize * 4)
+            // TypeIO's unsigned count bounds this list to 255 toggles.
+            // The limit on simultaneous links applies after each toggle.
+            if rest.len() == *count as usize * 4)
 }
 
 fn tile_at(world: &DynamicWorld, position: i32) -> Option<DynamicTile> {
@@ -76,14 +75,13 @@ fn footprints_adjacent(left: &DynamicTile, right: &DynamicTile) -> bool {
 
 fn node_reaches(node: &DynamicTile, other: &DynamicTile, range: f32) -> bool {
     // PowerNode.overlaps tests the range circle against the target block's
-    // hitbox. Approximate that rectangle exactly in tile coordinates instead
-    // of comparing centers, which incorrectly drops large targets at the edge.
+    // hitbox. Arc's circle/rectangle test excludes exact tangency.
     let (nx, ny) = center(node);
     let (ox, oy) = center(other);
     let half = f32::from(crate::game::content::block_size(other.block)) / 2.0;
     let dx = ((nx - ox).abs() - half).max(0.0);
     let dy = ((ny - oy).abs() - half).max(0.0);
-    dx * dx + dy * dy <= range * range
+    dx * dx + dy * dy < range * range
 }
 
 fn node_autolinks(block: i16) -> bool {
@@ -160,9 +158,19 @@ pub fn link_valid_for_node(world: &DynamicWorld, tile: &DynamicTile, target: i32
     let Some(other) = tile_at(world, target) else {
         return false;
     };
+    let Some((_, maximum)) = node_spec(tile.block) else {
+        return false;
+    };
+    (tile.power_links.len() < maximum || tile.power_links.contains(&other.position))
+        && eligible_peer(tile, &other)
+}
+
+/// The caller owns the source's remaining capacity. While processing a
+/// Point2 array it changes after each entry, including repeated points.
+fn eligible_peer(tile: &DynamicTile, other: &DynamicTile) -> bool {
     if other.position == tile.position
         || other.team != tile.team
-        // Every hasPower block in the local 158.1 metadata also has
+        // Every hasPower block in the 160.9 and 160.5 profiles also has
         // connectedPower=true. `power_role` is the server's exhaustive
         // hasPower/connectedPower registry, so this is the single gate used
         // by config, relink, persisted-state sanitation and snapshot fallback.
@@ -170,18 +178,15 @@ pub fn link_valid_for_node(world: &DynamicWorld, tile: &DynamicTile, target: i32
     {
         return false;
     }
-    let Some((range, maximum)) = node_spec(tile.block) else {
+    let Some((range, _)) = node_spec(tile.block) else {
         return false;
     };
     if node_requires_same_block(tile.block) && other.block != tile.block {
         return false;
     }
-    if tile.power_links.len() >= maximum && !tile.power_links.contains(&other.position) {
-        return false;
-    }
-    if !node_reaches(tile, &other, range)
+    if !node_reaches(tile, other, range)
         && node_spec(other.block)
-            .is_none_or(|(other_range, _)| !node_reaches(&other, tile, other_range))
+            .is_none_or(|(other_range, _)| !node_reaches(other, tile, other_range))
     {
         return false;
     }
@@ -200,7 +205,11 @@ pub fn autolink_valid_for_node(world: &DynamicWorld, tile: &DynamicTile, target:
     let Some(other) = tile_at(world, target) else {
         return false;
     };
-    link_valid_for_node(world, tile, other.position)
+    node_autolinks(tile.block)
+        && node_spec(tile.block).is_some_and(|(range, max)| {
+            tile.power_links.len() < max && node_reaches(tile, &other, range)
+        })
+        && eligible_peer(tile, &other)
         && !insulated_between(world, tile.position, other.position)
 }
 
@@ -222,20 +231,20 @@ fn toggle_link(
     reverse_ops: &mut Vec<ReverseLinkOp>,
     requested: i32,
 ) {
-    let target = tile_at(world, requested)
-        .map(|target| target.position)
-        .unwrap_or(requested);
-    if links.contains(&target) {
-        links.retain(|position| *position != target);
-        if tile_at(world, target).is_some_and(|other| power_role(other.block).is_some()) {
-            reverse_ops.push(ReverseLinkOp::Remove(target));
-        }
-    } else if link_valid_for_node(world, tile, target)
-        && links.len() < node_spec(tile.block).map_or(0, |(_, maximum)| maximum)
-    {
-        links.push(target);
-        if tile_at(world, target).is_some_and(|other| other.team == tile.team) {
-            reverse_ops.push(ReverseLinkOp::Add(target));
+    // The integer command toggles the exact packed position. Clicking a
+    // different cell of a linked multiblock resolves to the same building
+    // for addition, but does not remove an existing origin link.
+    let other = tile_at(world, requested);
+    if links.contains(&requested) {
+        links.retain(|position| *position != requested);
+        reverse_ops.push(ReverseLinkOp::Remove(requested));
+    } else if let Some(other) = other {
+        if links.len() < node_spec(tile.block).map_or(0, |(_, maximum)| maximum)
+            && eligible_peer(tile, &other)
+            && !links.contains(&other.position)
+        {
+            links.push(other.position);
+            reverse_ops.push(ReverseLinkOp::Add(other.position));
         }
     }
 }
@@ -257,8 +266,8 @@ fn configuration_plan(world: &DynamicWorld, tile: &DynamicTile, config: &[u8]) -
             }
             let dx = i32::from_be_bytes(rest[0..4].try_into().ok()?);
             let dy = i32::from_be_bytes(rest[4..8].try_into().ok()?);
-            let x = (tile.position >> 16) as i16 as i32 + dx;
-            let y = tile.position as i16 as i32 + dy;
+            let x = (tile.position >> 16).wrapping_add(dx);
+            let y = i32::from(tile.position as i16).wrapping_add(dy);
             toggle_link(
                 world,
                 tile,
@@ -298,28 +307,38 @@ pub fn apply_configuration(world: &DynamicWorld, position: i32, config: &[u8]) -
         return false;
     };
     let changed = plan.links != tile.power_links || !plan.reverse_ops.is_empty();
-    if let Some(mut live) = world.tiles.get_mut(&tile.position) {
-        live.power_links = plan.links;
-    } else {
-        return false;
-    }
+    // A point array runs the individual removals and additions in
+    // order. A battery can change after each removal, even if the
+    // request restores exactly the original set of links.
     for operation in plan.reverse_ops {
-        let target = match operation {
-            ReverseLinkOp::Remove(target) | ReverseLinkOp::Add(target) => target,
+        let (target, add) = match operation {
+            ReverseLinkOp::Remove(q) => (q, false),
+            ReverseLinkOp::Add(q) => (q, true),
         };
-        let Some(mut other) = world.tiles.get_mut(&target) else {
-            continue;
-        };
-        match operation {
-            ReverseLinkOp::Remove(_) => other.power_links.retain(|link| *link != tile.position),
-            ReverseLinkOp::Add(_) => {
-                if !other.power_links.contains(&tile.position) {
-                    other.power_links.push(tile.position);
+        if add {
+            rewire::joining(world, tile.position, target);
+        }
+        for (from, to) in [(tile.position, target), (target, tile.position)] {
+            if let Some(mut entry) = world.tiles.get_mut(&from) {
+                if add {
+                    if !entry.power_links.contains(&to) {
+                        entry.power_links.push(to);
+                    }
+                } else {
+                    entry.power_links.retain(|p| *p != to);
+                }
+                if from == target && is_power_node(entry.block) {
+                    entry.config = node_config(&entry);
                 }
             }
         }
+        if !add {
+            rewire::cut(world, tile.position, target);
+        }
     }
-    changed || sync_node_config_with_links(world, tile.position)
+    // An integer toggle or a rejected/duplicate target cannot be replayed
+    // as the session's link set. Always refresh the canonical Point2[].
+    sync_node_config_with_links(world, tile.position) || changed
 }
 
 /// Rebuilds a power node's TypeIO Point2[] config (`[8, count, dx,dy ...]`,
@@ -344,14 +363,7 @@ pub fn sync_node_config_with_links(world: &DynamicWorld, position: i32) -> bool 
     if !is_power_node(tile.block) {
         return false;
     }
-    let mut config = vec![8u8, tile.power_links.len().min(255) as u8];
-    let node_x = (position >> 16) as i16 as i32;
-    let node_y = position as i16 as i32;
-    for link in tile.power_links.iter().copied().take(255) {
-        let dx = (link >> 16) as i16 as i32 - node_x;
-        let dy = link as i16 as i32 - node_y;
-        config.extend_from_slice(&((dx << 16) | (dy as u16 as i32)).to_be_bytes());
-    }
+    let config = node_config(&tile);
     if tile.config == config {
         return false;
     }
@@ -364,7 +376,20 @@ pub fn sync_node_config_with_links(world: &DynamicWorld, position: i32) -> bool 
     }
 }
 
-fn add_bidirectional(world: &DynamicWorld, left: i32, right: i32) {
+pub(crate) fn node_config(tile: &DynamicTile) -> Vec<u8> {
+    let position = tile.position;
+    let mut config = vec![8u8, tile.power_links.len().min(255) as u8];
+    let node_x = (position >> 16) as i16 as i32;
+    let node_y = position as i16 as i32;
+    for link in tile.power_links.iter().copied().take(255) {
+        let dx = (link >> 16) as i16 as i32 - node_x;
+        let dy = link as i16 as i32 - node_y;
+        config.extend_from_slice(&((dx << 16) | (dy as u16 as i32)).to_be_bytes());
+    }
+    config
+}
+
+pub(crate) fn add_bidirectional(world: &DynamicWorld, left: i32, right: i32) {
     if let Some(mut tile) = world.tiles.get_mut(&left) {
         if !tile.power_links.contains(&right) {
             tile.power_links.push(right);
@@ -408,11 +433,10 @@ pub fn autolink_after_placement(world: &DynamicWorld, position: i32) -> bool {
     linked || config_synced
 }
 
-/// Self-healing relink for power nodes/sources (round 74): prunes stale
+/// Restore old checkpoints without explicit power topology. Prune stale
 /// links (targets that were deconstructed or lost their power role) and
-/// tops the link list up from nearby buildings, mirroring the official
-/// placement autolink. Only placement or a repair request should trigger
-/// this search. A deliberate disconnect must outlive subsequent ticks.
+/// refill open slots from nearby buildings. Live removal and team
+/// changes never run this pass. A deliberate disconnect must survive.
 pub fn relink_power_node(world: &DynamicWorld, position: i32) -> bool {
     let Some(placed) = tile_at(world, position) else {
         return false;
@@ -496,97 +520,6 @@ pub fn relink_power_node(world: &DynamicWorld, position: i32) -> bool {
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
     changed || linked || config_synced
-}
-
-/// Round 74g: instant autolink for machines placed near nodes — relinks
-/// every node/source whose range covers `position`. The periodic sweep is
-/// the safety net; this makes the links appear immediately at placement
-/// (the official links instantly at node placement, and the user expects
-/// the same when placing a machine next to a node).
-pub fn relink_nearby_nodes(world: &DynamicWorld, position: i32) -> bool {
-    let Some(placed) = tile_at(world, position) else {
-        return false;
-    };
-    if power_role(placed.block).is_none() {
-        return false;
-    }
-    let nodes: Vec<i32> = world
-        .tiles
-        .iter()
-        .filter(|tile| is_power_node(tile.block))
-        .filter_map(|tile| {
-            if !node_autolinks(tile.block) {
-                return None;
-            }
-            // dashmap-guard: allow DM900 reason="autolink_valid_for_node only reads world tile data while this shared iterator guard is live; no exclusive tiles operation occurs"
-            autolink_valid_for_node(world, &tile, placed.position).then_some(tile.position)
-        })
-        .collect();
-    let mut changed = false;
-    for node in nodes {
-        changed |= relink_power_node(world, node);
-    }
-    changed
-}
-
-fn node_covers_cell(node: &DynamicTile, cell: i32, range: f32) -> bool {
-    // Treat the cell as a size-1 hitbox so a node whose laser circle covers
-    // any footprint tile of a just-removed insulated wall is eligible to
-    // autolink through the gap this tick.
-    let (nx, ny) = center(node);
-    let cx = (cell >> 16) as i16 as f32;
-    let cy = cell as i16 as f32;
-    let dx = ((nx - cx).abs() - 0.5).max(0.0);
-    let dy = ((ny - cy).abs() - 0.5).max(0.0);
-    dx * dx + dy * dy <= range * range
-}
-
-/// Same-tick restore after an insulated obstacle disappears. PowerNode has
-/// `update=false` in 158.1, so Java only forms new lasers on the next
-/// `placed()`; the dedicated server's relink pass is that update. Restrict
-/// the sweep to nodes whose range covers a removed cell so a wall break
-/// does not walk every node on the map.
-pub fn relink_autolink_nodes_near(world: &DynamicWorld, cells: &[i32]) -> bool {
-    if cells.is_empty() {
-        return false;
-    }
-    let nodes: Vec<i32> = world
-        .tiles
-        .iter()
-        .filter(|tile| is_power_node(tile.block) && node_autolinks(tile.block))
-        .filter_map(|tile| {
-            let (range, _) = node_spec(tile.block)?;
-            cells
-                .iter()
-                .any(|cell| node_covers_cell(&tile, *cell, range))
-                .then_some(tile.position)
-        })
-        .collect();
-    let mut changed = false;
-    for node in nodes {
-        changed |= relink_power_node(world, node);
-    }
-    changed
-}
-
-/// Same-tick restore after an insulated obstacle disappears. PowerNode has
-/// `update=false` in 158.1, so Java only forms new lasers on the next
-/// `placed()`; the dedicated server's relink pass is that update.
-pub fn relink_after_insulated_removed(
-    world: &DynamicWorld,
-    origin: i32,
-    block: i16,
-    occupied: &[i32],
-) -> bool {
-    if !is_insulated_block(block) {
-        return false;
-    }
-    let cells = if occupied.is_empty() {
-        vec![origin]
-    } else {
-        occupied.to_vec()
-    };
-    relink_autolink_nodes_near(world, &cells)
 }
 
 /// Restore a saved graph without running PowerNode.placed. Reconnecting a
@@ -708,11 +641,7 @@ fn autolink_candidates(world: &DynamicWorld, placed: &DynamicTile) -> bool {
         return false;
     }
 
-    let vertices: Vec<(DynamicTile, PowerRole)> = world
-        .tiles
-        .iter()
-        .filter_map(|tile| power_role(tile.block).map(|role| (tile.value().clone(), role)))
-        .collect();
+    let vertices = power_role_vertices(world);
     let Some(placed_index) = vertices
         .iter()
         .position(|(tile, _)| tile.position == placed.position)
@@ -721,85 +650,117 @@ fn autolink_candidates(world: &DynamicWorld, placed: &DynamicTile) -> bool {
     };
     let components = power_graph_components(world, &vertices);
     let placed_component = components[placed_index];
-    let mut candidates: Vec<usize> = vertices
-        .iter()
-        .enumerate()
-        .filter_map(|(index, (other, _))| {
-            if index == placed_index
-                || other.team != placed.team
-                || components[index] == placed_component
-                || footprints_adjacent(placed, other)
-            {
-                return None;
-            }
-            let valid = if node_spec(placed.block).is_some() && node_autolinks(placed.block) {
-                autolink_valid_for_node(world, placed, other.position)
-            } else if node_spec(other.block).is_some() && node_autolinks(other.block) {
-                autolink_valid_for_node(world, other, placed.position)
-            } else {
-                false
-            };
-            valid.then_some(index)
-        })
-        .collect();
-    candidates.sort_by(|left, right| {
-        let left_tile = &vertices[*left].0;
-        let right_tile = &vertices[*right].0;
-        // Official ordering prefers nodes, then nearest buildings.
-        is_power_node(right_tile.block)
-            .cmp(&is_power_node(left_tile.block))
-            .then_with(|| {
-                distance_squared(placed, left_tile).total_cmp(&distance_squared(placed, right_tile))
-            })
-    });
+    let capacity = node_spec(placed.block).map_or(usize::MAX, |(_, maximum)| maximum);
+    let mut remaining = capacity.saturating_sub(placed.power_links.len());
+    let mut connected = std::collections::HashSet::from([placed_component]);
 
-    let maximum = node_spec(placed.block).map_or(usize::MAX, |(_, maximum)| maximum);
-    let remaining = maximum.saturating_sub(placed.power_links.len());
-    let mut linked_components = std::collections::HashSet::new();
-    let mut linked = 0usize;
-    for index in candidates {
-        if linked >= remaining || !linked_components.insert(components[index]) {
+    // A newly placed node scans its own radius. A newly placed machine
+    // instead asks existing nodes within their respective radii. PowerSource
+    // runs both searches because it is a node and an energy producer.
+    for outgoing in [true, false] {
+        if outgoing != is_power_node(placed.block) && placed.block != 410 {
             continue;
         }
-        let other = &vertices[index].0;
-        if let Some((_, other_maximum)) = node_spec(other.block) {
-            if other.power_links.len() >= other_maximum {
+        let mut candidates = Vec::new();
+        for (index, (other, _)) in vertices.iter().enumerate() {
+            if other.team != placed.team
+                || connected.contains(&components[index])
+                || footprints_adjacent(placed, other)
+            {
                 continue;
             }
+            let eligible = if outgoing {
+                autolink_valid_for_node(world, placed, other.position)
+            } else {
+                node_spec(other.block).is_some_and(|(range, cap)| {
+                    node_autolinks(other.block)
+                        && other.power_links.len() < cap
+                        && node_reaches(other, placed, range)
+                        && !insulated_between(world, placed.position, other.position)
+                })
+            };
+            if eligible {
+                candidates.push(index);
+            }
         }
-        add_bidirectional(world, placed.position, other.position);
-        linked += 1;
+        sort_candidates(world, placed, &vertices, &mut candidates);
+        for index in candidates {
+            if remaining == 0 {
+                break;
+            }
+            if connected.insert(components[index]) {
+                add_bidirectional(world, placed.position, vertices[index].0.position);
+                remaining -= 1;
+            }
+        }
     }
-    linked > 0
+    connected.len() > 1
 }
 
-/// P0-09: strip this building from every power component. Reverse links
-/// pointing at `position` are cleared so a later drop cannot resurrect them.
+/// The official sort is stable. Equal distances keep the order in which
+/// the team's building tree returns them, including its non-power blocks.
+fn sort_candidates(
+    world: &DynamicWorld,
+    placed: &DynamicTile,
+    vertices: &[(DynamicTile, crate::network::economy::PowerRole)],
+    candidates: &mut [usize],
+) {
+    use crate::network::units::nearby;
+    // Squared distances are nonnegative, so their bits sort numerically.
+    let rank = |i: usize| {
+        let other = &vertices[i].0;
+        (
+            !is_power_node(other.block),
+            distance_squared(placed, other).to_bits(),
+        )
+    };
+    candidates.sort_by_key(|&i| rank(i));
+    if !candidates
+        .windows(2)
+        .any(|pair| rank(pair[0]) == rank(pair[1]))
+    {
+        return;
+    }
+    let entries = nearby::building_entries(world, placed.team);
+    let mut slots = std::collections::HashMap::new();
+    nearby::Index::buildings(world, &entries).visit_rect(
+        &entries,
+        [0., 0., world.width as f32 * 8., world.height as f32 * 8.],
+        &mut |e| {
+            slots.insert(e.value.0, slots.len());
+        },
+    );
+    for tie in candidates.chunk_by_mut(|&a, &b| rank(a) == rank(b)) {
+        tie.sort_by_key(|&i| {
+            slots
+                .get(&vertices[i].0.position)
+                .copied()
+                .unwrap_or(usize::MAX)
+        });
+    }
+}
+
+/// Clear reverse links to any cell of the departing building. A later
+/// replacement at that position must not inherit a one-way connection.
 pub fn disconnect_building(world: &DynamicWorld, position: i32) {
-    let links = world
+    let cells = world
         .tiles
-        .get(&position)
-        .map(|tile| tile.power_links.clone())
+        .get_mut(&position)
+        .map(|mut tile| {
+            tile.power_links.clear();
+            tile.occupied.clone()
+        })
         .unwrap_or_default();
-    if let Some(mut live) = world.tiles.get_mut(&position) {
-        live.power_links.clear();
-    }
-    for target in links {
-        if let Some(mut other) = world.tiles.get_mut(&target) {
-            other.power_links.retain(|link| *link != position);
-            drop(other);
-            sync_node_config_with_links(world, target);
-        }
-    }
+    let points_here = |link: &i32| *link == position || cells.contains(link);
     let reverse: Vec<i32> = world
         .tiles
         .iter()
-        .filter(|tile| tile.position != position && tile.power_links.contains(&position))
+        .filter(|tile| tile.position != position && tile.power_links.iter().any(points_here))
         .map(|tile| tile.position)
         .collect();
     for other_pos in reverse {
         if let Some(mut other) = world.tiles.get_mut(&other_pos) {
-            other.power_links.retain(|link| *link != position);
+            other.power_links.retain(|link| !points_here(link));
         }
         sync_node_config_with_links(world, other_pos);
     }

@@ -50,6 +50,7 @@ fn packet(tick: i32, unit_id: i32, wall: bool) -> ClientSnapshot {
         Vec::new()
     };
     ClientSnapshot {
+        viewport: [0.; 4],
         snapshot_id: tick,
         unit_id,
         dead: false,
@@ -70,8 +71,7 @@ fn packet(tick: i32, unit_id: i32, wall: bool) -> ClientSnapshot {
     }
 }
 
-#[test]
-fn player_mining_keeps_unit_timers_and_delayed_cargo_across_handoffs() {
+fn mining_replay(managed: bool) -> Vec<u8> {
     let admin = Administration::with_file("target/test-player-mining/admin.json".into());
     let mut data = vec![];
     let mut counts = [0usize; 8];
@@ -107,6 +107,11 @@ fn player_mining_keeps_unit_timers_and_delayed_cargo_across_handoffs() {
                 r.planet = if wall { "erekir" } else { "serpulo" }.into();
                 r.env = if wall { 17 } else { RULES_ENV_DEFAULT };
                 r.core_incinerates = false;
+            }
+            let sector = if wall { "erekir-10" } else { "serpulo-170" };
+            data.write_bool(managed).unwrap();
+            if managed {
+                crate::network::simulation::campaign::test_base(&w, sector);
             }
             place(&w, CORE, core, 1);
             *w.game_state.core_items.write() = vec![0; 22];
@@ -221,7 +226,7 @@ fn player_mining_keeps_unit_timers_and_delayed_cargo_across_handoffs() {
                     data.write_i(input.plans.first().map_or(-1, |p| p.position))
                         .unwrap();
                     data.write_bool(input.building).unwrap();
-                    apply_controlled_client_snapshot(&mut actor, &input, &w, false, 100);
+                    apply_controlled_client_snapshot(&mut actor, &input, &w, false, 100, None);
                     publish_input(&w, &mut actor);
                     if stats.build_speed > 0. {
                         apply_build_plans(
@@ -244,19 +249,28 @@ fn player_mining_keeps_unit_timers_and_delayed_cargo_across_handoffs() {
                     let u = w.enemies.get(&key).unwrap();
                     timer = u.mine_progress;
                     assert_eq!(
-                        super::unit_fields::unit_stack(&u).unwrap_or((-1, 0)),
-                        (live.carried_item, live.carried_amount)
+                        super::unit_fields::stack_record(&u),
+                        super::valid_item_stack(live.carried_item, live.carried_amount)
                     );
                     assert_eq!(timer, live.mining_progress);
                 }
                 let stock = w.game_state.core_items.read()[item as usize];
                 data.write_i(live.mining_position.unwrap_or(-1)).unwrap();
                 data.write_f(timer).unwrap();
-                data.write_s(live.carried_item).unwrap();
+                data.write_s(super::valid_item_stack(live.carried_item, live.carried_amount).0)
+                    .unwrap();
                 data.write_i(live.carried_amount).unwrap();
                 data.write_i(stock).unwrap();
                 data.write_i(w.game_state.core_items.read()[second as usize])
                     .unwrap();
+                if managed {
+                    let c = w.game_state.extras.campaign.lock();
+                    let f = &c.bases[sector].freight;
+                    for i in [item, second] {
+                        data.write_i(f.production_delta(i as usize)).unwrap();
+                        data.write_i(f.core_delta(i as usize)).unwrap();
+                    }
+                }
                 counts[1] += 1;
                 counts[4] += (stock - before) as usize;
                 counts[5] += live.carried_amount.saturating_sub(carried).max(0) as usize;
@@ -268,8 +282,42 @@ fn player_mining_keeps_unit_timers_and_delayed_cargo_across_handoffs() {
     }
     // Cases, ticks, changes of owner, switches with cargo still in flight,
     // items sent to cores, pickups, beam ticks, deposits without fresh input.
-    assert_eq!(counts, [17, 16320, 66, 33, 437, 666, 13286, 406]);
+    if managed {
+        // The requested walls are still locked, so work never interrupts mining.
+        assert_eq!(counts, [17, 16320, 66, 32, 436, 707, 13248, 405]);
+    } else {
+        assert_eq!(counts, [17, 16320, 66, 33, 437, 666, 13286, 406]);
+    }
+    data
+}
+
+#[test]
+fn player_mining_keeps_unit_timers_and_delayed_cargo_across_handoffs() {
+    let mut data = mining_replay(false);
+    data.extend(mining_replay(true));
     if let Some(dir) = std::env::var_os("OXIDE_PLAYER_ORE_FIXTURES") {
         std::fs::write(std::path::Path::new(&dir).join("player-ore.bin"), data).unwrap();
     }
+}
+
+#[test]
+fn miners_and_builders_require_a_live_core_even_when_the_map_started_empty() {
+    let mut w = super::authority_tests::authority_world();
+    w.core_position = 0;
+    let mut unit = EnemyUnit {
+        team: 1,
+        unit_type: 58,
+        ..Default::default()
+    };
+    *w.game_state.core_health.write() = 0.;
+    assert_eq!(mining::nearest_mining_core(&w, &unit), None);
+    // A single-core save without a team list still has an authoritative
+    // health mirror. Zero is also a valid packed position in those saves.
+    *w.game_state.core_health.write() = 100.;
+    assert_eq!(mining::nearest_mining_core(&w, &unit), Some((0, 0., 0.)));
+    unit.team = 2;
+    assert_eq!(mining::nearest_mining_core(&w, &unit), None);
+    unit.team = 1;
+    w.strategy.map_has_cores = true;
+    assert_eq!(mining::nearest_mining_core(&w, &unit), None);
 }

@@ -4,7 +4,7 @@
 use super::*;
 use crate::{
     game::{
-        content::{block_navigation, block_requirements, block_size, block_stats, floor_drop},
+        content::{block_navigation, block_requirements, block_size, block_stats},
         environment::environment,
     },
     network::combat::{floor_at_tile, overlay_at_tile},
@@ -28,7 +28,28 @@ fn core_zone_present(world: &DynamicWorld) -> bool {
     })
 }
 
-/// Vanilla build visibility in an active, non-campaign match. Team-specific
+/// BuilderComp checks the host's technology separately from visibility.
+/// Existing construction sites are retained while a technology is locked.
+pub(crate) fn unlocked(world: &DynamicWorld, team: u8, block: i16) -> bool {
+    let rules = world.wave_rules.read_recursive();
+    if rules.details.sector.is_none()
+        || rules.editor
+        || (rules.waves_enabled && team == rules.wave_team)
+    {
+        return true;
+    }
+    researched(world, block)
+}
+
+/// Shared host technology once the caller has checked its own exemptions.
+pub(crate) fn researched(world: &DynamicWorld, block: i16) -> bool {
+    let progress = world.game_state.extras.campaign.lock();
+    progress.active.is_none()
+        || crate::game::block_names::block_name_from_id(block)
+            .is_some_and(|name| progress.has(name))
+}
+
+/// Vanilla build visibility in an active match. Team-specific
 /// infinite resources pay for construction but do not reveal sandbox blocks.
 pub(crate) fn visible(world: &DynamicWorld, team: u8, block: i16) -> bool {
     let spec = environment(block);
@@ -48,7 +69,19 @@ pub(crate) fn visible(world: &DynamicWorld, team: u8, block: i16) -> bool {
         1 => true,
         3 => core_zone_present(world),
         4 => rules.allow_edit_world_processors,
-        5 | 8 => unlimited,
+        5 => unlimited,
+        6 => rules.details.sector.is_some(),
+        7 => {
+            rules.details.sector.is_some() && {
+                let progress = world.game_state.extras.campaign.lock();
+                progress.legacy() && progress.has("advanced-launch-pad")
+            }
+        }
+        8 => {
+            unlimited
+                || (rules.details.sector.is_some()
+                    && !world.game_state.extras.campaign.lock().legacy())
+        }
         9 => rules.lighting || unlimited,
         10 => rules.fog,
         _ => false,
@@ -60,18 +93,28 @@ pub(crate) fn visible(world: &DynamicWorld, team: u8, block: i16) -> bool {
     if team == rules.wave_team && rules.waves_enabled {
         return !(banned && rules.hide_banned_blocks);
     }
-    let b = block_stats(block);
-    !banned
-        && b.env_enabled & rules.env != 0
-        && b.env_disabled & rules.env == 0
-        && b.env_required & rules.env == b.env_required
+    !banned && block_stats(block).supports_env(rules.env)
 }
 
-fn dark(world: &DynamicWorld, rules: &WaveRules, key: i32) -> bool {
+pub(crate) fn dark(world: &DynamicWorld, rules: &WaveRules, key: i32) -> bool {
+    let (x, y) = coords(key);
+    // Numbered sectors blend a polygonal rim independently of the
+    // rectangular map limit, even when borderDarkness is disabled.
+    if let Some(region) = rules
+        .details
+        .sector
+        .as_deref()
+        .and_then(|name| name.strip_prefix("serpulo-"))
+        .and_then(|s| s.parse::<u16>().ok())
+        .and_then(crate::engine::serpulo::region)
+    {
+        if region.rim_at(x, y, world.width, world.height) >= 3 {
+            return true;
+        }
+    }
     if !rules.border_darkness {
         return false;
     }
-    let (x, y) = coords(key);
     let (ox, oy, w, h) = if rules.limit_map_area {
         (
             rules.limit_x,
@@ -86,25 +129,6 @@ fn dark(world: &DynamicWorld, rules: &WaveRules, key: i32) -> bool {
         || y <= oy
         || x >= ox.saturating_add(w).saturating_sub(1)
         || y >= oy.saturating_add(h).saturating_sub(1)
-}
-
-fn touches_shallows(world: &DynamicWorld, start: i32, size: i32) -> bool {
-    let (x, y) = coords(start);
-    let shallow = |(i, j)| {
-        (0..world.width).contains(&i)
-            && (0..world.height).contains(&j)
-            && !block_navigation(floor_at_tile(world, i, j)).deep
-    };
-    (0..size).any(|d| {
-        [
-            (x - 1, y + d),
-            (x + size, y + d),
-            (x + d, y - 1),
-            (x + d, y + size),
-        ]
-        .into_iter()
-        .any(shallow)
-    })
 }
 
 fn core_allowed(
@@ -221,7 +245,7 @@ pub(crate) fn terrain(
         return false;
     }
     let rules = world.wave_rules.read();
-    if rules.static_fog && crate::network::fog::applies(world, &rules, team) {
+    if rules.static_fog && crate::network::fog::applies(&rules, team) {
         let view = world.strategy.fog.read();
         if !cells.iter().all(|&p| {
             let (x, y) = coords(p);
@@ -236,71 +260,26 @@ pub(crate) fn terrain(
         return false;
     }
     drop(rules);
-    let (start_x, start_y) = coords(cells[0]);
-    let mut shallow = false;
-    let mut all_zone = true;
-    let mut supported = 0.;
-    let mut attributes = 0.;
-    let mut liquid = None;
-    let mut mineable = false;
-    for &key in cells {
-        let (x, y) = coords(key);
-        let ground = floor_at_tile(world, x, y);
-        let floor = block_stats(ground);
-        if (!floor.placeable_floor && !spec.ignore_darkness)
-            || (b.requires_water && floor.liquid_drop != 0)
-        {
-            return false;
-        }
-        let deep = block_navigation(ground).deep;
-        if deep && !b.floating && !b.requires_water && !b.placeable_liquid {
-            return false;
-        }
-        if !deep
-            && (x == start_x || x == start_x + size - 1 || y == start_y || y == start_y + size - 1)
-        {
-            shallow = true;
-        }
-        let props = environment(ground);
-        all_zone &= props.core_zone;
-        let value = props.value(spec.attribute);
-        attributes += value;
-        if !floor.is_liquid {
-            supported += spec.base + value;
-        }
-        if b.pump_liquid == -2 && floor.liquid_drop >= 0 {
-            if liquid.is_some_and(|id| id != floor.liquid_drop) {
-                return false;
-            }
-            liquid = Some(floor.liquid_drop);
-        }
-        if b.drill && !mineable && !environment(effective_block(world, key)).static_wall {
-            mineable = floor_drop(ground, overlay_at_tile(world, x, y))
-                .is_some_and(|(item, hardness)| spec.drills(item, hardness));
-        }
-    }
-    if !b.requires_water
-        && !b.placeable_liquid
-        && !shallow
-        && !touches_shallows(world, cells[0], size)
-    {
+    let Some(ground) = crate::game::environment::ground_fit(
+        block,
+        coords(cells[0]),
+        cells.iter().copied().map(coords),
+        |x, y| {
+            ((0..world.width).contains(&x) && (0..world.height).contains(&y))
+                .then(|| floor_at_tile(world, x, y))
+        },
+        |x, y| {
+            let key = (x << 16) | i32::from(y as u16);
+            (!environment(effective_block(world, key)).static_wall)
+                .then(|| overlay_at_tile(world, x, y))
+        },
+    ) else {
         return false;
+    };
+    if b.pump_liquid != -1 || spec.thermal || spec.attribute >= 0 {
+        return ground.valid;
     }
-    if b.drill && !mineable {
-        return false;
-    }
-    if b.pump_liquid == -2 {
-        return liquid.is_some();
-    }
-    if b.pump_liquid >= 0 {
-        return supported > 0.00001;
-    }
-    if spec.thermal {
-        return attributes > spec.minimum;
-    }
-    if spec.attribute >= 0 {
-        return spec.base + attributes >= spec.minimum;
-    }
+    let all_zone = ground.all_zone;
     if spec.wall_attribute >= 0 {
         return wall_yield(world, block, pos, rotation) > 0.;
     }

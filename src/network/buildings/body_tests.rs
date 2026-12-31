@@ -32,7 +32,7 @@ fn initialized_buildings_consume_the_complete_sync_and_msav_body() {
             }
             // This probe explicitly invokes Building.updateConsumption,
             // including on each storage block as a held BuildPayload.
-            if matches!(block, 345..=348) {
+            if matches!(block, 306 | 307 | 345..=348) {
                 super::payload_production::sample_storage(&mut tile);
             }
             data.write_s(block).unwrap();

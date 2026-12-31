@@ -25,12 +25,37 @@ pub(crate) fn active_mine_tile(
     enemy: &EnemyUnit,
     controlling_player: Option<&crate::network::world::SessionPlayer>,
 ) -> Option<i32> {
+    // A cold save exposes the recorded tile before the first validation.
+    // A later controller tile always supersedes the previous one.
+    let target = match controlling_player {
+        Some(player) => player.mining_position,
+        None => match controller_tile(world, enemy) {
+            Some(pos) => Some(pos),
+            None => return enemy.restored_activity.as_ref().and_then(|a| a.tile(world)),
+        },
+    };
+    target.filter(|&position| {
+        let Some(stats) = crate::game::unit_types::unit_stats(enemy.unit_type) else {
+            return false;
+        };
+        let x = (position >> 16) as f32 * 8.0;
+        let y = position as i16 as f32 * 8.0;
+        crate::game::within(x, y, enemy.x, enemy.y, stats.mine_range)
+            && crate::network::units::mining::unit_mine_result(world, stats, position).is_some()
+    })
+}
+
+/// A lethal hit ends controller updates. A flying miner keeps working
+/// with its last selected tile until impact or an invalid target.
+pub(crate) fn keep_beam(world: &DynamicWorld, unit: &mut EnemyUnit) {
+    if let Some(tile) = controller_tile(world, unit) {
+        unit.restored_activity.get_or_insert_default().mine = Some(tile);
+    }
+}
+
+pub(super) fn controller_tile(world: &DynamicWorld, enemy: &EnemyUnit) -> Option<i32> {
     use crate::network::world::UnitAuthority;
-    // Never scan for new ore during replication. Only show a beam for
-    // the live controller's validated target, inside the unit's range.
-    if let Some(player) = controlling_player {
-        player.mining_position
-    } else if matches!(enemy.authority, UnitAuthority::Logic { .. }) {
+    if matches!(enemy.authority, UnitAuthority::Logic { .. }) {
         logic_mine_tile(world, enemy.id)
     } else {
         world
@@ -46,15 +71,6 @@ pub(crate) fn active_mine_tile(
                     .and_then(|target| target.mine_tile)
             })
     }
-    .filter(|&position| {
-        let Some(stats) = crate::game::unit_types::unit_stats(enemy.unit_type) else {
-            return false;
-        };
-        let x = (position >> 16) as f32 * 8.0;
-        let y = position as i16 as f32 * 8.0;
-        crate::game::within(x, y, enemy.x, enemy.y, stats.mine_range)
-            && crate::network::units::mining::unit_mine_result(world, stats, position).is_some()
-    })
 }
 
 /// Older checkpoints encoded a mining order in the movement slot.
@@ -184,12 +200,9 @@ impl OreIndex {
                 }
             }
         };
-        for tile in world.tiles.iter() {
-            apply(tile.position, tile.block);
-            for &pos in &tile.occupied {
-                apply(pos, tile.block);
-            }
-        }
+        crate::network::buildings::construction::visit_map_cells(world, |pos, tile| {
+            apply(pos, tile.block)
+        });
         for build in world.pending_builds.iter() {
             apply(build.position, build.block);
             for &pos in &build.occupied {
@@ -328,7 +341,7 @@ pub(crate) fn nearest_mineable_ore(
 
 /// State of MinerAI, separate from the weapon mount timers and the unit's
 /// own mine timer. Tile (0,0) is valid, so absence uses Option.
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(crate) struct MiningTarget {
     pub(crate) item: Option<i16>,
     pub(crate) ore: Option<i32>,
@@ -343,7 +356,15 @@ pub(crate) fn nearest_mining_core(
     unit: &EnemyUnit,
 ) -> Option<(i32, f32, f32)> {
     let cores = team_core_snapshot(world, unit.team);
-    if cores.is_empty() && unit.team == 1 && world.cores.is_empty() {
+    // A coreless MSAV keeps a fallback spawn coordinate but no health.
+    // Only old single-core worlds can still have a live health mirror.
+    if !world.strategy.map_has_cores
+        && cores.is_empty()
+        && unit.team == 1
+        && world.cores.is_empty()
+        && world.team_core_lists.is_empty()
+        && *world.game_state.core_health.read() > 0.
+    {
         let (x, y) = core_world_for_team(world, 1);
         return Some((world.core_position, x, y));
     }
@@ -370,7 +391,7 @@ pub(crate) fn nearest_mining_core(
 
 /// Fx.itemTransfer.lifetime. InputHandler.transferItemToUnit schedules the
 /// actual addition with Time.run, even in headless mode.
-const MINED_ITEM_DELAY: f32 = 12.0;
+pub(crate) const MINED_ITEM_DELAY: f32 = 12.0;
 
 pub(crate) fn advance_mining_transfers(world: &DynamicWorld, delta: f32) -> bool {
     let mut due = Vec::new();
@@ -403,15 +424,96 @@ pub(crate) fn advance_mine_tile(
     position: i32,
     delta: f32,
 ) -> bool {
+    let Some(progress) = world.enemies.get(&snapshot.id).map(|u| u.mine_progress) else {
+        return false;
+    };
+    let mut beam = Beam {
+        progress,
+        delivered: false,
+    };
+    let working = mine(world, snapshot, position, delta, &mut beam);
+    if let Some(mut u) = world.enemies.get_mut(&snapshot.id) {
+        beam.apply(&mut u);
+    }
+    working
+}
+
+struct Beam {
+    progress: f32,
+    delivered: bool,
+}
+
+impl Beam {
+    fn apply(self, unit: &mut EnemyUnit) {
+        unit.mine_progress = self.progress;
+        if self.delivered {
+            unit.clear_stack();
+        }
+    }
+}
+
+/// Mining runs before construction, the fall's smoke and the impact
+/// test. Its timer belongs to this body even when its AI will not run.
+pub(crate) fn falling_work(world: &DynamicWorld, unit: &mut EnemyUnit, dt: f32) {
+    let Some(position) = controller_tile(world, unit)
+        .or_else(|| unit.restored_activity.as_ref().and_then(|a| a.mine))
+    else {
+        return;
+    };
+    if crate::network::simulation::units::builder::actively_building(world, unit) {
+        return;
+    }
+    let mut beam = Beam {
+        progress: unit.mine_progress,
+        delivered: false,
+    };
+    let working = mine(world, unit, position, dt, &mut beam);
+    beam.apply(unit);
+    if working {
+        return;
+    }
+    unit.cancel_restored_mining();
+    if let Some(mut c) = world.game_state.extras.logic_controls.get_mut(&unit.id) {
+        c.mine_tile = None;
+    }
+    if let Some(mut b) = world.game_state.extras.builders.get_mut(&unit.id) {
+        b.prebuild.beam = None;
+    }
+    if let Some(mut target) = world.mono_mining_targets.get_mut(&unit.id) {
+        target.mine_tile = None;
+    }
+}
+
+fn sample_mining(world: &DynamicWorld, added: f32) {
+    // The mining effect and the two transfer coordinates share the
+    // simulation's random sequence even on a headless server.
+    let mut random = world.game_state.extras.destruction.lock();
+    let chance = 0.035 * added;
+    if chance >= 1. || random.rand.next_float() < chance {
+        random.rand.range(2.);
+        random.rand.range(2.);
+    }
+}
+
+fn transfer_origin(world: &DynamicWorld, x: f32, y: f32) -> (f32, f32) {
+    let mut random = world.game_state.extras.destruction.lock();
+    (x + random.rand.range(4.), y + random.rand.range(4.))
+}
+
+fn mine(
+    world: &DynamicWorld,
+    snapshot: &EnemyUnit,
+    position: i32,
+    delta: f32,
+    beam: &mut Beam,
+) -> bool {
     let Some(stats) = crate::game::unit_types::unit_stats(snapshot.unit_type) else {
         return false;
     };
     let x = (position >> 16) as f32 * 8.0;
     let y = position as i16 as f32 * 8.0;
     let Some((item, hardness)) = unit_mine_result(world, stats, position) else {
-        if let Some(mut unit) = world.enemies.get_mut(&snapshot.id) {
-            unit.mine_progress = 0.0;
-        }
+        beam.progress = 0.;
         return false;
     };
     let mut accepts = true;
@@ -421,23 +523,24 @@ pub(crate) fn advance_mine_tile(
             if let Some((core, _, _)) = nearest_mining_core(world, snapshot)
                 .filter(|&(_, cx, cy)| crate::game::within(cx, cy, snapshot.x, snapshot.y, 220.0))
             {
-                let accepted = crate::network::core_inventory::deposit_core_items(
+                let accepted = crate::network::core_inventory::delivery::at_core(
                     world,
                     snapshot.team,
+                    core,
                     held,
                     amount,
+                    false,
                 );
                 if accepted > 0 {
-                    if let Some(mut unit) = world.enemies.get_mut(&snapshot.id) {
-                        unit.items.clear();
-                    }
+                    beam.delivered = true;
+                    let (sx, sy) = transfer_origin(world, x, y);
                     accepts = true;
                     if let Ok(frame) = crate::network::wire::encode_transfer_item_to_frame(
                         snapshot.id,
                         held,
                         accepted,
-                        x,
-                        y,
+                        sx,
+                        sy,
                         core,
                     ) {
                         world.game_state.extras.queue_call(frame);
@@ -447,22 +550,21 @@ pub(crate) fn advance_mine_tile(
         }
     }
     let added = delta.max(0.0) * mine_rate(world, snapshot.team, stats);
-    let Some(mut unit) = world.enemies.get_mut(&snapshot.id) else {
-        return false;
-    };
     // A miner returning to the core can still have last tick's mineTile.
     // The transfer check precedes validMine's distance check.
     if !crate::game::within(x, y, snapshot.x, snapshot.y, stats.mine_range) {
-        unit.mine_progress = 0.0;
+        beam.progress = 0.0;
         return false;
     }
-    unit.mine_progress += added;
-    if unit.mine_progress < mine_cost(stats, hardness) {
+    sample_mining(world, added);
+    beam.progress += added;
+    if beam.progress < mine_cost(stats, hardness) {
         return true;
     }
-    unit.mine_progress = 0.0;
-    drop(unit);
+    beam.progress = 0.0;
+    crate::network::simulation::campaign::mined(world, snapshot.team, item);
     if accepts {
+        transfer_origin(world, x, y);
         world.game_state.extras.pending_mined_items.lock().push(
             crate::state::game_state::MinedItem {
                 remaining: MINED_ITEM_DELAY,
@@ -518,6 +620,7 @@ fn heal_owned_building(
             return None;
         }
         tile.health = health;
+        world.strategy.health.mark_building(position);
         return Some(health);
     }
     let mut building = world.base_buildings.get_mut(&position)?;
@@ -532,6 +635,7 @@ fn heal_owned_building(
         return None;
     }
     building.health = health;
+    world.strategy.health.mark_building(position);
     Some(health)
 }
 
@@ -544,14 +648,12 @@ pub(crate) struct UnitAvoidanceRequest {
 }
 
 pub(crate) fn unit_avoidance_requests(world: &DynamicWorld) -> Vec<UnitAvoidanceRequest> {
-    let mode = *world.game_state.mode.read();
     let rules = world.wave_rules.read();
-    let pvp = rules.pvp || mode == crate::state::game_state::GameMode::Pvp;
     world
         .enemies
         .iter()
         .filter(|u| {
-            rules.team_is_ai(u.team, mode, pvp)
+            rules.is_ai_team(u.team)
                 && !rules.team_rule(u.team).rts_ai
                 && unit_collision_layer(u) == 0
         })

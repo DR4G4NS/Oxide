@@ -2,10 +2,7 @@
 //! dependency graph, markers and editor fields while updating live counters.
 use crate::game::{block_names::block_id_from_name, unit_types::unit_id_from_name};
 use serde_json::{json, Value};
-use std::{
-    collections::{BTreeSet, HashMap},
-    sync::{Arc, LazyLock},
-};
+use std::{collections::BTreeSet, sync::Arc};
 
 pub(crate) const MAX_FLAGS: usize = 4096;
 const MAX_OBJECTIVES: usize = 4096;
@@ -43,7 +40,7 @@ pub(crate) enum MapObjectiveKind {
         block: i16,
     },
     CommandMode,
-    Unlocked(bool),
+    Unlocked(String),
     Unknown,
 }
 
@@ -106,19 +103,13 @@ pub(crate) fn flags(value: &Value) -> BTreeSet<String> {
 
 // Headless play tests the server's unlock state. The client-only
 // Rules.researched collection does not grant research on a dedicated host.
-fn unlocked(name: &str) -> bool {
-    static TABLE: LazyLock<HashMap<&'static str, bool>> = LazyLock::new(|| {
-        include_str!("../../../game/unlocks.tsv")
-            .lines()
-            .filter(|s| !s.is_empty() && !s.starts_with('#'))
-            .map(|line| {
-                let (key, v) = line.split_once('\t').unwrap();
-                (key, v.parse().unwrap())
-            })
-            .collect()
-    });
+fn unlocked(name: &str) -> String {
+    use crate::game::campaign::initially_unlocked;
     // validate() substitutes copper for missing unlockable content.
-    TABLE.get(name).copied().unwrap_or_else(|| TABLE["copper"])
+    initially_unlocked(name)
+        .map(|_| name)
+        .unwrap_or("copper")
+        .to_owned()
 }
 fn float(v: &Value, key: &str, default: f32) -> f32 {
     v.get(key)

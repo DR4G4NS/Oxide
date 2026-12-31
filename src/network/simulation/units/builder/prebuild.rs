@@ -3,11 +3,7 @@
 use super::*;
 use crate::{
     game::content::{block_build_time, block_requirements, block_size, block_stats},
-    network::{
-        core_inventory::{core_item_capacity, deposit_core_items},
-        units::mining,
-        world::team_core_snapshot,
-    },
+    network::{core_inventory::delivery, units::mining, world::team_core_snapshot},
     state::{game_state::Prebuild, weapons::Armament},
 };
 
@@ -159,7 +155,7 @@ pub(super) fn advance(world: &DynamicWorld, u: &EnemyUnit, state: &mut Prebuild,
 
 fn clear(world: &DynamicWorld, id: i32) {
     if let Some(mut live) = world.enemies.get_mut(&id) {
-        live.items.clear();
+        live.clear_stack();
     }
 }
 
@@ -197,7 +193,7 @@ fn gather(
             return;
         };
         if within(u.x, u.y, cx, cy, stats.range) {
-            if deposit_core_items(world, u.team, item, n) > 0 {
+            if delivery::at_core(world, u.team, core, item, n, true) > 0 {
                 if let Ok(frame) = crate::network::wire::encode_transfer_item_to_frame(
                     u.id, item, n, u.x, u.y, core,
                 ) {
@@ -223,9 +219,7 @@ fn gather(
         job.mining = false;
         return;
     };
-    if !world.wave_rules.read().core_incinerates
-        && items.amount(item as usize) >= core_item_capacity(world, u.team)
-    {
+    if items.amount(item as usize) >= delivery::max_accepted(world, u.team) {
         clear(world, u.id);
         job.beam = None;
         return;

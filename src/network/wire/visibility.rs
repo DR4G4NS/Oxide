@@ -12,7 +12,30 @@ use crate::network::{
     protocol::{ENTITY_SNAPSHOT_PACKET_ID, HIDDEN_SNAPSHOT_PACKET_ID},
     world::{DynamicWorld, EnemyUnit, PlayerCombatState, SessionPlayer},
 };
+use crate::state::strategy::sync::{Member, SyncGroup};
 use std::{collections::BTreeMap, io::Result};
+
+/// Below this count every LZ4 result fits. Larger lists may still fit
+/// because the serializer and the receive buffer have different limits.
+const GUARANTEED_IDS: usize = {
+    let cap = crate::network::codec::MAX_PAYLOAD_SIZE;
+    let mut ids = cap / 4 - 1;
+    while lz4_flex::block::get_maximum_output_size((ids + 1) * 4) > cap {
+        ids -= 1;
+    }
+    ids
+};
+
+const SERIALIZABLE_IDS: usize = crate::network::codec::MAX_SERIALIZER_PAYLOAD / 4 - 1;
+
+fn hidden_payload(ids: &[i32]) -> Result<Vec<u8>> {
+    let mut payload = Vec::with_capacity((ids.len() + 1) * 4);
+    payload.write_i(ids.len() as i32)?;
+    for &id in ids {
+        payload.write_i(id)?;
+    }
+    Ok(payload)
+}
 
 #[derive(Clone, Copy)]
 pub(crate) enum Scope<'a> {
@@ -24,14 +47,14 @@ pub(crate) enum Scope<'a> {
 
 #[derive(Default)]
 pub(crate) struct View {
-    team: Option<u8>,
+    pub(super) team: Option<u8>,
     hidden: Vec<i32>,
 }
 
 impl View {
     pub fn new(world: &DynamicWorld, team: Option<u8>) -> Self {
         Self {
-            team: team.filter(|&t| fog::applies(world, &world.wave_rules.read(), t)),
+            team: team.filter(|&t| fog::applies(&world.wave_rules.read(), t)),
             hidden: Vec::new(),
         }
     }
@@ -80,85 +103,73 @@ impl View {
         true
     }
 
-    fn append_hidden(&mut self, frames: &mut Vec<(u8, Vec<u8>)>) -> Result<()> {
+    fn append_hidden(
+        &mut self,
+        frames: &mut Vec<(u8, Vec<u8>)>,
+        order: Option<&SyncGroup>,
+    ) -> Result<()> {
         // TypeIO.writeIntSeq uses a 32-bit count followed by 32-bit IDs.
         self.hidden.sort_unstable();
         self.hidden.dedup();
-        let limit = super::outbound::MAX_SNAPSHOT_SIZE / 4 - 1;
-        for ids in self.hidden.chunks(limit) {
-            let mut payload = Vec::with_capacity((ids.len() + 1) * 4);
-            payload.write_i(ids.len() as i32)?;
-            for &id in ids {
-                payload.write_i(id)?;
+        let limit = if let Some(order) = order {
+            order.order(&mut self.hidden, |&id| Member::Unit(id));
+            // NetServer sends the entire IntSeq in one call. Only pay
+            // for a trial compression when its size is near the boundary.
+            if (GUARANTEED_IDS + 1..=SERIALIZABLE_IDS).contains(&self.hidden.len()) {
+                let payload = hidden_payload(&self.hidden)?;
+                if crate::network::codec::compress_lz4(&payload).len()
+                    <= crate::network::codec::MAX_PAYLOAD_SIZE
+                {
+                    frames.push((HIDDEN_SNAPSHOT_PACKET_ID, payload));
+                    return Ok(());
+                }
             }
-            frames.push((HIDDEN_SNAPSHOT_PACKET_ID, payload));
+            GUARANTEED_IDS
+        } else {
+            // Retain the previous directed update size outside the periodic batch.
+            super::outbound::MAX_SNAPSHOT_SIZE / 4 - 1
+        };
+        for ids in self.hidden.chunks(limit) {
+            frames.push((HIDDEN_SNAPSHOT_PACKET_ID, hidden_payload(ids)?));
         }
         Ok(())
     }
 }
 
-/// Firing exposes the unit to other teams even outside the current field.
-/// Use the same trigger reported in the synchronized weapon state.
-pub(crate) fn firing(
-    world: &DynamicWorld,
-    u: &EnemyUnit,
-    controller: Option<&SessionPlayer>,
-) -> bool {
-    if let Some(player) = controller {
-        return player.shooting;
-    }
-    if let Some(c) = world.game_state.extras.logic_controls.get(&u.id) {
-        return c.shooting;
-    }
-    world
-        .game_state
-        .extras
-        .weapons
-        .get(&u.id)
-        .filter(|w| w.kind == u.unit_type)
-        .is_some_and(|w| w.mounts.iter().any(|m| m.command.shoot))
+pub(crate) use crate::network::combat::aim::firing;
+
+/// NetworkIO writes only units in view. Shooting in fog exposes the
+/// actor in subsequent sync packets, after the initial world stream.
+pub(crate) fn world_units(world: &DynamicWorld, team: u8) -> Vec<EnemyUnit> {
+    snapshot_units(world, Some(team))
 }
 
-/// Full world transfers use the same per-team visibility as the subsequent
-/// snapshots. Avoid adding a player's core body while they pilot another
-/// unit, including during a reconnect.
-pub(crate) fn world_units(world: &DynamicWorld, team: u8) -> Vec<EnemyUnit> {
-    let mut view = View::new(world, Some(team));
-    let mut units = Vec::new();
-    for id in world.active_unit_ids() {
-        let Some(unit) = world.enemies.get(&id).map(|t| t.value().clone()) else {
-            continue;
-        };
-        let controller = crate::network::units::controller::controlling_session_for_unit(world, id);
-        if !view.hide_unit(world, &unit, controller.as_ref()) {
-            units.push(unit);
-        }
-    }
-    let mut players: Vec<_> = world
+/// A native save also includes connected players' physical core units.
+/// Their session-local controllers need not exist when read back.
+pub(crate) fn snapshot_units(world: &DynamicWorld, team: Option<u8>) -> Vec<EnemyUnit> {
+    let view = View::new(world, team);
+    let included = |body: &EnemyUnit| {
+        !body.block_unit() && view.team.is_none_or(|team| fog::visible(world, team, body))
+    };
+    let players: Vec<_> = world
         .player_sessions
         .iter()
         .map(|p| p.value().clone())
         .collect();
-    players.sort_unstable_by_key(|p| p.id);
+    let mut avatars = Vec::with_capacity(players.len());
     for player in players {
         let Some(mut body) = crate::network::combat::avatar::body(world, player.unit_id) else {
             continue;
         };
-        if view.hide_avatar(
-            Some(world),
-            &player,
-            body.team,
-            body.unit_type,
-            (body.x, body.y),
-            player.shooting,
-        ) {
-            continue;
-        }
         body.build_plans = encode::player_builder_plans(&player, Some(world));
         body.update_building = player.building;
-        units.push(body);
+        avatars.push(body);
     }
-    units
+    world
+        .synced_with_avatars(avatars)
+        .into_iter()
+        .filter(included)
+        .collect()
 }
 
 pub(crate) fn frames(
@@ -166,8 +177,21 @@ pub(crate) fn frames(
     team: Option<u8>,
     scope: Scope<'_>,
 ) -> Result<Vec<(u8, Vec<u8>)>> {
-    let mut view = View::new(world, team);
+    visible_frames(world, View::new(world, team), scope)
+}
+
+pub(super) fn visible_frames(
+    world: &DynamicWorld,
+    mut view: View,
+    scope: Scope<'_>,
+) -> Result<Vec<(u8, Vec<u8>)>> {
     let mut result = Vec::new();
+    let order = matches!(scope, Scope::All).then_some(&world.strategy.synced);
+    let mut batch = if let Some(group) = order {
+        super::snapshots::Entities::periodic(group)
+    } else {
+        super::snapshots::Entities::default()
+    };
     match scope {
         Scope::Single(player, combat) => {
             result.push((
@@ -180,26 +204,37 @@ pub(crate) fn frames(
             players.sort_unstable_by_key(|s| s.unit_id);
             for player in players {
                 let combat = world.players.get(&player.unit_id).map(|p| p.clone());
-                result.push((
-                    ENTITY_SNAPSHOT_PACKET_ID,
-                    encode::player_for_view(&player, combat.as_ref(), Some(world), &mut view)?,
-                ));
+                if matches!(scope, Scope::All) {
+                    encode::append_player(
+                        &player,
+                        combat.as_ref(),
+                        Some(world),
+                        &mut view,
+                        &mut batch,
+                    )?;
+                } else {
+                    result.push((
+                        ENTITY_SNAPSHOT_PACKET_ID,
+                        encode::player_for_view(&player, combat.as_ref(), Some(world), &mut view)?,
+                    ));
+                }
             }
         }
         Scope::Units => {}
     }
     if matches!(scope, Scope::Units | Scope::All) {
-        for payload in encode::units_for_view(world, &mut view)? {
+        for payload in encode::units_for_view(world, &mut view, batch)? {
             result.push((ENTITY_SNAPSHOT_PACKET_ID, payload));
         }
     }
-    view.append_hidden(&mut result)?;
+    view.append_hidden(&mut result, order)?;
     Ok(result)
 }
 
 /// Immediate control, team and death updates use the same filters as
 /// periodic snapshots. Build a team's packet once, then fan it out.
 pub(crate) fn emit(world: &DynamicWorld, out: &dyn FrameEmit, scope: Scope<'_>) -> Result<()> {
+    super::snapshots::retire(world);
     if !world.wave_rules.read().fog {
         for (kind, data) in frames(world, None, scope)? {
             out.broadcast(frame_generated_packet(kind, &data, true)?);

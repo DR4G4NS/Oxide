@@ -5,7 +5,7 @@ use crate::network::{
     world::{logic_control, DynamicTile, EnemyUnit},
 };
 
-fn processor_world() -> crate::network::world::DynamicWorld {
+pub(super) fn processor_world() -> crate::network::world::DynamicWorld {
     let mut world = logic_test_world("logic-ai");
     world.floors.fill(33);
     for (x, y, overlay) in [(12, 13, 167), (13, 10, 168), (19, 10, 167), (9, 10, 174)] {
@@ -25,7 +25,7 @@ fn processor_world() -> crate::network::world::DynamicWorld {
     world
 }
 
-fn issue(view: &WorldView, id: i32, source: &str) {
+pub(super) fn issue(view: &WorldView, id: i32, source: &str) {
     let mut state = ExecutorState::new(compile(source).unwrap(), vec![]);
     state.bound_unit = Some(id);
     state.run_tick(Some(view), 1);
@@ -97,8 +97,9 @@ fn logic_movement_mining_boost_and_aim_survive_interleaved_orders() {
             data.write_bool(control.boost).unwrap();
             data.write_bool(control.aim.is_some()).unwrap();
             if let Some(aim) = control.aim {
-                data.write_f(aim.x).unwrap();
-                data.write_f(aim.y).unwrap();
+                let (x, y) = aim.target.unwrap().point;
+                data.write_f(x).unwrap();
+                data.write_f(y).unwrap();
                 data.write_bool(aim.shoot).unwrap();
             }
             count += 1;

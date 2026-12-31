@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 
 #[derive(Clone, Debug)]
 pub struct Spec {
-    pub action: Action,
+    pub action: Option<Action>,
     pub id: Expr,
     pub operands: [Expr; 3],
 }

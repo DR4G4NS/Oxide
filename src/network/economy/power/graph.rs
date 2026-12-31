@@ -6,7 +6,64 @@ use std::collections::HashMap;
 
 type Vertex = (DynamicTile, PowerRole);
 
+fn matches(previous: &crate::state::power::Topology, vertices: &[Vertex]) -> bool {
+    previous.sites.len() == vertices.len()
+        && previous
+            .sites
+            .iter()
+            .zip(vertices)
+            .all(|(site, (tile, role))| same_site(site, tile, role))
+}
+
+pub(super) fn same_site(
+    site: &crate::state::power::Site,
+    tile: &DynamicTile,
+    role: &PowerRole,
+) -> bool {
+    site.position == tile.position
+        && site.generation == tile.generation
+        && site.block == tile.block
+        && site.team == tile.team
+        && site.range == role.node_range
+        && site.occupied == tile.occupied
+        && site.links == tile.power_links
+}
+
+/// Both the grid pass and diodes need the component membership. A beam
+/// or a processor can replace a link between them without editing terrain.
+/// Compare every ordered input to power_connected before reusing a walk.
+/// Never hold the meter lock while inspecting buildings or constructing edges.
 pub(super) fn components(world: &DynamicWorld, vertices: &[Vertex]) -> Vec<Vec<usize>> {
+    use crate::state::power::{Site, Topology};
+    if vertices.len() <= 2 {
+        return build(world, vertices);
+    }
+    let meter = &world.game_state.extras.power_meter;
+    let cached = meter.read().topology.clone();
+    if let Some(topology) = cached.filter(|t| matches(t, vertices)) {
+        return topology.components.clone();
+    }
+    let components = build(world, vertices);
+    let sites = vertices
+        .iter()
+        .map(|(tile, role)| Site {
+            position: tile.position,
+            generation: tile.generation,
+            block: tile.block,
+            team: tile.team,
+            range: role.node_range,
+            occupied: tile.occupied.clone(),
+            links: tile.power_links.clone(),
+        })
+        .collect();
+    meter.write().topology = Some(std::sync::Arc::new(Topology {
+        sites,
+        components: components.clone(),
+    }));
+    components
+}
+
+fn build(world: &DynamicWorld, vertices: &[Vertex]) -> Vec<Vec<usize>> {
     let mut origins = HashMap::with_capacity(vertices.len());
     let mut cells = HashMap::<i32, Vec<usize>>::with_capacity(vertices.len());
     for (i, (tile, _)) in vertices.iter().enumerate() {
@@ -28,6 +85,12 @@ pub(super) fn components(world: &DynamicWorld, vertices: &[Vertex]) -> Vec<Vec<u
         for target in &tile.power_links {
             if let Some(&other) = origins.get(target) {
                 connect(other);
+            } else if let Some(owners) = cells.get(target) {
+                // Stored PowerModule links are packed tile coordinates.
+                // Native maps can link a consumer to a non-center cell.
+                for &other in owners {
+                    connect(other);
+                }
             }
         }
         // Every touching pair of cells has one east or north edge. Keep
@@ -86,6 +149,9 @@ pub(super) fn components(world: &DynamicWorld, vertices: &[Vertex]) -> Vec<Vec<u
 }
 
 #[cfg(test)]
+mod contacts;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::network::economy::{
@@ -114,6 +180,64 @@ mod tests {
             result.push(component);
         }
         result
+    }
+
+    #[test]
+    fn topology_follows_links_footprints_and_ownership_between_grid_and_diode_turns() {
+        let w = erekir_test_world();
+        let battery = crate::game::block_names::block_id_from_name("battery").unwrap();
+        let mut nodes: Vec<_> = [2, 5, 12]
+            .into_iter()
+            .map(|x| {
+                let p = (x << 16) | 7;
+                let mut tile = erekir_tile(p, battery, 0);
+                tile.team = 1;
+                tile.occupied = vec![p];
+                (tile, power_role(battery).unwrap())
+            })
+            .collect();
+        let check = |nodes: &[Vertex], groups| {
+            let got = components(&w, nodes);
+            assert_eq!(got.len(), groups);
+            assert_eq!(got, exhaustive(&w, nodes));
+            w.game_state
+                .extras
+                .power_meter
+                .read()
+                .topology
+                .clone()
+                .unwrap()
+        };
+        let empty = check(&nodes, 3);
+        nodes[0].0.power_stored = 0.75;
+        nodes[1].1.demand = 8.;
+        nodes[2].1.production = 4.;
+        assert!(std::sync::Arc::ptr_eq(&empty, &check(&nodes, 3)));
+        let third = nodes[2].0.position;
+        nodes[1].0.power_links.push(third);
+        check(&nodes, 2);
+        nodes[0].0.occupied.extend([(3 << 16) | 7, (4 << 16) | 7]);
+        check(&nodes, 1);
+        nodes[1].0.team = 2;
+        check(&nodes, 3);
+        nodes[0].1.node_range = 80.;
+        check(&nodes, 2);
+        nodes.swap(1, 2);
+        let connected = check(&nodes, 2);
+        nodes[1].0.generation += 1;
+        assert!(!std::sync::Arc::ptr_eq(&connected, &check(&nodes, 2)));
+        nodes[1].0.position += 1 << 16;
+        check(&nodes, 3);
+        nodes[1].0.position = third;
+        check(&nodes, 2);
+        nodes[1].0.block = 302;
+        check(&nodes, 3);
+        nodes[1].0.block = battery;
+        nodes[2].0.team = 1;
+        nodes[0].1.node_range = 0.;
+        check(&nodes, 1);
+        nodes[2].0.power_links.clear();
+        check(&nodes, 2);
     }
 
     #[test]

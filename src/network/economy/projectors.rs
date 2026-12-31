@@ -13,13 +13,13 @@ use crate::network::{
         snapshot::{dynamic_tile_health, is_core_block},
     },
     combat::heal_core_at,
-    outbound::FrameEmit,
-    wire::encode::encode_build_health_update_frame,
-    world::{team_core_snapshot, DynamicWorld},
+    world::{team_core_snapshot, DynamicTile, DynamicWorld},
 };
+#[cfg(test)]
 use std::collections::HashMap;
 
-pub(crate) fn mender_spec(block: i16) -> Option<&'static ProjectorStats> {
+#[cfg(test)]
+fn mender_spec(block: i16) -> Option<&'static ProjectorStats> {
     projector(block).filter(|s| s.mender)
 }
 
@@ -49,59 +49,69 @@ impl Pulse {
         max * self.strength / 100. * self.efficiency
     }
 
-    fn mend(&self, world: &DynamicWorld, out: &dyn FrameEmit) {
-        let mut updates = Vec::new();
-        let mut any = false;
-        for mut tile in world.tiles.iter_mut() {
-            if tile.team != self.team
-                || is_core_block(tile.block)
-                || !self.covers(tile.position, tile.block)
-                || building_heal_suppressed(world, tile.position, tile.block)
-            {
-                continue;
+    fn positions(&self, world: &DynamicWorld, include_base: bool) -> Vec<i32> {
+        crate::network::units::nearby::sites::candidates(world, self.at, self.range, |team| {
+            team == self.team
+        })
+        .unwrap_or_else(|| {
+            let mut positions: Vec<_> = world.tiles.iter().map(|t| t.position).collect();
+            if include_base {
+                positions.extend(world.base_buildings.iter().map(|t| t.position));
+                positions.sort_unstable();
+                positions.dedup();
             }
-            let max = block_health(tile.block);
-            let hp = dynamic_tile_health(&tile);
-            if hp < max - 0.001 {
-                any = true;
-                tile.health = (hp + self.heal(max)).min(max);
-                updates.push((tile.position, tile.health));
-            }
+            positions
+        })
+    }
+
+    fn mended_health(
+        &self,
+        world: &DynamicWorld,
+        pos: i32,
+        team: u8,
+        block: i16,
+        hp: f32,
+    ) -> Option<f32> {
+        let max = block_health(block);
+        if team != self.team
+            || is_core_block(block)
+            || hp >= max - 0.001
+            || !self.covers(pos, block)
+            || building_heal_suppressed(world, pos, block)
+        {
+            return None;
         }
-        // Map buildings are mirrored in the auxiliary base registry. Older
-        // checkpoints can also contain buildings only in that registry.
-        let keys: Vec<_> = world
-            .base_buildings
-            .iter()
-            .filter(|b| {
-                b.team == self.team
-                    && !is_core_block(b.block)
-                    && b.health < block_health(b.block) - 0.001
-                    && self.covers(b.position, b.block)
-            })
-            .map(|b| b.position)
-            .collect();
-        for pos in keys {
-            if world.tiles.contains_key(&pos) {
+        Some((hp + self.heal(max)).min(max))
+    }
+
+    fn mend(&self, world: &DynamicWorld) {
+        let mut any = false;
+        for pos in self.positions(world, true) {
+            // The dynamic copy takes precedence over the base registry.
+            if let Some(mut tile) = world.tiles.get_mut(&pos) {
+                let hp = dynamic_tile_health(&tile);
+                let Some(next) = self.mended_health(world, pos, tile.team, tile.block, hp) else {
+                    continue;
+                };
+                if next != hp {
+                    tile.health = next;
+                }
+            } else if let Some(mut tile) = world.base_buildings.get_mut(&pos) {
+                let Some(next) = self.mended_health(world, pos, tile.team, tile.block, tile.health)
+                else {
+                    continue;
+                };
+                tile.health = next;
+            } else {
                 continue;
             }
-            if let Some(mut b) = world.base_buildings.get_mut(&pos) {
-                if building_heal_suppressed(world, pos, b.block) {
-                    continue;
-                }
-                let max = block_health(b.block);
-                b.health = (b.health + self.heal(max)).min(max);
-                any = true;
-                updates.push((pos, b.health));
-            }
+            any = true;
+            world.strategy.health.mark_building(pos);
         }
         let cores = team_core_snapshot(world, self.team);
         let mut heal_core = |pos, block, max| {
             if self.covers(pos, block) {
-                if let Some(health) = heal_core_at(world, self.team, pos, self.heal(max)) {
-                    any = true;
-                    updates.push((pos, health));
-                }
+                any |= heal_core_at(world, self.team, pos, self.heal(max)).is_some();
             }
         };
         if cores.is_empty() && self.team == 1 {
@@ -113,16 +123,13 @@ impl Pulse {
         if any {
             world.game_state.extras.destruction.lock().rand.next_float();
         }
-        if !updates.is_empty() {
-            updates.sort_unstable_by_key(|u| u.0);
-            if let Ok(frame) = encode_build_health_update_frame(&updates) {
-                out.broadcast(frame);
-            }
-        }
     }
 
     fn boost(&self, world: &DynamicWorld, duration: f32) {
-        for mut t in world.tiles.iter_mut() {
+        for pos in self.positions(world, false) {
+            let Some(mut t) = world.tiles.get_mut(&pos) else {
+                continue;
+            };
             if t.team == self.team
                 && self.covers(t.position, t.block)
                 && crate::game::content::block_stats(t.block).can_overdrive
@@ -147,8 +154,20 @@ fn pulse(
         .tiles
         .get_mut(&key)
         .filter(|t| t.block == spec.block)?;
+    sample(world, &mut tile, spec, delta, power, now, suppressed)
+}
+
+fn sample(
+    world: &DynamicWorld,
+    tile: &mut DynamicTile,
+    spec: &ProjectorStats,
+    delta: f32,
+    power: f32,
+    now: f32,
+    suppressed: bool,
+) -> Option<Pulse> {
     let cheat = world.wave_rules.read().team_rule(tile.team).cheat;
-    state::initialize(&mut tile, &world.game_state);
+    state::initialize(tile, &world.game_state);
     if suppressed {
         let mut source = world.game_state.extras.destruction.lock();
         if f64::from(source.rand.next_float()) < 0.03 * f64::from(delta) {
@@ -156,9 +175,9 @@ fn pulse(
             source.rand.next_float();
         }
     }
-    let (phase, efficiency) = state::update(&mut tile, spec, delta, power, now, cheat, suppressed)?;
+    let (phase, efficiency) = state::update(tile, spec, delta, power, now, cheat, suppressed)?;
     Some(Pulse {
-        at: building_world_center(key, spec.block),
+        at: building_world_center(tile.position, spec.block),
         team: tile.team,
         range: spec.range + phase * spec.phase_range_boost,
         efficiency,
@@ -166,33 +185,72 @@ fn pulse(
     })
 }
 
+pub(crate) fn in_flight(
+    w: &DynamicWorld,
+    t: &mut DynamicTile,
+    spec: &ProjectorStats,
+    delta: f32,
+    center: (f32, f32),
+) -> (f32, f32) {
+    let now = *w.game_state.simulation_time.read();
+    if let Some(mut p) = sample(w, t, spec, delta, t.power_stored, now, false) {
+        p.at = center;
+        p.fire(w, spec);
+    }
+    state::Projector::of(t).consumption.unwrap_or_default()
+}
+
+impl Pulse {
+    fn fire(&self, w: &DynamicWorld, spec: &ProjectorStats) {
+        if spec.mender {
+            self.mend(w);
+        } else {
+            self.boost(w, spec.reload + 1.);
+        }
+    }
+}
+
+/// Run the pulse immediately, so subsequent buildings observe it in
+/// this frame and earlier buildings keep their completed update.
+pub(crate) fn advance(
+    world: &DynamicWorld,
+    key: i32,
+    spec: &ProjectorStats,
+    delta: f32,
+    power: f32,
+) {
+    if let Some(p) = pulse(world, key, spec, delta, power) {
+        p.fire(world, spec);
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn simulate_menders(
     world: &DynamicWorld,
-    out: &dyn FrameEmit,
     delta: f32,
     power: &HashMap<i32, f32>,
 ) -> bool {
     let mut keys: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter_map(|t| mender_spec(t.block).map(|s| (t.position, s)))
         .collect();
     keys.sort_unstable_by_key(|(key, _)| *key);
     let changed = !keys.is_empty();
     for (key, s) in keys {
-        if let Some(p) = pulse(
+        advance(
             world,
             key,
             s,
             delta,
             power.get(&key).copied().unwrap_or_default(),
-        ) {
-            p.mend(world, out);
-        }
+        );
     }
     changed
 }
 
+#[cfg(test)]
 pub(crate) fn simulate_overdrives(
     world: &DynamicWorld,
     delta: f32,
@@ -201,6 +259,9 @@ pub(crate) fn simulate_overdrives(
     let mut changed = false;
     let mut keys = Vec::new();
     for mut tile in world.tiles.iter_mut() {
+        if tile.modifiers.editor_placed {
+            continue;
+        }
         if tile.modifiers.time_scale != 1. || tile.modifiers.remaining_ticks > 0. {
             tile.modifiers.update(delta);
             changed = true;
@@ -211,15 +272,13 @@ pub(crate) fn simulate_overdrives(
     }
     keys.sort_unstable_by_key(|(k, _)| *k);
     for (key, s) in keys {
-        if let Some(p) = pulse(
+        advance(
             world,
             key,
             s,
             delta,
             power.get(&key).copied().unwrap_or_default(),
-        ) {
-            p.boost(world, s.reload + 1.);
-        }
+        );
         changed = true;
     }
     changed

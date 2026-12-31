@@ -162,6 +162,9 @@ fn prebuild_sorts_priorities_collects_wall_and_floor_ore_and_resumes_work() {
                 mining::advance_mining_transfers(&world, dt);
                 collision::sample_motion(&world, dt);
                 simulate_waves_and_enemies(&world, &NOOP, dt);
+                if t % 83 == 1 {
+                    crate::network::combat::checkpoint::replay::interrupt(&world);
+                }
                 let (b, s) = frame(&world, id, (72 << 16) | 59, item, &mut trace);
                 ticks += 1;
                 if t == steps {

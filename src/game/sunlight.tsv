@@ -1,0 +1,3 @@
+# planet	enabled	orbitOffset	radius	orbitSeconds	daySeconds	from	to	min	max	excluded
+erekir	false	33.415474	17.0	70092.8	1440.0	0.0	0.5	0.2	1.0	-
+serpulo	true	232.52222	57.24	433061.38	1440.0	0.0	0.8	0.2	1.0	170

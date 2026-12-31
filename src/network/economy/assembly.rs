@@ -2,7 +2,7 @@
 //! for older checkpoints and tools that set production_progress directly.
 use super::erekir::{
     assembler_cost_multiplier, assembler_cyanogen_per_tick, assembler_plan, assembler_tier,
-    output_occupied, simulate_assembler_module_payloads, AssemblerPlan,
+    output_occupied, AssemblerPlan,
 };
 use super::{can_create_unit, spawn_factory_unit, stored_liquid_amount, CYANOGEN_LIQUID};
 use crate::network::{
@@ -13,6 +13,7 @@ use crate::network::{
     world::{CarriedPayload, DynamicTile, DynamicWorld},
 };
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -75,6 +76,12 @@ impl Cycle {
             )
     }
 
+    /// A native read fills readUnits first. The assembler resolves those
+    /// IDs in the same update that selects its tier for the first time.
+    pub(crate) fn pending_drones(tile: &DynamicTile) -> bool {
+        Self::get(tile).is_some_and(|cycle| cycle.last_tier == -2)
+    }
+
     pub(super) fn occupied(tile: &DynamicTile) -> bool {
         Self::get(tile).is_some_and(|c| c.occupied)
     }
@@ -117,12 +124,26 @@ fn eligible(world: &DynamicWorld, tile: &DynamicTile, plan: AssemblerPlan, stock
     if !tile.enabled || Cycle::occupied(tile) || !stocked {
         return false;
     }
-    let tick = *world.game_state.simulation_time.read();
+    let tick = world.game_state.simulation_time.tick();
     let active = world
         .wave_rules
         .read()
         .activate_unit_factories(tile.team, tick);
     active && can_create_unit(world, tile.team, plan.0)
+}
+
+pub(super) fn supplied(w: &DynamicWorld, t: &DynamicTile, delta: f32) -> bool {
+    if let Some(c) = Cycle::get(t) {
+        return c.supplied;
+    }
+    let tier = assembler_tier(w, t).min(1);
+    let cost = assembler_cost_multiplier(w, t.team);
+    assembler_plan(t.block, tier).is_some_and(|plan| {
+        loaded(t, plan, cost)
+            && (cost == 0.
+                || stored_liquid_amount(t, CYANOGEN_LIQUID)
+                    > assembler_cyanogen_per_tick(t.block) * delta * cost * 1e-7)
+    })
 }
 
 pub(super) fn requests_power(world: &DynamicWorld, tile: &DynamicTile) -> bool {
@@ -136,7 +157,12 @@ pub(super) fn requests_power(world: &DynamicWorld, tile: &DynamicTile) -> bool {
     })
 }
 
-fn deliver(tile: &mut DynamicTile, delta: f32, occupied: bool) {
+// Depositing one payload varies the pitch even on a headless host.
+pub(super) fn deposited(world: &DynamicWorld) {
+    world.game_state.extras.destruction.lock().rand.next_float();
+}
+
+fn deliver(tile: &mut DynamicTile, delta: f32, occupied: bool) -> bool {
     if super::factories::apply_move_in(tile, delta) && !occupied {
         if let Some(payload) = tile.payload.take() {
             let content = match *payload {
@@ -144,8 +170,21 @@ fn deliver(tile: &mut DynamicTile, delta: f32, occupied: bool) {
                 CarriedPayload::Build(build) => build.tile.block,
             };
             inventory_add(&mut tile.payload_inventory, content, 1);
+            return true;
         }
     }
+    false
+}
+
+pub(crate) fn update(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    tile: &DynamicTile,
+    dt: f32,
+    power: f32,
+) -> bool {
+    let assigned = super::repair::assign_drones(world, tile, dt, power);
+    tick(world, out, tile, dt, power) || assigned
 }
 
 fn tick(
@@ -202,6 +241,7 @@ fn tick(
         0.
     };
     let complete;
+    let arrived;
     {
         let Some(mut tile) = world.tiles.get_mut(&snapshot.position) else {
             return false;
@@ -213,9 +253,8 @@ fn tick(
                 (liquid - rate * edelta * cost).max(0.),
             );
         }
-        if tile.payload.is_some() {
-            deliver(&mut tile, delta, cycle.occupied);
-        }
+        tile.modifiers.power_ready = Some(cycle.supplied);
+        arrived = tile.payload.is_some() && deliver(&mut tile, delta, cycle.occupied);
         cycle.occupied = occupied;
         let running = !occupied && cycle.efficiency > 0.;
         if running {
@@ -228,6 +267,9 @@ fn tick(
         }
         cycle.save(&mut tile, time);
     }
+    if arrived {
+        deposited(world);
+    }
     if complete {
         spawn_factory_unit(world, out, snapshot, unit);
         if let Ok(frame) = encode_assembler_unit_spawned_frame(snapshot.position) {
@@ -237,6 +279,7 @@ fn tick(
     complete || snapshot.payload.is_some()
 }
 
+#[cfg(test)]
 pub(crate) fn simulate_erekir_assemblers(
     world: &DynamicWorld,
     out: &dyn FrameEmit,
@@ -246,11 +289,12 @@ pub(crate) fn simulate_erekir_assemblers(
     let mut keys: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|t| matches!(t.block, 393..=395))
         .map(|t| (t.generation, t.position))
         .collect();
     keys.sort_unstable();
-    let mut changed = simulate_assembler_module_payloads(world, delta_ticks, power);
+    let mut changed = super::erekir::simulate_assembler_module_payloads(world, delta_ticks, power);
     for (_, key) in keys {
         let snapshot = world.tiles.get(&key).map(|t| t.clone());
         if let Some(snapshot) = snapshot {

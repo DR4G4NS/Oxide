@@ -269,54 +269,61 @@ fn split_connect_uuid(identity: &[u8]) -> std::io::Result<(String, &[u8])> {
 }
 
 impl Packet {
-    pub fn read<R: Read>(mut r: R, id: u8) -> std::io::Result<Self> {
-        match id {
-            3 => {
-                let version = r.read_i()?;
-                let version_type = r.read_typeio_string()?.unwrap_or_default();
-                let name = r.read_typeio_string()?;
-                let locale = r.read_typeio_string()?.unwrap_or_else(|| "en".to_owned());
-                let usid = r.read_typeio_string()?;
-                // Official ConnectPacket.write emits `uuid_bytes + CRC32 long`.
-                // Desktop/Android IDs are 8 bytes (`Platform.getUUID`). Java's
-                // ConnectPacket.read then blindly takes 16 bytes, so 8+CRC
-                // accidentally lines up with mobile/color/mods. Reading a
-                // fixed 16-byte UUID plus another CRC over-reads the official
-                // client and dies with UnexpectedEof before join.
-                let mut identity = Vec::new();
-                r.read_to_end(&mut identity)?;
-                let (uuid, after_crc) = split_connect_uuid(&identity)?;
-                let mut r = std::io::Cursor::new(after_crc);
-                let mobile = r.read_b()? == 1;
-                let color = r.read_i()?;
-                let total_mods = r.read_b()?;
-                let mut mods = Vec::with_capacity(total_mods as usize);
-                for _ in 0..total_mods {
-                    mods.push(r.read_typeio_string()?.ok_or_else(|| {
-                        Error::new(ErrorKind::InvalidData, "null mod name in ConnectPacket")
-                    })?);
-                }
+    pub fn read<R: Read>(r: R, id: u8) -> std::io::Result<Self> {
+        Self::read_inbound(r, id).map(|(packet, _)| packet)
+    }
 
-                let (Some(name), Some(usid)) = (name, usid) else {
-                    return Ok(Self::MissingIdentity);
-                };
-                let p = ConnectPacket {
-                    version,
-                    version_type,
-                    name,
-                    locale,
-                    usid,
-                    uuid,
-                    mobile,
-                    color,
-                    mods,
-                };
-                tracing::trace!("Read ConnectPacket for build {}", p.version);
-                Ok(Packet::ConnectPacket(p))
+    /// Preserve a null version type for admission. The public decoder
+    /// historically returned an empty string for both null and empty.
+    pub(crate) fn read_inbound<R: Read>(mut r: R, id: u8) -> std::io::Result<(Self, bool)> {
+        if id == 3 {
+            let version = r.read_i()?;
+            let version_type = r.read_typeio_string()?;
+            let labeled = version_type.is_some();
+            let name = r.read_typeio_string()?;
+            let locale = r.read_typeio_string()?.unwrap_or_else(|| "en".to_owned());
+            let usid = r.read_typeio_string()?;
+            // Official ConnectPacket.write emits `uuid_bytes + CRC32 long`.
+            // Desktop/Android IDs are 8 bytes (`Platform.getUUID`). Java's
+            // ConnectPacket.read then blindly takes 16 bytes, so 8+CRC
+            // accidentally lines up with mobile/color/mods. Reading a
+            // fixed 16-byte UUID plus another CRC over-reads the official
+            // client and dies with UnexpectedEof before join.
+            let mut identity = Vec::new();
+            r.read_to_end(&mut identity)?;
+            let (uuid, after_crc) = split_connect_uuid(&identity)?;
+            let mut r = std::io::Cursor::new(after_crc);
+            let mobile = r.read_b()? == 1;
+            let color = r.read_i()?;
+            let total_mods = r.read_b()?;
+            let mut mods = Vec::with_capacity(total_mods as usize);
+            for _ in 0..total_mods {
+                mods.push(r.read_typeio_string()?.ok_or_else(|| {
+                    Error::new(ErrorKind::InvalidData, "null mod name in ConnectPacket")
+                })?);
             }
+
+            let (Some(name), Some(usid)) = (name, usid) else {
+                return Ok((Self::MissingIdentity, labeled));
+            };
+            let p = ConnectPacket {
+                version,
+                version_type: version_type.unwrap_or_default(),
+                name,
+                locale,
+                usid,
+                uuid,
+                mobile,
+                color,
+                mods,
+            };
+            tracing::trace!("Read ConnectPacket for build {}", p.version);
+            return Ok((Packet::ConnectPacket(p), labeled));
+        }
+        let other = match id {
             0 => {
                 tracing::trace!("Read StreamBegin");
-                Ok(Packet::StreamBegin(StreamBegin {}))
+                Packet::StreamBegin(StreamBegin {})
             }
             1 => {
                 let p = StreamChunk {
@@ -329,26 +336,27 @@ impl Packet {
                     },
                 };
                 tracing::trace!("Read StreamChunk: id={}, data_len={}", p.id, p.data.len());
-                Ok(Packet::StreamChunk(p))
+                Packet::StreamChunk(p)
             }
             2 => {
                 tracing::trace!("Read WorldStream");
-                Ok(Packet::WorldStream(WorldStream {}))
+                Packet::WorldStream(WorldStream {})
             }
             4 => {
                 tracing::trace!("Read AssetRequirementStream");
-                Ok(Packet::AssetRequirementStream(AssetRequirementStream {}))
+                Packet::AssetRequirementStream(AssetRequirementStream {})
             }
             5 => {
                 tracing::trace!("Read AssetStream");
-                Ok(Packet::AssetStream(AssetStream {}))
+                Packet::AssetStream(AssetStream {})
             }
             _ => {
                 let mut payload = Vec::new();
                 r.read_to_end(&mut payload)?;
-                Ok(Packet::Unknown { id, payload })
+                Packet::Unknown { id, payload }
             }
-        }
+        };
+        Ok((other, true))
     }
 }
 

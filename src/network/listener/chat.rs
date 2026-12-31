@@ -48,9 +48,9 @@ const COMMANDS: &[Command] = &[
 
 fn help(page: &str) -> String {
     if !page.is_empty() {
-        match page.parse::<i32>() {
-            Err(_) => return "[scarlet]'page' must be a number.".into(),
-            Ok(1) => {}
+        match crate::engine::arc_number::index(page) {
+            None => return "[scarlet]'page' must be a number.".into(),
+            Some(1) => {}
             _ => return "[scarlet]'page' must be a number between[orange] 1[] and[orange] 1[scarlet].".into(),
         }
     }
@@ -152,7 +152,7 @@ fn channel(
         .collect();
     for recipient in roster {
         let allowed = if admin_only {
-            admin.connected_admin(&recipient.uuid)
+            admin.session_admin(recipient.id, &recipient.uuid)
         } else {
             player_team(world, &recipient) == team
         };

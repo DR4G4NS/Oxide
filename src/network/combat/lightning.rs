@@ -95,10 +95,10 @@ fn chain_bullet_id(target: LightningTarget) -> i16 {
     }
 }
 
-/// Furthest un-hit enemy inside the official 30 u box around `(x, y)`.
-/// Ties break on the lowest unit id so chains stay deterministic.
+/// A branch follows the first equally distant hitbox returned by
+/// Units.nearbyEnemies. Segment collisions apply their own masks later.
 pub(super) fn furthest_chain_enemy(
-    world: &DynamicWorld,
+    frame: &sweep::Frame,
     team: u8,
     x: f32,
     y: f32,
@@ -108,84 +108,30 @@ pub(super) fn furthest_chain_enemy(
     if hit.len() >= MAX_CHAIN_UNITS {
         return None;
     }
-    let mut best: Option<(i32, f32, f32, f32)> = None;
-    let mut consider = |id, kind, ux: f32, uy: f32, air: bool, ground: bool| {
+    let mut best = None;
+    let mut distance = -1.;
+    let half = CHAIN_HIT_RANGE * 0.5;
+    let area = [x - half, y - half, CHAIN_HIT_RANGE, CHAIN_HIT_RANGE];
+    frame.nearby_enemies(team, area, |id, (ux, uy), elevation| {
         if hit.contains(&id)
-            || (target == LightningTarget::All && !air && !ground)
-            || (target == LightningTarget::Air && !air)
-            || (target == LightningTarget::Ground && !ground)
+            || (target != LightningTarget::Unrestricted
+                && !crate::network::units::unit_check_target(
+                    elevation,
+                    target != LightningTarget::Ground,
+                    target != LightningTarget::Air,
+                ))
         {
             return;
         }
         let dx = ux - x;
         let dy = uy - y;
-        let half = (CHAIN_HIT_RANGE + unit_hit_size(kind)) * 0.5;
-        if dx.abs() >= half || dy.abs() >= half {
-            return;
-        }
         let d = dx * dx + dy * dy;
-        if d < (CHAIN_HIT_RANGE * 2.0).powi(2)
-            && best.is_none_or(|(old, _, _, distance)| d > distance || (d == distance && id < old))
-        {
-            best = Some((id, ux, uy, d));
+        if d > distance {
+            best = Some((id, ux, uy));
+            distance = d;
         }
-    };
-    for unit in world.enemies.iter() {
-        if unit.team == team || unit.health <= 0.0 {
-            continue;
-        }
-        consider(
-            unit.id,
-            unit.unit_type,
-            unit.x,
-            unit.y,
-            crate::network::units::unit_is_flying(unit.elevation),
-            crate::network::units::unit_is_grounded(unit.elevation),
-        );
-    }
-    // Dead aircraft disappear from command lists before they leave the
-    // team spatial index. A battery discharge can still branch to them.
-    {
-        let state = world.game_state.extras.destruction.lock();
-        for w in &state.wrecks {
-            let u = &w.unit;
-            if u.team != team {
-                consider(
-                    u.id,
-                    u.kind,
-                    u.x,
-                    u.y,
-                    w.elevation >= 0.09,
-                    w.elevation < 0.001,
-                );
-            }
-        }
-        for w in &state.landed {
-            if w.team != team {
-                consider(
-                    w.id,
-                    w.kind,
-                    w.position.0,
-                    w.position.1,
-                    w.elevation >= 0.09,
-                    w.elevation < 0.001,
-                );
-            }
-        }
-    }
-    if target != LightningTarget::Ground {
-        for player in world.players.iter() {
-            if player.team == team
-                || player.dead
-                || possessed_unit_id(world, player.unit_id).is_some()
-            {
-                continue;
-            }
-            let kind = crate::network::combat::avatar::core_ship_type(world, &player);
-            consider(player.unit_id, kind, player.x, player.y, true, false);
-        }
-    }
-    best.map(|(id, ux, uy, _)| (id, ux, uy))
+    });
+    best.filter(|_| distance < (CHAIN_HIT_RANGE * 2.).powi(2))
 }
 
 fn length(world: &DynamicWorld, base: i16, extra: i16) -> i32 {
@@ -203,11 +149,14 @@ pub(super) fn strike(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
     owner: Owner,
-    b: &BulletStats,
+    kind: i16,
     at: (f32, f32),
     angle: f32,
 ) {
-    let c = bullet_collision(b.lightning_type);
+    let Some(b) = bullet_stats(kind) else { return };
+    // The parent chooses chain targets. Each spawned segment uses its
+    // own collision mask when dealing damage along that path.
+    let c = bullet_collision(kind);
     let roots = if b.lightning_bullet { 1 } else { b.lightning };
     for _ in 0..roots {
         let angle = if b.lightning_bullet {
@@ -337,7 +286,7 @@ pub(super) fn fire_scheduled(
             .lock()
             .rand
             .range(b.lightning_angle_rand);
-    let c = bullet_collision(b.lightning_type);
+    let c = bullet_collision(arc.kind);
     Chain {
         owner,
         bullet: b.lightning_type,
@@ -353,3 +302,6 @@ pub(super) fn fire_scheduled(
     .create(world, out, arc.at, heading);
     true
 }
+
+#[cfg(test)]
+mod tests;

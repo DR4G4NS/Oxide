@@ -1,32 +1,20 @@
 //! Flying units can navigate to a remote production building and still
 //! use the nearest in-range enemy for individual multi-target weapons.
+#[cfg(test)]
+mod choices;
 use super::*;
 use crate::network::{
-    economy::{generator_efficiency, logic_unit_drop_payload},
+    economy::{payload::drop_last, strategic},
     units::nearby::{order, Entry},
     world::CarriedPayload,
 };
 
-/// A generator with no input drops out of strategic selection. A disabled
-/// generator or one with stored items stays visible to targetFlagActive.
-fn available(world: &DynamicWorld, b: Structure) -> bool {
-    let stats = block_stats(b.block);
-    if !stats.targetable {
+pub(super) fn available(world: &DynamicWorld, b: Structure) -> bool {
+    if !block_stats(b.block).targetable {
         return false;
     }
-    let Some(t) = world.tiles.get(&b.pos).map(|t| t.clone()) else {
-        return true;
-    };
-    if stats.flags & (1 << 6) != 0 && stats.power_capacity > 0. {
-        return t.power_stored / stats.power_capacity > 0.001;
-    }
-    if !t.enabled || t.stored_amount > 0 || t.inventory.iter().any(|&(_, n)| n > 0) {
-        return true;
-    }
-    if stats.power_production > 0. {
-        return generator_efficiency(world, &t, 1.) > 0.;
-    }
-    true
+    let tile = world.tiles.get(&b.pos).map(|t| t.clone());
+    tile.is_none_or(|t| strategic::active(world, &t))
 }
 
 fn flagged(search: &Search<'_>, at: Point, flag: u8, active: bool) -> Option<Sight> {
@@ -35,9 +23,10 @@ fn flagged(search: &Search<'_>, at: Point, flag: u8, active: bool) -> Option<Sig
     if team == 0 || flag >= 32 {
         return None;
     }
+    let capture = world.wave_rules.read().core_capture;
     let mut candidates = Vec::new();
     let mut collect = |b: Structure| {
-        if b.team != 0
+        if (b.team != 0 || capture)
             && b.team != team
             && b.health > 0.
             && block_stats(b.block).flags & (1 << flag) != 0
@@ -58,13 +47,27 @@ fn flagged(search: &Search<'_>, at: Point, flag: u8, active: bool) -> Option<Sig
         .min_by(|a, b| {
             distance2(at, a.target().point)
                 .total_cmp(&distance2(at, b.target().point))
-                .then(a.pos.cmp(&b.pos))
+                // BlockIndexer visits teams by ID. Within one flag, a
+                // tie goes to the first registered building. Loaded
+                // buildings have generation zero and enter in map order.
+                .then(a.team.cmp(&b.team))
+                .then_with(|| {
+                    if flag == 0 {
+                        // visit_cores already walks each ordered core list.
+                        return std::cmp::Ordering::Equal;
+                    }
+                    let order = |s: &Structure| {
+                        (
+                            targeting::lock_on(world, s.id()).generation,
+                            s.pos as i16,
+                            s.pos >> 16,
+                        )
+                    };
+                    order(a).cmp(&order(b))
+                })
         })?;
     Some(Sight {
-        lock: Lock {
-            hit: b.id(),
-            generation: generation(world, b.id()),
-        },
+        lock: targeting::lock_on(world, b.id()),
         target: b.target(),
     })
 }
@@ -137,10 +140,26 @@ pub(super) fn drop_passenger(
             ) && distance2((u.x, u.y), t.target.point) < (s.range + 1.).max(75.).powi(2)
         })
     {
-        if let Some(frame) = logic_unit_drop_payload(world, u.id) {
-            out.broadcast(frame);
+        if let Some(attempt) = drop_last(world, u) {
+            for frame in attempt.frames {
+                out.broadcast(frame);
+            }
         }
     }
+}
+
+/// The default AI backs away only while the aircraft still counts as
+/// flying. During the last part of a descent it coasts inside the radius.
+fn move_to(
+    world: &DynamicWorld,
+    u: &mut EnemyUnit,
+    goal: Point,
+    radius: f32,
+    smooth: f32,
+    dt: f32,
+) {
+    let keep = crate::network::units::unit_is_flying(u.elevation);
+    steering::approach(world, u, goal, radius, smooth, keep, dt);
 }
 
 pub(super) fn fly(
@@ -157,12 +176,12 @@ pub(super) fn fly(
             attack_circle(world, u, t.target, away, dt);
         } else {
             let (x, y) = t.target.point;
-            steering::approach(world, u, (x, y), s.range * 0.8, 100., true, dt);
+            move_to(world, u, (x, y), s.range * 0.8, 100., dt);
             steering::look(u, arc_angle(x - u.x, y - u.y), dt);
         }
     } else if lanes.waves && u.team == lanes.default_team {
         if let Some(p) = lanes.spawn(u) {
-            steering::approach(world, u, p, lanes.exclusion + 130., 100., true, dt);
+            move_to(world, u, p, lanes.exclusion + 130., 100., dt);
         }
     }
 }
@@ -184,6 +203,7 @@ fn choose_ally(world: &DynamicWorld, u: &EnemyUnit, defender: bool) -> Option<i3
                     && (b.targetable || b.vulnerable_with_payloads && !t.payloads.is_empty())
             } else {
                 b.wave_ai != WaveAI::FlyingFollow
+                    || !matches!(t.authority, crate::network::world::UnitAuthority::DefaultAi)
             };
         candidates.push(Entry {
             x: t.x,
@@ -224,7 +244,7 @@ fn choose_ally(world: &DynamicWorld, u: &EnemyUnit, defender: bool) -> Option<i3
 
 fn escort(world: &DynamicWorld, u: &mut EnemyUnit, goal: Target, dt: f32) {
     let distance = goal.radius * 1.1 + u.hit_size() * 0.5 + 15.;
-    steering::approach(world, u, goal.point, distance, 50., true, dt);
+    move_to(world, u, goal.point, distance, 50., dt);
 }
 
 pub(super) fn should_face(
@@ -241,6 +261,40 @@ pub(super) fn should_face(
         })
 }
 
+// The controller retains a reference between periodic searches. Losing
+// the referenced unit does not immediately switch to the enemy core.
+fn ally_pose(world: &DynamicWorld, g: &mut WaveGuidance, id: i32) -> Option<Target> {
+    if let Some(t) = Target::lookup(world, id) {
+        g.last_ally = Some((id, t.point, t.radius));
+        return Some(t);
+    }
+    let (_, last, radius) = g.last_ally.filter(|(seen, ..)| *seen == id)?;
+    let effects = world.game_state.extras.destruction.lock();
+    let point = effects
+        .visible_falls()
+        .find(|w| w.unit.id == id)
+        .map(|w| (w.unit.x, w.unit.y))
+        .or_else(|| {
+            effects
+                .landed
+                .iter()
+                .find(|w| w.id == id)
+                .map(|w| w.position)
+        })
+        .or_else(|| {
+            effects
+                .final_positions
+                .iter()
+                .find_map(|map| map.get(&id).copied())
+        })
+        .unwrap_or(last);
+    g.last_ally = Some((id, point, radius));
+    Some(Target {
+        radius,
+        ..Target::position(point.0, point.1)
+    })
+}
+
 pub(super) fn follow(
     world: &DynamicWorld,
     u: &mut EnemyUnit,
@@ -250,11 +304,11 @@ pub(super) fn follow(
     now: f32,
     dt: f32,
 ) {
-    let leader = g.leader.and_then(|id| Target::lookup(world, id));
+    let leader = g.leader.and_then(|id| ally_pose(world, g, id));
     if let Some(t) = leader {
         escort(world, u, t, dt);
     } else if let Some(t) = main {
-        steering::approach(world, u, t.target.point, 80., 100., true, dt);
+        move_to(world, u, t.target.point, 80., 100., dt);
     }
     let facing = main
         .filter(|t| {
@@ -267,6 +321,9 @@ pub(super) fn follow(
     }
     if support::due(&mut g.follow_scan, now, 30.) {
         g.leader = choose_ally(world, u, false);
+        g.last_ally = g
+            .leader
+            .and_then(|id| Target::lookup(world, id).map(|t| (id, t.point, t.radius)));
     }
 }
 
@@ -275,6 +332,7 @@ pub(super) fn defend(
     lanes: &Lanes,
     u: &mut EnemyUnit,
     tracking: &mut Tracking,
+    guidance: &mut WaveGuidance,
     now: f32,
     dt: f32,
 ) -> Option<Sight> {
@@ -299,7 +357,7 @@ pub(super) fn defend(
     }
     let lock = tracking.main?;
     let t = match lock.hit {
-        ProjectileHit::Unit(id) | ProjectileHit::Player(id) => Target::lookup(world, id)?,
+        ProjectileHit::Unit(id) | ProjectileHit::Player(id) => ally_pose(world, guidance, id)?,
         hit => targeting::structure(world, hit)?.target(),
     };
     escort(world, u, t, dt);

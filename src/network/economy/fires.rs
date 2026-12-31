@@ -11,7 +11,6 @@ use crate::network::combat::{
 };
 use crate::network::outbound::FrameEmit;
 use crate::network::world::{DynamicTile, DynamicWorld};
-use std::collections::VecDeque;
 
 fn stock(block: i16, items: &[(i16, i32)]) -> f32 {
     let stats = block_stats(block);
@@ -105,7 +104,7 @@ fn burn_units(world: &DynamicWorld, out: &dyn FrameEmit, tile: i32) {
     }
 }
 
-fn spread(world: &DynamicWorld, tile: i32, pending: &mut VecDeque<i32>) {
+fn spread(world: &DynamicWorld, tile: i32) {
     let dir = world.game_state.extras.destruction.lock().rand.below(4) as usize;
     let (dx, dy) = [(1, 0), (0, 1), (-1, 0), (0, -1)][dir];
     let (x, y) = ((tile >> 16) + dx, i32::from(tile as i16) + dy);
@@ -113,101 +112,105 @@ fn spread(world: &DynamicWorld, tile: i32, pending: &mut VecDeque<i32>) {
         return;
     }
     let pos = (x << 16) | y;
-    let fresh = !world.puddles.fires.contains_key(&pos);
-    if ignite(world, pos) && fresh {
-        pending.push_back(pos);
-    }
+    ignite(world, pos);
 }
 
-/// Return building damage for the same coalesced health updates as weapons.
+/// New fires join the end of the entity group and can spread this frame.
+pub(crate) fn update_fire(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    delta: f32,
+    id: i32,
+    tile: i32,
+) -> Option<i32> {
+    let mut destroyed = None;
+    let rate = 1. + (super::attributes::ambient(world, 2) * 10.).max(0.);
+    let (building, material) = tile_fuel(world, tile);
+    let mut fire = world
+        .puddles
+        .fires
+        .get_mut(&tile)
+        .filter(|f| f.entity_id == id)?;
+    fire.time += delta * rate;
+    if fire.time >= fire.lifetime || !fire.time.is_finite() {
+        drop(fire);
+        world.puddles.remove_fire(tile);
+        return None;
+    }
+    let fuel = material + fire.puddle_flammability;
+    if building.is_some() {
+        fire.lifetime += (fuel / 8.0).clamp(0.0, 0.6) * delta;
+    } else if fuel <= 0.0 {
+        fire.time += delta * 8.0;
+    }
+    if fuel > 1.0 {
+        fire.spread_timer += delta * (fuel / 5.0).clamp(0.3, 2.0);
+    }
+    if fuel > 0.0 {
+        fire.fireball_timer += delta * (fuel / 10.0).clamp(0.0, 0.5);
+    }
+    let spreading = fuel > 1.0 && fire.spread_timer >= FIRE_SPREAD_DELAY;
+    let emitting = fuel > 0.0 && fire.fireball_timer >= FIRE_FIREBALL_DELAY;
+    if spreading {
+        fire.spread_timer = 0.0;
+    }
+    if emitting {
+        fire.fireball_timer = 0.0;
+    }
+    fire.damage_timer += delta;
+    let pulse = fire.damage_timer >= FIRE_DAMAGE_DELAY;
+    if pulse {
+        fire.damage_timer = 0.0;
+    }
+    fire.time = (fire.time + delta).min(fire.lifetime);
+    let expired = fire.time >= fire.lifetime;
+    drop(fire);
+    if spreading {
+        spread(world, tile);
+    }
+    if emitting {
+        let (x, y) = puddle_world_center(tile);
+        fireball(world, out, x, y);
+    }
+    if pulse {
+        let flammability = world
+            .puddles
+            .puddles
+            .get(&tile)
+            .map_or(0.0, |p| liquid_flammability(p.liquid) * p.amount / 3.0);
+        if let Some(mut f) = world.puddles.fires.get_mut(&tile) {
+            f.puddle_flammability = flammability;
+        }
+        if let Some(pos) = building {
+            if !crate::network::combat::cores::environmental(world, out, pos, FIRE_TILE_DAMAGE)
+                && damage_building(world, pos, FIRE_TILE_DAMAGE).is_some_and(|q| q.0)
+            {
+                destroyed = Some(pos);
+            }
+        }
+        burn_units(world, out, tile);
+    }
+    if expired {
+        world.puddles.remove_fire(tile);
+    }
+    destroyed
+}
+
+#[cfg(test)]
 pub(crate) fn simulate_fires(
     world: &DynamicWorld,
     out: &dyn FrameEmit,
     delta: f32,
-) -> (bool, Vec<(i32, f32)>, Vec<i32>) {
-    let mut health = Vec::new();
+) -> (bool, Vec<i32>) {
     let mut destroyed = Vec::new();
-    if world.puddles.fires.is_empty() || delta <= 0.0 || !delta.is_finite() {
-        return (false, health, destroyed);
-    }
-    let mut keys: Vec<_> = world
-        .puddles
-        .fires
-        .iter()
-        .map(|e| (e.entity_id, *e.key()))
-        .collect();
-    keys.sort_unstable();
-    let mut pending: VecDeque<_> = keys.into_iter().map(|(_, key)| key).collect();
-    let rate = 1.0 + (super::attributes::ambient(world, 2) * 10.0).max(0.0);
-    while let Some(tile) = pending.pop_front() {
-        let (building, material) = tile_fuel(world, tile);
-        let Some(mut fire) = world.puddles.fires.get_mut(&tile) else {
-            continue;
-        };
-        fire.time += delta * rate;
-        if fire.time >= fire.lifetime || !fire.time.is_finite() {
-            drop(fire);
-            world.puddles.fires.remove(&tile);
-            continue;
-        }
-        let fuel = material + fire.puddle_flammability;
-        if building.is_some() {
-            fire.lifetime += (fuel / 8.0).clamp(0.0, 0.6) * delta;
-        } else if fuel <= 0.0 {
-            fire.time += delta * 8.0;
-        }
-        if fuel > 1.0 {
-            fire.spread_timer += delta * (fuel / 5.0).clamp(0.3, 2.0);
-        }
-        if fuel > 0.0 {
-            fire.fireball_timer += delta * (fuel / 10.0).clamp(0.0, 0.5);
-        }
-        let spreading = fuel > 1.0 && fire.spread_timer >= FIRE_SPREAD_DELAY;
-        let emitting = fuel > 0.0 && fire.fireball_timer >= FIRE_FIREBALL_DELAY;
-        if spreading {
-            fire.spread_timer = 0.0;
-        }
-        if emitting {
-            fire.fireball_timer = 0.0;
-        }
-        fire.damage_timer += delta;
-        let pulse = fire.damage_timer >= FIRE_DAMAGE_DELAY;
-        if pulse {
-            fire.damage_timer = 0.0;
-        }
-        fire.time = (fire.time + delta).min(fire.lifetime);
-        let expired = fire.time >= fire.lifetime;
-        drop(fire);
-        if spreading {
-            spread(world, tile, &mut pending);
-        }
-        if emitting {
-            let (x, y) = puddle_world_center(tile);
-            fireball(world, out, x, y);
-        }
-        if pulse {
-            let flammability = world
-                .puddles
-                .puddles
-                .get(&tile)
-                .map_or(0.0, |p| liquid_flammability(p.liquid) * p.amount / 3.0);
-            if let Some(mut f) = world.puddles.fires.get_mut(&tile) {
-                f.puddle_flammability = flammability;
+    let mut changed = false;
+    if delta.is_finite() && delta > 0. {
+        world.puddles.synced.update_world(|actor, tile| {
+            if let (crate::state::strategy::sync::Member::Fire(id), Some(tile)) = (actor, tile) {
+                destroyed.extend(update_fire(world, out, delta, id, tile));
+                changed = true;
             }
-            if let Some(pos) = building {
-                if let Some((gone, hp)) = damage_building(world, pos, FIRE_TILE_DAMAGE) {
-                    if gone {
-                        destroyed.push(pos);
-                    } else {
-                        health.push((pos, hp));
-                    }
-                }
-            }
-            burn_units(world, out, tile);
-        }
-        if expired {
-            world.puddles.fires.remove(&tile);
-        }
+        });
     }
-    (true, health, destroyed)
+    (changed, destroyed)
 }

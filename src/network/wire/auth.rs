@@ -37,6 +37,46 @@ pub(crate) fn actor_action_allowed(
     admin.allow_action(&action)
 }
 
+/// Player.team updates the controlled entity immediately. BlockUnit.team
+/// also changes the owner of the underlying building and its power links.
+pub(crate) fn assign_player_team(world: &DynamicWorld, player: &SessionPlayer, team: u8) -> bool {
+    use crate::network::world::ControlledUnit;
+    let Some(mut combat) = world
+        .players
+        .get_mut(&player.unit_id)
+        .filter(|state| state.player_id == player.id && state.uuid == player.uuid)
+    else {
+        return false;
+    };
+    let old = combat.team;
+    combat.team = team;
+    let profile = combat.clone();
+    drop(combat);
+    world.player_profiles.insert(player.uuid.clone(), profile);
+    match player.controlled_unit {
+        ControlledUnit::Standard(id) => {
+            if let Some(mut unit) = world.enemies.get_mut(&id).filter(|unit| unit.team == old) {
+                unit.team = team;
+            }
+        }
+        ControlledUnit::Building(pos) => {
+            crate::network::buildings::construction::replacement::change_controlled_team(
+                world, pos, old, team,
+            );
+        }
+        ControlledUnit::Core => {}
+    }
+    world
+        .persistence_dirty
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    true
+}
+
+pub(crate) fn editor_team(world: &DynamicWorld, player: &SessionPlayer, team: u8) -> bool {
+    let editor = world.wave_rules.read().editor;
+    editor && assign_player_team(world, player, team)
+}
+
 /// The acting player's team from their combat state (fallback: 1). PvP
 /// ownership checks compare against this instead of the hardcoded team 1
 /// (SOL-002): players may only configure/rotate/destroy their OWN team's

@@ -113,8 +113,10 @@ pub(crate) fn integrate_world_velocity(
     );
     finish_velocity(unit, unit.unit_type, pos, delta_ticks, drag_multiplier);
     if crate::game::unit_types::unit_stats(unit.unit_type).is_some_and(|s| s.bounded) {
-        bounds(world, unit, delta_ticks);
+        bound_chassis(world, unit, delta_ticks);
     }
+    crate::network::combat::abilities::after_motion(world, out, unit);
+    super::repel_from_spawns(world, unit, delta_ticks, false);
     super::terrain::sample_chassis(world, out, unit, delta_ticks);
     crate::network::buildings::conveyor::push(world, unit, delta_ticks);
     if unit.elevation < 0.09
@@ -128,8 +130,15 @@ pub(crate) fn integrate_world_velocity(
 /// Remote players still run VelComp. Slide and drag affect the velocity
 /// seen by weapons even though synchronization restores the reported pose.
 pub(crate) fn bound_controlled(world: &DynamicWorld, session: &mut SessionPlayer, dt: f32) -> bool {
-    let limited = world.wave_rules.read().limit_map_area;
-    if !limited && session.velocity_x == 0. && session.velocity_y == 0. {
+    let (limited, waves) = {
+        let rules = world.wave_rules.read();
+        (rules.limit_map_area, rules.waves_enabled)
+    };
+    if !limited
+        && session.velocity_x == 0.
+        && session.velocity_y == 0.
+        && (!waves || world.enemy_spawns.read().is_empty())
+    {
         return false;
     }
     let mut unit = match session.controlled_unit {
@@ -151,8 +160,9 @@ pub(crate) fn bound_controlled(world: &DynamicWorld, session: &mut SessionPlayer
         (unit.x, unit.y) = before;
     }
     if limited && crate::game::unit_types::unit_stats(kind).is_some_and(|s| s.bounded) {
-        bounds(world, unit, dt);
+        bound_chassis(world, unit, dt);
     }
+    super::repel_from_spawns(world, unit, dt, true);
     if before == (unit.x, unit.y) && velocity == (unit.velocity_x, unit.velocity_y) {
         return false;
     }
@@ -191,20 +201,18 @@ pub(crate) fn bound_controlled(world: &DynamicWorld, session: &mut SessionPlayer
 
 /// Units may fly one tile past the border. Apply the inward push before
 /// the controller chooses a new course and keep ground bodies on the map.
-fn bounds(world: &DynamicWorld, unit: &mut EnemyUnit, dt: f32) {
-    let mode = *world.game_state.mode.read();
+pub(crate) fn bound_chassis(world: &DynamicWorld, unit: &mut EnemyUnit, dt: f32) {
     let rules = world.wave_rules.read();
-    let (left, bottom, width, height) =
-        if rules.limit_map_area && !rules.team_is_ai(unit.team, mode, rules.pvp) {
-            (
-                rules.limit_x,
-                rules.limit_y,
-                rules.limit_width,
-                rules.limit_height,
-            )
-        } else {
-            (0, 0, world.width, world.height)
-        };
+    let (left, bottom, width, height) = if rules.limit_map_area && !rules.is_ai_team(unit.team) {
+        (
+            rules.limit_x,
+            rules.limit_y,
+            rules.limit_width,
+            rules.limit_height,
+        )
+    } else {
+        (0, 0, world.width, world.height)
+    };
     drop(rules);
     let grounded = super::unit_is_grounded(unit.elevation);
     let push = |position: &mut f32, velocity: &mut f32, start: i32, extent: i32| {
@@ -318,6 +326,7 @@ pub(crate) fn apply_logic_unit_movement(
         snapshot,
         delta_ticks,
         None,
+        &mut terrain::LandingPass::default(),
     )
 }
 
@@ -333,33 +342,59 @@ pub(crate) fn update_flight_wobble(unit: &mut EnemyUnit, time: f32, delta: f32) 
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LogicTurn {
+    Skipped,
+    Updated,
+    LastAim,
+}
+
+#[cfg(test)]
 pub(crate) fn update_logic_controller(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
     snapshot: &EnemyUnit,
     delta_ticks: f32,
     time: Option<f32>,
+    landings: &mut terrain::LandingPass,
 ) -> bool {
+    logic_turn(world, out, snapshot, delta_ticks, time, landings, false) == LogicTurn::Updated
+}
+
+pub(crate) fn logic_turn(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    snapshot: &EnemyUnit,
+    delta_ticks: f32,
+    time: Option<f32>,
+    landings: &mut terrain::LandingPass,
+    advance_lease: bool,
+) -> LogicTurn {
     if !unit_bound_to_logic(world, snapshot.id) {
-        return false;
+        return LogicTurn::Skipped;
     }
-    let Some(order) = world
+    let order = world
         .unit_orders
         .get(&snapshot.id)
         .map(|order| order.clone())
-    else {
-        return false;
-    };
+        .unwrap_or_else(|| fresh_command_order(snapshot.id, 0));
     let drag = crate::network::combat::terrain_drag(world, snapshot);
     let mut unit = snapshot.clone();
     integrate_world_velocity(world, out, &mut unit, delta_ticks, drag);
     use crate::network::{buildings::construction::work, simulation::units::builder};
-    let (mining, shoot, mut credit) = world
+    let (mining, shoot, boost, mut credit) = world
         .game_state
         .extras
         .logic_controls
         .get(&unit.id)
-        .map(|c| (c.mine_tile, c.aim.is_some_and(|a| a.shoot), c.build_credit))
+        .map(|c| {
+            (
+                c.mine_tile,
+                c.aim.is_some_and(|a| a.shoot),
+                c.boost,
+                c.build_credit,
+            )
+        })
         .unwrap_or_default();
     let unlimited = work::unrestricted(world);
     builder::contribute(world, out, &mut unit, &mut credit, delta_ticks, unlimited);
@@ -370,18 +405,113 @@ pub(crate) fn update_logic_controller(
         update_flight_wobble(&mut unit, now, delta_ticks);
         builder::preferred(&mut unit, unlimited, mining, delta_ticks);
     }
+    let expired = advance_lease
+        && crate::network::simulation::logic::lease_expired(
+            world,
+            unit.id,
+            &mut unit.authority,
+            delta_ticks,
+        );
+    if !expired {
+        steer_logic(
+            world,
+            &mut unit,
+            &order,
+            delta_ticks,
+            unlimited,
+            mining,
+            shoot,
+        );
+        if matches!(unit.authority, UnitAuthority::Logic { .. }) {
+            unit.elevation = landings.next_elevation(world, &unit, boost, delta_ticks);
+        }
+    }
+    let Some(mut live) = world
+        .enemies
+        .get_mut(&unit.id)
+        .filter(|u| u.x == snapshot.x && u.y == snapshot.y && u.authority == snapshot.authority)
+    else {
+        return LogicTurn::Skipped;
+    };
+    live.authority = unit.authority;
+    (live.x, live.y) = (unit.x, unit.y);
+    (live.velocity_x, live.velocity_y) = (unit.velocity_x, unit.velocity_y);
+    live.rotation = unit.rotation;
+    live.elevation = unit.elevation;
+    if live.build_plans == snapshot.build_plans {
+        live.build_plans = unit.build_plans;
+    }
+    if expired {
+        LogicTurn::LastAim
+    } else {
+        LogicTurn::Updated
+    }
+}
+
+/// A native load can restore a LogicAI, or a processor can take over a
+/// valid descending aircraft. Position, drag and builder work have
+/// already run in its group slot. Descending bodies own a separate clock.
+pub(crate) fn descending_logic(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    unit: &mut EnemyUnit,
+    dt: f32,
+) {
+    use crate::network::simulation::{logic, units::builder};
+    let unlimited = crate::network::buildings::construction::work::unrestricted(world);
+    let (mining, shoot) = world
+        .game_state
+        .extras
+        .logic_controls
+        .get(&unit.id)
+        .map(|c| (c.mine_tile, c.aim.is_some_and(|a| a.shoot)))
+        .unwrap_or_default();
+    if unit.elevation >= 0.09 {
+        update_flight_wobble(unit, *world.game_state.simulation_time.read(), dt);
+        builder::preferred(unit, unlimited, mining, dt);
+    }
+    if logic::lease_expired(world, unit.id, &mut unit.authority, dt) {
+        logic::finish_aim(world, out, unit, dt, LogicTurn::LastAim);
+        clear_replaced_controller(world, unit.id);
+        super::orders::reset_logic_clock(world, unit);
+        let default = default_unit_authority(world, unit);
+        super::orders::reset_released_body(unit, default, mining);
+        return;
+    }
+    let order = world
+        .unit_orders
+        .get(&unit.id)
+        .map(|o| o.clone())
+        .unwrap_or_else(|| fresh_command_order(unit.id, 0));
+    steer_logic(world, unit, &order, dt, unlimited, mining, shoot);
+    if let Some(angle) = logic::finish_aim(world, out, unit, dt, LogicTurn::Updated) {
+        // This controller owns the detached hull until it lands or heals.
+        unit.rotation = angle;
+    }
+}
+
+fn steer_logic(
+    world: &DynamicWorld,
+    unit: &mut EnemyUnit,
+    order: &UnitOrder,
+    delta_ticks: f32,
+    unlimited: bool,
+    mining: Option<i32>,
+    shoot: bool,
+) {
+    use crate::network::simulation::units::builder;
     let goal = order.target_x.zip(order.target_y);
     match order.logic_control {
         logic_control::MOVE | logic_control::PATHFIND => {
             if let Some(point) = goal {
                 if order.logic_control == logic_control::PATHFIND && unit.elevation < 0.09 {
-                    let step = unit_orders::flow::request(world, &unit, point, point);
+                    let step = unit_orders::flow::request(world, unit, point, point);
                     if step.should_move {
                         let near = (step.dest_x - point.0).abs() <= 4.1
                             && (step.dest_y - point.1).abs() <= 4.1;
                         logic_move_to(
                             world,
-                            &mut unit,
+                            unit,
                             step.dest_x,
                             step.dest_y,
                             1.,
@@ -390,40 +520,25 @@ pub(crate) fn update_logic_controller(
                         );
                     }
                 } else {
-                    logic_accelerate_toward(world, &mut unit, point.0, point.1, delta_ticks);
+                    logic_accelerate_toward(world, unit, point.0, point.1, delta_ticks);
                 }
             }
         }
         logic_control::APPROACH => {
             if let Some(point) = goal {
                 let radius = f32::from_bits(order.target_id as u32);
-                steering::approach(world, &mut unit, point, radius - 7., 7., true, delta_ticks);
+                steering::approach(world, unit, point, radius - 7., 7., true, delta_ticks);
             }
         }
-        logic_control::AUTO_PATHFIND => auto_path(world, &mut unit, delta_ticks),
+        logic_control::AUTO_PATHFIND => auto_path(world, unit, delta_ticks),
         logic_control::STOP => unit.build_plans.clear(),
         _ => {}
     }
     if !shoot
         || crate::game::unit_types::unit_stats(unit.unit_type).is_some_and(|s| !s.omni_movement)
     {
-        builder::preferred(&mut unit, unlimited, mining, delta_ticks);
+        builder::preferred(unit, unlimited, mining, delta_ticks);
     }
-    let Some(mut live) = world
-        .enemies
-        .get_mut(&unit.id)
-        .filter(|u| u.x == snapshot.x && u.y == snapshot.y && u.authority == snapshot.authority)
-    else {
-        return false;
-    };
-    (live.x, live.y) = (unit.x, unit.y);
-    (live.velocity_x, live.velocity_y) = (unit.velocity_x, unit.velocity_y);
-    live.rotation = unit.rotation;
-    live.elevation = unit.elevation;
-    if live.build_plans == snapshot.build_plans {
-        live.build_plans = unit.build_plans;
-    }
-    true
 }
 
 fn auto_path(world: &DynamicWorld, unit: &mut EnemyUnit, dt: f32) {
@@ -572,6 +687,15 @@ pub(crate) fn logic_movement_snapshot(
     ))
 }
 
+/// Release only the pilot's reservation when a session ends. The
+/// restored controller decides whether a physical plan can continue.
+pub(crate) fn release_player_control(world: &DynamicWorld, player: &mut SessionPlayer) {
+    crate::network::buildings::plans::pause_player_build_queue(world, player);
+    if matches!(player.controlled_unit, ControlledUnit::Standard(_)) {
+        switch_player_unit(world, player, None);
+    }
+}
+
 /// Performs the complete `PlayerComp.unit(newUnit)` transition as one
 /// authoritative operation. The unusual 158.1 ordering is observable:
 /// the incoming CommandAI's command is saved first, then that value is used
@@ -642,6 +766,9 @@ pub(crate) fn switch_player_unit_with_snapshot(
                 if let Some(saved) = player.last_command.filter(|saved| {
                     crate::network::decoders::unit_allows_command(old.unit_type, *saved)
                 }) {
+                    // Reissuing a supported command clears a physical
+                    // plan. Resetting to BuilderAI alone leaves it intact.
+                    crate::network::units::clear_builder_plans(world, old_id);
                     command = saved;
                 }
                 world
@@ -656,17 +783,16 @@ pub(crate) fn switch_player_unit_with_snapshot(
                         .is_some_and(|s| s.wave_ai == crate::game::unit_types::WaveAI::Builder)
                 }) {
                     use crate::state::game_state::{BuilderMode, BuilderState, Prebuild};
-                    world.game_state.extras.builders.insert(
-                        old_id,
-                        BuilderState {
-                            mode: BuilderMode::Core,
-                            prebuild: Prebuild {
-                                beam: Some(beam),
-                                ..Default::default()
-                            },
+                    let mut worker = world.game_state.extras.builders.entry(old_id).or_default();
+                    *worker = BuilderState {
+                        mode: BuilderMode::Core,
+                        credit: worker.credit,
+                        prebuild: Prebuild {
+                            beam: Some(beam),
                             ..Default::default()
                         },
-                    );
+                        ..Default::default()
+                    };
                 }
             }
         }
@@ -676,7 +802,7 @@ pub(crate) fn switch_player_unit_with_snapshot(
     player.controlled_unit = new_unit.map_or(ControlledUnit::Core, ControlledUnit::Standard);
     (player.carried_item, player.carried_amount) = incoming
         .as_ref()
-        .and_then(crate::network::units::unit_fields::unit_stack)
+        .map(crate::network::units::unit_fields::stack_record)
         .unwrap_or((-1, 0));
     player.mining_position = incoming
         .as_ref()

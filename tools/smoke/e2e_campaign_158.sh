@@ -158,7 +158,7 @@ run_live_client() {
 
 mkdir -p "$class_dir"
 cargo_build
-javac -d "$class_dir" -cp "$desktop_jar" \
+javac -d "$class_dir" -cp "$desktop_jar" tools/smoke/SpawnReference.java \
     tools/smoke/SmokeJoin158.java \
     tools/smoke/SmokeMultiplayer158.java \
     tools/smoke/SmokeTileConfig158.java

@@ -56,33 +56,40 @@ fn direct_entry_compares_every_payload_building_and_unit_at_range_boundaries() {
                 (limit * 0.7, -limit * 0.7),
                 (limit * 0.71, limit * 0.71),
             ];
-            for (dx, dy) in points {
-                let (x, y) = (160. + dx, 160. + dy);
-                let id = spawn_unit_world(&world, kind, 1, x, y, 12.).unwrap();
-                let mut order = fresh_command_order(id, 5);
-                order.target_x = Some(160.);
-                order.target_y = Some(160.);
-                world.unit_orders.insert(id, order);
-                let ok = simulate_unit_payload_entries(&world, &NOOP, 1.);
-                if ok {
-                    assert!(!world.enemies.contains_key(&id));
-                    assert!(!world.unit_orders.contains_key(&id));
-                    let original = world.tiles.insert(pos, initial.clone()).unwrap();
-                    let Some(CarriedPayload::Unit(u)) = original.payload.as_deref() else {
-                        panic!("no passenger in {block}")
-                    };
-                    assert_eq!(u.unit_type, kind);
-                    assert_eq!(u.stored_order.as_deref().unwrap().command, 0);
-                    entered += 1;
-                } else {
-                    world.enemies.remove(&id).unwrap();
-                    world.unit_orders.remove(&id);
-                    world.unregister_unit_group(id);
+            // The same six types also occur as ordinary AI units.
+            for spawned in [false, true]
+                .into_iter()
+                .filter(|flag| !flag || is_core_ship_type(kind))
+            {
+                for (dx, dy) in points {
+                    let (x, y) = (160. + dx, 160. + dy);
+                    let id = spawn_unit_world(&world, kind, 1, x, y, 12.).unwrap();
+                    world.enemies.get_mut(&id).unwrap().spawned_by_core = spawned;
+                    let mut order = fresh_command_order(id, 5);
+                    order.target_x = Some(160.);
+                    order.target_y = Some(160.);
+                    world.unit_orders.insert(id, order);
+                    let ok = simulate_unit_payload_entries(&world, &NOOP, 1.);
+                    if ok {
+                        assert!(!world.enemies.contains_key(&id));
+                        assert!(!world.unit_orders.contains_key(&id));
+                        let original = world.tiles.insert(pos, initial.clone()).unwrap();
+                        let Some(CarriedPayload::Unit(u)) = original.payload.as_deref() else {
+                            panic!("no passenger in {block}")
+                        };
+                        assert_eq!(u.unit_type, kind);
+                        assert_eq!(u.stored_order.as_deref().unwrap().command, 0);
+                        entered += 1;
+                    } else {
+                        world.enemies.remove(&id).unwrap();
+                        world.unit_orders.remove(&id);
+                        world.unregister_unit_group(id);
+                    }
+                    data.write_f(x).unwrap();
+                    data.write_f(y).unwrap();
+                    data.write_bool(ok).unwrap();
+                    total += 1;
                 }
-                data.write_f(x).unwrap();
-                data.write_f(y).unwrap();
-                data.write_bool(ok).unwrap();
-                total += 1;
             }
         }
     }
@@ -92,9 +99,20 @@ fn direct_entry_compares_every_payload_building_and_unit_at_range_boundaries() {
 }
 #[test]
 fn moving_entry_matches_flight_boost_and_direct_ground_approaches() {
+    let data = entry_routes(false);
+    let legacy = entry_routes(true);
+    assert!(
+        data == legacy,
+        "legacy receiver diverges from snapped position at byte {:?}",
+        data.iter().zip(&legacy).position(|(a, b)| a != b)
+    );
+    trace("entry-routes.bin", data);
+}
+
+fn entry_routes(legacy: bool) -> Vec<u8> {
     use crate::network::{
         decoders::{apply_command_units, CommandUnitsRequest},
-        simulation::simulate_unit_elevation,
+        simulation::units::pilot_elevation,
         units::unit_orders::drive_order,
     };
     let mut data = vec![];
@@ -141,6 +159,12 @@ fn moving_entry_matches_flight_boost_and_direct_ground_approaches() {
             }
         ));
         assert_eq!(world.unit_orders.get(&id).unwrap().target_x, Some(160.));
+        if legacy {
+            // Checkpoints can still carry the friendly building ID.
+            let mut order = world.unit_orders.get_mut(&id).unwrap();
+            order.target_kind = 1;
+            order.target_id = pos;
+        }
         data.write_s(kind).unwrap();
         data.write_s(block).unwrap();
         data.write_i(id).unwrap();
@@ -148,9 +172,12 @@ fn moving_entry_matches_flight_boost_and_direct_ground_approaches() {
         let mut transferred = false;
         for tick in 1..=900 {
             *world.game_state.simulation_time.write() = 1000. + tick as f32;
+            pilot_elevation(&world, 1.);
             let u = world.enemies.get(&id).unwrap().clone();
             assert!(drive_order(&world, &NOOP, &u, 1.));
-            simulate_unit_elevation(&world, 1.);
+            if tick == 1 {
+                crate::network::combat::checkpoint::replay::interrupt(&world);
+            }
             total += 1;
             let Some(u) = world.enemies.get(&id) else {
                 assert!(world.tiles.get(&pos).unwrap().payload.is_some());
@@ -171,8 +198,19 @@ fn moving_entry_matches_flight_boost_and_direct_ground_approaches() {
                 data.write_f(v).unwrap();
             }
         }
-        assert!(transferred, "unit {kind} -> {block}");
+        assert!(
+            transferred,
+            "unit {kind} start={start} -> {block} last={:?}",
+            world
+                .enemies
+                .get(&id)
+                .map(|u| (u.x, u.y, u.velocity_x, u.velocity_y))
+        );
     }
-    eprintln!("moving entry total={total}");
-    trace("entry-routes.bin", data);
+    assert_eq!(total, 1907);
+    data
 }
+mod freight;
+mod leases;
+mod logic;
+mod nested;

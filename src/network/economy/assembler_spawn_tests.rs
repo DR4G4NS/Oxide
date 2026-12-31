@@ -406,6 +406,7 @@ fn assembler_clearance_respects_output_hitbox_air_ground_legs_and_core_units() {
         let assembler = world.tiles.get(&ASSEMBLER_POSITION).unwrap().clone();
         let (x, y) = expected_spawn(0, 72.0);
         let mut blocker = ground_unit_on_tile(90, unit_type, ASSEMBLER_POSITION, 100.0, elevation);
+        blocker.spawned_by_core = unit_type == 35;
         blocker.x = x;
         blocker.y = y;
         world.enemies.insert(blocker.id, blocker);
@@ -426,6 +427,45 @@ fn assembler_clearance_respects_output_hitbox_air_ground_legs_and_core_units() {
     assert!(crate::network::economy::erekir::assembler_output_occupied(
         &world, &assembler
     ));
+}
+
+#[test]
+fn assembler_spawn_clearance_uses_actual_unit_origin() {
+    let mut data = Vec::new();
+    for block in 393..=395 {
+        let world = ready_assembler(block, 0);
+        world.enemies.clear();
+        let assembler = world.tiles.get(&ASSEMBLER_POSITION).unwrap().clone();
+        let (x, y) = expected_spawn(0, 72.);
+        for kind in [35, 36, 37, 58, 59, 60] {
+            for elevation in [0., 0.089, 0.09, 1.] {
+                for dx in [0., 18., 24., 36.] {
+                    for spawned in [false, true] {
+                        let mut body =
+                            ground_unit_on_tile(700, kind, ASSEMBLER_POSITION, 100., elevation);
+                        body.spawned_by_core = spawned;
+                        body.x = x + dx;
+                        body.y = y;
+                        world.enemies.insert(body.id, body);
+                        let blocked = crate::network::economy::erekir::assembler_output_occupied(
+                            &world, &assembler,
+                        );
+                        if spawned {
+                            assert!(!blocked);
+                        }
+                        data.extend(block.to_be_bytes());
+                        data.extend(kind.to_be_bytes());
+                        data.extend(elevation.to_be_bytes());
+                        data.extend(dx.to_be_bytes());
+                        data.extend([spawned as u8, blocked as u8]);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(dir) = std::env::var_os("OXIDE_ORIGIN_FIXTURES") {
+        std::fs::write(std::path::Path::new(&dir).join("clearance.bin"), data).unwrap();
+    }
 }
 
 #[test]
@@ -1142,6 +1182,14 @@ fn msav_assembler_roundtrip_all_plans_keeps_progress_payloads_drones_and_rally()
                     target_y: 75.0,
                 },
             );
+            // Set the passenger pose from the in-transit offset, as on
+            // the first post-load update. No production time elapses.
+            crate::network::economy::assembly::simulate_erekir_assemblers(
+                &world,
+                &crate::network::outbound::NOOP,
+                0.,
+                &HashMap::new(),
+            );
             let save = save_msav_world(&world).unwrap();
             if let Ok(directory) = std::env::var("OXIDE_RECONSTRUCTOR_FIXTURE_DIR") {
                 std::fs::write(
@@ -1181,15 +1229,52 @@ fn msav_assembler_roundtrip_all_plans_keeps_progress_payloads_drones_and_rally()
                 );
             }
             let power = HashMap::new();
-            let mut before = Vec::new();
-            let mut after = Vec::new();
-            let source = world.tiles.get(&ASSEMBLER_POSITION).unwrap().clone();
-            encode_dynamic_tile_sync(&mut before, &source, &power, Some(&world)).unwrap();
-            encode_dynamic_tile_sync(&mut after, &tile, &power, Some(&loaded)).unwrap();
-            assert_eq!(
-                before, after,
-                "snapshot changed after MSAV reload, block={block}, tier={tier}"
+            let output = |index, bytes: &[u8]| {
+                if let Ok(directory) = std::env::var("OXIDE_RECONSTRUCTOR_FIXTURE_DIR") {
+                    let name = format!("assembler-{block}-{tier}-{index}.bin");
+                    std::fs::write(std::path::Path::new(&directory).join(name), bytes).unwrap();
+                }
+            };
+            let mut pending = Vec::new();
+            encode_dynamic_tile_sync(&mut pending, &tile, &power, Some(&loaded)).unwrap();
+            output(0, &pending);
+            crate::network::economy::assembly::simulate_erekir_assemblers(
+                &loaded,
+                &crate::network::outbound::NOOP,
+                0.,
+                &power,
             );
+            for (index, site) in [ASSEMBLER_POSITION, module]
+                .into_iter()
+                .take(tier + 1)
+                .enumerate()
+            {
+                let mut source = world.tiles.get(&site).unwrap().clone();
+                let restored = loaded.tiles.get(&site).unwrap().clone();
+                // TypeIO reads a null CommandAI command as Move. Check
+                // this one field independently and keep every other byte.
+                if let Some(CarriedPayload::Unit(held)) = source.payload.as_deref_mut() {
+                    assert!(held.stored_order.is_none());
+                    let Some(CarriedPayload::Unit(after)) = restored.payload.as_deref() else {
+                        panic!("missing assembler input");
+                    };
+                    assert_eq!(after.stored_order.as_ref().map(|o| o.command), Some(0));
+                    held.stored_order = Some(Box::default());
+                }
+                let mut before = Vec::new();
+                let mut after = Vec::new();
+                encode_dynamic_tile_sync(&mut before, &source, &power, Some(&world)).unwrap();
+                encode_dynamic_tile_sync(&mut after, &restored, &power, Some(&loaded)).unwrap();
+                assert_eq!(
+                    before, after,
+                    "snapshot changed after MSAV reload, block={block}, tier={tier}, site={site}"
+                );
+                if index == 0 {
+                    assert_eq!(after.len(), pending.len() + 4);
+                    assert_eq!(loaded.assembler_drone_ids(site), [803]);
+                }
+                output(index + 1, &after);
+            }
         }
     }
 }

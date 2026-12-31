@@ -6,7 +6,7 @@ use crate::{
         codec::{read_tcp_packet, Writes},
         economy::{
             accept_liquid_from, accept_logistics_item_from, inventory_remove, inventory_total,
-            offset_position, simulate_liquids, simulate_logistics, valid_bridge_link,
+            offset_position, simulate_logistics, update_liquid_network, valid_bridge_link,
         },
         outbound::NOOP,
         wire::encode_block_snapshot,
@@ -57,7 +57,7 @@ fn bridge_endpoints_match_buffer_power_warmup_link_changes_and_save_reloads() {
     let mut data = vec![];
     let a = (16 << 16) | 16;
     let feed = offset_position(a, 2);
-    for block in [262, 263, 293, 294] {
+    for (block, liquid) in [(262, 0), (263, 0), (293, 0), (294, 0), (293, 2), (294, 6)] {
         let world = erekir_test_world();
         let b = a + if matches!(block, 262 | 293) {
             4 << 16
@@ -69,6 +69,8 @@ fn bridge_endpoints_match_buffer_power_warmup_link_changes_and_save_reloads() {
             t.occupied.push(key);
             world.tiles.insert(key, t);
         }
+        data.write_s(liquid).unwrap();
+        let mut production = (liquid != 0).then(|| super::campaign::Production::start(&world));
         let mut delivered = 0.;
         for tick in 1..=960 {
             let now = if tick < 630 { tick + 240 } else { tick - 629 } as f32;
@@ -84,7 +86,6 @@ fn bridge_endpoints_match_buffer_power_warmup_link_changes_and_save_reloads() {
             let reverse = if (844..=859).contains(&tick) { a } else { -1 };
             let drain = (tick % 150) >= 49;
             let item = ((tick * 7) % 22) as i16;
-            let liquid = 0;
             data.write_f(now).unwrap();
             data.write_f(supply).unwrap();
             data.write_i(link).unwrap();
@@ -128,10 +129,13 @@ fn bridge_endpoints_match_buffer_power_warmup_link_changes_and_save_reloads() {
             } else {
                 let accepted = accept_liquid_from(&world, Some(feed), a, liquid, 5.25);
                 data.write_f(accepted).unwrap();
-                simulate_liquids(&world, &NOOP, 1., &power);
+                update_liquid_network(&world, &NOOP, 1., &power);
             }
             for pos in [a, b] {
                 trace(&mut data, &world, pos, tick, &power);
+            }
+            if let Some(production) = &mut production {
+                production.record(&world, &mut data);
             }
         }
         assert!(delivered > 50., "block {block} only delivered {delivered}");

@@ -13,6 +13,7 @@ use crate::{
     state::game_state::GameState,
 };
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
@@ -63,6 +64,9 @@ pub(crate) fn efficiency(t: &DynamicTile) -> f32 {
     Cycle::get(t).efficiency
 }
 pub(crate) fn supplied(t: &DynamicTile) -> bool {
+    if t.building_data.is_none() {
+        return stored_liquid_amount(t, SPEC.liquid) > SPEC.rate * t.modifiers.time_scale * 1e-7;
+    }
     Cycle::get(t).supplied
 }
 pub(crate) fn requests_power(t: &DynamicTile) -> bool {
@@ -79,6 +83,7 @@ fn charge(t: &mut DynamicTile, power: f32, dt: f32, now: f32, cheat: bool) -> bo
         (available / (SPEC.rate * delta)).clamp(0., 1.)
     };
     c.supplied = cheat || (t.enabled && liquid > 1e-7);
+    t.modifiers.power_ready = Some(c.supplied);
     c.potential = if !t.enabled {
         0.
     } else if cheat {
@@ -127,6 +132,7 @@ fn candidates(world: &DynamicWorld, team: u8, at: (f32, f32)) -> Vec<i32> {
         .collect()
 }
 
+#[cfg(test)]
 pub(crate) fn advance(
     world: &DynamicWorld,
     out: &dyn FrameEmit,
@@ -136,14 +142,14 @@ pub(crate) fn advance(
     let mut towers: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|t| t.block == SPEC.block)
         .map(|t| (t.generation, t.position))
         .collect();
     towers.sort_unstable();
-    let now = *world.game_state.simulation_time.read();
     let mut changed = false;
     for (generation, key) in towers {
-        let Some(mut t) = world
+        let Some(t) = world
             .tiles
             .get(&key)
             .filter(|t| t.block == SPEC.block && t.generation == generation)
@@ -151,47 +157,81 @@ pub(crate) fn advance(
         else {
             continue;
         };
-        initialize(&mut t, &world.game_state);
-        let cheat = world.wave_rules.read().team_rule(t.team).cheat;
-        let check = charge(
-            &mut t,
-            power.get(&key).copied().unwrap_or(0.),
-            dt,
-            now,
-            cheat,
-        );
-        let targets = if check {
-            candidates(world, t.team, building_world_center(key, t.block))
-        } else {
-            vec![]
-        };
-        if !targets.is_empty() {
-            t.production_progress = 0.;
-            t.transport_progress = 1.;
-        }
-        t.transport_progress =
-            (t.transport_progress - dt / SPEC.reload * SPEC.cooldown).clamp(0., 1.);
-        if let Some(mut live) = world
-            .tiles
-            .get_mut(&key)
-            .filter(|p| p.block == SPEC.block && p.generation == generation)
-        {
-            *live = t;
-        } else {
-            continue;
-        }
-        changed = true;
-        if !targets.is_empty() {
-            world.game_state.extras.destruction.lock().rand.next_float();
-            let damage = SPEC
-                .damage
-                .min(SPEC.damage * SPEC.falloff / targets.len() as f32);
-            for id in targets {
-                contacts::damage(world, out, id, damage);
-            }
-        }
+        changed |= update(world, out, t, dt, power.get(&key).copied().unwrap_or(0.));
     }
     changed
+}
+
+pub(crate) fn update(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    mut t: DynamicTile,
+    dt: f32,
+    energy: f32,
+) -> bool {
+    let key = t.position;
+    let generation = t.generation;
+    let at = building_world_center(key, t.block);
+    let targets = sample(world, &mut t, dt, energy, at);
+    if let Some(mut live) = world
+        .tiles
+        .get_mut(&key)
+        .filter(|p| p.block == SPEC.block && p.generation == generation)
+    {
+        *live = t;
+    } else {
+        return false;
+    }
+    hit(world, out, targets);
+    true
+}
+
+pub(crate) fn in_flight(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    t: &mut DynamicTile,
+    dt: f32,
+    at: (f32, f32),
+) -> f32 {
+    let targets = sample(world, t, dt, t.power_stored, at);
+    hit(world, out, targets);
+    efficiency(t)
+}
+
+fn sample(
+    world: &DynamicWorld,
+    t: &mut DynamicTile,
+    dt: f32,
+    energy: f32,
+    at: (f32, f32),
+) -> Vec<i32> {
+    let now = *world.game_state.simulation_time.read();
+    initialize(t, &world.game_state);
+    let cheat = world.wave_rules.read().team_rule(t.team).cheat;
+    let check = charge(t, energy, dt, now, cheat);
+    let targets = if check {
+        candidates(world, t.team, at)
+    } else {
+        vec![]
+    };
+    if !targets.is_empty() {
+        t.production_progress = 0.;
+        t.transport_progress = 1.;
+    }
+    t.transport_progress = (t.transport_progress - dt / SPEC.reload * SPEC.cooldown).clamp(0., 1.);
+    targets
+}
+
+fn hit(world: &DynamicWorld, out: &dyn FrameEmit, targets: Vec<i32>) {
+    if !targets.is_empty() {
+        world.game_state.extras.destruction.lock().rand.next_float();
+        let damage = SPEC
+            .damage
+            .min(SPEC.damage * SPEC.falloff / targets.len() as f32);
+        for id in targets {
+            contacts::damage(world, out, id, damage);
+        }
+    }
 }
 
 #[cfg(test)]

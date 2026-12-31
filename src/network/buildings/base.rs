@@ -49,9 +49,16 @@ pub(crate) fn finish(
     } else {
         optional.min(efficiency)
     };
-    let values = fields
-        .carried
-        .map_or([efficiency, optional], |c| c.efficiency);
+    // A processor may have changed enabled or the power graph after
+    // this building's turn. Both bytes describe the last consumption,
+    // including a save made immediately after the edit.
+    let values = if let Some(held) = fields.carried {
+        held.efficiency
+    } else if let Some(value) = fields.base_efficiency {
+        [(value * 255.) as u8; 2]
+    } else {
+        [efficiency, optional]
+    };
     out.extend_from_slice(&values);
     if fields.visible_flags != 0 {
         out.write_l(fields.visible_flags as i64)?;
@@ -126,6 +133,11 @@ pub(crate) fn read_current_liquid(liquids: &[(i16, f32)]) -> Option<(i16, f32)> 
 }
 
 pub(crate) fn set_liquid(tile: &mut DynamicTile, id: i16, amount: f32) {
+    // Keep the legacy mixer output in step with LiquidModule.set, including
+    // an explicit drain. Otherwise the next cycle restores the old stock.
+    if tile.block == 189 && id == 3 {
+        tile.output_liquid_amount = amount.max(0.);
+    }
     if tile.stored_liquid >= 0
         && tile.stored_liquid != id
         && tile.liquid_amount > 0.0

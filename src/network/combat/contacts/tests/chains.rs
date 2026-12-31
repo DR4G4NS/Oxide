@@ -94,6 +94,12 @@ fn trace(data: &mut Vec<u8>, version: SimulationVersion, layout: usize, counts: 
     let mut deposits = if layout < 6 { 0 } else { 4 * 120 };
     let mut fired = 0;
     for tick in 0..TICKS {
+        if matches!(
+            tick,
+            1 | 59 | 60 | 84 | 112 | 192 | 271 | 442 | 527 | 606 | 701
+        ) {
+            crate::network::buildings::activity::checkpoint::interrupt(&w);
+        }
         let dt = [1., 0.5, 1.25, 1., 0.75][(tick / 127 + layout) % 5];
         data.write_f(dt).unwrap();
         time += dt;

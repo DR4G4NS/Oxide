@@ -3,27 +3,24 @@
 //! ability to start work during the same update.
 use super::{
     base::set_liquid,
-    construction::{
-        active_player_plan, building_world_center, dynamic_at, effective_block, is_construct_block,
-        remove_team_plan, work,
-    },
+    construction::{building_world_center, dynamic_at, is_construct_block, remove_team_plan, work},
     data::BuildingData,
 };
+use crate::state::game_state::BuilderLead;
 use crate::{
     game::{
         arc_angle,
-        content::{block_requirements, plan_rotation, BLOCK_COUNT},
+        content::{block_requirements, plan_rotation, plan_rotation_for_version, BLOCK_COUNT},
         turn,
         unit_types::unit_stats,
         within,
     },
     network::{
         codec::{Reads, Writes},
-        decoders::read_typeio_object_raw,
         economy::{building_heal_suppressed, items_for_team, stored_liquid_amount},
         outbound::FrameEmit,
-        simulation::units::finish_ai_reconstruction,
-        units::{controlling_session_for_building, StatusContainer},
+        simulation::units::{builder::leaders, finish_ai_reconstruction},
+        units::controlling_session_for_building,
         wire::{auth::player_team, persistence::outbound_typeio_object},
         world::{
             BuilderRef, ControlledUnit, DynamicTile, DynamicWorld, SessionPlayer, UnitBuildPlan,
@@ -32,7 +29,6 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
     io::{Cursor, Error, ErrorKind, Result},
     sync::atomic::Ordering,
 };
@@ -42,12 +38,6 @@ const BUILDER: i16 = 69;
 const NITROGEN: i16 = 9;
 const FLOW: f32 = 3. / 60.;
 const SCAN: f32 = 15.;
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-enum Lead {
-    Player(i32),
-    Unit(i32),
-}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Tower {
@@ -61,7 +51,7 @@ pub struct Tower {
     scan: f32,
     #[serde(default)]
     break_scan: f32,
-    following: Option<Lead>,
+    following: Option<BuilderLead>,
     blueprint: Option<i32>,
     plans: Vec<UnitBuildPlan>,
     updating: bool,
@@ -95,7 +85,9 @@ fn plan_valid(p: &UnitBuildPlan) -> bool {
     if p.breaking {
         return true;
     }
-    if p.block <= 0 || p.block as usize >= BLOCK_COUNT || p.rotation > 3 {
+    // In 160.5 a saved rotating plan can carry any byte. Placement
+    // reduces the direction to a quadrant when work begins.
+    if p.block <= 0 || p.block as usize >= BLOCK_COUNT {
         return false;
     }
     if p.config.is_empty() {
@@ -130,7 +122,7 @@ impl Tower {
         }
     }
 
-    fn store(self, tile: &mut DynamicTile) {
+    pub(crate) fn store(self, tile: &mut DynamicTile) {
         match tile.building_data.as_deref_mut() {
             Some(BuildingData::BuildTower(t)) => *t = self,
             _ => tile.building_data = Some(Box::new(BuildingData::BuildTower(self))),
@@ -142,6 +134,19 @@ pub(crate) fn plan_position(t: &DynamicTile) -> Option<i32> {
     Tower::get(t)?.plans.first().map(|p| p.position)
 }
 
+/// The embedded unit keeps its plan across a power cut. An existing
+/// follower still reads it even when the tower cannot accept new work.
+pub(crate) fn builder_plan(t: &DynamicTile) -> Option<(i16, Option<UnitBuildPlan>)> {
+    if t.block != BLOCK || t.health <= 0. {
+        return None;
+    }
+    let plan = Tower::get(t)
+        .filter(|tower| tower.updating)
+        .and_then(|tower| tower.plans.first())
+        .cloned();
+    Some((BUILDER, plan))
+}
+
 pub(crate) fn sample(t: &DynamicTile) -> f32 {
     Tower::get(t).map_or(0., |s| s.efficiency)
 }
@@ -150,6 +155,13 @@ pub(crate) fn multiplier(t: &DynamicTile) -> f32 {
         return 0.;
     }
     Tower::get(t).map_or(0., |s| s.multiplier)
+}
+
+pub(crate) fn supplied(t: &DynamicTile, dt: f32) -> bool {
+    Tower::get(t).map_or_else(
+        || stored_liquid_amount(t, NITROGEN) > FLOW * dt * 1e-7,
+        |s| s.supplied,
+    )
 }
 
 pub(crate) fn requests_power(w: &DynamicWorld, t: &DynamicTile) -> bool {
@@ -169,12 +181,20 @@ pub(crate) fn pilot(w: &DynamicWorld, pos: i32, p: &SessionPlayer) -> Option<Dyn
     .then_some(tile)
 }
 
+pub(crate) fn credit(w: &DynamicWorld, pos: i32) -> f32 {
+    w.tiles
+        .get(&pos)
+        .and_then(|t| Tower::get(&t).map(|s| s.credit))
+        .unwrap_or_default()
+}
+
 pub(crate) fn receive(
     w: &DynamicWorld,
     pos: i32,
     p: &SessionPlayer,
     plans: &[UnitBuildPlan],
     updating: bool,
+    credit: Option<f32>,
 ) {
     let Some(snapshot) = pilot(w, pos, p) else {
         return;
@@ -186,6 +206,9 @@ pub(crate) fn receive(
         .cloned()
         .collect();
     tower.updating = updating;
+    if let Some(value) = credit {
+        tower.credit = value;
+    }
     tower.blueprint = None;
     tower.following = None;
     if let Some(mut t) = w
@@ -217,11 +240,31 @@ pub(crate) fn write(out: &mut Vec<u8>, tile: &DynamicTile) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn read(tile: &mut DynamicTile, bytes: &[u8]) -> Result<()> {
+pub(crate) fn read(
+    tile: &mut DynamicTile,
+    bytes: &[u8],
+    ids: &crate::engine::world_stream::entity_content::EntityContent,
+) -> Result<()> {
     let mut input = Cursor::new(bytes);
+    let tower = read_embedded(&mut input, ids)?;
+    if input.position() != bytes.len() as u64 {
+        return Err(invalid());
+    }
+    tower.store(tile);
+    Ok(())
+}
+
+pub(crate) fn read_embedded(
+    input: &mut Cursor<&[u8]>,
+    ids: &crate::engine::world_stream::entity_content::EntityContent,
+) -> Result<Tower> {
+    let remaining = input
+        .get_ref()
+        .len()
+        .saturating_sub(input.position() as usize);
     let rotation = input.read_f()?;
     let count = input.read_s()?;
-    if count < 0 || count as usize > bytes.len().saturating_sub(6) / 5 || !rotation.is_finite() {
+    if count < 0 || count as usize > remaining.saturating_sub(6) / 5 || !rotation.is_finite() {
         return Err(invalid());
     }
     let mut plans = Vec::with_capacity(count as usize);
@@ -238,10 +281,10 @@ pub(crate) fn read(tile: &mut DynamicTile, bytes: &[u8]) -> Result<()> {
             ..Default::default()
         };
         if !breaking {
-            p.block = input.read_s()?;
-            p.rotation = plan_rotation(p.block, input.read_b()?);
+            p.block = ids.block(input.read_s()?)?;
+            p.rotation = plan_rotation_for_version(p.block, input.read_b()?, ids.profile);
             let has_config = input.read_b()? == 1;
-            let config = read_typeio_object_raw(&mut input)?;
+            let config = crate::engine::typeio::read_saved_object(input, ids)?;
             if has_config {
                 p.config = config;
             }
@@ -251,17 +294,12 @@ pub(crate) fn read(tile: &mut DynamicTile, bytes: &[u8]) -> Result<()> {
         }
         plans.push(p);
     }
-    if input.position() as usize != bytes.len() {
-        return Err(invalid());
-    }
-    Tower {
+    Ok(Tower {
         rotation,
         facing: rotation,
         plans,
         ..Default::default()
-    }
-    .store(tile);
-    Ok(())
+    })
 }
 
 fn center(t: &DynamicTile) -> (f32, f32) {
@@ -353,64 +391,6 @@ fn blueprint(w: &DynamicWorld, t: &DynamicTile, range: f32) -> Option<UnitBuildP
     None
 }
 
-fn lead_plan(w: &DynamicWorld, t: &DynamicTile, id: Lead) -> Option<(f32, f32, UnitBuildPlan)> {
-    match id {
-        Lead::Player(id) => {
-            let session = w.player_sessions.get(&id)?.clone();
-            if session.controlled_unit != ControlledUnit::Core {
-                return None;
-            }
-            Some((
-                session.x,
-                session.y,
-                active_player_plan(w, t.team, &session)?,
-            ))
-        }
-        Lead::Unit(id) => {
-            let u = w.enemies.get(&id)?.clone();
-            if u.team != t.team || u.health <= 0. || !u.update_building {
-                return None;
-            }
-            let plan = u.build_plans.first()?;
-            let stats = unit_stats(u.unit_type)?;
-            let block = if plan.breaking {
-                effective_block(w, plan.position)
-            } else {
-                plan.block
-            };
-            let (x, y) = building_world_center(plan.position, block);
-            if stats.build_speed <= 0.
-                || u.status_aggregate().build_speed <= 0.
-                || (!work::unrestricted(w) && !within(u.x, u.y, x, y, stats.build_range))
-            {
-                return None;
-            }
-            Some((u.x, u.y, plan.clone()))
-        }
-    }
-}
-
-fn follow(w: &DynamicWorld, t: &DynamicTile, range: f32) -> Option<Lead> {
-    let mut players: Vec<_> = w.player_sessions.iter().map(|p| *p.key()).collect();
-    players.sort_unstable();
-    players
-        .into_iter()
-        .map(Lead::Player)
-        .chain(w.active_unit_ids().into_iter().map(Lead::Unit))
-        .find(|&lead| {
-            let Some((x, y, p)) = lead_plan(w, t, lead) else {
-                return false;
-            };
-            if !nearby(t, x, y, range) {
-                return false;
-            }
-            dynamic_at(w, p.position).is_some_and(|site| {
-                let (sx, sy) = center(&site);
-                is_construct_block(site.block) && nearby(t, sx, sy, range)
-            })
-        })
-}
-
 impl Tower {
     /// A pilot can dismantle a site that was being rebuilt. The tower
     /// checks for this conflict every 30 ticks, independently of acquisition.
@@ -428,10 +408,7 @@ impl Tower {
         }
         self.break_scan = now;
         let pos = plan.position;
-        let players: Vec<_> = w.player_sessions.iter().map(|s| s.clone()).collect();
-        if !players.iter().any(|s| {
-            active_player_plan(w, t.team, s).is_some_and(|p| p.breaking && p.position == pos)
-        }) {
+        if !super::construction::competing_break(w, Some(t.team), pos) {
             return false;
         }
         self.plans.remove(0);
@@ -444,7 +421,7 @@ impl Tower {
         if let Some(id) = self.following {
             self.plans.clear();
             self.blueprint = None;
-            if let Some((_, _, p)) = lead_plan(w, t, id) {
+            if let Some(p) = leaders::lookup(w, t.team, id).and_then(|leader| leader.plan) {
                 self.plans.push(p);
             } else {
                 self.following = None;
@@ -467,10 +444,17 @@ impl Tower {
             }
             self.scan = now;
             if let Some(p) = blueprint(w, t, range) {
-                self.blueprint = Some(p.position);
-                self.plans.push(p);
+                // The team queue rotates even when the embedded builder
+                // lacks power. Only a working builder accepts the order.
+                if self.multiplier > 0. {
+                    self.blueprint = Some(p.position);
+                    self.plans.push(p);
+                }
             } else {
-                self.following = follow(w, t, range);
+                self.following = leaders::at_site(w, t.team, center(t), range, None, |site| {
+                    let (sx, sy) = center(site);
+                    nearby(t, sx, sy, range)
+                });
             }
         }
     }
@@ -501,6 +485,7 @@ impl Tower {
             team: t.team,
         };
         let mut changed = false;
+        let _work = (!self.plans.is_empty()).then(|| w.persistence_lock.lock());
         while self.credit >= 1. && !self.plans.is_empty() {
             self.credit -= 1.;
             let plan = &self.plans[0];
@@ -512,6 +497,11 @@ impl Tower {
             match work::contribute(w, out, worker, plan, speed) {
                 work::Progress::Blocked => (),
                 work::Progress::Building => changed = true,
+                work::Progress::Instant => {
+                    self.plans.remove(0);
+                    self.blueprint = None;
+                    changed = true;
+                }
                 work::Progress::Invalid => {
                     self.plans.remove(0);
                     self.blueprint = None;
@@ -525,7 +515,29 @@ impl Tower {
     }
 }
 
-fn tick(w: &DynamicWorld, out: &dyn FrameEmit, t: &DynamicTile, dt: f32, power: f32) -> bool {
+pub(super) fn live_turn(
+    w: &DynamicWorld,
+    out: &dyn FrameEmit,
+    t: &DynamicTile,
+    dt: f32,
+    power: f32,
+) -> bool {
+    let controller = controlling_session_for_building(w, t.position);
+    let mut changed = tick(w, out, t, dt, power, controller.as_ref());
+    if let Some(pilot) = controller {
+        changed |= super::construction::player_turn(w, out, &pilot, dt);
+    }
+    changed
+}
+
+fn tick(
+    w: &DynamicWorld,
+    out: &dyn FrameEmit,
+    t: &DynamicTile,
+    dt: f32,
+    power: f32,
+    pilot: Option<&SessionPlayer>,
+) -> bool {
     let Some(stats) = unit_stats(BUILDER) else {
         return false;
     };
@@ -570,8 +582,21 @@ fn tick(w: &DynamicWorld, out: &dyn FrameEmit, t: &DynamicTile, dt: f32, power: 
     s.warmup += (goal - s.warmup) * (0.1 * dt).clamp(0., 1.);
     s.multiplier = potential * t.modifiers.time_scale;
     let mut changed = before != after;
-    if controlling_session_for_building(w, t.position).is_some() {
-        // The player queue owns work credit while possessed.
+    if let Some(pilot) = pilot {
+        // The embedded unit is already updating before the first input
+        // arrives. Once attached, the queue advances the same timer.
+        let attached = w
+            .strategy
+            .player_plans
+            .get(&pilot.unit_id)
+            .is_some_and(|q| {
+                q.player == pilot.id
+                    && q.body == BuilderRef::Building(t.position)
+                    && q.team == t.team
+            });
+        if !attached && s.updating && s.multiplier > 0. {
+            s.credit = (s.credit + dt).min(10.);
+        }
         s.following = None;
         s.blueprint = None;
     } else {
@@ -592,20 +617,23 @@ fn tick(w: &DynamicWorld, out: &dyn FrameEmit, t: &DynamicTile, dt: f32, power: 
         if before != after {
             set_liquid(&mut live, NITROGEN, after);
         }
+        live.modifiers.power_ready = Some(s.supplied);
         s.store(&mut live);
     }
     changed
 }
 
+#[cfg(test)]
 pub(crate) fn advance(
     w: &DynamicWorld,
     out: &dyn FrameEmit,
     dt: f32,
-    power: &HashMap<i32, f32>,
+    power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
     let mut keys: Vec<_> = w
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|b| b.block == BLOCK)
         .map(|t| (t.generation, t.position))
         .collect();
@@ -620,6 +648,7 @@ pub(crate) fn advance(
                 &t,
                 dt.max(0.),
                 power.get(&key).copied().unwrap_or(0.),
+                controlling_session_for_building(w, t.position).as_ref(),
             );
         }
     }

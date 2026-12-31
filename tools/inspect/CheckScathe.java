@@ -11,6 +11,7 @@ import mindustry.core.*;
 import mindustry.game.*;
 import mindustry.gen.*;
 import mindustry.content.UnitTypes;
+import mindustry.world.blocks.payloads.BuildPayload;
 import mindustry.world.blocks.defense.turrets.Turret.TurretBuild;
 
 /** Replay Scathe with live MissileAI, TimedKill, proximity and death
@@ -33,13 +34,25 @@ public final class CheckScathe {
             if(!(Math.abs(rust-actual[i])<=0.0006f))difference(key+i,rust,actual[i]);
         }
     }
-    static void run()throws Exception{
+    static void run(boolean moving)throws Exception{
         cases++;nextId=3000100;
         int item=in.readShort();ammo=in.readShort();
         var tile=Vars.world.tile(64,96);
-        tile.setBlock(Vars.content.block(374),Team.sharded,0);
-        var t=(TurretBuild)tile.build;
-        t.placed();t.health=320;
+        TurretBuild t;
+        Unit carrier=null;
+        Vars.state.rules.unitPayloadUpdate=moving;
+        if(moving){
+            var hold=new BuildPayload(Vars.content.block(374),Team.sharded);
+            t=(TurretBuild)hold.build;
+            carrier=UnitTypes.oct.create(Team.sharded);
+            if(!((Payloadc)carrier).canPickupPayload(hold) || !t.canPickup())throw new AssertionError("capacity");
+            ((Payloadc)carrier).addPayload(hold);
+        }else{
+            tile.setBlock(Vars.content.block(374),Team.sharded,0);
+            t=(TurretBuild)tile.build;
+            t.placed();
+        }
+        t.health=320;
         var victim=UnitTypes.dagger.create(Team.crux);
         victim.set(t.x+175,t.y);
         victim.id=43;victim.add();victim.updateLastPosition();
@@ -58,8 +71,14 @@ public final class CheckScathe {
             while(t.acceptItem(t,it))t.handleItem(t,it);
             Vars.state.teams.updateTeamStats();
             Groups.unit.updatePhysics();
-            t.updateConsumption();
-            t.updateTile();
+            if(moving){
+                carrier.set(in.readFloat(),in.readFloat());
+                carrier.vel.setZero();
+                carrier.update();
+            }else{
+                t.updateConsumption();
+                t.updateTile();
+            }
             var active=new ArrayList<Unit>();
             for(var u:Groups.unit)if(u!=victim)active.add(u);
             for(var u:active)u.update();
@@ -102,7 +121,7 @@ public final class CheckScathe {
         }
         launches+=t.totalShots;
         Groups.isClearing=true;Groups.bullet.clear();Groups.unit.clear();Groups.isClearing=false;
-        tile.setAir();
+        if(!moving)tile.setAir();
         for(var cell:Vars.world.tiles){
             if(mindustry.entities.Fires.get(cell)!=null)mindustry.entities.Fires.remove(cell);
             if(mindustry.entities.Puddles.get(cell)!=null)mindustry.entities.Puddles.get(cell).remove();
@@ -128,14 +147,24 @@ public final class CheckScathe {
                 return missile;
             };
         }
-        var path=Path.of(args[0],"scathe-"+Version.buildString()+".bin");
+        Vars.emptyTile=new mindustry.world.Tile(Short.MAX_VALUE-20,Short.MAX_VALUE-20);
+        verify(args[0],false);
+        verify(args[0],true);
+    }
+    static void verify(String dir,boolean moving)throws Exception{
+        cases=ticks=launches=missiles=splits=bullets=bodies=errors=0;
+        seen.clear();
+        var path=Path.of(dir,(moving?"air-scathe-":"scathe-")+Version.buildString()+".bin");
         try(var data=new DataInputStream(new BufferedInputStream(Files.newInputStream(path)))){
             in=data;
-            for(int i=0;i<9;i++)run();
+            for(int i=0;i<9;i++)run(moving);
             if(in.read()!=-1)throw new IOException("extra Scathe data");
         }
         if(errors!=0)throw new AssertionError(errors+" Scathe differences");
-        System.out.println("OK Scathe build="+Version.buildString()+" cases="+cases+" ticks="+ticks+
+        if(moving && (ticks!=19800 || launches!=24 || missiles!=10872 || splits!=6701 ||
+            bullets!=(Version.buildString().equals("160.9")?8351:8492) || bodies!=225))
+            throw new AssertionError("airborne Scathe coverage");
+        System.out.println("OK "+(moving?"air ":"")+"Scathe build="+Version.buildString()+" cases="+cases+" ticks="+ticks+
             " launches="+launches+" missiles="+missiles+" splits="+splits+" bullets="+bullets+" bodies="+bodies);
     }
 }

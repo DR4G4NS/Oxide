@@ -1,11 +1,61 @@
 //! Unit spawn / despawn and enemy-spec resolution. Units facade re-exports
 //! through crate::network::units::*.
 
-use crate::network::combat::enemy::hostile_unit_count;
 use crate::network::world::*;
+use crate::network::{
+    combat::{enemy::refresh_hostiles, limits::Additions},
+    outbound::FrameEmit,
+};
 use dashmap::DashMap;
 
 use super::*;
+
+/// Each active spawn pushes hittable non-wave units after their move.
+/// This runs even between waves. For remote ships VelComp also updates
+/// the reported position, so a later marker sees the first displacement.
+pub(crate) fn repel_from_spawns(world: &DynamicWorld, u: &mut EnemyUnit, dt: f32, remote: bool) {
+    let (team, radius, needs_core) = {
+        let rules = world.wave_rules.read();
+        if !rules.waves_enabled || rules.wave_team == u.team {
+            return;
+        }
+        let empty = rules.empty_spawn_override && rules.spawn_groups.is_empty();
+        if empty && !rules.attack_mode {
+            return;
+        }
+        (rules.wave_team, rules.drop_zone_radius, empty)
+    };
+    if needs_core && !world.cores.contains_key(&team) {
+        return;
+    }
+    let markers = world.enemy_spawns.read();
+    if markers.is_empty() {
+        return;
+    }
+    let Some(size) =
+        crate::network::combat::avatar::hittable_size(u.unit_type, !u.payloads.is_empty())
+    else {
+        return;
+    };
+    let reach = radius + size * 0.5 + 1.;
+    for &(col, row) in markers.iter() {
+        let dx = u.x - f32::from(col) * 8.;
+        let dy = u.y - f32::from(row) * 8.;
+        let d2 = dx * dx + dy * dy;
+        if d2 == 0. || d2 >= reach * reach {
+            continue;
+        }
+        let strength = 1.1 - d2.sqrt() / reach;
+        let scale = (strength * strength / d2).sqrt();
+        let impulse = (dx * scale * (0.45 * dt), dy * scale * (0.45 * dt));
+        u.velocity_x += impulse.0;
+        u.velocity_y += impulse.1;
+        if remote {
+            u.x += impulse.0;
+            u.y += impulse.1;
+        }
+    }
+}
 
 pub(crate) fn parse_unit_type(name: &str) -> Option<i16> {
     // P1: delegate to the single unit content registry (desktop 160.5 JAR
@@ -15,21 +65,30 @@ pub(crate) fn parse_unit_type(name: &str) -> Option<i16> {
     crate::game::unit_types::unit_id_from_name(name).or_else(|| name.trim().parse::<i16>().ok())
 }
 
-/// Nearest enemy spawn overlay to the core; fallback for `spawn` without x/y.
-pub(crate) fn nearest_enemy_spawn(world: &DynamicWorld) -> (i16, i16) {
+/// The console command accepts attack cores as fallback coordinates.
+pub(crate) fn console_spawns(world: &DynamicWorld, rules: &WaveRules) -> Vec<(i16, i16)> {
+    let mut points = world.enemy_spawns.read().clone();
+    if rules.attack_mode && rules.waves_spawn_at_cores {
+        for core in team_core_snapshot(world, rules.wave_team) {
+            let pos = ((core.position >> 16) as i16, core.position as i16);
+            if !points.contains(&pos) {
+                points.push(pos);
+            }
+        }
+    }
+    points
+}
+
+pub(crate) fn nearest_enemy_spawn(world: &DynamicWorld) -> Option<(i16, i16)> {
     let (core_x, core_y) = core_world(world);
-    let spawns = world.enemy_spawns.read();
-    spawns
-        .iter()
-        .copied()
-        .min_by(|left, right| {
-            let dl = (f32::from(left.0) * 8.0 - core_x).powi(2)
-                + (f32::from(left.1) * 8.0 - core_y).powi(2);
-            let dr = (f32::from(right.0) * 8.0 - core_x).powi(2)
-                + (f32::from(right.1) * 8.0 - core_y).powi(2);
-            dl.total_cmp(&dr)
-        })
-        .unwrap_or_else(|| core_tile(world))
+    let spawns = console_spawns(world, &world.wave_rules.read());
+    spawns.iter().copied().min_by(|left, right| {
+        let dl =
+            (f32::from(left.0) * 8.0 - core_x).powi(2) + (f32::from(left.1) * 8.0 - core_y).powi(2);
+        let dr = (f32::from(right.0) * 8.0 - core_x).powi(2)
+            + (f32::from(right.1) * 8.0 - core_y).powi(2);
+        dl.total_cmp(&dr)
+    })
 }
 
 /// Console `spawn` implementation: inserts `count` enemy (team 2) units built
@@ -37,6 +96,7 @@ pub(crate) fn nearest_enemy_spawn(world: &DynamicWorld) -> (i16, i16) {
 /// enemy spawn overlay. Returns the number of units actually inserted.
 pub(crate) fn spawn_enemy_units(
     world: &DynamicWorld,
+    out: &dyn FrameEmit,
     unit_type: i16,
     count: u32,
     x: Option<i16>,
@@ -56,25 +116,23 @@ pub(crate) fn spawn_enemy_units(
     let (base_x, base_y) = match (x, y) {
         (Some(tile_x), Some(tile_y)) => (f32::from(tile_x) * 8.0, f32::from(tile_y) * 8.0),
         _ => {
-            if world.enemy_spawns.read().is_empty() {
+            let Some((tile_x, tile_y)) = nearest_enemy_spawn(world) else {
                 return 0;
-            }
-            let (tile_x, tile_y) = nearest_enemy_spawn(world);
+            };
             (f32::from(tile_x) * 8.0, f32::from(tile_y) * 8.0)
         }
     };
+    let mut additions = Additions::new(world, 2, unit_type);
     let mut spawned = 0usize;
     for index in 0..count {
         let spread = (index % 3) as f32 * 6.;
         let unit = new_body(world, spec, 2, (base_x + spread, base_y), -90., false);
-        world.register_unit_group(unit.id);
+        additions.added(world, out, unit.id);
+        world.register_body(&unit);
         world.enemies.insert(unit.id, unit);
         spawned += 1;
     }
-    world
-        .game_state
-        .enemies_count
-        .store(hostile_unit_count(world), Ordering::Relaxed);
+    refresh_hostiles(world);
     world.persistence_dirty.store(true, Ordering::Relaxed);
     spawned
 }
@@ -91,23 +149,25 @@ pub(crate) fn spawn_unit_world(
     let spec = enemy_spec(unit_type)?;
     let unit = new_body(world, spec, team, (x, y), rotation, false);
     let id = unit.id;
+    world.register_body(&unit);
     world.enemies.insert(id, unit);
-    world.register_unit_group(id);
-    world
-        .game_state
-        .enemies_count
-        .store(hostile_unit_count(world), Ordering::Relaxed);
+    refresh_hostiles(world);
     world.persistence_dirty.store(true, Ordering::Relaxed);
     Some(id)
 }
 
 /// Both autonomous commanders and base builders replenish the ship
 /// belonging to the first core, using different limits and timers.
-pub(crate) fn reinforce(world: &DynamicWorld, team: u8, multiplier: usize) -> bool {
+pub(crate) fn reinforce(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    team: u8,
+    multiplier: usize,
+) -> bool {
     use crate::{
         game::unit_types::core_block_unit_type,
         network::{
-            buildings::construction::building_world_center, economy::count_unit_type_with_payloads,
+            buildings::construction::building_world_center, economy::team_unit_count,
             world::team_core_snapshot,
         },
     };
@@ -118,24 +178,10 @@ pub(crate) fn reinforce(world: &DynamicWorld, team: u8, multiplier: usize) -> bo
     let Some(kind) = core_block_unit_type(first.block) else {
         return false;
     };
-    let count = world
-        .enemies
-        .iter()
-        .map(|u| count_unit_type_with_payloads(&u, team, kind))
-        .sum::<usize>();
-    let players = world
-        .players
-        .iter()
-        .filter(|p| {
-            !p.dead
-                && p.team == team
-                && !world.enemies.contains_key(&p.unit_id)
-                && crate::network::combat::avatar::core_ship_type(world, p) == kind
-        })
-        .count();
-    if count + players >= cores.len() * multiplier {
+    if team_unit_count(world, team, kind) >= cores.len() * multiplier {
         return false;
     }
+    let mut additions = Additions::new(world, team, kind);
     // Unit creation initializes the controller timers before the core is drawn.
     let Some(id) = spawn_unit_world(world, kind, team, 0., 0., 0.) else {
         return false;
@@ -151,6 +197,7 @@ pub(crate) fn reinforce(world: &DynamicWorld, team: u8, multiplier: usize) -> bo
     if let Some(mut u) = world.enemies.get_mut(&id) {
         (u.x, u.y) = building_world_center(core.position, core.block);
     }
+    additions.added(world, out, id);
     true
 }
 
@@ -164,7 +211,7 @@ pub(crate) fn new_body(
     rotation: f32,
     unloaded: bool,
 ) -> EnemyUnit {
-    let id = world.next_enemy_id.fetch_add(1, Ordering::Relaxed);
+    let id = world.next_entity_id();
     let unit = body(world, spec, team, id, at, rotation);
     initialize_spawn(world, &unit, Some(unloaded));
     unit
@@ -172,11 +219,23 @@ pub(crate) fn new_body(
 
 /// A carried unit is created, but not added to Groups.unit until dropped.
 pub(crate) fn carried_body(world: &DynamicWorld, kind: i16, team: u8) -> Option<EnemyUnit> {
-    let spec = enemy_spec(kind)?;
-    let unit = body(world, spec, team, 0, (0., 0.), -90.);
-    initialize_spawn(world, &unit, None);
+    let unit = passenger_body(world, kind, team, 0, -90.)?;
     // PayloadComp.pickup samples the pickup pitch on the server, too.
     world.game_state.extras.destruction.lock().rand.next_float();
+    Some(unit)
+}
+
+/// UnitType.create initializes the controller when an item is produced,
+/// even if a closed output delays the unit's first tick.
+pub(crate) fn passenger_body(
+    world: &DynamicWorld,
+    kind: i16,
+    team: u8,
+    id: i32,
+    rotation: f32,
+) -> Option<EnemyUnit> {
+    let unit = body(world, enemy_spec(kind)?, team, id, (0., 0.), rotation);
+    initialize_spawn(world, &unit, None);
     Some(unit)
 }
 
@@ -226,11 +285,14 @@ fn body(
         missile_retarget: 0.0,
         missile_target: None,
         missile_shooter: None,
+        missile_intent: None,
         navanax_emp_reload: [0.0; 2],
         navanax_emp_side: [false; 2],
         navanax_lasers: Default::default(),
         missile_source_position: None,
         missile_source_generation: None,
+        spawned_by_core: false,
+        missile_clock: None,
         missile_time: if spec.entity_class == 39 {
             crate::game::unit_types::unit_missile_lifetime(spec.unit_type).unwrap_or(102.0)
         } else {
@@ -245,6 +307,7 @@ fn body(
                 stats.initial_abilities(crate::network::combat::unit_health_rule(world, team))
             }),
         drown_progress: 0.0,
+        restored_activity: None,
         stored_order: None,
     };
     unit.authority = default_unit_authority(world, &unit);
@@ -256,7 +319,7 @@ fn initialize_spawn(world: &DynamicWorld, u: &EnemyUnit, added: Option<bool>) {
     let Some(stats) = unit_stats(u.unit_type) else {
         return;
     };
-    let (phase, stride) = {
+    let (phase, secondary) = {
         let mut state = world.game_state.extras.destruction.lock();
         let rng = &mut state.rand;
         if stats.crawl {
@@ -266,22 +329,10 @@ fn initialize_spawn(world: &DynamicWorld, u: &EnemyUnit, added: Option<bool>) {
         if stats.wave_ai == WaveAI::Missile {
             return;
         }
-        let scan = rng.next_float() * 40.;
-        rng.next_float(); // secondary target interval
-        let Some(unloaded) = added else { return };
-        let stride = (stats.leg_count > 0).then(|| {
-            let initial = rng.next_float();
-            if unloaded {
-                rng.next_float()
-            } else {
-                initial
-            }
-        });
-        (scan, stride)
+        (rng.next_float() * 40., rng.next_float() * 60.)
     };
-    if let Some(fraction) = stride {
-        super::terrain::initial_stride(world, u, fraction * 100.);
-    }
+    let Some(unloaded) = added else { return };
+    initial_legs(world, u, unloaded);
     if matches!(u.authority, UnitAuthority::DefaultAi)
         && !matches!(
             stats.wave_ai,
@@ -289,9 +340,33 @@ fn initialize_spawn(world: &DynamicWorld, u: &EnemyUnit, added: Option<bool>) {
         )
     {
         let mut weapons = crate::state::weapons::Armament::new(u.unit_type);
-        weapons.tracking.scan_time = *world.game_state.simulation_time.read() - phase;
+        let now = *world.game_state.simulation_time.read();
+        if stats.wave_ai == WaveAI::Builder {
+            crate::network::simulation::units::builder::initialize(
+                world,
+                u.id,
+                crate::state::game_state::BuilderMode::Core,
+                now - secondary,
+            );
+        }
+        weapons.tracking.scan_time = now - phase;
         weapons.guidance.initialized = stats.wave_ai != WaveAI::Builder;
         world.game_state.extras.weapons.insert(u.id, weapons);
+    }
+}
+
+/// Legged units initialize their gait on entry into the unit group. A
+/// payload or wave immediately repositions the feet again on unloading.
+pub(crate) fn initial_legs(world: &DynamicWorld, u: &EnemyUnit, unloaded: bool) {
+    if crate::game::unit_types::unit_stats(u.unit_type).is_some_and(|stats| stats.leg_count > 0) {
+        let distance = {
+            let mut state = world.game_state.extras.destruction.lock();
+            if unloaded {
+                state.rand.next_float();
+            }
+            state.rand.next_float() * 100.
+        };
+        super::terrain::initial_stride(world, u, distance, unloaded);
     }
 }
 

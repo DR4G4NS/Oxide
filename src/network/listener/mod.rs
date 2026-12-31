@@ -1,7 +1,12 @@
 use crate::network::codec::{read_packet, write_tcp_packet, FRAMEWORK_MESSAGE_ID, MAX_PACKET_SIZE};
+use crate::network::decoders::menu::{valid_builder_result, valid_text_input_result_payload};
 use crate::network::packets::{KickReason, Packet};
 use crate::state::administration::Administration;
 mod chat;
+mod discovery;
+mod endpoints;
+pub(crate) mod hosting;
+pub use discovery::encode_server_info;
 mod votes;
 use crate::network::wire::encode::player_message_frame;
 use crate::state::game_state::{GameMode, GameState};
@@ -101,9 +106,8 @@ use crate::network::world::*;
 pub(crate) use crate::network::wire::bootstrap::{
     apply_game_mode_to_wave_rules, apply_wave_rules_overrides, assign_team_for_join,
     client_visible_rules_json, emit_game_over_packet, emit_game_over_packet_with_winner,
-    enforce_strict_spawn_groups, extend_attack_spawns, extend_attack_spawns_for_team,
-    fresh_world_from_template_for_mode, mode_transition_rules, network_building_tile,
-    parse_team_id,
+    enforce_strict_spawn_groups, fresh_world_from_template_for_mode, mode_transition_rules,
+    network_building_tile, parse_team_id,
 };
 pub use crate::network::wire::bootstrap::{
     fresh_world_from_template, host_map, resolve_host_map, HostMapResult, HostMapSource,
@@ -121,23 +125,20 @@ pub use crate::network::wire::persistence::{
     decode_typeio_string, encode_typeio_string, load_tiles, persist_tiles,
 };
 
-pub(crate) use crate::network::outbound::{
-    broadcast, broadcast_except, enqueue_outbound, enqueue_outbound_routed,
-};
+pub(crate) use crate::network::outbound::{broadcast, enqueue_outbound};
+#[cfg(test)]
+pub(crate) use crate::network::wire::encode::encode_enemy_entity_snapshots;
 pub use crate::network::wire::encode::encode_state_snapshot;
 pub(crate) use crate::network::wire::encode::{
-    batch_block_snapshot_entries, block_snapshot_requires_world, coalesce_build_health,
-    encode_block_snapshot, encode_block_snapshot_entry, encode_block_snapshots,
-    encode_block_snapshots_with_threshold, encode_build_destroyed_frame,
-    encode_build_health_update_frame, encode_construct_block_snapshot,
-    encode_construct_block_snapshot_with_previous, encode_construct_block_snapshot_with_progress,
-    encode_debug_status_client, encode_enemy_entity_snapshots,
-    encode_enemy_entity_snapshots_visible_to, encode_initial_entity_snapshot,
-    encode_initial_entity_snapshot_in, encode_player_disconnect_frames, encode_set_rules_frame,
-    encode_state_snapshot_for, encode_unit_spawn_payload, finish_block_snapshot_batch,
-    frame_generated_packet, max_synced_plans, state_snapshot_teams, take_coalesced_build_health,
-    write_puddle_sync, write_unit_plans_queue, write_unit_sync, ENEMY_SNAPSHOT_BATCH_BYTES,
-    PUDDLE_ENTITY_CLASS_ID,
+    batch_block_snapshot_entries, block_snapshot_requires_world, encode_block_snapshot,
+    encode_block_snapshot_entry, encode_block_snapshots, encode_block_snapshots_with_threshold,
+    encode_build_destroyed_frame, encode_build_health_update_frame,
+    encode_construct_block_snapshot, encode_construct_block_snapshot_with_previous,
+    encode_construct_block_snapshot_with_progress, encode_debug_status_client,
+    encode_initial_entity_snapshot, encode_initial_entity_snapshot_in, encode_set_rules_frame,
+    encode_state_snapshot_for, finish_block_snapshot_batch, frame_generated_packet,
+    max_synced_plans, state_snapshot_teams, write_puddle_sync, write_unit_plans_queue,
+    write_unit_sync, ENEMY_SNAPSHOT_BATCH_BYTES, PUDDLE_ENTITY_CLASS_ID,
 };
 pub use crate::network::wire::outbound::{ChatRateLimiter, OUTBOUND_QUEUE_CAPACITY};
 pub(crate) use crate::network::wire::outbound::{
@@ -145,10 +146,9 @@ pub(crate) use crate::network::wire::outbound::{
 };
 
 pub(crate) use crate::network::wire::unit_control::{
-    apply_unit_control, building_control_select_allowed, encode_unit_building_control_select_frame,
-    encode_unit_despawn_frame, encode_unit_reference, is_controllable_block,
-    request_block_snapshot_target, resolve_controllable_building, unit_control_allowed,
-    SnapshotTarget,
+    apply_unit_control, encode_unit_building_control_select_frame, encode_unit_despawn_frame,
+    encode_unit_reference, is_controllable_block, request_block_snapshot_target,
+    resolve_controllable_building, unit_control_allowed, SnapshotTarget,
 };
 
 pub(crate) use crate::network::wire::client_snapshot::{
@@ -163,10 +163,13 @@ pub(crate) use crate::network::wire::auth::{
 };
 
 pub(crate) use crate::network::wire::transfer::{
-    broadcast_player_snapshot, broadcast_respawn, deposit_player_inventory,
-    encode_take_items_frame, encode_transfer_item_to_frame, enemy_weapon_mount_count,
-    item_storage_target, nearest_opposing_unit, player_can_transfer, respawn_session_player,
-    unit_clear_session_player, withdraw_items_to_player, ItemStorageTarget,
+    broadcast_player_snapshot, broadcast_respawn, encode_take_items_frame,
+    encode_transfer_item_to_frame, enemy_weapon_mount_count, item_storage_target,
+    respawn_session_player, unit_clear_session_player, ItemStorageTarget,
+};
+#[cfg(test)]
+pub(crate) use crate::network::wire::transfer::{
+    deposit_player_inventory, withdraw_items_to_player,
 };
 
 pub(crate) use crate::network::wire::tile_config::{
@@ -181,15 +184,11 @@ pub(crate) use crate::network::economy::{
     has_requirements, items_for_team, items_for_team_mut, TeamItemsMut,
 };
 
-/// Official `NetServer.blockSyncTime`. Clients simulate conveyor/drill visuals
-/// locally between these correction snapshots; forcing every block back to
-/// authoritative state each second causes the visible one-second snapping
-/// Official `NetServer.healthSyncTime` (0.5 s). Damaged buildings are queued
-/// Official `Administration.Config.snapshotInterval` default is **200 ms**.
-/// This server sends entity/state snapshots every 50 ms (20 Hz) so units and
-/// conveyors interpolate without the stutter seen at vanilla 5 Hz. Desktop
-/// 158.1 accepts the higher rate; the client UDP timeout is 20 s.
-pub(crate) const SNAPSHOT_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
+/// The 50 ms Oxide default remains available for existing operators.
+/// Both official headless profiles use 200 ms. Block sync stays at 6 s.
+pub(crate) const SNAPSHOT_INTERVAL: std::time::Duration = std::time::Duration::from_millis(
+    crate::state::administration::default_snapshot_interval() as u64,
+);
 pub(crate) const OFFICIAL_SNAPSHOT_INTERVAL: std::time::Duration =
     std::time::Duration::from_millis(200);
 /// Arc `TcpConnection.keepAliveMillis`.
@@ -206,11 +205,13 @@ pub(crate) const PACKET_SPAM_WINDOW_MS: u64 = 3000;
 /// build plans and the live rules spliced in.
 pub use crate::network::buildings::construction::network_template_with_plans;
 pub(crate) use crate::network::buildings::construction::network_template_with_plans_and_rules;
+#[cfg(test)]
+use crate::network::buildings::construction::simulate_constructions;
 use crate::network::buildings::construction::{
     add_team_plan, apply_build_plans, block_footprint, block_footprint_in, consume_requirements,
     consume_requirements_for, dynamic_at, encode_begin_place_for_unit, finish_pending_build,
     refund_requirements, remove_team_plan, remove_team_plan_from, schedule_break, schedule_build,
-    simulate_breaks, simulate_constructions,
+    simulate_breaks,
 };
 
 /// ArcNetProvider shares the five replies per address between LAN
@@ -229,7 +230,9 @@ impl DiscoveryWindow {
     }
 
     fn allow(&mut self, ip: IpAddr, now: std::time::Instant) -> bool {
-        if now.duration_since(self.started) > std::time::Duration::from_secs(1) {
+        if self.replies.is_empty()
+            || now.duration_since(self.started) > std::time::Duration::from_secs(1)
+        {
             self.started = now;
             self.replies.clear();
         }
@@ -247,6 +250,8 @@ impl DiscoveryWindow {
 
 pub struct NetworkListener {
     pub port: u16,
+    bind_address: IpAddr,
+    port_updates: bool,
     pub state: GameState,
     pub admin: Administration,
     pub server_info: ServerInfo,
@@ -266,9 +271,11 @@ impl NetworkListener {
         let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
         Self {
             port,
+            port_updates: false,
+            bind_address: IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
             state,
+            server_info: ServerInfo::from(&admin),
             admin,
-            server_info: ServerInfo::default(),
             save_path: PathBuf::from("world-delta.json"),
             map_path: None,
             tps: 10,
@@ -298,6 +305,18 @@ impl NetworkListener {
         self
     }
 
+    /// Follow console port edits when opening a new hosting session.
+    /// A caller that supplies a fixed port keeps it by default.
+    pub fn with_port_updates(mut self, enabled: bool) -> Self {
+        self.port_updates = enabled;
+        self
+    }
+
+    pub fn with_bind_address(mut self, address: IpAddr) -> Self {
+        self.bind_address = address;
+        self
+    }
+
     pub fn with_server_info(
         mut self,
         name: String,
@@ -317,39 +336,23 @@ impl NetworkListener {
     /// Starts TCP and UDP on the same port. UDP is mandatory in ArcNet: clients
     /// do not send their ConnectPacket until RegisterUDP has completed.
     pub async fn start(&self) -> Result<(), Box<dyn std::error::Error>> {
-        let addr = format!("0.0.0.0:{}", self.port);
-        let tcp = TcpListener::bind(&addr).await?;
-        let udp = UdpSocket::bind(&addr).await?;
-        let std_sock = udp.into_std()?;
-        std_sock.set_nonblocking(true)?;
-        let _ = std_sock.set_broadcast(true);
-        let tokio_std = std_sock.try_clone()?;
-        let std_udp = Arc::new(std_sock);
-        let udp = Arc::new(UdpSocket::from_std(tokio_std)?);
-        info!("ArcNet TCP/UDP server listening on {}", addr);
-
+        let bound =
+            hosting::Bound::bind_game_port(SocketAddr::new(self.bind_address, self.port)).await?;
         let connections = Arc::new(DashMap::<i32, PendingConnection>::new());
-        let (network_template, map_name, source_save) = if let Some(path) = &self.map_path {
-            let msav = std::fs::read(path)?;
+        let selected = crate::network::wire::bootstrap::checkpoint::initial_map(
+            &self.state,
+            &self.save_path,
+            self.map_path.as_deref(),
+        )?;
+        let (network_template, map_name, source_save) = if let Some((map_name, msav)) = selected {
             let template = crate::engine::world_stream::replace_map_from_msav(
                 include_bytes!("../../dummy_world.dat"),
                 &msav,
             )?;
             let meta = crate::engine::save_io::SaveIO::read_meta(msav.as_slice())?;
-            let configured_name = self.state.map_name.read().clone();
-            let map_name = if configured_name != "maze" {
-                configured_name
-            } else {
-                path.file_stem()
-                    .and_then(|stem| stem.to_str())
-                    .unwrap_or("custom")
-                    .to_owned()
-            };
             info!(
                 "Loaded official MSAV map {} ({}x{})",
-                path.display(),
-                meta.width,
-                meta.height
+                map_name, meta.width, meta.height
             );
             (template, map_name, Some(msav))
         } else {
@@ -360,158 +363,39 @@ impl NetworkListener {
             )
         };
         *self.state.map_name.write() = map_name.clone();
-        let world = fresh_world_from_template(
+        let mut world = crate::network::wire::bootstrap::checkpoint::startup(
             &self.state,
             network_template,
             map_name,
-            self.save_path.clone(),
+            &self.save_path,
+            source_save.as_deref(),
+            &self.admin,
         )?;
-        let width = world.width;
-        let height = world.height;
-        let has_checkpoint = self.save_path.is_file();
-        let loaded = load_tiles(&self.save_path, Some((width, height)))?;
-        // The map template contains buildings. Units and puddles use the
-        // separate entities region, superseded by an existing checkpoint.
-        if !has_checkpoint {
-            if let Some(msav) = source_save.as_deref() {
-                crate::engine::msav_roundtrip::apply_msav_entities(&world, msav)?;
-            }
+        if let (Some(_), Some(bytes)) = (&self.map_path, source_save) {
+            crate::network::wire::bootstrap::checkpoint::retain_explicit_file(&world, &bytes)?;
         }
-        drop(source_save);
-        let active_map_name = self.state.map_name.read().clone();
-        if let Some(saved_map_name) = &loaded.map_name {
-            if saved_map_name != &active_map_name {
-                return Err(Box::new(Error::new(
-                    ErrorKind::InvalidData,
-                    format!(
-                        "save belongs to map '{saved_map_name}', selected map is '{active_map_name}'"
-                    ),
-                )));
-            }
-        } else if self.map_path.is_some() && self.save_path.exists() {
-            return Err(Box::new(Error::new(
-                ErrorKind::InvalidData,
-                "legacy save has no map identity; use a new --save-file for the selected MSAV",
-            )));
-        }
-        crate::network::wire::persistence::apply_loaded_tiles(&world, &loaded);
-        apply_loaded_team_cores(&world, &loaded);
-        apply_loaded_team_items(&world, &loaded);
-        apply_loaded_wave_rules(&world, &loaded);
-        apply_wave_rules_overrides(&world, &self.admin);
-        if let Some(simulation_time) = loaded.simulation_time {
-            self.state.simulation_time.restore(simulation_time);
-        }
-        crate::network::wire::persistence::apply_loaded_puddles(&world, &loaded.puddles);
-        crate::network::wire::persistence::apply_loaded_fires(&world, &loaded.fires);
-        crate::network::wire::weather::restore_checkpoint(&world, loaded.weather);
-        *world.game_state.game_stats.write() = loaded.game_stats;
-        if let Some(items) = loaded.core_items {
-            *world.game_state.core_items.write() = items.clone();
-            *self.state.core_items.write() = items;
-        }
-        if let Some(wave) = loaded.wave {
-            world.game_state.wave.store(wave, Ordering::Relaxed);
-            self.state.wave.store(wave, Ordering::Relaxed);
-        }
-        if let Some(wave_time) = loaded.wave_time {
-            *world.game_state.wave_time.write() = wave_time;
-            *self.state.wave_time.write() = wave_time;
-        }
-        // Game-over is ephemeral runtime state (like the official server,
-        // which does not serialize state.gameOver): a restart always boots
-        // a live game. The persisted `game_over` field (if present in old
-        // saves) is deliberately ignored on load.
-        for enemy in loaded.enemies {
-            // A persisted player controller references a session-local ID.
-            // No sessions exist at startup, so restore the unit's own AI.
-            let stale_player = matches!(enemy.authority, UnitAuthority::Player { .. });
-            world.next_enemy_id.store(
-                world
-                    .next_enemy_id
-                    .load(Ordering::Relaxed)
-                    .max(enemy.id.saturating_add(1)),
-                Ordering::Relaxed,
-            );
-            let enemy_id = enemy.id;
-            world.enemies.insert(enemy_id, enemy);
-            if stale_player {
-                crate::network::units::reset_unit_authority(&world, enemy_id);
-            }
-            world.register_unit_group(enemy_id);
-        }
-        world
-            .game_state
-            .enemies_count
-            .store(hostile_unit_count(&world), Ordering::Relaxed);
-        self.state
-            .enemies_count
-            .store(hostile_unit_count(&world), Ordering::Relaxed);
-        for player in loaded.players {
-            world.player_profiles.insert(player.uuid.clone(), player);
-        }
-        for command in loaded.building_commands {
-            world.building_commands.insert(command.position, command);
-        }
-        for order in loaded.unit_orders {
-            world.unit_orders.insert(order.unit_id, order);
-        }
-        // P0-01: checkpoints written before the authority field existed load
-        // units as DefaultAi; persisted ACTIVE RTS commands must keep Command
-        // authority. Default orders without targets stay at the unit default.
-        let rts_commanded: Vec<i32> = world
-            .unit_orders
-            .iter()
-            .filter(|order| unit_order_has_active_rts_target(order.value()))
-            .map(|order| *order.key())
-            .collect();
-        for unit_id in rts_commanded {
-            if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
-                if unit.authority == UnitAuthority::DefaultAi {
-                    unit.authority = UnitAuthority::Command;
-                }
-            }
-        }
-        if crate::network::core_inventory::normalize_loaded_inventories(
-            &world,
-            loaded.core_team_order.is_some(),
-        ) {
-            info!("Clamped persisted core inventory to the loaded core topology");
-            world.persistence_dirty.store(true, Ordering::Relaxed);
-        }
-        if has_checkpoint {
-            world.restore_payload_ids();
-            world.restore_assembler_drones(loaded.assembler_drones);
-            *world.team_build_plans.write() = loaded.team_build_plans;
-        }
-        // Only materialized ConstructBlocks carry resumable work. Never
-        // restore a builder session or continue construction on its own.
-        *world.strategy.markers.write() = loaded.markers;
-        if let Some(fog) = loaded.static_fog {
-            *world.strategy.fog.write() = fog;
-        }
-        crate::network::fog::update(&world, 3.);
-        crate::network::simulation::remaining::restore_pending_from_construct(&world);
         let control_receiver = self.control_receiver.lock().take().ok_or_else(|| {
             Error::new(ErrorKind::AlreadyExists, "network listener already started")
         })?;
+        world.game_state.round_finished = Some(Arc::default());
         let store = WorldStore::new(world);
-        spawn_runtime_commands(
+        let info = &self.server_info;
+        self.admin.set_listing(
+            info.name.clone(),
+            info.description.clone(),
+            info.build,
+            info.version_type.clone(),
+        );
+        let service =
+            hosting::Service::new(bound, &store, &connections, &self.admin, self.port_updates);
+        crate::network::runtime::spawn_host_commands(
             store.clone(),
             connections.clone(),
             control_receiver,
             self.admin.clone(),
+            Some(service),
         );
-        spawn_world_simulation(
-            store.clone(),
-            connections.clone(),
-            self.tps,
-            self.admin.clone(),
-        );
-        let discovery = Arc::new(parking_lot::Mutex::new(DiscoveryWindow::new()));
-        self.spawn_udp(udp.clone(), connections.clone(), discovery.clone());
-        self.spawn_multicast_discovery(discovery);
-        self.spawn_tcp(tcp, connections, store, udp, std_udp);
+        spawn_world_simulation(store, connections, self.tps, self.admin.clone());
         Ok(())
     }
 
@@ -521,84 +405,33 @@ impl NetworkListener {
         self.start().await
     }
 
-    fn spawn_multicast_discovery(&self, discovery: Arc<parking_lot::Mutex<DiscoveryWindow>>) {
-        const MULTICAST_GROUP: std::net::Ipv4Addr = std::net::Ipv4Addr::new(227, 2, 7, 7);
-        const MULTICAST_PORT: u16 = 20151;
-
-        let state = self.state.clone();
-        let admin = self.admin.clone();
-        let info = self.server_info.clone();
-        let port = self.port;
-        tokio::spawn(async move {
-            let std_socket = match std::net::UdpSocket::bind(format!("0.0.0.0:{}", MULTICAST_PORT))
-            {
-                Ok(s) => s,
-                Err(e) => {
-                    warn!(
-                        "Could not bind multicast discovery on port {}: {}",
-                        MULTICAST_PORT, e
-                    );
-                    return;
-                }
-            };
-            let _ = std_socket.set_broadcast(true);
-            let _ =
-                std_socket.join_multicast_v4(&MULTICAST_GROUP, &std::net::Ipv4Addr::UNSPECIFIED);
-            for ip in local_ipv4_interfaces() {
-                let _ = std_socket.join_multicast_v4(&MULTICAST_GROUP, &ip);
-            }
-            if let Err(e) = std_socket.set_nonblocking(true) {
-                warn!("Could not set multicast socket nonblocking: {}", e);
-                return;
-            }
-            let tokio_socket = match UdpSocket::from_std(std_socket) {
-                Ok(s) => s,
-                Err(e) => {
-                    warn!("Could not convert multicast socket to tokio: {}", e);
-                    return;
-                }
-            };
-            info!(
-                "Multicast LAN discovery listening on {}:{}",
-                MULTICAST_GROUP, MULTICAST_PORT
-            );
-
-            let mut buf = [0u8; 1024];
-            loop {
-                let (len, source) = match tokio_socket.recv_from(&mut buf).await {
-                    Ok(res) => res,
-                    Err(err) => {
-                        error!("Multicast receive error: {}", err);
-                        continue;
-                    }
-                };
-                if len > 0
-                    && discovery
-                        .lock()
-                        .allow(source.ip(), std::time::Instant::now())
-                {
-                    let response = encode_server_info(&info, &state, &admin, port);
-                    if let Err(err) = tokio_socket.send_to(&response, source).await {
-                        warn!(
-                            "Could not answer multicast discovery from {}: {}",
-                            source, err
-                        );
-                    }
-                }
-            }
-        });
+    fn spawn_multicast_discovery(
+        state: GameState,
+        admin: Administration,
+        addr: SocketAddr,
+        discovery: Arc<parking_lot::Mutex<DiscoveryWindow>>,
+    ) -> Option<tokio::task::JoinHandle<()>> {
+        if addr.is_ipv4() && addr.ip().is_unspecified() && addr.port() != discovery::PORT {
+            Some(tokio::spawn(discovery::serve(
+                state,
+                admin,
+                addr.port(),
+                discovery,
+            )))
+        } else {
+            None
+        }
     }
 
     fn spawn_udp(
-        &self,
+        state: GameState,
+        admin: Administration,
         socket: Arc<UdpSocket>,
         connections: Arc<DashMap<i32, PendingConnection>>,
         discovery: Arc<parking_lot::Mutex<DiscoveryWindow>>,
-    ) {
-        let state = self.state.clone();
-        let admin = self.admin.clone();
-        let info = self.server_info.clone();
-        let port = self.port;
+        registrations: crate::network::wire::registration::Registrations,
+    ) -> tokio::task::JoinHandle<()> {
+        let port = socket.local_addr().expect("bound game socket").port();
         tokio::spawn(async move {
             let mut buf = [0u8; 16_384];
             loop {
@@ -610,6 +443,9 @@ impl NetworkListener {
                     }
                 };
 
+                if !state.is_hosting.load(Ordering::Acquire) {
+                    continue;
+                }
                 if len >= 2 && buf[0] as i8 == FRAMEWORK_MESSAGE_ID {
                     match buf[1] {
                         DISCOVER_HOST => {
@@ -619,7 +455,8 @@ impl NetworkListener {
                             {
                                 continue;
                             }
-                            let response = encode_server_info(&info, &state, &admin, port);
+                            let response =
+                                encode_server_info(&ServerInfo::from(&admin), &state, &admin, port);
                             if let Err(err) = socket.send_to(&response, source).await {
                                 warn!(
                                     "Could not answer discovery request from {}: {}",
@@ -628,25 +465,39 @@ impl NetworkListener {
                             }
                         }
                         REGISTER_UDP if len == FRAMEWORK_PACKET_LEN => {
-                            let id = i32::from_be_bytes([buf[2], buf[3], buf[4], buf[5]]);
-                            match apply_register_udp(&connections, id, source) {
-                                RegisterUdpOutcome::Bound => {
-                                    info!(
-                                        "Registered UDP endpoint {} for connection {}",
-                                        source, id
-                                    );
+                            let wire = i32::from_be_bytes([buf[2], buf[3], buf[4], buf[5]]);
+                            registrations.confirm(wire, admin.get_player_limit(), |id, full| {
+                                if full {
+                                    // The client receives RegisterUDP, then EOF. Do
+                                    // not publish this endpoint for game traffic.
+                                    let ack = framework_registration(REGISTER_UDP, 0).to_vec();
+                                    return connections.get(&id).is_some_and(|peer| {
+                                        crate::network::outbound::queue_tcp(&peer, ack, true)
+                                    });
                                 }
-                                RegisterUdpOutcome::AlreadyBound => {}
-                                RegisterUdpOutcome::QueueUnavailable => {
-                                    warn!("Could not enqueue UDP confirmation for {}", id);
+                                match apply_register_udp(&connections, id, source) {
+                                    RegisterUdpOutcome::Bound => {
+                                        info!(
+                                            "Registered UDP endpoint {} for connection {}",
+                                            source, id
+                                        );
+                                        true
+                                    }
+                                    RegisterUdpOutcome::AlreadyBound => false,
+                                    RegisterUdpOutcome::QueueUnavailable => {
+                                        warn!("Could not enqueue UDP confirmation for {}", id);
+                                        false
+                                    }
+                                    RegisterUdpOutcome::UnknownId
+                                    | RegisterUdpOutcome::IpMismatch => {
+                                        warn!(
+                                            "Rejected invalid UDP registration {} from {}",
+                                            id, source
+                                        );
+                                        false
+                                    }
                                 }
-                                RegisterUdpOutcome::UnknownId | RegisterUdpOutcome::IpMismatch => {
-                                    warn!(
-                                        "Rejected invalid UDP registration {} from {}",
-                                        id, source
-                                    );
-                                }
-                            }
+                            });
                         }
                         REGISTER_UDP => {
                             warn!(
@@ -661,21 +512,33 @@ impl NetworkListener {
                     // that does not match udpRemoteAddress).
                 }
             }
-        });
+        })
     }
 
     fn spawn_tcp(
-        &self,
+        admin: Administration,
         listener: TcpListener,
         connections: Arc<DashMap<i32, PendingConnection>>,
         store: WorldStore,
         udp_socket: Arc<UdpSocket>,
         std_udp: Arc<std::net::UdpSocket>,
-    ) {
-        let admin = self.admin.clone();
+        mut close: tokio::sync::oneshot::Receiver<()>,
+    ) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
+            let mut sessions = tokio::task::JoinSet::new();
             loop {
-                let (socket, peer) = match listener.accept().await {
+                let accepted = tokio::select! {
+                    biased;
+                    _ = &mut close => break,
+                    ended = sessions.join_next(), if !sessions.is_empty() => {
+                        if let Some(Err(err)) = ended {
+                            warn!("Session task failed: {err}");
+                        }
+                        continue;
+                    }
+                    result = listener.accept() => result,
+                };
+                let (socket, peer) = match accepted {
                     Ok(value) => value,
                     Err(err) => {
                         error!("TCP accept error: {}", err);
@@ -689,12 +552,23 @@ impl NetworkListener {
                     warn!("Rejected banned client {}", peer);
                     continue;
                 }
-                if connection_limit_blocks_accept(admin.get_player_limit(), connections.len()) {
-                    warn!("Rejected {} because the connection limit was reached", peer);
+                // A map import reserves all existing leases. New ones pick
+                // slots against the published map after that same boundary.
+                let boundary = store.transition.lock();
+                let current = store.load();
+                if !current.game_state.is_hosting.load(Ordering::Acquire) {
                     continue;
                 }
-
-                let id = allocate_connection_id(&connections);
+                let lease = store.registrations.reserve(&current);
+                drop(current);
+                let Some(lease) = lease else {
+                    warn!(
+                        "Rejected {} because no free player or avatar slot remained",
+                        peer
+                    );
+                    continue;
+                };
+                let id = lease.slot;
                 // P0-9: bounded outbound queues. A slow consumer fills the
                 // queue, drops are counted, and the connection is torn down
                 // past the drop limit instead of growing without bound.
@@ -718,13 +592,15 @@ impl NetworkListener {
                         outbound_queued: Arc::new(AtomicU64::new(0)),
                     },
                 );
+                // Stop sees either this new connection or no lease at all.
+                drop(boundary);
                 let task_connections = connections.clone();
                 let task_admin = admin.clone();
                 let teardown_admin = admin.clone();
                 let task_store = store.clone();
                 let task_udp = udp_socket.clone();
-                tokio::spawn(async move {
-                    info!("TCP client {} assigned ArcNet connection {}", peer, id);
+                sessions.spawn(async move {
+                    info!("TCP client {} assigned session {}", peer, id);
                     if let Err(err) = handle_tcp(
                         socket,
                         peer,
@@ -744,6 +620,7 @@ impl NetworkListener {
                             warn!("Connection {} ({}) closed: {}", id, peer, err);
                         }
                     }
+                    let _boundary = task_store.transition.lock();
                     task_connections.remove(&id);
                     // Resolve the current world so a hot-swapped map is cleaned
                     // against its own player tables.
@@ -753,6 +630,13 @@ impl NetworkListener {
                         .player_sessions
                         .iter()
                         .find_map(|session| (session.id == player_id).then_some(*session.key()))
+                        .or_else(|| {
+                            crate::network::units::respawn::joining::traveling(
+                                &task_world,
+                                player_id,
+                            )
+                            .map(|p| p.unit_id)
+                        })
                         .unwrap_or(initial_unit_for_connection(id));
                     crate::network::session::release_player(
                         &task_world,
@@ -761,26 +645,28 @@ impl NetworkListener {
                         player_id,
                         unit_id,
                     );
+                    drop(lease);
                 });
             }
-        });
-    }
-}
-
-/// Arc `Server.generateId`: `Rand.nextInt()` until the id is unused in
-/// pending/active connections. Keep the handshake and the two derived
-/// entity references distinct from the protocol's unset values.
-pub(crate) fn allocate_connection_id(connections: &DashMap<i32, PendingConnection>) -> i32 {
-    loop {
-        let id: i32 = rand::random();
-        if id != 0
-            && id != -1
-            && !matches!(player_id_for_connection(id), 0 | -1)
-            && !matches!(initial_unit_for_connection(id), 0 | -1)
-            && !connections.contains_key(&id)
-        {
-            return id;
-        }
+            drop(listener);
+            // Sessions have already been signalled under the world lock.
+            // A blocked world download must not keep the UDP port forever.
+            let drain = async {
+                while let Some(result) = sessions.join_next().await {
+                    if let Err(err) = result {
+                        warn!("Session task failed: {err}");
+                    }
+                }
+            };
+            if tokio::time::timeout(std::time::Duration::from_secs(5), drain)
+                .await
+                .is_err()
+            {
+                warn!("Closing {} stalled session(s)", sessions.len());
+                sessions.shutdown().await;
+            }
+            connections.clear();
+        })
     }
 }
 
@@ -857,33 +743,16 @@ pub(crate) fn route_inbound_udp(
     true
 }
 
-/// Validates the variable tail of the verified 158.1 TextInputResult call.
-/// TextInputResultCallPacket.write emits an int textInputId followed by
-/// TypeIO.writeString: one tag byte (0 = null, 1 = present) and, for
-/// non-null, a big-endian u16 modified-UTF byte length plus the bytes. This
-/// check consumes only the packet-local payload and cannot desynchronize the
-/// surrounding ArcNet frame.
-fn valid_text_input_result_payload(payload: &[u8]) -> bool {
-    if payload.len() < 5 {
-        return false;
-    }
-    match payload[4] {
-        0 => payload.len() == 5,
-        1 => {
-            if payload.len() < 7 {
-                return false;
-            }
-            let text_len = u16::from_be_bytes([payload[5], payload[6]]) as usize;
-            payload.len() == 7usize.saturating_add(text_len)
-        }
-        _ => false,
-    }
-}
-
 pub(crate) fn valid_client_noop_payload(id: u8, payload: &[u8]) -> bool {
     match id {
         TILE_TAP_PACKET_ID => payload.len() == 4,
-        REQUEST_DEBUG_STATUS_PACKET_ID => payload.is_empty(),
+        REQUEST_DEBUG_STATUS_PACKET_ID | REQUEST_WORLD_PACKET_ID => payload.is_empty(),
+        REQUEST_ASSETS_PACKET_ID => match payload {
+            [a, b, rest @ ..] => usize::try_from(i16::from_be_bytes([*a, *b]))
+                .is_ok_and(|count| rest.len() == count * 2),
+            _ => false,
+        },
+        MENU_BUILDER_CHOOSE_PACKET_ID => valid_builder_result(payload),
         MENU_CHOOSE_PACKET_ID => payload.len() == 8,
         TEXT_INPUT_RESULT_PACKET_ID => valid_text_input_result_payload(payload),
         _ => false,
@@ -964,13 +833,6 @@ pub fn framework_keepalive_udp() -> [u8; 2] {
     [FRAMEWORK_MESSAGE_ID as u8, KEEP_ALIVE]
 }
 
-/// ArcNet `ServerConnectFilter` / `ArcNetProvider.connected` playerLimit:
-/// reject a new TCP accept when the live ArcNet connection count is already
-/// at the configured cap (joined or still in RegisterUDP).
-pub(crate) fn connection_limit_blocks_accept(limit: u32, current_connections: usize) -> bool {
-    limit > 0 && current_connections >= limit as usize
-}
-
 /// TCP idle timeout uses only TCP reads. UDP KeepAlive / snapshots must not
 /// refresh this clock (Arc `TcpConnection.lastReadTime`).
 pub(crate) fn tcp_idle_timed_out(
@@ -1012,69 +874,10 @@ pub(crate) fn parse_framework_ping(packet_data: &[u8]) -> Option<(i32, bool)> {
     if packet_data.len() >= 7 && packet_data[0] as i8 == FRAMEWORK_MESSAGE_ID && packet_data[1] == 0
     {
         let id = i32::from_be_bytes(packet_data[2..6].try_into().ok()?);
-        Some((id, packet_data[6] != 0))
+        Some((id, packet_data[6] == 1))
     } else {
         None
     }
-}
-
-pub fn encode_server_info(
-    info: &ServerInfo,
-    state: &GameState,
-    admin: &Administration,
-    port: u16,
-) -> Vec<u8> {
-    let mut out = Vec::with_capacity(500);
-    write_discovery_string(&mut out, &info.name, 100);
-    write_discovery_string(&mut out, &state.map_name.read(), 64);
-    out.extend_from_slice(&(state.players_count.load(Ordering::Relaxed) as i32).to_be_bytes());
-    out.extend_from_slice(&(state.wave.load(Ordering::Relaxed) as i32).to_be_bytes());
-    out.extend_from_slice(&info.build.to_be_bytes());
-    write_discovery_string(&mut out, &info.version_type, u8::MAX as usize);
-    out.push(match *state.mode.read() {
-        GameMode::Survival => 0,
-        GameMode::Sandbox => 1,
-        GameMode::Attack => 2,
-        GameMode::Pvp => 3,
-        GameMode::Editor => 4,
-    });
-    out.extend_from_slice(&(admin.get_player_limit() as i32).to_be_bytes());
-    write_discovery_string(&mut out, &info.description, 100);
-    write_discovery_string(&mut out, "", 50);
-    out.extend_from_slice(&(port as i16).to_be_bytes());
-    out
-}
-
-fn write_discovery_string(out: &mut Vec<u8>, value: &str, max: usize) {
-    let mut end = value.len().min(max).min(u8::MAX as usize);
-    while !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    out.push(end as u8);
-    out.extend_from_slice(&value.as_bytes()[..end]);
-}
-
-fn local_ipv4_interfaces() -> Vec<std::net::Ipv4Addr> {
-    let mut addrs = Vec::new();
-    #[cfg(target_os = "linux")]
-    {
-        if let Ok(content) = std::fs::read_to_string("/proc/net/fib_trie") {
-            let lines: Vec<_> = content.lines().collect();
-            for (i, line) in lines.iter().enumerate() {
-                if line.contains("/32 host LOCAL") && i > 0 {
-                    let prev = lines[i - 1].trim();
-                    if let Some(ip_str) = prev.strip_prefix("|-- ") {
-                        if let Ok(ip) = ip_str.parse::<std::net::Ipv4Addr>() {
-                            if !ip.is_loopback() && !ip.is_unspecified() && !addrs.contains(&ip) {
-                                addrs.push(ip);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    addrs
 }
 
 #[cfg(test)]

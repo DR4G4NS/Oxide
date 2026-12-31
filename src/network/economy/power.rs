@@ -4,169 +4,68 @@
 //! de-collided wrapper (the authoritative is_power_node lives in
 //! buildings::power).
 
-use crate::network::buildings::construction::dynamic_at;
+use crate::network::buildings::construction::{dynamic_at, project_at};
 use crate::network::buildings::power as power_nodes;
 use crate::network::buildings::snapshot::*;
 use crate::network::economy::spec::{
     factory_recipe, inventory_count, inventory_total, offset_position,
 };
 use crate::network::world::*;
-use crate::state::game_state::GameState;
+use crate::state::{game_state::GameState, power::Reading};
 use dashmap::DashMap;
 
 use super::*;
 mod batteries;
+mod diodes;
+#[cfg(test)]
+pub(crate) use diodes::apply_power_diode_transfers;
+pub(crate) use diodes::Diodes;
 pub(super) mod carried;
 mod graph;
+mod inputs;
+pub(crate) mod native;
+pub(crate) mod rewire;
 use batteries::Bank;
+pub(super) use inputs::ready as inputs_ready;
 
 pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
-    let (production, demand, node_range, battery_capacity) = match block {
-        id if crate::game::turrets::turret(id).is_some_and(|s| s.power > 0.0) => {
-            (0.0, crate::game::turrets::turret(id)?.power, 0.0, 0.0)
-        }
-        199..=203 | 210 | 212..=214 => (
-            0.,
-            crate::game::content::block_stats(block).power_usage,
-            0.,
-            0.,
-        ),
-        327 | 328 | 333..=338 => (
-            0.,
-            crate::game::content::block_stats(block).power_usage,
-            0.,
-            0.,
-        ),
-        302 => (0.0, 0.0, 6.0 * 8.0, 0.0),
-        303 => (0.0, 0.0, 15.0 * 8.0, 0.0),
-        304 => (0.0, 0.0, 40.0 * 8.0, 0.0),
-        306 => (0.0, 0.0, 0.0, 4_000.0),
-        307 => (0.0, 0.0, 0.0, 50_000.0),
-        // Beam nodes build four derived cardinal links; their range is not
-        // an isotropic live graph radius. LongPowerNode (319) is an ordinary
-        // configured PowerNode. Topology for all three is handled below.
-        317 => (0.0, 0.0, 0.0, 1_000.0),
-        318 => (0.0, 0.0, 0.0, 40_000.0),
-        319 => (0.0, 0.0, 0.0, 0.0),
-        // Sandbox PowerSource extends PowerNode (laserRange 6, maxNodes 100)
-        // and PowerVoid consumes Float.MAX_VALUE.
-        410 => (1_000_000.0 / 60.0, 0.0, 6.0 * 8.0, 0.0),
-        411 => (0.0, f32::MAX, 0.0, 0.0),
-        id if super::generators::handles(id) => (
-            crate::game::content::block_stats(id).power_production,
-            crate::game::content::block_stats(id).power_usage,
-            0.,
-            0.,
-        ),
-        284 => (0.0, 0.3, 0.0, 0.0),
-        285 => (0.0, 1.3, 0.0, 0.0),
-        249 | 263 | 279 | 280 | 294 => (
-            0.0,
-            crate::game::content::block_stats(block).power_usage,
-            0.0,
-            0.0,
-        ),
-        271 => (0.0, 1.75, 0.0, 0.0),
-        329 => (0.0, 1.5, 0.0, 0.0),
-        330 => (0.0, 80.0 / 60.0, 0.0, 0.0), // consumePower(80f/60f)
-        id if crate::game::building::projector(id).is_some() => (
-            0.,
-            crate::game::content::block_stats(id).power_usage,
-            0.,
-            0.,
-        ),
-        REGEN_PROJECTOR_BLOCK => (0., crate::game::building::REGEN.power, 0., 0.),
-        SHOCKWAVE_TOWER_BLOCK => (0., crate::game::building::SHOCKWAVE.power, 0., 0.),
-        182 => (0.0, 1.8, 0.0, 0.0),
-        183 => (0.0, 0.5, 0.0, 0.0),
-        184 => (0.0, 4.0, 0.0, 0.0),
-        185 => (0.0, 0.6, 0.0, 0.0),
-        186 => (0.0, 3.0, 0.0, 0.0),
-        187 => (0.0, 5.0, 0.0, 0.0),
-        188 => (0.0, 4.0, 0.0, 0.0),
-        189 => (0.0, 1.0, 0.0, 0.0),
-        190 => (0.0, 0.2, 0.0, 0.0),
-        191 => (0.0, 0.4, 0.0, 0.0),
-        196 => (0.0, 0.5, 0.0, 0.0),
-        194 => (0.0, 4.0, 0.0, 0.0),
-        252 => (0.0, 3.0, 0.0, 0.0),
-        281 => (0.0, 8.0 / 60.0, 0.0, 0.0),
-        331 => (0.0, 3.0, 0.0, 0.0),
-        332 => (0.0, 0.5, 0.0, 0.0),
-        377..=379 => (0.0, 1.2, 0.0, 0.0),
-        380 => (0.0, 3.0, 0.0, 0.0),
-        381 => (0.0, 6.0, 0.0, 0.0),
-        382 => (0.0, 13.0, 0.0, 0.0),
-        383 => (0.0, 25.0, 0.0, 0.0),
-        386..=388 => (0.0, 1.5, 0.0, 0.0),
-        389 => (0.0, 3.0, 0.0, 0.0),
-        390 | 391 => (0.0, 2.5, 0.0, 0.0),
-        404..=407 => (
-            0.,
-            crate::game::content::block_stats(block).power_usage,
-            0.,
-            0.,
-        ),
-        408 | 409 => (
-            0.,
-            crate::game::building::payload(block)?.base_power,
-            0.,
-            0.,
-        ),
-        426 | 427 => (
-            0.,
-            crate::game::content::block_stats(block).power_usage,
-            0.,
-            0.,
-        ),
-        429 => (0.0, 10.0, 0.0, 0.0),
-        192 => (0.0, 1.0, 0.0, 0.0),
-        195 => (0.0, 0.7, 0.0, 0.0),
-        197 => (0.0, 0.7, 0.0, 0.0),
-        211 => (0.0, 2.0 / 60.0, 0.0, 0.0),
-        251 => (0.0, 0.6, 0.0, 0.0),
-
-        id if crate::game::turrets::support(id).is_some() => (
-            0.0,
-            crate::game::content::block_stats(id).power_usage,
-            0.0,
-            0.0,
-        ),
-        id if crate::game::building::repair_station(id).is_some() => {
-            (0., crate::game::building::repair_station(id)?.power, 0., 0.)
-        }
-        392 => (0.0, 4.5, 0.0, 0.0),
-        393 | 394 => (0.0, 2.5, 0.0, 0.0),
-        395 => (0.0, 3.0, 0.0, 0.0),
-        396 => (0.0, 3.5, 0.0, 0.0),
-        420 => (0.0, 0.05, 0.0, 0.0),
-        // Round 74f: every official hasPower block (JAR 158.1 probe) must
-        // have a role — the relink sweep and link_valid_for_node reject
-        // and PRUNE links to buildings missing here, which made manual
-        // node->machine links disappear instantly and split the graph
-        // (factories without power). Values: 158.1-era consumePower.
-        193 => (0.0, 1.1, 0.0, 0.0),  // separator
-        198 => (0.0, 0.5, 0.0, 0.0),  // incinerator
-        244 => (0.0, 0.05, 0.0, 0.0), // shielded-wall
-        255 => (0.0, 0.15, 0.0, 0.0), // shield-projector
-        256 => (0.0, 0.15, 0.0, 0.0), // large-shield-projector
-        402 => (0.0, 1.75, 0.0, 0.0), // payload-mass-driver
-        403 => (0.0, 2.5, 0.0, 0.0),  // large-payload-mass-driver
-        421 => (0.0, 1.0, 0.0, 0.0),  // legacy-mech-pad
-        422 => (0.0, 1.0, 0.0, 0.0),  // legacy-unit-factory
-        423 => (0.0, 1.0, 0.0, 0.0),  // legacy-unit-factory-air
-        424 => (0.0, 1.0, 0.0, 0.0),  // legacy-unit-factory-ground
-        _ => return None,
+    let stats = crate::game::content::block_stats(block);
+    if !stats.has_power {
+        return None;
+    }
+    // PowerSource extends PowerNode. Its nominal output is separate
+    // from the PowerGenerator production column.
+    let production = match block {
+        410 => 1_000_000. / 60.,
+        _ => stats.power_production,
+    };
+    // Only auto-linking uses a radius. Beam nodes have cardinal links.
+    let node_range = match block {
+        302 | 410 => 6. * 8.,
+        303 => 15. * 8.,
+        304 => 40. * 8.,
+        _ => 0.,
+    };
+    let demand = match block {
+        REGEN_PROJECTOR_BLOCK => crate::game::building::REGEN.power,
+        SHOCKWAVE_TOWER_BLOCK => crate::game::building::SHOCKWAVE.power,
+        _ => crate::game::building::repair_station(block).map_or(stats.power_usage, |s| s.power),
     };
     Some(PowerRole {
         production,
         demand,
+        inputs_ready: true,
         node_range,
-        battery_capacity,
+        battery_capacity: stats.power_capacity,
     })
 }
 
 pub(crate) fn stored_liquid_amount(tile: &DynamicTile, liquid: i16) -> f32 {
+    // Transport uses the active slot for pressure and sync. Older saves
+    // can also have an outdated copy of the slot in the residual list.
+    if matches!(tile.block, 286..=294 | 296..=301 | 408 | 409) && tile.stored_liquid == liquid {
+        return tile.liquid_amount.max(0.);
+    }
     tile.liquid_inventory
         .iter()
         .find_map(|(stored, amount)| (*stored == liquid).then_some(*amount))
@@ -228,10 +127,25 @@ pub(crate) fn output_item_fits(
         <= cap
 }
 
-/// Approximation of Building.shouldConsumePower/shouldConsume using the
-/// authoritative state the Rust model actually retains. Mandatory item and
-/// liquid consumers used by the implemented simulations are included; ammo
-/// and optional boosters intentionally do not gate ordinary idle demand.
+fn weapon_request(tile: &DynamicTile) -> bool {
+    if let Some(stats) = crate::game::turrets::turret(tile.block) {
+        let control = tile.turret.as_ref().map(|state| &state.control);
+        let shooting = control.is_some_and(|c| c.shooting);
+        if stats.continuous {
+            return shooting && (stats.fuel < 0 || stored_liquid_amount(tile, stats.fuel) > 0.0);
+        }
+        if stats.duration > 0.0 {
+            return shooting
+                || control.is_some_and(|c| c.fired || c.beam.is_some() || c.target.is_some());
+        }
+        return (shooting || tile.production_progress < stats.reload)
+            && (!stats.item_turret() || tile.ammo_units >= f32::from(stats.ammo_per_shot));
+    }
+    false
+}
+
+/// Demand also depends on output space, target locks and cooldowns.
+/// Idle buildings can still have all their mandatory inputs.
 pub(crate) fn should_consume_power(world: &DynamicWorld, tile: &DynamicTile) -> bool {
     // BuildTurret queries the queue and the previous supply sample.
     // Disabling clears that sample during updateConsumption.
@@ -271,25 +185,14 @@ pub(crate) fn should_consume_power(world: &DynamicWorld, tile: &DynamicTile) -> 
             .as_ref()
             .is_some_and(|s| s.control.target.is_some() || s.control.threat.is_some());
     }
-    if let Some(stats) = crate::game::turrets::turret(tile.block) {
-        let control = tile.turret.as_ref().map(|state| &state.control);
-        let shooting = control.is_some_and(|c| c.shooting);
-        if stats.continuous {
-            return shooting && (stats.fuel < 0 || stored_liquid_amount(tile, stats.fuel) > 0.0);
-        }
-        if stats.duration > 0.0 {
-            return shooting
-                || control.is_some_and(|c| c.fired || c.beam.is_some() || c.target.is_some());
-        }
-        return (shooting || tile.production_progress < stats.reload)
-            && (!stats.item_turret() || tile.ammo_units >= f32::from(stats.ammo_per_shot));
+    if crate::game::turrets::turret(tile.block).is_some() {
+        return weapon_request(tile);
     }
     if super::drilling::handles(tile.block) {
         return super::drilling::requests_power(world, tile);
     }
     if matches!(tile.block, 404 | 405) {
-        return tile.payload.is_some()
-            && !crate::network::buildings::payload::Motion::get(tile).inbound;
+        return crate::network::buildings::payload::processing_payload(tile);
     }
     if matches!(tile.block, 406 | 407) {
         return crate::network::buildings::payload_production::recipe(world, tile).is_some();
@@ -312,11 +215,13 @@ pub(crate) fn should_consume_power(world: &DynamicWorld, tile: &DynamicTile) -> 
         return super::separation::requests_power(world, tile);
     }
     match tile.block {
+        429 => inputs_ready(world, tile, 1.),
         393..=395 => super::assembly::requests_power(world, tile),
         377..=383 | 386..=392 => unit_block_consumption_ready(
+            Some(world),
             tile,
             &world.wave_rules.read(),
-            *world.game_state.simulation_time.read(),
+            world.game_state.simulation_time.tick(),
         ),
         _ => true,
     }
@@ -327,7 +232,73 @@ pub(crate) fn effective_power_role(
     tile: &DynamicTile,
     delta_ticks: f32,
 ) -> Option<PowerRole> {
-    sample_role(world, tile, delta_ticks, power_role(tile.block)?)
+    sample_role(
+        world,
+        tile,
+        delta_ticks,
+        power_role(tile.block)?,
+        Sample::Immediate,
+    )
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Sample {
+    Immediate,
+    BeforeBuildings,
+}
+
+fn admitted(w: &DynamicWorld, t: &DynamicTile, dt: f32) -> bool {
+    inputs_ready(w, t, dt) || w.wave_rules.read().team_rule(t.team).cheat
+}
+
+/// Capture this building's mandatory inputs before it consumes them. An
+/// earlier source in the same group can already have delivered a stack.
+pub(crate) fn sample_consumption(w: &DynamicWorld, t: &mut DynamicTile, dt: f32) -> bool {
+    // These consumers determine admission inside their own
+    // consumption cycle, even if they have no current target. Reading
+    // their previous cycle here adds a tick after power or fuel returns.
+    if matches!(t.block, 252..=254 | 384 | 385 | 393..=395 | 397)
+        || !crate::game::content::block_stats(t.block).unbuffered_consumer
+    {
+        return false;
+    }
+    let value = Some(admitted(w, t, dt));
+    if value == t.modifiers.power_ready {
+        return false;
+    }
+    let Some(mut live) = w
+        .tiles
+        .get_mut(&t.position)
+        .filter(|q| q.identity() == t.identity())
+    else {
+        return false;
+    };
+    live.modifiers.power_ready = value;
+    t.modifiers.power_ready = value;
+    true
+}
+
+// requestedPower consults the current shouldConsume override even though
+// shouldConsumePower was latched during the last building pass. SolidPump,
+// WallCrafter and weapon overrides do not all test the enabled bit.
+fn current_request(world: &DynamicWorld, tile: &DynamicTile) -> bool {
+    match tile.block {
+        316 | 429 => tile.enabled,
+        377..=383 | 386..=392 => super::unit_power_request(world, tile),
+        426 | 427 => crate::game::building::pad(tile.block)
+            .is_some_and(|spec| tile.production_progress < spec.duration),
+        193 | 194 => super::separation::wants_output(tile),
+        b if super::crafting::handles(b) => super::crafting::wants_output(world, tile),
+        b if super::drilling::handles(b) => {
+            (tile.enabled || matches!(b, 333 | 334)) && super::drilling::wants_output(world, tile)
+        }
+        b if is_pump(b) => {
+            (tile.enabled || crate::game::content::block_stats(b).pump_liquid >= 0)
+                && super::pumps::wants_output(world, tile)
+        }
+        b if crate::game::turrets::turret(b).is_some() => weapon_request(tile),
+        _ => should_consume_power(world, tile),
+    }
 }
 
 fn sample_role(
@@ -335,17 +306,23 @@ fn sample_role(
     tile: &DynamicTile,
     delta_ticks: f32,
     mut role: PowerRole,
+    sample: Sample,
 ) -> Option<PowerRole> {
-    if !tile.enabled && tile.block != 252 {
-        role.production = 0.0;
+    let previous = sample == Sample::BeforeBuildings;
+    role.inputs_ready = !crate::game::content::block_stats(tile.block).unbuffered_consumer
+        || if previous {
+            tile.modifiers.power_ready.unwrap_or(false)
+        } else {
+            admitted(world, tile, delta_ticks)
+        };
+    let wants_power = if previous {
+        current_request(world, tile)
+    } else {
+        should_consume_power(world, tile)
+    };
+    if !role.inputs_ready || !wants_power {
         role.demand = 0.0;
-        role.battery_capacity = 0.0;
-        return Some(role);
-    }
-    if !should_consume_power(world, tile) {
-        role.demand = 0.0;
-    }
-    if tile.block == 408 {
+    } else if tile.block == 408 {
         let stats = crate::game::building::payload(408)?;
         role.demand = if let Some(value) = tile.payload.as_deref() {
             let battery = matches!(value,CarriedPayload::Build(b) if crate::game::content::block_stats(b.tile.block).buffered_power);
@@ -359,11 +336,20 @@ fn sample_role(
             0.
         };
     }
+    if !tile.enabled {
+        role.production = 0.;
+        role.battery_capacity = 0.;
+        return Some(role);
+    }
     if tile.block == 409 {
         role.production = tile.output_liquid_amount.max(0.0);
     } else if role.production > 0.0 {
         let scaled_delta = delta_ticks.max(0.000_001) * tile.modifiers.time_scale;
-        role.production *= generator_efficiency(world, tile, scaled_delta);
+        role.production *= if previous && super::generators::handles(tile.block) {
+            crate::network::buildings::base::generator_state(tile).map_or(0., |s| s.0)
+        } else {
+            generator_efficiency(world, tile, scaled_delta)
+        };
     }
     if role.production > 0.0 {
         role.production *= tile.modifiers.time_scale;
@@ -374,19 +360,37 @@ fn sample_role(
 pub(crate) fn compute_power_efficiency(
     world: &DynamicWorld,
 ) -> std::collections::HashMap<i32, f32> {
+    if world.wave_rules.read_recursive().editor {
+        // No PowerGraph updates in the editor. Keep the last reading even
+        // if a source has just been removed. A replacement starts from its
+        // own PowerModule, identified by the building's generation.
+        let values = world.game_state.extras.power_meter.read().values.clone();
+        return world
+            .tiles
+            .iter()
+            .filter(|t| crate::game::content::block_stats(t.block).has_power)
+            .map(|t| {
+                (
+                    t.position,
+                    values
+                        .get(&(t.position, t.generation))
+                        .map_or(t.power_stored, |reading| reading.status),
+                )
+            })
+            .collect();
+    }
     calculate_power_network(world, None)
 }
 
-pub(crate) fn update_power_network(
-    world: &DynamicWorld,
-    delta_ticks: f32,
-) -> std::collections::HashMap<i32, f32> {
-    let efficiency = calculate_power_network(world, Some(delta_ticks.max(0.0)));
-    // P1: PowerDiode (305) — insulated block that transfers battery energy
-    // from its BACK PowerGraph component to its FRONT component when the
-    // back is more charged (PowerDiodeBuild.updateTile). The diode itself
-    // never joins the two networks (it has no PowerRole and power_connected
-    // only links power-role vertices).
+pub(crate) fn advance_grid(world: &DynamicWorld, delta_ticks: f32) -> HashMap<i32, f32> {
+    let efficiency = calculate(world, Some(delta_ticks.max(0.)), Sample::BeforeBuildings);
+    prune_dead_power_links(world);
+    efficiency
+}
+
+#[cfg(test)]
+pub(crate) fn update_power_network(world: &DynamicWorld, delta_ticks: f32) -> HashMap<i32, f32> {
+    let efficiency = calculate(world, Some(delta_ticks.max(0.)), Sample::Immediate);
     apply_power_diode_transfers(world);
     refresh_beam_power_links(world);
     efficiency
@@ -420,7 +424,12 @@ pub(crate) fn power_role_vertices(world: &DynamicWorld) -> Vec<(DynamicTile, Pow
         .iter()
         .filter_map(|tile| power_role(tile.block).map(|role| (tile.clone(), role)))
         .collect();
-    vertices.sort_unstable_by_key(|(t, _)| (t.generation, t.position));
+    let meter = world.game_state.extras.power_meter.read();
+    if meter.ranks.is_empty() {
+        vertices.sort_unstable_by_key(|(t, _)| (t.generation, t.position));
+    } else {
+        vertices.sort_by_cached_key(|(t, _)| meter.key(t.position, t.generation));
+    }
     vertices
 }
 
@@ -475,81 +484,6 @@ pub(crate) fn power_component_at(
     ))
 }
 
-/// Official PowerDiodeBuild.updateTile (158.1): compare the complete power
-/// graphs touching the back/front ports, then use PowerGraph.transferPower on
-/// every enabled battery in those components. Only flows back -> front.
-pub(crate) fn apply_power_diode_transfers(world: &DynamicWorld) {
-    let mut diodes: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|tile| tile.block == 305 && tile.enabled)
-        .map(|tile| {
-            let back = offset_position(tile.position, (tile.rotation + 2) % 4);
-            let front = offset_position(tile.position, tile.rotation);
-            (tile.generation, tile.position, back, front, tile.team)
-        })
-        .collect();
-    if diodes.is_empty() {
-        return;
-    }
-    diodes.sort_unstable();
-    let vertices = power_role_vertices(world);
-    let components = power_graph_components(world, &vertices);
-    let index_by_position: HashMap<i32, usize> = vertices
-        .iter()
-        .enumerate()
-        .map(|(index, (tile, _))| (tile.position, index))
-        .collect();
-
-    for (_, _, back, front, team) in diodes {
-        let Some(back_tile) = dynamic_at(world, back) else {
-            continue;
-        };
-        let Some(front_tile) = dynamic_at(world, front) else {
-            continue;
-        };
-        if back_tile.team != team || front_tile.team != team {
-            continue;
-        }
-        let Some(&back_index) = index_by_position.get(&back_tile.position) else {
-            continue;
-        };
-        let Some(&front_index) = index_by_position.get(&front_tile.position) else {
-            continue;
-        };
-        let back_component = components[back_index];
-        let front_component = components[front_index];
-        if back_component == front_component {
-            continue;
-        }
-        let bank = |id| {
-            Bank::collect(
-                world,
-                vertices
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, member)| (components[index] == id).then_some(member)),
-            )
-        };
-        let back_bank = bank(back_component);
-        let front_bank = bank(front_component);
-        let (back_capacity, back_stored) = (back_bank.capacity, back_bank.stored);
-        let (front_capacity, front_stored) = (front_bank.capacity, front_bank.stored);
-        if back_capacity <= 0.0 || front_capacity <= 0.0 {
-            continue;
-        }
-        // Official guard: only transfer when the back graph is MORE charged.
-        if back_stored / back_capacity <= front_stored / front_capacity {
-            continue;
-        }
-        let target_percentage = (front_stored + back_stored) / (front_capacity + back_capacity);
-        let amount = (target_percentage * front_capacity - front_stored) / 2.0;
-        let amount = amount.clamp(0., (front_capacity - front_stored).max(0.));
-        back_bank.transfer(Some(world), -amount);
-        front_bank.transfer(Some(world), amount);
-    }
-}
-
 /// A consumer with missing inputs gets a hypothetical power level. It
 /// draws no current until those inputs are present on another update.
 struct Supply {
@@ -580,7 +514,7 @@ impl Supply {
     }
 
     fn estimate(&self, extra: f32) -> f32 {
-        if self.demand + extra > 0. {
+        if self.demand + extra > 0. || self.available > 0. {
             (self.available / (self.demand + extra)).clamp(0., 1.)
         } else {
             0.
@@ -592,17 +526,51 @@ pub(crate) fn calculate_power_network(
     world: &DynamicWorld,
     delta_ticks: Option<f32>,
 ) -> std::collections::HashMap<i32, f32> {
+    calculate(world, delta_ticks, Sample::Immediate)
+}
+
+fn calculate(world: &DynamicWorld, delta_ticks: Option<f32>, sample: Sample) -> HashMap<i32, f32> {
     let role_delta = delta_ticks.unwrap_or(1.0).max(0.000_001);
     // Sampling demand or heat can inspect another tile. Own the building
     // snapshots and release every map guard before any of those queries.
     let vertices: Vec<_> = power_role_vertices(world)
         .into_iter()
         .filter_map(|(tile, base)| {
-            sample_role(world, &tile, role_delta, base).map(|role| (tile, role))
+            sample_role(world, &tile, role_delta, base, sample).map(|role| (tile, role))
         })
         .collect();
-    let mut efficiency = std::collections::HashMap::new();
-    for mut component in graph::components(world, &vertices) {
+    settle(world, &vertices, delta_ticks, false)
+}
+
+fn settle(
+    world: &DynamicWorld,
+    vertices: &[(DynamicTile, PowerRole)],
+    delta_ticks: Option<f32>,
+    reflow: bool,
+) -> HashMap<i32, f32> {
+    let role_delta = delta_ticks.unwrap_or(1.0).max(0.000_001);
+    let mut efficiency = HashMap::with_capacity(vertices.len());
+    let mut measured = delta_ticks.map(|_| HashMap::with_capacity(vertices.len()));
+    let mut transferred = HashMap::new();
+    if measured.is_some() {
+        let mut meter = world.game_state.extras.power_meter.write();
+        if reflow {
+            // A newly created graph starts without the previous graph's
+            // pending diode transfer. Unrelated networks keep their deltas.
+            for (t, _) in vertices {
+                meter.transfers.remove(&(t.position, t.generation));
+            }
+        } else {
+            meter.delta = delta_ticks;
+            transferred = std::mem::take(&mut meter.transfers);
+        }
+    }
+    let groups = if reflow {
+        vec![(0..vertices.len()).collect()]
+    } else {
+        graph::components(world, vertices)
+    };
+    for mut component in groups {
         let start = component[0];
         let delta = delta_ticks.unwrap_or(1.);
         if world
@@ -610,17 +578,30 @@ pub(crate) fn calculate_power_network(
             .read()
             .team_rule(vertices[start].0.team)
             .cheat
-            && component
-                .iter()
-                .any(|&i| crate::game::content::block_stats(vertices[i].0.block).power_usage > 0.)
+            && component.iter().any(|&i| {
+                crate::game::content::block_stats(vertices[i].0.block).unbuffered_consumer
+            })
         {
             for i in component {
-                efficiency.insert(vertices[i].0.position, 1.);
+                let tile = &vertices[i].0;
+                efficiency.insert(tile.position, 1.);
+                if let Some(values) = &mut measured {
+                    let mut value = world
+                        .game_state
+                        .extras
+                        .power_meter
+                        .read()
+                        .values
+                        .get(&(tile.position, tile.generation))
+                        .copied()
+                        .unwrap_or_default();
+                    value.status = 1.;
+                    values.insert((tile.position, tile.generation), value);
+                }
             }
             continue;
         }
-        // Vertices follow placement order. The graph walk may visit a
-        // consumer via several links, which must not reorder float sums.
+        // Restore the graph order for float sums after walking the edges.
         component.sort_unstable();
         let produced_energy: f32 = component
             .iter()
@@ -633,6 +614,15 @@ pub(crate) fn calculate_power_network(
             .map(|&i| vertices[i].1.demand * (delta * vertices[i].0.modifiers.time_scale))
             .sum();
         let bank = Bank::collect(world, component.iter().map(|&i| &vertices[i]));
+        let mut incoming = 0.;
+        if !transferred.is_empty() {
+            for &index in &component {
+                let t = &vertices[index].0;
+                if let Some(energy) = transferred.get(&(t.position, t.generation)) {
+                    incoming += energy;
+                }
+            }
+        }
         let supply = Supply::resolve(produced_energy, demanded_energy, bank.stored, |diff| {
             bank.transfer(delta_ticks.map(|_| world), diff)
         });
@@ -641,20 +631,32 @@ pub(crate) fn calculate_power_network(
             let mut supplied = supply.status;
             // Unavailable consumers estimate the coverage they would
             // receive if they started drawing power now.
-            if (super::drilling::handles(tile.block)
-                && !super::drilling::ready_for_power(tile, delta))
-                || (tile.block == 281 && !super::loader::supplied(world, tile))
-                || (tile.block == REGEN_PROJECTOR_BLOCK && !super::regen::supplied(tile))
-                || (crate::game::building::repair_station(tile.block).is_some()
-                    && !super::stations::supplied(tile))
-                || (tile.block == SHOCKWAVE_TOWER_BLOCK
-                    && !crate::network::combat::shockwave::supplied(tile))
-            {
+            if !vertices[index].1.inputs_ready {
                 let extra = crate::game::content::block_stats(tile.block).power_usage
                     * (delta * tile.modifiers.time_scale);
                 supplied = supply.estimate(extra);
             }
             efficiency.insert(tile.position, supplied);
+            if let Some(values) = &mut measured {
+                values.insert(
+                    (tile.position, tile.generation),
+                    Reading {
+                        input: (produced_energy + incoming) / role_delta * 60.,
+                        output: demanded_energy / role_delta * 60.,
+                        capacity: bank.capacity,
+                        stored: bank.stored,
+                        status: supplied,
+                    },
+                );
+            }
+        }
+    }
+    if let Some(values) = measured {
+        let mut meter = world.game_state.extras.power_meter.write();
+        if reflow {
+            meter.values.extend(values);
+        } else {
+            meter.values = values;
         }
     }
     efficiency
@@ -706,26 +708,39 @@ pub(crate) fn beam_target(
             break;
         }
         let position = (x << 16) | (y as u16 as i32);
-        let dynamic = dynamic_at(world, position);
-        let block = dynamic.as_ref().map_or_else(
+        let dynamic = project_at(world, position, |tile| {
+            (tile.position, tile.block, tile.team)
+        });
+        let block = dynamic.map_or_else(
             || world.base_blocks[(y * world.width + x) as usize],
-            |tile| tile.block,
+            |(_, block, _)| block,
         );
         if crate::network::buildings::power::is_insulated_block(block) {
             break;
         }
-        let Some(other) = dynamic else {
+        let Some((other, _, team)) = dynamic else {
             continue;
         };
-        if other.position != source.position
-            && other.team == source.team
-            && power_role(other.block).is_some()
-            && !economy_is_power_node(other.block)
+        if other != source.position
+            && team == source.team
+            && power_role(block).is_some()
+            && !economy_is_power_node(block)
         {
-            return Some(other.position);
+            return Some(other);
         }
     }
     None
+}
+
+// Mirror world.tile(link).build without changing the packed coordinates
+// written to MSAV, JSON, and subsequent block snapshots.
+fn links_to(from: &DynamicTile, to: &DynamicTile) -> bool {
+    from.power_links.contains(&to.position)
+        || (to.occupied.len() > 1
+            && from
+                .power_links
+                .iter()
+                .any(|cell| to.occupied.contains(cell)))
 }
 
 pub(crate) fn beam_nodes_connected(
@@ -735,8 +750,8 @@ pub(crate) fn beam_nodes_connected(
 ) -> bool {
     // Distribution uses the previous tick's BeamNode scan materialized in
     // `power_links` (Logic.updateEntities: powerGraph then build.update).
-    (beam_node_spec(left.block).is_some() && left.power_links.contains(&right.position))
-        || (beam_node_spec(right.block).is_some() && right.power_links.contains(&left.position))
+    (beam_node_spec(left.block).is_some() && links_to(left, right))
+        || (beam_node_spec(right.block).is_some() && links_to(right, left))
 }
 
 pub(crate) fn beam_east_target(world: &DynamicWorld, source: &DynamicTile) -> Option<i32> {
@@ -761,7 +776,7 @@ fn prune_dead_power_links(world: &DynamicWorld) {
     for (holder, links) in holders {
         let dead: Vec<i32> = links
             .into_iter()
-            .filter(|target| !world.tiles.contains_key(target))
+            .filter(|target| project_at(world, *target, |tile| tile.block != 0) != Some(true))
             .collect();
         if dead.is_empty() {
             continue;
@@ -772,78 +787,54 @@ fn prune_dead_power_links(world: &DynamicWorld) {
     }
 }
 
-/// Rescan every BeamNode and write bidirectional `power_links`, matching
-/// `BeamNodeBuild.updateDirections` after the power-graph pass.
-pub(crate) fn refresh_beam_power_links(world: &DynamicWorld) {
-    prune_dead_power_links(world);
-    let beams: Vec<(DynamicTile, Vec<i32>)> = world
-        .tiles
-        .iter()
-        .filter(|tile| beam_node_spec(tile.block).is_some())
-        .map(|tile| (tile.clone(), tile.power_links.clone()))
-        .collect();
-    for (beam, old_links) in &beams {
-        let stale_links: Vec<i32> = world
-            .tiles
-            .get(&beam.position)
-            .map(|live| live.power_links.clone())
-            .unwrap_or_default();
-        for old in stale_links {
-            if let Some(mut other) = world.tiles.get_mut(&old) {
-                other.power_links.retain(|link| *link != beam.position);
-            }
-        }
-        if let Some(mut live) = world.tiles.get_mut(&beam.position) {
-            live.power_links.clear();
-        }
-        let beam_x = beam.position >> 16;
-        let lost_east = old_links.iter().any(|pos| (pos >> 16) > beam_x)
-            && beam_target(world, beam, 0).is_none();
-        if lost_east {
-            // BeamNode reflow after an east unlink leaves `power.links` empty
-            // until a later rescan (158.1 ParPowerTiming158 end_n).
-            //
-            // The server's instant `relink_nearby_nodes` can also create a direct
-            // node↔consumer laser parallel to the beam hop. Java 158.1 never
-            // forms that link on consumer placement, so drop it when the beam
-            // edge disappears or graphs stay merged one tick too long.
-            for old in old_links.iter().copied().filter(|pos| (pos >> 16) > beam_x) {
-                let adjacent_nodes: Vec<i32> = [(1, 0), (-1, 0), (0, 1), (0, -1)]
-                    .iter()
-                    .filter_map(|(dx, dy)| {
-                        let x = beam_x + dx;
-                        let y = (beam.position as i16 as i32) + dy;
-                        let position = (x << 16) | (y as u16 as i32);
-                        world
-                            .tiles
-                            .get(&position)
-                            .and_then(|tile| economy_is_power_node(tile.block).then_some(position))
-                    })
-                    .collect();
-                for node in adjacent_nodes {
-                    crate::network::buildings::power::remove_bidirectional_link(world, node, old);
-                    crate::network::buildings::power::sync_node_config_with_links(world, node);
-                }
-            }
+/// Only this beam has scanned its four rays so far. In particular, a
+/// diode later in Groups.build must see this connection but cannot use a
+/// distant node's future scan. Leave independent reverse links intact.
+pub(crate) fn update_beam(world: &DynamicWorld, beam: &DynamicTile) -> bool {
+    let targets: [Option<i32>; 4] = std::array::from_fn(|i| beam_target(world, beam, i as u8));
+    let mut changed = false;
+    for &old in &beam.power_links {
+        if targets.contains(&Some(old)) {
             continue;
         }
-        let targets: Vec<i32> = (0..4u8)
-            .filter_map(|direction| beam_target(world, beam, direction))
-            .collect();
-        let mut unique = targets;
-        unique.sort_unstable();
-        unique.dedup();
-        if let Some(mut live) = world.tiles.get_mut(&beam.position) {
-            live.power_links = unique.clone();
-        }
-        for target in unique {
-            if let Some(mut other) = world.tiles.get_mut(&target) {
-                if !other.power_links.contains(&beam.position) {
-                    other.power_links.push(beam.position);
-                }
+        let other = world.tiles.get(&old).map(|t| t.clone());
+        if let Some(other) = other.filter(|t| t.team == beam.team) {
+            // Power nodes own explicit lasers. A standalone battery does
+            // not belong to Groups.build and survives a ray obstruction.
+            if economy_is_power_node(other.block)
+                || !crate::game::content::block_stats(other.block).update
+                || (beam_node_spec(other.block).is_some()
+                    && (0..4).any(|dir| beam_target(world, &other, dir) == Some(beam.position)))
+            {
+                continue;
             }
         }
+        power_nodes::remove_bidirectional_link(world, beam.position, old);
+        changed = true;
     }
+    for to in targets.into_iter().flatten() {
+        if !beam.power_links.contains(&to)
+            || !world
+                .tiles
+                .get(&to)
+                .is_some_and(|t| t.power_links.contains(&beam.position))
+        {
+            power_nodes::add_bidirectional(world, beam.position, to);
+            changed = true;
+        }
+    }
+    changed
+}
+
+#[cfg(test)]
+pub(crate) fn refresh_beam_power_links(world: &DynamicWorld) {
+    prune_dead_power_links(world);
+    crate::network::buildings::activity::advance(
+        world,
+        0.,
+        |id| beam_node_spec(id).is_some(),
+        |tile| update_beam(world, &tile),
+    );
 }
 
 /// Whether `left` and `right` share a power graph edge. Mirrors official
@@ -854,7 +845,7 @@ pub(crate) fn refresh_beam_power_links(world: &DynamicWorld) {
 ///      footprints are orthogonally adjacent share an edge when the pair is
 ///      not two non-conductive consumers — this INCLUDES power nodes;
 ///   3. radius fallback stays ONLY for non-power-node blocks that expose a
-///      node range (beam nodes etc., whose link topology is not modelled).
+///      node range. Beam nodes use their materialized directional links.
 pub(crate) fn power_connected(
     world: &DynamicWorld,
     left: &(DynamicTile, PowerRole),
@@ -863,12 +854,9 @@ pub(crate) fn power_connected(
     if left.0.team != right.0.team {
         return false;
     }
-    let left_explicit = left.0.power_links.contains(&right.0.position);
-    let right_explicit = right.0.power_links.contains(&left.0.position);
-    // Beam PowerModule links are derived and can be stale after an obstacle
-    // or rotation/topology change; re-evaluate their four Java rays instead
-    // of trusting the persisted list.
-    //
+    let left_explicit = links_to(&left.0, &right.0);
+    let right_explicit = links_to(&right.0, &left.0);
+    // A beam uses the directional links observed on its previous update.
     // Already-materialized PowerModule.links are live edges, matching
     // BuildingComp.getPowerConnections (it walks `power.links` without
     // re-running PowerNode.linkValid / maxNodes). Re-validating capacity

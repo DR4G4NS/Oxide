@@ -364,12 +364,12 @@ fn squad_orders_drive_actual_command_ai_until_engagement_or_abandonment() {
                 w.game_state.world_ticks.store(tick, Ordering::Relaxed);
                 *w.game_state.simulation_time.write() = 1120. + tick as f32;
                 collision::sample_motion(&w, 1.);
+                if unit_stats(kind).unwrap().can_boost {
+                    crate::network::simulation::units::pilot_elevation(&w, 1.);
+                }
                 crate::network::simulation::teams::update(&w, &crate::network::outbound::NOOP);
                 let snap = w.enemies.get(&id).unwrap().clone();
                 unit_orders::drive_order(&w, &NOOP, &snap, 1.);
-                if unit_stats(kind).unwrap().can_boost {
-                    crate::network::simulation::simulate_unit_elevation(&w, 1.);
-                }
                 let u = w.enemies.get(&id).unwrap().clone();
                 let o = w.unit_orders.get(&id).unwrap().clone();
                 data.write_b(o.target_kind).unwrap();

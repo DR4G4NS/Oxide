@@ -225,6 +225,8 @@ fn repair_stations_track_moving_targets_scan_times_and_optional_coolant() {
                 ] {
                     data.write_f(f).unwrap();
                 }
+                data.write_bool(targetable(&t, w.game_state.simulation_time.tick()))
+                    .unwrap();
                 data.write_bool(c.supplied).unwrap();
                 data.write_bool(should_consume_power(&w, &t)).unwrap();
                 data.write_b(c.targets.len() as u8).unwrap();

@@ -39,6 +39,25 @@ impl ArcRand {
         ((self.next_long() as u64 >> 40) as f32) * (1.0 / ((1u64 << 24) as f32))
     }
 
+    /// Mathf.chance short-circuits a certain event. chanceDelta
+    /// always draws once and multiplies the probability in double precision.
+    pub(crate) fn chance(&mut self, probability: f64) -> bool {
+        probability >= 1. || f64::from(self.next_float()) < probability
+    }
+
+    /// The caller computes both effect coordinates before the headless
+    /// renderer discards the visual. These draws can move the next shot.
+    pub(crate) fn effect_position(&mut self) {
+        self.next_float();
+        self.next_float();
+    }
+
+    pub(crate) fn effect_delta(&mut self, probability: f64, delta: f32) {
+        if f64::from(self.next_float()) < probability * f64::from(delta) {
+            self.effect_position();
+        }
+    }
+
     pub fn next_double(&mut self) -> f64 {
         (self.next_long() as u64 >> 11) as f64 * (1.0 / (1u64 << 53) as f64)
     }
@@ -120,6 +139,18 @@ mod tests {
                 data.write_d(rand.next_double()).unwrap();
                 data.write_i(rand.below(n) as i32).unwrap();
                 data.write_f(rand.range(12.5)).unwrap();
+
+                // Exercise the narrow interval between a float sample
+                // and a double sample, and the certain-event fast path.
+                let threshold = match n % 4 {
+                    0 => 1.,
+                    1 => 0.06 * 0.35,
+                    2 => f64::from(rand.clone().next_float()) + 1e-11,
+                    _ => 0.,
+                };
+                data.write_d(threshold).unwrap();
+                data.write_bool(rand.chance(threshold)).unwrap();
+                data.write_l(rand.clone().next_long()).unwrap();
             }
         }
         if let Some(dir) = std::env::var_os("OXIDE_TERRAIN_FIXTURES") {

@@ -3,7 +3,7 @@
 //! link, warmup and activity flags but carry liquid in their own module.
 use super::{
     buffer::{Buffer, Format},
-    construction::dynamic_at,
+    construction::{dynamic_at, project_at},
     data::BuildingData,
     distribution::invalid,
 };
@@ -14,7 +14,7 @@ use crate::{
         economy::{
             accept_logistics_item_from, aligned_direction as direction, configured_link,
             conveyor_facing_edge, inventory_add, inventory_remove, inventory_total,
-            offset_position, valid_bridge_link,
+            valid_bridge_link,
         },
         world::{DynamicTile, DynamicWorld},
     },
@@ -184,12 +184,15 @@ impl Bridge {
         let mut i = 0;
         while i < self.incoming.len() {
             let p = self.incoming[i];
-            if dynamic_at(world, p).is_some_and(|b| {
+            let (width, height) = (world.width, world.height);
+            let linked = project_at(world, p, |b| {
                 b.team == t.team
                     && b.block == t.block
-                    && configured_link(&b, world.width, world.height) == Some(t.position)
-                    && distance(t.position, p).is_some_and(|v| v <= stats(t.block).range)
-            }) {
+                    && configured_link(b, width, height) == Some(t.position)
+            });
+            if linked == Some(true)
+                && distance(t.position, p).is_some_and(|v| v <= stats(t.block).range)
+            {
                 i += 1;
             } else {
                 self.incoming.swap_remove(i);
@@ -264,6 +267,11 @@ impl Bridge {
         }
     }
 
+    fn can_dump(&self, origin: i32, cell: i32) -> bool {
+        let face = direction(origin, cell);
+        !self.incoming.iter().any(|&p| direction(origin, p) == face)
+    }
+
     fn dump(&mut self, t: &mut DynamicTile, world: &DynamicWorld, dt: f32) {
         let tries = if t.block == 262 {
             1
@@ -276,15 +284,7 @@ impl Bridge {
         if t.inventory.is_empty() || tries == 0 {
             return;
         }
-        let mut candidates = vec![];
-        for dir in 0..4u8 {
-            let pos = offset_position(t.position, dir);
-            if dynamic_at(world, pos).is_some_and(|b| b.team == t.team)
-                || crate::network::world::core_team_at_position(world, pos) == Some(t.team)
-            {
-                candidates.push((dir, pos));
-            }
-        }
+        let candidates = super::router::bridge_outlets(world, t);
         if candidates.is_empty() {
             return;
         }
@@ -293,13 +293,9 @@ impl Bridge {
             let mut done = false;
             for _ in 0..candidates.len() {
                 let i = usize::from(self.dump_index) % candidates.len();
-                let (dir, pos) = candidates[i];
+                let pos = candidates[i];
                 self.dump_index = ((i + 1) % candidates.len()) as u8;
-                if self
-                    .incoming
-                    .iter()
-                    .any(|&p| direction(t.position, p) == Some(dir))
-                {
+                if !self.can_dump(t.position, pos) {
                     continue;
                 }
                 if let Some(id) = t.inventory.iter().find_map(|&(id, n)| {
@@ -322,6 +318,10 @@ pub(crate) fn distance(from: i32, to: i32) -> Option<i32> {
     let dx = ((to >> 16) - (from >> 16)).abs();
     let dy = (i32::from(to as i16) - i32::from(from as i16)).abs();
     ((dx == 0) != (dy == 0)).then_some(dx + dy)
+}
+
+pub(crate) fn efficiency(t: &DynamicTile) -> f32 {
+    Bridge::current(t).and_then(|b| b.sample).unwrap_or(0.)
 }
 
 pub(crate) fn consumes_power(t: &DynamicTile) -> bool {
@@ -418,12 +418,7 @@ pub(crate) fn can_flow(t: &DynamicTile, to: Option<i32>) -> bool {
     if state.linked {
         return state.warmup >= 0.25;
     }
-    to.is_none_or(|p| {
-        !state
-            .incoming
-            .iter()
-            .any(|&src| direction(t.position, src) == direction(t.position, p))
-    })
+    to.is_none_or(|cell| state.can_dump(t.position, cell))
 }
 
 pub(crate) fn mark_flow(t: &mut DynamicTile, amount: f32) {

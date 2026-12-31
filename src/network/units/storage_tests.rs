@@ -1,4 +1,5 @@
 //! Containers and vaults enter, leave and transfer between live networks.
+mod transfers;
 use super::{builder_tests::builder_world, wave_tests::place};
 use crate::{
     compat_target::SimulationVersion,
@@ -170,6 +171,113 @@ fn attached_storage_joins_and_splits_when_cores_leave_or_switch_teams() {
             .unwrap();
         }
     }
+}
+
+fn ingress(version: SimulationVersion, block: i16, team: u8, data: &mut Vec<u8>) {
+    use crate::network::{
+        economy::spec::{accept_logistics_item, can_receive},
+        wire::transfer::item_storage_target,
+    };
+    let mut w = builder_world();
+    w.game_state.simulation_version = version;
+    let sector = "serpulo-170";
+    crate::network::simulation::campaign::test_base(&w, sector);
+    core(&w, CENTER, block, team);
+    let container = CENTER + ((i32::from(block_size(block)) / 2 + 1) << 16);
+    place(&w, container, 345, team);
+    after_placement(&w, container, &[]);
+    assert!(item_storage_target(&w, container)
+        .unwrap()
+        .shared_inventory());
+    let cap = core_item_capacity(&w, team);
+    data.write_i(cap).unwrap();
+    w.game_state.extras.destruction.lock().rand.set_seed(7123);
+    for burn in [false, true] {
+        w.wave_rules.write().core_incinerates = burn;
+        for initial in [0, cap - 1, cap, cap + 3, i32::MAX / 2 - 3, i32::MAX / 2] {
+            for item in 0..ITEM_COUNT as i16 {
+                for pos in [CENTER, container] {
+                    for stack in [false, true] {
+                        items_for_team_mut(&w, team)[item as usize] = initial;
+                        let accepted = if stack {
+                            item_storage_target(&w, pos).unwrap().deposit(&w, item, 7)
+                        } else {
+                            let can = can_receive(&w, pos, item, None, 0);
+                            assert_eq!(can, accept_logistics_item(&w, pos, item));
+                            i32::from(can)
+                        };
+                        let count = w
+                            .game_state
+                            .game_stats
+                            .read()
+                            .core_item_count
+                            .iter()
+                            .find(|&&(i, _)| i == item)
+                            .map_or(0, |&(_, n)| n);
+                        let delta = w.game_state.extras.campaign.lock().bases[sector]
+                            .freight
+                            .core_delta(item as usize);
+                        data.write_i(accepted).unwrap();
+                        data.write_i(items_for_team(&w, team)[item as usize])
+                            .unwrap();
+                        data.write_i(count as i32).unwrap();
+                        data.write_i(delta).unwrap();
+                        data.write_f(w.game_state.extras.destruction.lock().rand.next_float())
+                            .unwrap();
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn logistics_and_stack_transfers_distinguish_shared_storage_and_incineration() {
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        let mut data = vec![];
+        for block in 339..=344 {
+            for team in [1, 2] {
+                ingress(version, block, team, &mut data);
+            }
+        }
+        if let Some(dir) = std::env::var_os("OXIDE_STORAGE_FIXTURES") {
+            std::fs::write(
+                std::path::Path::new(&dir).join(format!("ingress-{}.bin", version.name())),
+                data,
+            )
+            .unwrap();
+        }
+    }
+}
+
+#[test]
+fn mixed_core_network_counts_belt_items_and_burns_at_the_receiving_building() {
+    use crate::network::{economy::accept_logistics_item, wire::transfer::item_storage_target};
+    let w = builder_world();
+    core(&w, CENTER, 342, 1);
+    core(&w, ALLY, 339, 1);
+    let container = CENTER + ((i32::from(block_size(342)) / 2 + 1) << 16);
+    place(&w, container, 345, 1);
+    after_placement(&w, container, &[]);
+    let stack = |pos| item_storage_target(&w, pos).unwrap().deposit(&w, 4, 7);
+    assert_eq!(stack(CENTER), 7);
+    assert_eq!(items_for_team(&w, 1)[4], 0);
+    assert!(accept_logistics_item(&w, container, 4));
+    assert_eq!(items_for_team(&w, 1)[4], 0);
+    assert_eq!(stack(ALLY), 7);
+    assert!(accept_logistics_item(&w, ALLY, 4));
+    assert_eq!(items_for_team(&w, 1)[4], 8);
+    let cap = core_item_capacity(&w, 1);
+    items_for_team_mut(&w, 1)[4] = cap;
+    w.wave_rules.write().core_incinerates = true;
+    assert_eq!(stack(container), 7);
+    assert_eq!(items_for_team(&w, 1)[4], cap + 7);
+    assert!(accept_logistics_item(&w, CENTER, 4));
+    assert_eq!(w.game_state.game_stats.read().core_item_count, [(4, 3)]);
+    w.wave_rules.write().core_incinerates = false;
+    assert!(!accept_logistics_item(&w, container, 4));
+    assert_eq!(stack(ALLY), 0);
+    assert_eq!(w.game_state.game_stats.read().core_item_count, [(4, 3)]);
 }
 
 #[test]

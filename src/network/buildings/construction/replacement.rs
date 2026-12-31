@@ -103,6 +103,104 @@ pub(super) fn fits(
     true
 }
 
+// A map-only building needs a persistent tile to retain ownership or
+// rotation across checkpoints. Keep its inventory and health intact.
+fn materialize(world: &DynamicWorld, pos: i32, block: i16, owner: u8, rotation: u8) -> bool {
+    if !world.tiles.contains_key(&pos) {
+        let Some(cells) = block_footprint(world, pos, block) else {
+            return false;
+        };
+        let base = world.base_buildings.remove(&pos).map(|(_, b)| b);
+        let generation = crate::network::world::assign_new_building_generation(world, pos);
+        let mut t = DynamicTile {
+            position: pos,
+            block,
+            rotation,
+            team: owner,
+            enabled: true,
+            occupied: cells.clone(),
+            generation,
+            health: block_health(block),
+            shield: block_stats(block).shield_health,
+            ..Default::default()
+        };
+        if let Some(b) = base {
+            t.health = b.health;
+            if crate::game::turrets::combat_turret(block) {
+                crate::network::buildings::turret::restore_base_ammo(&mut t, &b.inventory);
+            } else {
+                t.inventory = b.inventory;
+            }
+        }
+        // Compact origins lack the projector clock. Draw it at creation,
+        // before an active drill can consume the same random stream.
+        crate::network::buildings::projector::initialize(&mut t, &world.game_state);
+        world.tiles.insert(pos, t);
+        for cell in cells {
+            world.tile_footprint.insert(cell, pos);
+        }
+    }
+    true
+}
+
+/// Run once while the loaded world is private. A compact legacy base
+/// record is an ordinary building with local modules after migration.
+/// Only an overlay may inherit a missing building. A complete snapshot
+/// with no live tile or explicit origin must mask the original terrain.
+pub(crate) fn reconcile_map_origins(world: &DynamicWorld, complete: bool) {
+    for template in &world.base_building_templates {
+        let pos = template.position;
+        if world.tiles.contains_key(&pos) || !world.base_buildings.contains_key(&pos) {
+            continue;
+        }
+        let blocked = complete
+            || template
+                .occupied
+                .iter()
+                .any(|&p| dynamic_at(world, p).is_some());
+        if !blocked {
+            if let Some(mut base) = world.base_buildings.get_mut(&pos) {
+                base.inventory.clone_from(&template.inventory);
+            }
+            if materialize(
+                world,
+                pos,
+                template.block,
+                template.team,
+                base_rotation(world, pos),
+            ) {
+                continue;
+            }
+        }
+        world.base_buildings.remove(&pos);
+        mark_vacant(world, &template.occupied);
+    }
+}
+
+pub(crate) fn change_controlled_team(world: &DynamicWorld, pos: i32, owner: u8, team: u8) {
+    if owner == team {
+        return;
+    }
+    let Some(block) = world
+        .tiles
+        .get(&pos)
+        .map(|t| (t.block, t.team, t.health))
+        .or_else(|| {
+            world
+                .base_buildings
+                .get(&pos)
+                .map(|b| (b.block, b.team, b.health))
+        })
+        .filter(|&(_, t, health)| t == owner && health > 0.)
+        .map(|(block, _, _)| block)
+    else {
+        return;
+    };
+    if materialize(world, pos, block, owner, base_rotation(world, pos)) {
+        building_placement::change_building_team(world, pos, team);
+    }
+}
+
 /// Rotate or restore the existing instance before charging construction
 /// materials. Cache the old inventory and health when promoting a map block.
 pub(super) fn reuse(
@@ -129,32 +227,8 @@ pub(super) fn reuse(
     if !(reclaim || owner == team && block_placement(block).quick_rotate) {
         return Ok(false);
     }
-    if !world.tiles.contains_key(&pos) {
-        let Some(cells) = block_footprint(world, pos, block) else {
-            return Ok(false);
-        };
-        let base = world.base_buildings.remove(&pos).map(|(_, b)| b);
-        let generation = crate::network::world::assign_new_building_generation(world, pos);
-        let mut t = DynamicTile {
-            position: pos,
-            block,
-            rotation,
-            team: owner,
-            enabled: true,
-            occupied: cells.clone(),
-            generation,
-            health: block_health(block),
-            shield: block_stats(block).shield_health,
-            ..Default::default()
-        };
-        if let Some(b) = base {
-            t.health = b.health;
-            t.inventory = b.inventory;
-        }
-        world.tiles.insert(pos, t);
-        for cell in cells {
-            world.tile_footprint.insert(cell, pos);
-        }
+    if !materialize(world, pos, block, owner, rotation % 4) {
+        return Ok(false);
     }
     let Some(mut t) = world
         .tiles
@@ -163,15 +237,24 @@ pub(super) fn reuse(
     else {
         return Ok(false);
     };
-    t.rotation = rotation;
+    // Build.beginPlace in 160.5 assigns the requested signed byte
+    // verbatim during derelict repair. A quick rotate always wraps.
+    t.rotation = if reclaim
+        && world.game_state.simulation_version == crate::compat_target::SimulationVersion::Previous
+    {
+        rotation
+    } else {
+        rotation % 4
+    };
     if reclaim {
         t.enabled = true;
-    }
-    drop(t);
-    if reclaim {
+        drop(t);
         building_placement::change_building_team(world, pos, team);
+        build_end(world, unit, team, block, false);
     } else {
-        building_placement::after_placement(world, pos, &[]);
+        let rotated = t.clone();
+        drop(t);
+        building_placement::after_rotation(world, &rotated);
     }
     let data = encode_begin_place_for_unit(unit, pos, block, rotation, team, &[0])?;
     out.broadcast_critical(frame_generated_packet(BEGIN_PLACE_PACKET_ID, &data, false)?);
@@ -185,6 +268,18 @@ pub(super) fn reuse(
 pub(crate) fn pending(world: &DynamicWorld, team: u8, p: &UnitBuildPlan) -> bool {
     if p.breaking {
         return effective_block(world, p.position) != 0;
+    }
+    let requested = block_placement(p.block);
+    if requested.instant_build && !requested.rotate {
+        let layer = crate::game::content::block_navigation(p.block);
+        let (x, y) = (p.position >> 16, i32::from(p.position as i16));
+        return if layer.overlay {
+            crate::network::combat::overlay_at_tile(world, x, y) != p.block
+        } else if layer.floor {
+            crate::network::combat::floor_at_tile(world, x, y) != p.block
+        } else {
+            effective_block(world, p.position) != p.block
+        };
     }
     // The placement footprint reserves the destination block immediately.
     // A ConstructBuild at that position still needs its builder.
@@ -205,9 +300,43 @@ pub(crate) fn pending(world: &DynamicWorld, team: u8, p: &UnitBuildPlan) -> bool
     (owner == 0 && team != 0) || (block_placement(p.block).rotate && rotation != p.rotation)
 }
 
+fn mark_empty_cell(world: &DynamicWorld, pos: i32) {
+    if world.tile_footprint.contains_key(&pos) {
+        return;
+    }
+    world.tiles.entry(pos).or_insert_with(|| DynamicTile {
+        position: pos,
+        occupied: vec![pos],
+        config: vec![0],
+        health: f32::MAX,
+        ..Default::default()
+    });
+}
+
+/// A smaller replacement can consume the center that masked all of a
+/// map building's old cells. Preserve the uncovered part as individual
+/// overrides, leaving newer structures and their links alone.
+fn consume_marker(world: &DynamicWorld, origin: i32, cells: &[i32]) {
+    let Some((_, empty)) = world.tiles.remove_if(&origin, |_, t| t.block == 0) else {
+        return;
+    };
+    if let Some(removed) = world.strategy.indexed_deletions.write().as_mut() {
+        for old in &empty.occupied {
+            if removed.get(old) == Some(&origin) {
+                removed.remove(old);
+            }
+        }
+    }
+    for p in empty.occupied {
+        if !cells.contains(&p) && base_block(world, p) != 0 {
+            mark_empty_cell(world, p);
+        }
+    }
+}
+
 /// Collect all affected origins before removing any footprint. A large
 /// site can take the place of several independent buildings at once.
-pub(super) fn clear_covered(world: &DynamicWorld, cells: &[i32]) {
+pub(in crate::network::buildings) fn clear_covered(world: &DynamicWorld, cells: &[i32]) {
     let mut live = HashSet::new();
     let mut bases = HashSet::new();
     for &p in cells {
@@ -222,7 +351,7 @@ pub(super) fn clear_covered(world: &DynamicWorld, cells: &[i32]) {
     }
     for (origin, block) in live {
         if block == 0 {
-            world.tiles.remove(&origin);
+            consume_marker(world, origin, cells);
         } else {
             building_placement::remove_building_from_world(world, origin);
         }
@@ -235,7 +364,7 @@ pub(super) fn clear_covered(world: &DynamicWorld, cells: &[i32]) {
 
 /// The unmodified map still contains these buildings. Keep one deletion
 /// for each of their original centers across save, restart and late join.
-pub(super) fn mark_vacant(world: &DynamicWorld, cells: &[i32]) {
+pub(in crate::network::buildings) fn mark_vacant(world: &DynamicWorld, cells: &[i32]) {
     let mut originals = HashSet::new();
     for &p in cells {
         let original = base_block(world, p);
@@ -243,7 +372,13 @@ pub(super) fn mark_vacant(world: &DynamicWorld, cells: &[i32]) {
             continue;
         }
         let origin = base_origin(world, p);
-        if !originals.insert(origin) || dynamic_at(world, origin).is_some_and(|t| t.block != 0) {
+        if let Some(tile) = dynamic_at(world, origin) {
+            if tile.block != 0 || !tile.occupied.contains(&p) {
+                mark_empty_cell(world, p);
+                continue;
+            }
+        }
+        if !originals.insert(origin) {
             continue;
         }
         let occupied = block_footprint(world, origin, original).unwrap_or_else(|| vec![origin]);
@@ -266,14 +401,77 @@ pub(crate) fn set_block(
     block: i16,
     team: u8,
     rotation: u8,
-) -> Option<building_placement::PlacementChanges> {
+) -> Option<()> {
+    install(world, pos, block, team, rotation, false)
+}
+
+/// SetTile recreates even an identical instance. The world processor
+/// setblock instruction, by contrast, skips that placement entirely.
+pub(crate) fn set_network_block(world: &DynamicWorld, pos: i32, block: i16, team: u8) {
+    install(world, pos, block, team, 0, true);
+}
+
+fn install(
+    world: &DynamicWorld,
+    pos: i32,
+    block: i16,
+    team: u8,
+    rotation: u8,
+    force: bool,
+) -> Option<()> {
+    let owner = replace(world, pos, block, team, rotation, force)?;
+    // A team can still have loadout items in an old checkpoint
+    // without any core. Network creation starts an empty module.
+    if force && crate::game::content::is_core(block) && team_core_snapshot(world, owner).is_empty()
+    {
+        crate::network::economy::inventory::items_for_owner_mut(world, owner).fill(0);
+    }
+    if block == 160 {
+        terrain::default_color(world, pos);
+    }
+    building_placement::after_creation(world, pos, &[]);
+    if super::super::power::is_power_node(block) {
+        super::super::power::sync_node_config_with_links(world, pos);
+    }
+    cores::register(world, owner, pos, block);
+    Some(())
+}
+
+/// A recovered building keeps its modules. Register its new footprint and
+/// proximity without running placement autolinks against the other ruins.
+pub(crate) fn restore_ruin(world: &DynamicWorld, mut tile: DynamicTile) -> bool {
+    let pos = tile.position;
+    if replace(world, pos, tile.block, 0, tile.rotation, false).is_none() {
+        return false;
+    }
+    building_placement::register(world, pos, &[]);
+    let Some(mut placed) = world.tiles.get_mut(&pos) else {
+        return false;
+    };
+    tile.generation = placed.generation;
+    tile.occupied = std::mem::take(&mut placed.occupied);
+    tile.team = 0;
+    tile.enabled = false;
+    tile.logic_control = None;
+    *placed = tile;
+    true
+}
+
+fn replace(
+    world: &DynamicWorld,
+    pos: i32,
+    block: i16,
+    team: u8,
+    rotation: u8,
+    force: bool,
+) -> Option<u8> {
     let current = effective_block(world, pos);
     let current_team = if block_stats(current).has_building {
         effective_building_team(world, pos)
     } else {
         0
     };
-    if current == block && current_team == team {
+    if !force && current == block && current_team == team {
         return None;
     }
     let stats = block_stats(block);
@@ -338,22 +536,8 @@ pub(crate) fn set_block(
     if block == 0 {
         return Some(Default::default());
     }
-    // Consuming the old center must not uncover its template proxies.
-    // Keep an explicit empty override for each cell outside the new block.
     for &p in &cells {
-        if let Some((_, empty)) = world.tiles.remove_if(&p, |_, t| t.block == 0) {
-            for old in empty.occupied {
-                if !cells.contains(&old) && base_block(world, old) != 0 {
-                    world.tiles.entry(old).or_insert_with(|| DynamicTile {
-                        position: old,
-                        occupied: vec![old],
-                        config: vec![0],
-                        health: f32::MAX,
-                        ..Default::default()
-                    });
-                }
-            }
-        }
+        consume_marker(world, p, &cells);
     }
     let generation = assign_new_building_generation(world, pos);
     for &p in &cells {
@@ -374,7 +558,5 @@ pub(crate) fn set_block(
             ..Default::default()
         },
     );
-    let changes = building_placement::after_placement(world, pos, &[]);
-    cores::register(world, team, pos, block);
-    Some(changes)
+    Some(team)
 }

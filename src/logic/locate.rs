@@ -30,7 +30,13 @@ impl UlocGroup {
             Self::Resupply => 8,
             Self::Drill => 9,
             Self::Shield => 10,
+            Self::LaunchPad => 11,
+            Self::CargoUnload => 12,
             Self::Unit => 13,
+            Self::FogRadius => 14,
+            Self::SteamVent => 15,
+            Self::BlockRepair => 16,
+            Self::Synced => 17,
             Self::All => return true,
         };
         content::block_stats(block).flags & (1 << bit) != 0
@@ -46,11 +52,9 @@ impl WorldView<'_> {
         r: f64,
     ) -> Option<bool> {
         let id = state.bound_unit?;
-        let (ux, uy, was_logic) = self
-            .world
-            .enemies
-            .get(&id)
-            .map(|u| (u.x, u.y, matches!(u.authority, UnitAuthority::Logic { .. })))?;
+        let (ux, uy, was_logic) = self.with_body(id, |u, _| {
+            (u.x, u.y, matches!(u.authority, UnitAuthority::Logic { .. }))
+        })?;
         if was_logic {
             self.refresh_logic_control(state);
         }
@@ -111,18 +115,20 @@ impl WorldView<'_> {
         }
         let in_range = state
             .bound_unit
-            .and_then(|id| self.world.enemies.get(&id))
-            .is_some_and(|unit| {
-                unit_stats(unit.unit_type).is_some_and(|stats| {
-                    within(
-                        unit.x,
-                        unit.y,
-                        wx,
-                        wy,
-                        stats.max_range.max(stats.build_range),
-                    )
+            .and_then(|id| {
+                self.with_body(id, |unit, _| {
+                    unit_stats(unit.unit_type).is_some_and(|stats| {
+                        within(
+                            unit.x,
+                            unit.y,
+                            wx,
+                            wy,
+                            stats.max_range.max(stats.build_range),
+                        )
+                    })
                 })
-            });
+            })
+            .unwrap_or(false);
         if !in_range {
             return none;
         }
@@ -174,11 +180,7 @@ impl WorldView<'_> {
         enemy: bool,
         ore: Option<i16>,
     ) -> Option<LocatedTarget> {
-        let (ux, uy, team, kind) = self
-            .world
-            .enemies
-            .get(&id)
-            .map(|u| (u.x, u.y, u.team, u.unit_type))?;
+        let (ux, uy, team, kind) = self.with_body(id, |u, _| (u.x, u.y, u.team, u.unit_type))?;
         let range = unit_stats(kind)?.max_range.max(220.0);
         let distance = |x: f32, y: f32| (ux - x) * (ux - x) + (uy - y) * (uy - y);
         let processor_team = self.processor_team();

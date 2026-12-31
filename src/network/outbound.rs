@@ -1,11 +1,15 @@
 //! Narrow outbound delivery port.
 //!
-//! Domain logic emits completed 158.1 frames through [`FrameEmit`]. It never
+//! Domain logic emits completed protocol frames through [`FrameEmit`]. It never
 //! holds a connection registry or talks to sockets. The registry-backed
 //! implementation lives here so `wire` does not depend on `listener`, and the
 //! tick/session coordinators bind the sink after domain mutation.
 
+#[cfg(test)]
+pub(crate) mod capture;
+
 use dashmap::DashMap;
+use std::borrow::Cow;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tracing::warn;
@@ -24,6 +28,13 @@ pub trait FrameEmit {
         self.broadcast(frame);
     }
     fn enqueue_to(&self, connection_id: i32, frame: Vec<u8>, critical: bool) -> bool;
+    /// One serialized call for a group of peers. A registered datagram
+    /// route can use the borrowed bytes directly.
+    fn send_to_group(&self, targets: &[i32], frame: &[u8]) {
+        for &id in targets {
+            self.enqueue_to(id, frame.to_vec(), false);
+        }
+    }
     fn for_each_connection(&self, visit: &mut dyn FnMut(i32));
     fn connection_ip(&self, connection_id: i32) -> String {
         let _ = connection_id;
@@ -53,8 +64,17 @@ impl FrameEmit for DashMap<i32, PendingConnection> {
     }
     fn enqueue_to(&self, connection_id: i32, frame: Vec<u8>, critical: bool) -> bool {
         self.get(&connection_id)
-            .map(|connection| enqueue_outbound(connection.value(), frame, critical))
+            .map(|connection| {
+                enqueue_outbound_routed(connection.value(), frame, critical, critical)
+            })
             .unwrap_or(false)
+    }
+    fn send_to_group(&self, targets: &[i32], frame: &[u8]) {
+        for id in targets {
+            if let Some(connection) = self.get(id) {
+                enqueue_outbound_routed(&connection, frame, false, false);
+            }
+        }
     }
     fn for_each_connection(&self, visit: &mut dyn FnMut(i32)) {
         for entry in self.iter() {
@@ -78,6 +98,9 @@ impl FrameEmit for Arc<DashMap<i32, PendingConnection>> {
     fn enqueue_to(&self, connection_id: i32, frame: Vec<u8>, critical: bool) -> bool {
         self.as_ref().enqueue_to(connection_id, frame, critical)
     }
+    fn send_to_group(&self, targets: &[i32], frame: &[u8]) {
+        self.as_ref().send_to_group(targets, frame);
+    }
     fn for_each_connection(&self, visit: &mut dyn FnMut(i32)) {
         self.as_ref().for_each_connection(visit);
     }
@@ -99,21 +122,28 @@ fn generated_tcp_body(frame: &[u8]) -> Option<&[u8]> {
     Some(&frame[2..])
 }
 
+/// The two length bytes belong to TCP only. Fall back to the original
+/// framed bytes on a missing route or a failed datagram.
+pub(crate) fn unreliable_body(frame: &[u8]) -> Option<&[u8]> {
+    generated_tcp_body(frame).filter(|body| packet_unreliable(body[0]))
+}
+
 /// Only registered ArcNet peers receive game traffic. A TCP-only sink
 /// has no registration phase. A failed UDP send falls back to TCP.
-pub(crate) fn enqueue_outbound_routed(
+fn enqueue_outbound_routed<'a>(
     connection: &PendingConnection,
-    frame: Vec<u8>,
+    frame: impl Into<Cow<'a, [u8]>>,
     critical: bool,
     force_tcp: bool,
 ) -> bool {
+    let frame = frame.into();
     if let Some(socket) = &connection.udp_socket {
         let Some(endpoint) = *connection.udp_endpoint.read() else {
             return false;
         };
         if !force_tcp {
-            if let Some(body) = generated_tcp_body(&frame) {
-                if packet_unreliable(body[0]) && socket.send_to(body, endpoint).is_ok() {
+            if let Some(body) = unreliable_body(&frame) {
+                if socket.send_to(body, endpoint).is_ok() {
                     return true;
                 }
             }
@@ -122,12 +152,16 @@ pub(crate) fn enqueue_outbound_routed(
     queue_tcp(connection, frame, critical)
 }
 
-pub(crate) fn queue_tcp(connection: &PendingConnection, frame: Vec<u8>, critical: bool) -> bool {
+pub(crate) fn queue_tcp<'a>(
+    connection: &PendingConnection,
+    frame: impl Into<Cow<'a, [u8]>>,
+    critical: bool,
+) -> bool {
     match connection.outbound.try_reserve() {
         Ok(slot) => {
             // Account for the frame before the writer can receive it.
             connection.outbound_queued.fetch_add(1, Ordering::Relaxed);
-            slot.send(frame);
+            slot.send(frame.into().into_owned());
             true
         }
         Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
@@ -148,7 +182,7 @@ pub(crate) fn queue_tcp(connection: &PendingConnection, frame: Vec<u8>, critical
 
 pub(crate) fn broadcast(connections: &DashMap<i32, PendingConnection>, frame: Vec<u8>) {
     for connection in connections.iter() {
-        enqueue_outbound_routed(connection.value(), frame.clone(), false, false);
+        enqueue_outbound_routed(connection.value(), frame.as_slice(), false, false);
     }
 }
 
@@ -159,17 +193,36 @@ pub(crate) fn enqueue_broadcast_critical(
     frame: Vec<u8>,
 ) {
     for connection in connections.iter() {
-        enqueue_outbound_routed(connection.value(), frame.clone(), true, true);
+        enqueue_outbound_routed(connection.value(), frame.as_slice(), true, true);
     }
 }
 
-pub(crate) fn broadcast_except(
+/// The generated forwarder excludes the calling connection only when
+/// the client already performed the action locally. Player entity IDs
+/// occupy a different namespace and can collide with another socket ID.
+pub(crate) fn forward_call(
     connections: &DashMap<i32, PendingConnection>,
-    excluded: i32,
+    sender: i32,
     frame: Vec<u8>,
 ) {
-    for entry in connections.iter().filter(|entry| *entry.key() != excluded) {
-        enqueue_outbound_routed(entry.value(), frame.clone(), false, false);
+    use crate::network::protocol::{
+        DELETE_PLANS_PACKET_ID, SET_PLAYER_TEAM_EDITOR_PACKET_ID, TILE_CONFIG_PACKET_ID,
+        UNIT_CONTROL_PACKET_ID,
+    };
+    let Some(&kind) = generated_tcp_body(&frame).and_then(|body| body.first()) else {
+        return;
+    };
+    let omit_sender = matches!(
+        kind,
+        DELETE_PLANS_PACKET_ID
+            | SET_PLAYER_TEAM_EDITOR_PACKET_ID
+            | TILE_CONFIG_PACKET_ID
+            | UNIT_CONTROL_PACKET_ID
+    );
+    for entry in connections.iter() {
+        if !omit_sender || *entry.key() != sender {
+            enqueue_outbound_routed(entry.value(), frame.as_slice(), false, false);
+        }
     }
 }
 

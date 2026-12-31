@@ -8,7 +8,6 @@ use crate::network::{
         unit_hit_size, world_to_tile,
     },
     units::mining::heal_building_for_team,
-    wire::encode::encode_build_health_update_frame,
     world::ProjectileHit,
 };
 
@@ -158,7 +157,6 @@ fn snap(
 
 fn building(
     world: &DynamicWorld,
-    out: &dyn FrameEmit,
     u: &EnemyUnit,
     w: &MountStats,
     m: &mut Mount,
@@ -191,11 +189,7 @@ fn building(
         ProjectileHit::Core(team, pos) => heal_core_at(world, team, pos, amount),
         _ => heal_building_for_team(world, s.pos, s.team, 0.0, amount),
     };
-    let Some(health) = health else { return false };
-    if let Ok(frame) = encode_build_health_update_frame(&[(s.pos, health)]) {
-        out.broadcast(frame);
-    }
-    true
+    health.is_some()
 }
 
 fn ramp(m: &mut Mount, active: bool, delta: f32) {
@@ -205,15 +199,28 @@ fn ramp(m: &mut Mount, active: bool, delta: f32) {
 
 pub(crate) fn update(
     world: &DynamicWorld,
-    out: &dyn FrameEmit,
     u: &EnemyUnit,
     input: Option<Command>,
     delta: f32,
 ) -> bool {
+    advance(world, u, delta, input.map_or(Beam::Auto, Beam::Pilot))
+}
+
+enum Beam {
+    Auto,
+    Pilot(Command),
+    Latched,
+}
+
+pub(super) fn descending(world: &DynamicWorld, u: &EnemyUnit, delta: f32) {
+    advance(world, u, delta, Beam::Latched);
+}
+
+fn advance(world: &DynamicWorld, u: &EnemyUnit, delta: f32, input: Beam) -> bool {
     let stats = weapon_mounts(u.unit_type);
     let mut beams = stats
         .iter()
-        .filter(|w| w.repair_beam && w.controllable == input.is_some())
+        .filter(|w| w.repair_beam && w.controllable != matches!(input, Beam::Auto))
         .peekable();
     if beams.peek().is_none() {
         return false;
@@ -228,7 +235,11 @@ pub(crate) fn update(
     let delta = delta.max(0.0);
     for w in beams {
         let i = usize::from(w.index);
-        let cmd = input.unwrap_or_else(|| lock(world, u, w, &mut state.mounts[i], delta));
+        let cmd = match input {
+            Beam::Auto => lock(world, u, w, &mut state.mounts[i], delta),
+            Beam::Pilot(cmd) => cmd,
+            Beam::Latched => state.mounts[i].command,
+        };
         trigger(
             world,
             &mut state.mounts,
@@ -245,7 +256,7 @@ pub(crate) fn update(
                 changed |= heal_unit(world, id, w.repair_speed * m.repair_strength * delta);
             }
         } else if w.target_buildings && !w.auto_target {
-            changed |= building(world, out, u, w, m, delta);
+            changed |= building(world, u, w, m, delta);
         }
     }
     states.insert(u.id, state);

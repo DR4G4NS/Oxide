@@ -27,12 +27,19 @@ public final class CheckSeparators {
         return (SeparatorBuild)tile.build;
     }
     static void test(DataInputStream in)throws Exception{
+        boolean campaign=in.readBoolean();
+        var sector=Planets.serpulo.sectors.get(170);
+        sector.info=new mindustry.game.SectorInfo();
+        Vars.state.rules.sector=campaign?sector:null;
+        var deltas=mindustry.game.SectorInfo.class.getDeclaredField("productionDeltas");
+        deltas.setAccessible(true);
         var block=(Separator)Vars.content.block(in.readShort());
         int pos=in.readInt();
         var b=place(block,pos);
         int seed=in.readInt();
         if(seed!=b.seed)throw new AssertionError("initial seed "+block+" at "+pos+" Rust="+seed+" JAR="+b.seed);
         if(in.readBoolean())b.seed=Integer.MAX_VALUE-1;
+        var production = new TraceProduction();
         failed=false;
         for(int t=1;t<=1080;t++){
             label=block+" case="+cases+" tick="+t;
@@ -61,6 +68,13 @@ public final class CheckSeparators {
             int before=b.seed;
             b.update();
             if(before!=b.seed)drops++;
+            if(campaign){
+                int[] made=(int[])deltas.get(sector.info);
+                for(int i=0;i<22;i++){
+                    int actual=made==null?0:made[i],rust=in.readInt();
+                    if(actual!=rust)difference("item "+i+" production Rust="+rust+" JAR="+actual);
+                }
+            }
             for(var sensor:new LAccess[]{LAccess.efficiency,LAccess.totalLiquids,LAccess.progress}){
                 float expected=in.readFloat(),actual=(float)b.sense(sensor);
                 if(expected!=actual)difference("logic "+sensor+" Rust="+expected+" JAR="+actual);
@@ -81,6 +95,7 @@ public final class CheckSeparators {
                 if(body.available()!=0)throw new AssertionError(label+" trailing data");
                 snapshots++;
             }
+            production.compare(in, label);
             ticks++;
         }
         Vars.world.tile(pos).setAir();
@@ -93,6 +108,7 @@ public final class CheckSeparators {
             while(in.available()>0)test(in);
         }
         if(errors!=0)throw new AssertionError("separator mismatches in "+errors+" cases");
+        TraceProduction.report();
         System.out.printf("OK separation build=%s cases=%d ticks=%d snapshots=%d reloads=%d drops=%d%n",Version.buildString(),cases,ticks,snapshots,reloads,drops);
     }
 }

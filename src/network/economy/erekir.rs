@@ -61,41 +61,15 @@ pub(crate) fn deliver_item_to(world: &DynamicWorld, target: i32, item: i16, sour
     accept_logistics_item_from(world, target, item, Some(source), 0)
 }
 
+#[cfg(test)]
 pub(crate) fn simulate_erekir_ducts(
     world: &DynamicWorld,
     delta_ticks: f32,
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
-    use crate::network::buildings::{duct, stack};
-    let mut order: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|t| is_erekir_duct_block(t.block) || stack::is_stack(t.block))
-        .map(|t| (t.generation, *t.key()))
-        .collect();
-    order.sort_unstable();
-    let mut changed = false;
-    for (_, key) in order {
-        let Some(current) = world.tiles.get(&key).map(|t| t.clone()) else {
-            continue;
-        };
-        if stack::is_stack(current.block) {
-            changed |= stack::advance(
-                world,
-                &current,
-                delta_ticks,
-                power.get(&key).copied().unwrap_or(1.),
-            );
-        } else if is_erekir_duct_block(current.block) {
-            changed |= duct::advance(
-                world,
-                &current,
-                delta_ticks,
-                power.get(&key).copied().unwrap_or(0.),
-            );
-        }
-    }
-    changed
+    super::active::isolated(world, delta_ticks, power, |b| {
+        is_erekir_duct_block(b) || crate::network::buildings::stack::is_stack(b)
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -181,18 +155,22 @@ pub(crate) fn beam_drill_facing(
     facing
 }
 
+#[cfg(test)]
 pub(crate) fn simulate_erekir_drills(
     world: &DynamicWorld,
     delta_ticks: f32,
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
-    super::drilling::run(world, delta_ticks, power, false)
+    super::active::isolated(world, delta_ticks, power, |b| {
+        super::drilling::handles(b) && !super::drilling::floor(b)
+    })
 }
 
 pub(crate) fn is_erekir_turret_block(block: i16) -> bool {
     matches!(block, 367..=376)
 }
 
+#[cfg(test)]
 pub(crate) use super::assembly::simulate_erekir_assemblers;
 
 pub(super) fn assembler_cost_multiplier(world: &DynamicWorld, team: u8) -> f32 {
@@ -278,6 +256,7 @@ pub(crate) fn assembler_module_accepts_payload(
         })
 }
 
+#[cfg(test)]
 pub(super) fn simulate_assembler_module_payloads(
     world: &DynamicWorld,
     delta_ticks: f32,
@@ -286,54 +265,81 @@ pub(super) fn simulate_assembler_module_payloads(
     let modules: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|tile| tile.block == 396 && tile.payload.is_some())
         .map(|tile| tile.clone())
         .collect();
     let mut changed = false;
     for module in modules {
-        let arrived = world
-            .tiles
-            .get_mut(&module.position)
-            .is_some_and(|mut tile| {
-                super::factories::apply_move_in(
-                    &mut tile,
-                    delta_ticks.max(0.0) * module.modifiers.time_scale,
-                )
-            });
-        changed = true;
-        if !arrived || !module.enabled || power.get(&module.position).copied().unwrap_or(0.0) <= 0.0
-        {
-            continue;
-        }
-        let Some(assembler) = assembler_for_module(world, &module) else {
-            continue;
-        };
-        let Some(payload) = module.payload.as_deref() else {
-            continue;
-        };
-        if super::assembly::Cycle::occupied(&assembler)
-            || !assembler_accepts_payload_from(world, &assembler, payload, true)
-        {
-            continue;
-        }
-        let Some(payload) = world
-            .tiles
-            .get_mut(&module.position)
-            .and_then(|mut tile| tile.payload.take())
-        else {
-            continue;
-        };
-        let content = match payload.as_ref() {
-            CarriedPayload::Unit(unit) => unit.unit_type,
-            CarriedPayload::Build(build) => build.tile.block,
-        };
-        if let Some(mut tile) = world.tiles.get_mut(&assembler.position) {
-            inventory_add(&mut tile.payload_inventory, content, 1);
-        } else if let Some(mut tile) = world.tiles.get_mut(&module.position) {
-            tile.payload = Some(payload);
-        }
+        let energy = power.get(&module.position).copied().unwrap_or(0.);
+        changed |= update_assembler_module(world, module, delta_ticks, energy);
     }
     changed
+}
+
+pub(crate) fn update_assembler_module(
+    world: &DynamicWorld,
+    module: DynamicTile,
+    delta_ticks: f32,
+    energy: f32,
+) -> bool {
+    if module.payload.is_none() {
+        return false;
+    }
+    let arrived = world
+        .tiles
+        .get_mut(&module.position)
+        .filter(|t| t.identity() == module.identity())
+        .is_some_and(|mut tile| {
+            super::factories::apply_move_in(
+                &mut tile,
+                delta_ticks.max(0.0) * module.modifiers.time_scale,
+            )
+        });
+    if !arrived || !module.enabled || energy <= 0.0 {
+        return true;
+    }
+    let Some(assembler) = assembler_for_module(world, &module) else {
+        return true;
+    };
+    let Some(payload) = module.payload.as_deref() else {
+        return true;
+    };
+    if super::assembly::Cycle::occupied(&assembler)
+        || !assembler_accepts_payload_from(world, &assembler, payload, true)
+    {
+        return true;
+    }
+    let Some(payload) = world
+        .tiles
+        .get_mut(&module.position)
+        .filter(|t| t.identity() == module.identity())
+        .and_then(|mut tile| tile.payload.take())
+    else {
+        return true;
+    };
+    let content = match payload.as_ref() {
+        CarriedPayload::Unit(unit) => unit.unit_type,
+        CarriedPayload::Build(build) => build.tile.block,
+    };
+    let deposited = world
+        .tiles
+        .get_mut(&assembler.position)
+        .filter(|t| t.identity() == assembler.identity() && t.team == module.team)
+        .is_some_and(|mut tile| {
+            inventory_add(&mut tile.payload_inventory, content, 1);
+            true
+        });
+    if deposited {
+        super::assembly::deposited(world);
+    } else if let Some(mut tile) = world
+        .tiles
+        .get_mut(&module.position)
+        .filter(|t| t.identity() == module.identity() && t.payload.is_none())
+    {
+        tile.payload = Some(payload);
+    }
+    true
 }
 
 /// UnitAssembler.checkSolid (160.5): ground outputs check solid tiles over
@@ -374,7 +380,7 @@ pub(super) fn output_occupied(world: &DynamicWorld, assembler: &DynamicTile, tie
                 }
                 let position = (x << 16) | (y as u16 as i32);
                 let solid = if let Some(tile) = dynamic_at(world, position) {
-                    crate::game::content::building_check_solid(tile.block, tile.door_open)
+                    tile.check_solid()
                 } else {
                     let block = crate::network::combat::enemy::base_building_at(world, position)
                         .map(|tile| tile.block)
@@ -388,7 +394,7 @@ pub(super) fn output_occupied(world: &DynamicWorld, assembler: &DynamicTile, tie
         }
     }
     world.enemies.iter().any(|unit| {
-        if unit.health <= 0.0 || unit_spawned_by_core(unit.unit_type) {
+        if unit.health <= 0.0 || unit.spawned_by_core {
             return false;
         }
         let other = crate::game::content::unit_movement(unit.unit_type);
@@ -515,10 +521,11 @@ pub(crate) fn assembler_tier(world: &DynamicWorld, assembler: &DynamicTile) -> u
 }
 
 /// The silicon arc furnace and electrolyzer do not need a heat input.
+#[cfg(test)]
 pub(crate) fn simulate_erekir_crafters(
     w: &DynamicWorld,
     dt: f32,
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
-    super::crafting::run(w, dt, power, |block| matches!(block, 199 | 200))
+    super::active::isolated(w, dt, power, |block| matches!(block, 199 | 200))
 }

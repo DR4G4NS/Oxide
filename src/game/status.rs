@@ -75,14 +75,39 @@ impl Default for DynamicStatus {
     }
 }
 
+/// JSON has no infinity token. Older checkpoints already contain null
+/// for permanent effects on several official sector maps. Only duration
+/// fields use that representation. A missing field still takes its default.
+pub(crate) mod duration {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub(crate) fn serialize<S: Serializer>(time: &f32, s: S) -> Result<S::Ok, S::Error> {
+        if *time == f32::INFINITY {
+            s.serialize_none()
+        } else if time.is_finite() {
+            s.serialize_f32(*time)
+        } else {
+            Err(serde::ser::Error::custom("invalid status duration"))
+        }
+    }
+
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<f32, D::Error> {
+        Ok(Option::<f32>::deserialize(d)?.unwrap_or(f32::INFINITY))
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(transparent)]
+struct Remaining(#[serde(with = "duration")] f32);
+
 impl Serialize for ActiveStatus {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         if self.damage_time == 0.0 && self.dynamic.is_none() {
-            return (self.effect, self.time).serialize(serializer);
+            return (self.effect, Remaining(self.time)).serialize(serializer);
         }
         let mut state = serializer.serialize_struct("ActiveStatus", 4)?;
         state.serialize_field("effect", &self.effect)?;
-        state.serialize_field("time", &self.time)?;
+        state.serialize_field("time", &Remaining(self.time))?;
         state.serialize_field("damage_time", &self.damage_time)?;
         state.serialize_field("dynamic", &self.dynamic)?;
         state.end()
@@ -103,7 +128,7 @@ impl<'de> Deserialize<'de> for ActiveStatus {
                 let effect = seq
                     .next_element()?
                     .ok_or_else(|| de::Error::invalid_length(0, &self))?;
-                let time = seq
+                let Remaining(time) = seq
                     .next_element()?
                     .ok_or_else(|| de::Error::invalid_length(1, &self))?;
                 let _ = seq.next_element::<de::IgnoredAny>()?;
@@ -121,7 +146,7 @@ impl<'de> Deserialize<'de> for ActiveStatus {
                 while let Some(key) = map.next_key::<String>()? {
                     match key.as_str() {
                         "effect" => effect = Some(map.next_value()?),
-                        "time" => time = Some(map.next_value()?),
+                        "time" => time = Some(map.next_value::<Remaining>()?.0),
                         "damage_time" => damage_time = map.next_value()?,
                         "dynamic" => dynamic = map.next_value()?,
                         _ => {
@@ -711,6 +736,28 @@ mod tests {
             serde_json::from_str(r#"{"effect":19,"time":30.0,"damage_time":4.0}"#).unwrap();
         assert_eq!(full.effect, 19);
         assert_eq!(full.damage_time, 4.0);
+    }
+
+    #[test]
+    fn infinite_status_durations_preserve_legacy_pairs_and_interval_timers() {
+        for timer in [0., 2.25] {
+            let mut entry = ActiveStatus::simple(STATUS_OVERDRIVE, f32::INFINITY);
+            entry.damage_time = timer;
+            let text = serde_json::to_string(&entry).unwrap();
+            assert!(text.contains("null"));
+            assert_eq!(serde_json::from_str::<ActiveStatus>(&text).unwrap(), entry);
+        }
+        assert_eq!(
+            serde_json::from_str::<ActiveStatus>("[14,null]")
+                .unwrap()
+                .time,
+            f32::INFINITY
+        );
+        assert!(serde_json::from_str::<ActiveStatus>("[14]").is_err());
+        assert!(serde_json::from_str::<ActiveStatus>(r#"{"time":1}"#).is_err());
+        for bad in [f32::NAN, f32::NEG_INFINITY] {
+            assert!(serde_json::to_string(&ActiveStatus::simple(5, bad)).is_err());
+        }
     }
 
     #[test]

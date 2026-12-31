@@ -5,7 +5,7 @@ import re
 import sys
 from contextlib import ExitStack
 
-from client_smoke import ROOT, prepare_clients, running, wait_ready, write_dagger_world
+from client_smoke import ROOT, prepare_clients, running, simulation_profile, wait_ready, write_dagger_world
 
 
 def main():
@@ -24,7 +24,7 @@ def main():
         with running(command, server_log, console=True) as server, ExitStack() as stack:
             wait_ready(server, server_log, "Headless Console Ready")
             players = []
-            leaver = "previous" if args.simulation_version else "target"
+            leaver = simulation_profile(clients, args.simulation_version)
             link = ROOT / "tools/smoke/smoke_link.py"
             for side, (java, log, build) in clients.items():
                 cmd = [sys.executable, link, str(args.port), *java, "contest-" + side, trial, leaver]

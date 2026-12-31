@@ -39,6 +39,7 @@ public final class CheckPlayerHistory {
         Vars.headless = true;
         Core.settings = new Settings();
         Version.init();
+        mindustry.gen.Groups.init();
         var admin = new Administration();
         var path = Path.of(args[0], "players-" + Version.buildString() + ".bin");
         int joins, kicks, queries, profiles, names = 0, bytes = 0;
@@ -81,7 +82,34 @@ public final class CheckPlayerHistory {
                 equal("info " + query, read(in), ids(admin.findByName(query)));
                 equal("search " + query, read(in), ids(admin.searchNames(query)));
             }
-            if (in.read() != -1) throw new AssertionError("bytes after last query");
+            int actions = in.readInt();
+            equal("ban operations", actions, 8);
+            for (int step = 0; step < actions; step++) {
+                int action = in.readUnsignedByte();
+                String key = in.readUTF();
+                switch (action) {
+                    case 0 -> admin.banPlayerIP(key);
+                    case 1 -> admin.unbanPlayerID(key);
+                    case 2 -> admin.banPlayerID(key);
+                    case 3 -> admin.unbanPlayerIP(key);
+                    default -> throw new AssertionError(action);
+                }
+                List<String> ids = new ArrayList<>();
+                for (var record : admin.getBanned()) ids.add(record.id);
+                Collections.sort(ids);
+                var addresses = new ArrayList<String>();
+                for (var address : admin.getBannedIPs()) addresses.add(address);
+                Collections.sort(addresses);
+                equal("banned IDs " + step, read(in), ids);
+                equal("banned addresses " + step, read(in), addresses);
+                for (String address : List.of("192.0.2.18", "198.51.100.2", "203.0.113.1", "2001:db8::1")) {
+                    equal(address + " step " + step, in.readBoolean(), admin.isIPBanned(address));
+                }
+            }
+            for (int i = 0; i < 12; i++) {
+                equal("distinct IDs " + i, in.readBoolean(), admin.checkUuidChanges("198.51.100.23", "peer-" + i));
+            }
+            if (in.read() != -1) throw new AssertionError("bytes after admission trace");
         }
         System.out.println("OK player history build=" + Version.buildString()
             + " joins=" + joins + " kicks=" + kicks + " profiles=" + profiles

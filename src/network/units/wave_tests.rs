@@ -6,7 +6,7 @@ use crate::{
         unit_types::{unit_stats, WaveAI, UNIT_COUNT},
     },
     network::{
-        buildings::construction::block_footprint,
+        buildings::{construction::block_footprint, data::BuildingData},
         codec::Writes,
         combat::{aim::command::wave, mounts},
         outbound::NOOP,
@@ -62,11 +62,34 @@ fn target_key(hit: Option<ProjectileHit>) -> i32 {
 #[test]
 fn wave_controllers_track_chassis_mounts_flag_priorities_and_escorts() {
     for version in [SimulationVersion::Current, SimulationVersion::Previous] {
-        compare(version);
+        compare(version, Routes::Regular);
     }
 }
 
-fn compare(version: SimulationVersion) {
+#[test]
+fn strategic_wave_targets_drive_actual_routes_and_mount_locks() {
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        compare(version, Routes::Strategic);
+    }
+}
+
+#[test]
+fn saved_wave_builders_keep_command_ai_while_delegating_movement_and_targeting() {
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        compare(version, Routes::Workers);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Routes {
+    Regular,
+    Strategic,
+    Workers,
+}
+
+fn compare(version: SimulationVersion, group: Routes) {
+    let strategic = group == Routes::Strategic;
+    let workers = group == Routes::Workers;
     let mut data = Vec::new();
     let (mut routes, mut ticks, mut shots, mut triggers) = (0, 0, 0, 0);
     for kind in 0..UNIT_COUNT as i16 {
@@ -85,10 +108,31 @@ fn compare(version: SimulationVersion) {
             .collect();
         // Compare both a fully repacked map and the normal incremental
         // TileChange events when a tank destroys a wall under its tracks.
-        let modes = if (38..=42).contains(&kind) { 6 } else { 5 };
-        for scenario in 0..modes {
+        let modes = if workers {
+            16..18
+        } else if strategic {
+            if !matches!(kind, 0 | 10 | 11 | 15 | 25 | 38 | 43 | 45 | 49 | 52 | 54) {
+                continue;
+            }
+            6..16
+        } else if (38..=42).contains(&kind) {
+            0..6
+        } else {
+            0..5
+        };
+        for scenario in modes {
             let live = scenario == 5;
-            let mode = if live { 1 } else { scenario };
+            let command = if workers { (scenario - 14) as u8 } else { 0 };
+            if workers && !crate::game::unit_types::unit_type_allows_command(kind, command) {
+                continue;
+            }
+            let mode = if workers {
+                0
+            } else if live {
+                1
+            } else {
+                scenario
+            };
             if matches!(mode, 2 | 3)
                 && !matches!(
                     s.wave_ai,
@@ -111,9 +155,29 @@ fn compare(version: SimulationVersion) {
             world.overlays = vec![0; 72 * 72];
             world.core_position = (58 << 16) | 36;
             world.wave_rules.write().waves_enabled = true;
-            world.wave_rules.write().random_wave_ai = mode == 3;
-            world.game_state.wave.store(17, Ordering::Relaxed);
+            world.wave_rules.write().random_wave_ai = mode == 3 || (6..14).contains(&mode);
+            world.wave_rules.write().core_capture = mode == 15;
+            world.game_state.wave.store(
+                if strategic { mode as u32 - 5 } else { 17 },
+                Ordering::Relaxed,
+            );
             let mut buildings = vec![(58, 36, 339, 1)];
+            if (6..14).contains(&mode) {
+                // Lead different movement classes away from the core.
+                buildings.extend([
+                    (39, 10, 308, 1),
+                    (32, 58, 345, 1),
+                    (41, 56, 182, 1),
+                    (55, 16, 315, 1),
+                    (31, 52, 426, 1),
+                    (45, 61, 325, 1),
+                    (46, 15, 384, 1),
+                    (44, 56, 345, 1),
+                    (25, 27, 345, 2),
+                ]);
+            } else if mode >= 14 {
+                buildings.push((32, 13, 339, 0));
+            }
             if mode == 1 {
                 buildings.extend((21..=36).map(|y| (32, y, 216, 1)));
                 buildings.push((25, 36, 217, 1));
@@ -137,11 +201,25 @@ fn compare(version: SimulationVersion) {
                 .rand
                 .set_seed(9000 + i64::from(kind));
             let id = spawn_unit_world(&world, kind, 2, 96., 207., 137.).unwrap();
+            let crawler = matches!(kind, 56 | 57);
+            let pools = [(11 << 16) | 30, (16 << 16) | 35, (21 << 16) | 37];
+            if crawler {
+                *world.game_state.wave_time.write() = 9999.;
+                world.enemies.get_mut(&id).unwrap().health = 10.;
+                for pos in pools {
+                    assert!(world.puddles.deposit(pos, 4, 19.25));
+                }
+            }
             let mut state = Armament::new(kind);
             // Isolate controller requests from weapon damage and knockback.
             // The independent live-volley fixture checks launches and hits.
             for m in &mut state.mounts {
                 m.reload = 1_000_000.;
+            }
+            if kind == 34 {
+                for plasma in &mut world.enemies.get_mut(&id).unwrap().navanax_lasers {
+                    plasma.reload = 1_000_000.;
+                }
             }
             world.game_state.extras.weapons.insert(id, state);
             let mobile = matches!(mode, 1 | 2 | 4);
@@ -167,9 +245,32 @@ fn compare(version: SimulationVersion) {
             for (x, y, block, team) in buildings {
                 let pos = (x << 16) | y;
                 place(&world, pos, block, team);
+                // CheckWaveAI initializes building efficiency to one
+                // before advancing the controller in an otherwise static map.
+                if block == 426 {
+                    world.tiles.get_mut(&pos).unwrap().building_data =
+                        Some(Box::new(BuildingData::LaunchEfficiency(1.)));
+                }
+                if strategic && matches!(block, 325 | 345 | 384 | 426) {
+                    world.tiles.get_mut(&pos).unwrap().enabled = false;
+                }
                 data.write_i(pos).unwrap();
                 data.write_s(block).unwrap();
                 data.write_b(team).unwrap();
+            }
+            if workers {
+                let mut body = world.enemies.get(&id).unwrap().clone();
+                assert_eq!(body.authority, UnitAuthority::DefaultAi);
+                body.authority = UnitAuthority::Command;
+                body.stored_order = Some(Box::new(fresh_command_order(id, command)));
+                let mut bytes = Vec::new();
+                write_unit_controller_sync(&mut bytes, Some(&world), &body).unwrap();
+                data.write_s(bytes.len() as i16).unwrap();
+                data.extend_from_slice(&bytes);
+                let saved = read_unit_controller(&mut std::io::Cursor::new(bytes), id).unwrap();
+                assert_eq!(saved.tag, 9);
+                apply_controller_snapshot(&world, id, saved);
+                finalize_controller_after_load(&world, id);
             }
             data.write_i(selected.len() as i32).unwrap();
             for w in &selected {
@@ -184,7 +285,9 @@ fn compare(version: SimulationVersion) {
                 .set_seed(4810);
             let mut frames = Vec::new();
             let mut duration = 0;
-            for tick in 1..=480 {
+            crate::network::buildings::construction::index_world(&mut world);
+            let steps = if strategic { 159 } else { 480 };
+            for tick in 1..=steps {
                 *world.game_state.simulation_time.write() = 1000. + tick as f32;
                 world
                     .game_state
@@ -209,9 +312,26 @@ fn compare(version: SimulationVersion) {
                     let mut unit = world.enemies.get_mut(&id).unwrap();
                     tick_unit_statuses_with_floor(&mut unit, &world, 1.);
                 }
-                let u = world.enemies.get(&id).unwrap().clone();
-                let mut lanes = wave::Lanes::new(&world);
-                let detonate = wave::drive(&world, &NOOP, &mut lanes, u, 1.);
+                let detonate = if workers {
+                    crate::network::simulation::simulate_allied_units(&world, &NOOP, 1.);
+                    assert_eq!(
+                        world.enemies.get(&id).unwrap().authority,
+                        UnitAuthority::Command
+                    );
+                    assert_eq!(world.unit_orders.get(&id).unwrap().command, command);
+                    false
+                } else if crawler {
+                    // Include the normal support and motion passes. A pool
+                    // becomes visible on the tick the chassis crosses a tile.
+                    assert!(
+                        crate::network::simulation::simulate_waves_and_enemies(&world, &NOOP, 1.).0
+                    );
+                    false
+                } else {
+                    let u = world.enemies.get(&id).unwrap().clone();
+                    let mut lanes = wave::Lanes::new(&world);
+                    wave::drive(&world, &NOOP, &mut lanes, u, 1.)
+                };
                 if mode == 1 && !live {
                     // The full map probe initializes a fresh Pathfinder
                     // after a wall falls. Match the map-load invalidation.
@@ -224,7 +344,14 @@ fn compare(version: SimulationVersion) {
                 if pulse {
                     crate::network::combat::enemy::apply_enemy_support_abilities(&world, &NOOP, 1.);
                 }
-                let u = world.enemies.get(&id).unwrap();
+                focus::finish(&world, id, kind);
+                let u = world.enemies.get(&id).unwrap().clone();
+                let point = crate::network::combat::aim::focus(&world, id, None);
+                let firing = crate::network::wire::visibility::firing(&world, &u, None);
+                focus::check_sensors(&world, id, firing, point);
+                frames.write_bool(firing).unwrap();
+                frames.write_f(point.0).unwrap();
+                frames.write_f(point.1).unwrap();
                 for v in [
                     u.x,
                     u.y,
@@ -236,6 +363,7 @@ fn compare(version: SimulationVersion) {
                     assert!(v.is_finite());
                     frames.write_f(v).unwrap();
                 }
+                focus::write_pose(&mut frames, &world, &u, tick);
                 let state = world.game_state.extras.weapons.get(&id).unwrap();
                 frames
                     .write_i(target_key(state.tracking.main.map(|t| t.hit)))
@@ -250,6 +378,25 @@ fn compare(version: SimulationVersion) {
                     frames.write_f(m.command.aim.0).unwrap();
                     frames.write_f(m.command.aim.1).unwrap();
                     shots += i32::from(m.command.shoot);
+                }
+                if crawler {
+                    let first_contact = if kind == 56 { 22 } else { 9 };
+                    if tick <= first_contact {
+                        let expected = if tick == first_contact { 14.25 } else { 19.25 };
+                        assert_eq!(
+                            world.puddles.puddles.get(&pools[0]).unwrap().amount,
+                            expected
+                        );
+                    }
+                    frames.write_f(u.health).unwrap();
+                    for pos in pools {
+                        frames
+                            .write_f(world.puddles.puddles.get(&pos).unwrap().amount)
+                            .unwrap();
+                    }
+                    frames
+                        .write_f(world.game_state.extras.destruction.lock().rand.next_float())
+                        .unwrap();
                 }
                 duration += 1;
                 if detonate {
@@ -267,10 +414,19 @@ fn compare(version: SimulationVersion) {
         "wave controllers {} routes={routes} ticks={ticks} shots={shots} triggers={triggers}",
         version.name()
     );
-    assert_eq!((routes, ticks, shots, triggers), (162, 77_347, 103_277, 2));
+    let group = if workers {
+        assert_eq!((routes, ticks, shots, triggers), (22, 10_560, 9_064, 0));
+        "wave-workers"
+    } else if strategic {
+        assert_eq!((routes, ticks, shots, triggers), (110, 17_490, 13_600, 0));
+        "wave-diversions"
+    } else {
+        assert_eq!((routes, ticks, shots, triggers), (162, 77_347, 103_277, 2));
+        "wave-ai"
+    };
     if let Some(dir) = std::env::var_os("OXIDE_WAVE_FIXTURES") {
         std::fs::write(
-            std::path::Path::new(&dir).join(format!("wave-ai-{}.bin", version.name())),
+            std::path::Path::new(&dir).join(format!("{group}-{}.bin", version.name())),
             data,
         )
         .unwrap();
@@ -349,10 +505,9 @@ fn live(version: SimulationVersion) {
             advance_destruction(&world, &NOOP, 1.);
             mounts::advance_scheduled(&world, &NOOP, 1.);
             collision::sample_motion(&world, 1.);
-            {
-                let mut unit = world.enemies.get_mut(&id).unwrap();
-                tick_unit_statuses_with_floor(&mut unit, &world, 1.);
-            }
+            // Prepare timed abilities as the live server does. Pulsar's
+            // shield consumes a pitch draw before its simultaneous volley.
+            crate::network::simulation::simulate_enemy_statuses(&world, &NOOP, 1.);
             assert!(simulate_waves_and_enemies(&world, &NOOP, 1.).0);
             // First stage of simulate_projectiles, before any travel.
             mounts::plasma::update(&world, &NOOP, 1.);
@@ -484,3 +639,9 @@ fn wave_controller_replacement_discards_escort_but_keeps_gun_state() {
     assert!(state.tracking.main.is_none());
     assert_eq!(state.mounts[0].reload, 21.);
 }
+
+pub(super) mod focus;
+mod formation;
+mod lift;
+mod miners;
+mod naval;

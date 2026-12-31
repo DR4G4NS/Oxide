@@ -33,7 +33,12 @@ const PROPERTIES: [&str; 19] = [
     "copper",
 ];
 
-fn execute(world: &DynamicWorld, code: &str, privileged: bool, owner: LObject) -> ExecutorState {
+pub(super) fn execute(
+    world: &DynamicWorld,
+    code: &str,
+    privileged: bool,
+    owner: LObject,
+) -> ExecutorState {
     let (program, diagnostics) = compile_report(code);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let program = program.unwrap();

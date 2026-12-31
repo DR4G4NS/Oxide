@@ -2,10 +2,10 @@
 //! cell keeps its numeric array for old JSON saves. An entry in the sparse
 //! map overrides the number at the same address, including an explicit null.
 
-use crate::logic::{LObject, LVar, SensorValue};
+use crate::logic::{LAccess, LObject, LVar, SensorValue};
 use crate::network::{
     codec::{Reads, Writes},
-    decoders::{read_typeio_object_raw, skip_typeio_object},
+    decoders::skip_typeio_object,
     economy::memory_capacity,
     world::DynamicTile,
 };
@@ -15,7 +15,14 @@ use std::io::{Cursor, Error, ErrorKind, Result};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub enum BuildingData {
+    /// Between a deconstruct call and the next update of this building.
     Deconstruction,
+    PausedDeconstruction,
+    /// Native ConstructBuild.read restores the ledger without the transient
+    /// wasConstructing and activeDeconstruct flags.
+    LoadedConstruction,
+    /// Absent accumulator arrays have a distinct native sentinel.
+    UninitializedConstruction,
     BuildTower(super::build_tower::Tower),
     Radar {
         power: f32,
@@ -26,6 +33,14 @@ pub enum BuildingData {
         warmup: f32,
         accumulator: f32,
     },
+    Incinerator {
+        /// Empty slag divided by a zero consumption rate produces NaN
+        /// in Java. Preserve the null sensor result without a JSON NaN.
+        #[serde(default)]
+        dry: bool,
+        heat: f32,
+        efficiency: f32,
+    },
     Craft(crate::network::economy::crafting::Craft),
     Conductor(crate::network::economy::heat::Conductor),
     Separator(crate::network::economy::separation::Separator),
@@ -33,6 +48,7 @@ pub enum BuildingData {
     LiveGenerator(crate::network::economy::generators::Run),
     Drill(crate::network::economy::drilling::Cycle),
     Force(crate::network::combat::force::Cycle),
+    BaseShield(crate::network::combat::force::base::State),
     Shockwave(crate::network::combat::shockwave::Cycle),
     Regen(crate::network::economy::regen::Cycle),
     Repair(crate::network::economy::stations::Cycle),
@@ -70,8 +86,8 @@ pub enum BuildingData {
     Memory(#[serde(deserialize_with = "read_slots")] BTreeMap<u16, Object>),
 }
 
-// PersistedWorldCompat is untagged. Its buffered JSON representation
-// retains string map keys, even when deserializing integer addresses.
+// Read the text keys explicitly to reject out-of-range addresses and
+// aliases which would silently overwrite the same numeric slot.
 fn read_slots<'de, D: serde::Deserializer<'de>>(
     input: D,
 ) -> std::result::Result<BTreeMap<u16, Object>, D::Error> {
@@ -161,6 +177,13 @@ impl Object {
                 })?;
                 raw.write_s(*id)?;
             }
+            LObject::Access(field) => {
+                let id = field
+                    .id()
+                    .ok_or_else(|| invalid("unknown sensor property"))?;
+                raw.write_b(13)?;
+                raw.write_s(id)?;
+            }
             LObject::Building(position) => {
                 raw.write_b(12)?;
                 raw.write_i(*position)?;
@@ -201,6 +224,10 @@ impl Object {
                 }
             }
             12 => LObject::Building(input.read_i()?),
+            13 => LObject::Access(
+                LAccess::from_id(input.read_s()?)
+                    .ok_or_else(|| invalid("invalid sensor property"))?,
+            ),
             17 => LObject::Unit(input.read_i()?),
             20 => LObject::Team(input.read_b()?),
             _ => LObject::Null,
@@ -214,8 +241,27 @@ impl DynamicTile {
         self.memory.len() <= capacity
             && self.memory.iter().all(|n| n.is_finite())
             && match self.building_data.as_deref() {
-                Some(BuildingData::Deconstruction) => {
+                Some(
+                    BuildingData::Deconstruction
+                    | BuildingData::PausedDeconstruction
+                    | BuildingData::LoadedConstruction,
+                ) => super::construction::is_construct_block(self.block),
+                Some(BuildingData::UninitializedConstruction) => {
                     super::construction::is_construct_block(self.block)
+                        && self.payload_accum.is_empty()
+                }
+                Some(BuildingData::Incinerator {
+                    heat,
+                    efficiency,
+                    dry,
+                }) => {
+                    (!dry || self.block == 209 && *efficiency == 0.)
+                        && (0.0..=1.0).contains(efficiency)
+                        && match self.block {
+                            198 => (0.0..=1.0).contains(heat),
+                            209 => *heat == 0.0,
+                            _ => false,
+                        }
                 }
                 Some(BuildingData::Craft(c)) => c.valid(self.block),
                 Some(BuildingData::Conductor(c)) => c.valid(self.block),
@@ -239,6 +285,7 @@ impl DynamicTile {
                 Some(BuildingData::LiveGenerator(run)) => run.valid(self.block),
                 Some(BuildingData::Drill(c)) => c.valid(self.block),
                 Some(BuildingData::Force(c)) => c.valid(self.block),
+                Some(BuildingData::BaseShield(c)) => c.valid(self.block),
                 Some(BuildingData::Shockwave(c)) => c.valid(self.block),
                 Some(BuildingData::Regen(c)) => c.valid(self.block),
                 Some(BuildingData::Repair(c)) => c.valid(self.block),
@@ -366,7 +413,12 @@ pub(crate) fn write_memory(out: &mut Vec<u8>, tile: &DynamicTile) -> Result<()> 
 
 /// Revision 0 used a plain array of doubles. The following revision
 /// prepends a value tag to each slot. Decode off-tile before committing.
-pub(crate) fn read_memory(tile: &mut DynamicTile, raw: &[u8], revision: u8) -> Result<()> {
+pub(crate) fn read_memory(
+    tile: &mut DynamicTile,
+    raw: &[u8],
+    revision: u8,
+    ids: &crate::engine::world_stream::entity_content::EntityContent,
+) -> Result<()> {
     let capacity = memory_capacity(tile.block).ok_or_else(|| invalid("not a memory block"))?;
     let mut input = Cursor::new(raw);
     let count = usize::try_from(input.read_i()?).map_err(|_| invalid("negative memory size"))?;
@@ -385,7 +437,8 @@ pub(crate) fn read_memory(tile: &mut DynamicTile, raw: &[u8], revision: u8) -> R
                 *slot = value;
             }
         } else {
-            let object = Object::try_from(read_typeio_object_raw(&mut input)?)?;
+            let object =
+                Object::try_from(crate::engine::typeio::read_saved_object(&mut input, ids)?)?;
             if index < capacity {
                 objects.insert(index as u16, object);
             }

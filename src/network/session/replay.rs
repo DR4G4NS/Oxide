@@ -92,10 +92,19 @@ pub fn framework_ping_reply(id: i32) -> [u8; 9] {
 /// re-streaming connected players after a hot map swap (frames are queued
 /// through the per-connection outbound channel).
 pub fn world_stream_frames(world: &[u8]) -> std::io::Result<Vec<Vec<u8>>> {
-    let stream_id = 1i32;
+    // The vanilla registry consumes ID 0 when it registers StreamBegin.
+    // All peers, including refreshes and new maps, share the counter.
+    static NEXT_STREAM_ID: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(1);
+    let total = i32::try_from(world.len()).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "world stream exceeds signed length",
+        )
+    })?;
+    let stream_id = NEXT_STREAM_ID.fetch_add(1, Ordering::Relaxed);
     let mut begin = Vec::with_capacity(9);
     begin.extend_from_slice(&stream_id.to_be_bytes());
-    begin.extend_from_slice(&(world.len() as i32).to_be_bytes());
+    begin.extend_from_slice(&total.to_be_bytes());
     begin.push(2); // Net.packetIdWorldStream
     let mut frames = Vec::new();
     let mut frame = Vec::new();
@@ -154,49 +163,6 @@ pub async fn send_world_stream(socket: &mut OwnedWriteHalf, world: &[u8]) -> std
     Ok(())
 }
 
-/// `NetworkIO.writeRequiredAssets`: zlib-compressed `writeInt(count)` then hashes.
-/// Oxide 0.1 has no mods, so count is 0.
-pub fn empty_asset_requirement_payload() -> std::io::Result<Vec<u8>> {
-    use flate2::write::ZlibEncoder;
-    use flate2::Compression;
-    use std::io::Write;
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
-    encoder.write_all(&0i32.to_be_bytes())?;
-    encoder.finish()
-}
-
-pub fn asset_requirement_stream_frames(payload: &[u8]) -> std::io::Result<Vec<Vec<u8>>> {
-    let stream_id = 2i32;
-    let mut begin = Vec::with_capacity(9);
-    begin.extend_from_slice(&stream_id.to_be_bytes());
-    begin.extend_from_slice(&(payload.len() as i32).to_be_bytes());
-    begin.push(4); // Net.packetIdAssetRequirementStream
-    let mut frames = Vec::new();
-    let mut frame = Vec::new();
-    write_tcp_packet(&mut frame, 0, &begin, false)?;
-    frames.push(frame);
-    for chunk in payload.chunks(1024) {
-        let mut body = Vec::with_capacity(chunk.len() + 6);
-        body.extend_from_slice(&stream_id.to_be_bytes());
-        body.extend_from_slice(&(chunk.len() as i16).to_be_bytes());
-        body.extend_from_slice(chunk);
-        let mut frame = Vec::new();
-        write_tcp_packet(&mut frame, 1, &body, false)?;
-        frames.push(frame);
-    }
-    Ok(frames)
-}
-
-pub async fn send_asset_requirement_stream(
-    socket: &mut OwnedWriteHalf,
-    payload: &[u8],
-) -> std::io::Result<()> {
-    for frame in asset_requirement_stream_frames(payload)? {
-        socket.write_all(&frame).await?;
-    }
-    Ok(())
-}
-
 pub async fn send_generated_packet(
     writer: &mut OwnedWriteHalf,
     packet_id: u8,
@@ -215,16 +181,8 @@ pub async fn send_generated_packet_prefer_udp(
     payload: &[u8],
     compress: bool,
 ) -> std::io::Result<()> {
-    let _ = compress;
-    let compress = crate::network::codec::should_lz4_compress(packet_id, payload.len());
-    if let Some(endpoint) = endpoint {
-        let mut datagram = Vec::with_capacity(payload.len() + 16);
-        crate::network::codec::write_serialized_packet(&mut datagram, packet_id, payload)?;
-        if udp.send_to(&datagram, endpoint).await.is_ok() {
-            return Ok(());
-        }
-    }
-    send_generated_packet(writer, packet_id, payload, compress).await
+    let frame = frame_generated_packet(packet_id, payload, compress)?;
+    super::send_response(writer, udp, endpoint, &frame).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -288,28 +246,64 @@ pub async fn send_state_snapshot(
     send_generated_packet(writer, STATE_SNAPSHOT_PACKET_ID, &payload, true).await
 }
 
-pub(crate) async fn replay_active_projectiles(
-    writer: &mut OwnedWriteHalf,
+fn changed_cells<T: Eq>(
+    prior: &[(i32, T)],
+    now: &[(i32, T)],
+    changed: &mut std::collections::BTreeSet<i32>,
+) {
+    for (a, b) in [(prior, now), (now, prior)] {
+        for (pos, value) in a {
+            if b.binary_search_by_key(pos, |e| e.0).ok().map(|i| &b[i].1) != Some(value) {
+                changed.insert(*pos);
+            }
+        }
+    }
+}
+
+// SetFloor and SetTile carry layer IDs but not the config from placeEnded.
+// Apply the integer config after any wall replacement. Unlike BeginPlace,
+// ConstructFinish can update a layer already present on the receiver.
+fn terrain_frames(
     world: &DynamicWorld,
+    data: &TerrainEdits,
+    changed: &std::collections::BTreeSet<i32>,
+    frames: &mut Vec<Vec<u8>>,
 ) -> std::io::Result<()> {
-    let mut projectiles: Vec<_> = world
-        .projectiles
-        .iter()
-        .map(|projectile| (*projectile.key(), projectile.value().clone()))
-        .collect();
-    projectiles.sort_unstable_by_key(|(id, _)| *id);
-    for (_, projectile) in projectiles {
-        let target = (projectile.team == 1)
-            .then(|| {
-                world
-                    .enemies
-                    .get(&projectile.target_id)
-                    .map(|enemy| (enemy.x, enemy.y))
-            })
-            .flatten();
-        let payload =
-            crate::network::combat::encode_projectile_replay_payload(&projectile, target)?;
-        send_generated_packet(writer, CREATE_BULLET_PACKET_ID, &payload, false).await?;
+    use crate::network::buildings::construction::effective_block;
+    use crate::network::combat::{floor_at_tile, overlay_at_tile};
+    for &pos in changed {
+        let (x, y) = (pos >> 16, i32::from(pos as i16));
+        let raw = data.data_at(world, pos, (y * world.width + x) as usize);
+        let mut finish = |block, rotation, value: i32| -> std::io::Result<()> {
+            let mut config = vec![1];
+            config.extend_from_slice(&value.to_be_bytes());
+            let payload = crate::network::wire::encode_construct_finish_for_unit(
+                BuilderRef::None,
+                pos,
+                block,
+                rotation,
+                0,
+                &config,
+            )?;
+            frames.push(frame_generated_packet(
+                CONSTRUCT_FINISH_PACKET_ID,
+                &payload,
+                false,
+            )?);
+            Ok(())
+        };
+        let color = i32::from_be_bytes([raw[2], raw[3], raw[4], raw[5]]);
+        if floor_at_tile(world, x, y) == 159 {
+            finish(159, 0, color)?;
+        } else if effective_block(world, pos) == 160 {
+            finish(160, 0, color)?;
+        }
+        let overlay = overlay_at_tile(world, x, y);
+        match overlay {
+            161 | 162 => finish(overlay, raw[1] >> 6, i32::from(raw[1] & 63))?,
+            163 | 164 => finish(overlay, 0, i32::from(raw[1]))?,
+            _ => {}
+        }
     }
     Ok(())
 }
@@ -328,6 +322,8 @@ fn tile_frames(world: &DynamicWorld, before: Option<&StreamMap>) -> std::io::Res
         .collect();
     snapshot.sort_unstable_by_key(|tile| tile.position);
     let mut removed = std::collections::BTreeSet::new();
+    let mut changed = std::collections::BTreeSet::new();
+    let now = TerrainEdits::capture(&world.game_state);
     if let Some(before) = before {
         for (&pos, old) in &before.buildings {
             let current = snapshot
@@ -345,21 +341,9 @@ fn tile_frames(world: &DynamicWorld, before: Option<&StreamMap>) -> std::io::Res
         }
         // Reconcile edits in either direction, including a checkpoint
         // restored while the client was reading its stream.
-        let now = TerrainEdits::capture(&world.game_state);
-        let mut changed = std::collections::BTreeSet::new();
-        for (prior, current) in [
-            (&before.terrain.floors, &now.floors),
-            (&before.terrain.overlays, &now.overlays),
-        ] {
-            for (a, b) in [(prior, current), (current, prior)] {
-                for &(pos, value) in a {
-                    if b.binary_search_by_key(&pos, |e| e.0).ok().map(|i| b[i].1) != Some(value) {
-                        changed.insert(pos);
-                    }
-                }
-            }
-        }
-        for pos in changed {
+        changed_cells(&before.terrain.floors, &now.floors, &mut changed);
+        changed_cells(&before.terrain.overlays, &now.overlays, &mut changed);
+        for &pos in &changed {
             let (x, y) = (pos >> 16, i32::from(pos as i16));
             frames.push(calls::encode_set_floor_frame(
                 pos,
@@ -367,7 +351,9 @@ fn tile_frames(world: &DynamicWorld, before: Option<&StreamMap>) -> std::io::Res
                 crate::network::combat::overlay_at_tile(world, x, y),
             )?);
         }
+        changed_cells(&before.terrain.data, &now.data, &mut changed);
     } else {
+        changed.extend(now.data.iter().map(|v| v.0));
         removed.extend(snapshot.iter().filter(|t| t.block == 0).map(|t| t.position));
     }
     for pos in removed {
@@ -401,6 +387,9 @@ fn tile_frames(world: &DynamicWorld, before: Option<&StreamMap>) -> std::io::Res
             continue;
         }
         if is_construct_block(t.block) || !crate::game::content::block_stats(t.block).has_building {
+            if t.block == 160 {
+                changed.insert(t.position);
+            }
             frames.push(calls::encode_set_tile_frame(
                 t.position,
                 t.block,
@@ -418,6 +407,7 @@ fn tile_frames(world: &DynamicWorld, before: Option<&StreamMap>) -> std::io::Res
             )?);
         }
     }
+    terrain_frames(world, &now, &changed, &mut frames)?;
     for chunk in health.chunks(1024) {
         frames.push(encode_build_health_update_frame(chunk)?);
     }
@@ -583,6 +573,56 @@ mod stream_tests {
         let rollback = tile_frames(&world, Some(&resync.map)).unwrap();
         assert_eq!(rollback.len(), 1);
         assert_eq!(rollback[0][2], SET_FLOOR_PACKET_ID);
+    }
+
+    #[test]
+    fn editor_color_and_overlay_config_reach_a_player_confirming_an_older_stream() {
+        use crate::network::buildings::construction::{replacement, terrain};
+        let world = crate::network::wire::bootstrap::fresh_world_from_template(
+            &crate::state::game_state::GameState::new(),
+            crate::engine::world_stream::embedded_map_template().unwrap(),
+            "drop".to_owned(),
+            std::path::PathBuf::from("target/stream-color.json"),
+        )
+        .unwrap();
+        let pos = (17 << 16) | 19;
+        let sent = project_world(&world).unwrap();
+        terrain::floor(&world, pos, 159);
+        terrain::overlay(&world, pos, 161);
+        replacement::set_block(&world, pos, 160, 1, 0);
+        let data = &world.game_state.extras.terrain_data;
+        data.insert(pos, [0, 0xcd, 1, 2, 3, 4]);
+        let frames = tile_frames(&world, Some(&sent.map)).unwrap();
+        let (layers, configs) = frames.split_at(frames.len() - 2);
+        assert_eq!(layers.first().unwrap()[2], SET_FLOOR_PACKET_ID);
+        assert_eq!(layers.last().unwrap()[2], SET_TILE_PACKET_ID);
+        for (packet, (block, rot, value)) in
+            configs.iter().zip([(159, 0, 0x0102_0304i32), (161, 3, 13)])
+        {
+            let mut config = vec![1];
+            config.extend_from_slice(&value.to_be_bytes());
+            let expected = crate::network::wire::encode_construct_finish_for_unit(
+                BuilderRef::None,
+                pos,
+                block,
+                rot,
+                0,
+                &config,
+            )
+            .unwrap();
+            assert_eq!(
+                packet,
+                &frame_generated_packet(CONSTRUCT_FINISH_PACKET_ID, &expected, false).unwrap()
+            );
+        }
+        let current = project_world(&world).unwrap();
+        assert!(tile_frames(&world, Some(&current.map)).unwrap().is_empty());
+        data.insert(pos, [0, 0x12, 0, 0, 0, 0]);
+        let changed = tile_frames(&world, Some(&current.map)).unwrap();
+        assert_eq!(changed.len(), 2);
+        assert!(changed
+            .iter()
+            .all(|frame| frame[2] == CONSTRUCT_FINISH_PACKET_ID));
     }
 
     #[tokio::test]

@@ -21,26 +21,46 @@ pub(super) fn reactor_fireball(world: &DynamicWorld, out: &dyn FrameEmit, x: f32
     launch_fireball(world, out, x, y, true);
 }
 fn launch_fireball(world: &DynamicWorld, out: &dyn FrameEmit, x: f32, y: f32, scaled: bool) {
-    let angle = {
+    let (angle, speed) = {
         let mut state = world.game_state.extras.destruction.lock();
-        let angle = state.rand.next_float() * 360.0;
-        // PowerGenerator supplies a random velocity scale. FireBulletType
-        // then chooses a fresh absolute speed during initialization.
-        if scaled {
-            state.rand.next_float();
-        }
-        angle
+        let angle = state.rand.next_float() * 360.;
+        let speed = if scaled {
+            0.5 + state.rand.next_float() * 0.5
+        } else {
+            1.
+        };
+        (angle, speed)
     };
     Shot {
         owner: Owner::team(0),
         kind: FIRE_BALL_BULLET_ID,
         at: (x, y),
         angle,
-        speed: 1.,
+        speed,
         life: 1.,
         damage: None,
     }
     .create(world, out);
+    // createNet sends the arguments of the call. The local fireball has
+    // already randomized its absolute speed during initialization.
+    if let Ok(payload) = crate::network::combat::encode_create_bullet_payload(
+        FIRE_BALL_BULLET_ID,
+        0,
+        x,
+        y,
+        angle,
+        -1.,
+        speed,
+        1.,
+    ) {
+        if let Ok(frame) = crate::network::wire::encode::frame_generated_packet(
+            crate::network::protocol::CREATE_BULLET_PACKET_ID,
+            &payload,
+            false,
+        ) {
+            out.broadcast(frame);
+        }
+    }
 }
 
 /// FireBulletType.update runs after motion, including on the last tick.
@@ -146,6 +166,8 @@ impl Chain {
             state.next_lightning = seed.wrapping_add(1);
             ArcRand::new(i64::from(seed))
         };
+        // All segments are created before the next movement or collision.
+        let targets = crate::network::combat::sweep::Frame::new(world);
         let mut hit = Vec::new();
         let mut prev = None;
         for _ in 0..count {
@@ -176,7 +198,7 @@ impl Chain {
             if pierce_cap > 0 && hit.len() >= pierce_cap as usize {
                 break;
             }
-            if let Some((id, ux, uy)) = furthest_chain_enemy(world, team, x, y, &hit, target) {
+            if let Some((id, ux, uy)) = furthest_chain_enemy(&targets, team, x, y, &hit, target) {
                 hit.push(id);
                 (x, y) = (ux, uy);
             } else {
@@ -186,5 +208,28 @@ impl Chain {
                 y += dy;
             }
         }
+    }
+}
+
+#[test]
+fn explicit_fireball_calls_use_arguments_before_local_randomization() {
+    use crate::network::combat::{mount_tests::Creations, tests::test_world};
+    let (world, _) = test_world();
+    let out = Creations::default();
+    for n in 0..32 {
+        world
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .rand
+            .set_seed(711 + n);
+        launch_fireball(&world, &out, 41. + n as f32, 85., n % 2 == 1);
+    }
+    let data = out.packets();
+    assert_eq!(world.projectiles.len(), 32);
+    assert_eq!(data.len(), 32 * 28);
+    if let Some(dir) = std::env::var_os("OXIDE_BULLET_FIXTURES") {
+        std::fs::write(std::path::Path::new(&dir).join("fireball-calls.bin"), data).unwrap();
     }
 }

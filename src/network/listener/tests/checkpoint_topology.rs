@@ -5,7 +5,7 @@ use crate::network::buildings::construction::{block_footprint, dynamic_at};
 use crate::network::wire::persistence::apply_loaded_tiles;
 use crate::network::world::{register_team_core, team_core_snapshot};
 
-fn seed_topology_building(world: &DynamicWorld, position: i32, block: i16, team: u8) {
+pub(super) fn seed_topology_building(world: &DynamicWorld, position: i32, block: i16, team: u8) {
     let health = block_health(block);
     if (339..=344).contains(&block) {
         register_team_core(

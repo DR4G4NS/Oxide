@@ -1,29 +1,106 @@
 //! Console name bans use a finite automaton compiled on installation. A
-//! connection never compiles an operator expression or runs a backtracker.
+//! connection only evaluates a precompiled plan with bounded work.
 
 use super::Administration;
 use regex::{Regex, RegexBuilder};
 
-fn compile(pattern: &str) -> Result<Regex, String> {
-    if pattern.is_empty() {
+mod case;
+#[cfg(test)]
+mod comparison;
+mod look;
+mod pattern;
+
+pub(super) struct NameFilter {
+    text: String,
+    matcher: Matcher,
+}
+
+enum Matcher {
+    Search(Regex),
+    Positions(look::Filter),
+}
+
+impl Matcher {
+    fn search(adjusted: &str) -> Result<Self, String> {
+        RegexBuilder::new(adjusted)
+            .size_limit(FILTER_SIZE_LIMIT)
+            .build()
+            .map(Self::Search)
+            .map_err(|e| e.to_string())
+    }
+}
+
+impl NameFilter {
+    #[cfg(test)]
+    fn is_match(&self, name: &str) -> bool {
+        self.evaluate(name)
+            .expect("name filter exceeded its execution budget")
+    }
+
+    pub(super) fn evaluate(&self, name: &str) -> Result<bool, &'static str> {
+        match &self.matcher {
+            Matcher::Search(regex) => Ok(regex.is_match(name)),
+            Matcher::Positions(filter) => filter.is_match(name),
+        }
+    }
+}
+
+const FILTER_SIZE_LIMIT: usize = 2 << 20;
+
+fn compile(text: &str) -> Result<NameFilter, String> {
+    if text.is_empty() {
         return Err("the pattern is empty".into());
     }
-    let mut builder = RegexBuilder::new(pattern);
-    builder.case_insensitive(true).size_limit(2 << 20);
-    // Pattern.CASE_INSENSITIVE folds ASCII by default. Retain UTF-8 matching
-    // for wildcards, Unicode properties and negated classes.
-    builder
-        .unicode(false)
-        .build()
-        .or_else(|_| builder.unicode(true).build())
-        .map_err(|error| error.to_string())
+    let expanded = pattern::escapes(text);
+    let matcher = match pattern::adapt(&expanded) {
+        Ok(_) if expanded.contains(r"\b") || expanded.contains(r"\B") => look::compile(&expanded)?,
+        Ok(adjusted) => Matcher::search(&adjusted)?,
+        Err(e)
+            if matches!(
+                e.kind(),
+                regex_syntax::ast::ErrorKind::UnsupportedLookAround
+                    | regex_syntax::ast::ErrorKind::UnsupportedBackreference
+                    | regex_syntax::ast::ErrorKind::EscapeUnrecognized
+            ) =>
+        {
+            look::compile(&expanded)?
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+    Ok(NameFilter {
+        text: text.to_owned(),
+        matcher,
+    })
+}
+
+/// A rewrite can push a valid saved filter over a parser or size limit.
+/// Restore the pre-0.5 matcher in that case, keeping both its original
+/// spelling and its compilation budget. New additions use compile().
+fn restore(text: &str) -> Result<NameFilter, String> {
+    compile(text).or_else(|error| {
+        if text.is_empty() {
+            return Err(error);
+        }
+        let mut builder = RegexBuilder::new(text);
+        builder.case_insensitive(true).size_limit(FILTER_SIZE_LIMIT);
+        let matcher = builder
+            .unicode(false)
+            .build()
+            .or_else(|_| builder.unicode(true).build())
+            .map_err(|_| error)?;
+        tracing::warn!("Applying legacy matching to a stored name filter");
+        Ok(NameFilter {
+            text: text.to_owned(),
+            matcher: Matcher::Search(matcher),
+        })
+    })
 }
 
 impl Administration {
     pub(super) fn load_name_patterns(&self, saved: Vec<String>) {
         *self.name_patterns.write() = saved
             .into_iter()
-            .filter_map(|text| match compile(&text) {
+            .filter_map(|text| match restore(&text) {
                 Ok(pattern) => Some(pattern),
                 Err(error) => {
                     tracing::warn!("Ignoring invalid saved name regex: {error}");
@@ -37,7 +114,7 @@ impl Administration {
         self.name_patterns
             .read()
             .iter()
-            .map(|regex| regex.as_str().to_owned())
+            .map(|regex| regex.text.clone())
             .collect()
     }
 
@@ -45,7 +122,7 @@ impl Administration {
         let pattern = compile(text)?;
         {
             let mut saved = self.name_patterns.write();
-            if saved.iter().any(|item| item.as_str() == text) {
+            if saved.iter().any(|item| item.text == text) {
                 return Ok(false);
             }
             saved.push(pattern);
@@ -57,7 +134,7 @@ impl Administration {
     pub fn remove_name_pattern(&self, text: &str) -> bool {
         {
             let mut saved = self.name_patterns.write();
-            let Some(index) = saved.iter().position(|item| item.as_str() == text) else {
+            let Some(index) = saved.iter().position(|item| item.text == text) else {
                 return false;
             };
             saved.remove(index);
@@ -77,6 +154,23 @@ impl Administration {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn deeply_nested_saved_name_filter_survives_limits_on_expansion() {
+        let text = format!("{}^a${}", "(?:".repeat(248), ")".repeat(248));
+        let path = super::super::tests::temp_file("name-legacy");
+        let file = serde_json::json!({"name_patterns": [text, "[", ""]});
+        std::fs::write(&path, file.to_string()).unwrap();
+        let admin = Administration::with_file(path.clone());
+        assert!(compile(&text).is_err());
+        assert_eq!(admin.name_patterns(), std::slice::from_ref(&text));
+        assert!(admin.is_name_banned("A"));
+        assert!(!admin.is_name_banned("a1"));
+        assert!(admin.remove_name_pattern(&text));
+        admin.load();
+        assert!(admin.name_patterns().is_empty());
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn name_filters_match_raw_packet_names_across_reload() {

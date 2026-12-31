@@ -3,16 +3,23 @@
 use dashmap::DashMap;
 use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{
+    AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64, AtomicU8, Ordering,
+};
 use std::sync::Arc;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BuilderLead {
     Player(i32),
     Unit(i32),
+    #[serde(skip)]
+    Tower {
+        position: i32,
+        generation: u64,
+    },
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default)]
 pub(crate) struct Prebuild {
     pub collecting: Option<i16>,
     pub mining: bool,
@@ -21,7 +28,7 @@ pub(crate) struct Prebuild {
     pub beam: Option<i32>,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum BuilderMode {
     #[default]
     Rebuild,
@@ -31,7 +38,7 @@ pub(crate) enum BuilderMode {
 }
 
 /// Per-unit timers and leader locks for assist and rebuild orders.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, Default)]
 pub(crate) struct BuilderState {
     pub mode: BuilderMode,
     pub prebuild: Prebuild,
@@ -40,7 +47,7 @@ pub(crate) struct BuilderState {
     pub assist_scan: f32,
     pub primary: Option<BuilderLead>,
     pub blueprint: Option<i32>,
-    pub player: Option<i32>,
+    pub player: Option<BuilderLead>,
     pub retreat: super::weapons::Support,
     pub boosting: Option<bool>,
 }
@@ -58,19 +65,23 @@ pub(crate) enum PayloadTransfer {
     Unload,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(crate) struct FormationSlot {
     pub original: (f32, f32),
     pub offset: (f32, f32),
     pub airborne: bool,
 }
 
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(crate) struct PathRequest {
     pub unreachable: bool,
     pub goal: (i32, i32),
+    #[serde(skip)]
     pub last_used: u64,
+    /// In 160.9 the first lookup after a retarget may use the old gradient.
+    pub previous_field: Option<usize>,
     pub began: f32,
+    #[serde(skip)]
     pub revision: u64,
     pub ray_cell: Option<usize>,
     pub direct: bool,
@@ -78,8 +89,11 @@ pub(crate) struct PathRequest {
     pub waypoint: Option<usize>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct MotionSample {
+    /// Set only during the current sample pass, cleared while retiring stale IDs.
+    #[serde(skip)]
+    pub sampled: bool,
     pub position: (f32, f32),
     pub delta: (f32, f32),
     pub walked: bool,
@@ -92,9 +106,21 @@ pub(crate) struct MotionSample {
 /// fog vision, map objectives, queued S→C Call packets, map-area clamp).
 #[derive(Debug)]
 pub struct WorldExtras {
+    /// Immediate entity updates retire unsent periodic packets for the same world.
+    pub(crate) snapshot_revision: RwLock<u64>,
+    pub(crate) terrain_seed: Mutex<Option<i64>>,
+    pub(crate) map_base: Mutex<Option<MapBase>>,
+    pub(crate) campaign: Mutex<super::campaign::Campaign>,
+    pub(crate) launches: Mutex<Vec<super::launch::Flight>>,
+    /// Unit.add schedules cap removals for the next application turn.
+    pub(crate) pending_cap_deaths: Mutex<Vec<i32>>,
+    /// Each world owns the right to replace its checkpoint until a
+    /// successful map switch retires it. An in-place restore advances it.
+    pub(crate) save_epoch: Arc<Mutex<Option<u64>>>,
     pub(crate) destruction: Mutex<super::destruction::Destruction>,
     pub(crate) builders: DashMap<i32, BuilderState>,
     pub(crate) unit_motion: Mutex<HashMap<i32, MotionSample>>,
+    pub(crate) power_meter: RwLock<super::power::Meter>,
     pub(crate) physics: Mutex<super::physics::Physics>,
     pub(crate) command_batches: Mutex<HashMap<(i32, u8), CommandBatch>>,
     pub(crate) payload_transfers: DashMap<i32, PayloadTransfer>,
@@ -110,6 +136,7 @@ pub struct WorldExtras {
     /// Only 160.5 can retain one live ItemModule across a core team change.
     /// Serialized cores each receive a copy, so aliases end on map load.
     pub(crate) legacy_core_links: RwLock<HashMap<u8, u8>>,
+    pub(crate) suppressed_core_effects: Mutex<std::collections::HashSet<i32>>,
     pub(crate) bullet_frame: Mutex<Option<super::physics::BulletFrame>>,
     pub(crate) projectile_order: Mutex<Vec<i32>>,
     pub(crate) weapons: DashMap<i32, super::weapons::Armament>,
@@ -122,16 +149,20 @@ pub struct WorldExtras {
     /// between successive controllers of a unit.
     pub(crate) logic_controls: DashMap<i32, LogicControlState>,
     pub(crate) pending_mined_items: Mutex<Vec<MinedItem>>,
-    /// Logic `setblock floor` live layer (Vec floors is otherwise read-only).
+    /// Live terrain changes from processors and editor plans.
     pub floor_overrides: DashMap<i32, i16>,
-    /// Logic `setblock ore` live layer.
     pub overlay_overrides: DashMap<i32, i16>,
+    /// floorData, overlayData, extraData (big endian) at packed positions.
+    pub(crate) terrain_data: DashMap<i32, [u8; 6]>,
     /// Terrain contact depends on the previous step for walkers and crawlers.
     pub(crate) ground_contacts: DashMap<i32, GroundContact>,
     pub limit_x: AtomicI32,
     pub limit_y: AtomicI32,
     pub limit_w: AtomicI32,
     pub limit_h: AtomicI32,
+    /// GlobalVars.rand is shared by all processors. Serialize reads of
+    /// the two words with draws, including concurrent network snapshots.
+    logic_stream: Mutex<()>,
     pub rand_seed0: AtomicI64,
     pub rand_seed1: AtomicI64,
     /// Units queued for `kill_enemy` from domains that lack a `FrameEmit`.
@@ -148,9 +179,19 @@ pub struct WorldExtras {
     pub spawner_until: AtomicU32,
 }
 
+/// Which part of the current ground movement has already run.
+/// A standalone controller can integrate another step without the
+/// status and drowning pass used by the full simulation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ContactPhase {
+    Idle,
+    Prepared,
+    Integrated,
+}
+
 #[derive(Debug)]
 pub(crate) struct GroundContact {
-    pub sampled: bool,
+    pub phase: ContactPhase,
     pub slowdown: f32,
     pub deep_floor: i16,
     pub x: f32,
@@ -173,33 +214,55 @@ pub(crate) struct LocatedTarget {
     pub building: Option<i32>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug)]
 pub(crate) struct LogicAim {
-    pub x: f32,
-    pub y: f32,
     pub unit: Option<i32>,
-    pub building: Option<i32>,
+    /// Origin and generation distinguish a building from a later occupant
+    /// of the same tile, even when both have the same position.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub building: Option<(i32, u64)>,
+    /// Separate from unit IDs and flight IDs. A processor reference
+    /// follows the pooled object through reset and reuse.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bullet: Option<i32>,
+    pub target: Option<super::weapons::Target>,
     pub shoot: bool,
 }
 
-#[derive(Default, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone, Debug)]
 pub(crate) struct LogicControlState {
     /// LogicAI movement, mining, boost, and weapon targets are independent.
     /// The existing UnitOrder stores only the movement part of new commands.
     pub mine_tile: Option<i32>,
     /// LExecutor reuses its plan. A break command only changes its position
     /// and flag, so a previous placement can still affect visual rotation.
-    pub last_plan_block: i16,
+    pub last_plan: Option<crate::state::strategy::UnitBuildPlan>,
     pub build_credit: f32,
     pub boost: bool,
     pub aim: Option<LogicAim>,
     pub shooting: bool,
     pub target_timer: f32,
+    // Cache keys contain a program instance ID and expire on recompilation.
+    #[serde(skip)]
     pub locates: HashMap<(u64, usize), Option<LocatedTarget>>,
+    #[serde(skip)]
     pub radars: HashMap<(u64, usize), Option<i32>>,
 }
 
 impl LogicControlState {
+    pub(crate) fn snapshot(&self) -> Self {
+        Self {
+            mine_tile: self.mine_tile,
+            last_plan: self.last_plan.clone(),
+            build_credit: self.build_credit,
+            boost: self.boost,
+            aim: self.aim,
+            shooting: self.shooting,
+            target_timer: self.target_timer,
+            ..Default::default()
+        }
+    }
+
     pub fn tick(&mut self, delta: f32) {
         if self.target_timer > 0.0 {
             self.target_timer -= delta;
@@ -241,15 +304,24 @@ pub struct GroundItem {
 impl Default for WorldExtras {
     fn default() -> Self {
         Self {
+            snapshot_revision: RwLock::default(),
             weather: Default::default(),
             pending_calls: Mutex::new(Vec::new()),
             logic_transfer_times: DashMap::new(),
+            power_meter: Default::default(),
             logic_controls: DashMap::new(),
             pending_mined_items: Mutex::new(Vec::new()),
+            terrain_seed: Mutex::default(),
+            map_base: Mutex::default(),
+            campaign: Mutex::default(),
+            launches: Mutex::default(),
+            pending_cap_deaths: Mutex::default(),
+            save_epoch: Arc::new(Mutex::new(Some(0))),
             destruction: Mutex::default(),
             pending_regen: Mutex::default(),
             buildings: Mutex::default(),
             legacy_core_links: RwLock::default(),
+            suppressed_core_effects: Mutex::default(),
             bullet_frame: Mutex::default(),
             projectile_order: Mutex::default(),
             builders: DashMap::new(),
@@ -264,11 +336,13 @@ impl Default for WorldExtras {
             rounds: Mutex::default(),
             floor_overrides: DashMap::new(),
             overlay_overrides: DashMap::new(),
+            terrain_data: DashMap::new(),
             ground_contacts: DashMap::new(),
             limit_x: AtomicI32::new(0),
             limit_y: AtomicI32::new(0),
             limit_w: AtomicI32::new(0),
             limit_h: AtomicI32::new(0),
+            logic_stream: Mutex::new(()),
             rand_seed0: AtomicI64::new(0x9E37_79B9_7F4A_7C15u64 as i64),
             rand_seed1: AtomicI64::new(0xA076_1D64_78BD_642Fu64 as i64),
             pending_unit_kills: Mutex::new(Vec::new()),
@@ -289,10 +363,35 @@ impl WorldExtras {
     }
 
     pub fn rand_seeds(&self) -> (i64, i64) {
+        let _lock = self.logic_stream.lock();
+        self.read_stream()
+    }
+
+    fn read_stream(&self) -> (i64, i64) {
         (
             self.rand_seed0.load(Ordering::Relaxed),
             self.rand_seed1.load(Ordering::Relaxed),
         )
+    }
+
+    fn write_stream(&self, (a, b): (i64, i64)) {
+        self.rand_seed0.store(a, Ordering::Relaxed);
+        self.rand_seed1.store(b, Ordering::Relaxed);
+    }
+
+    pub(crate) fn restore_logic_random(&self, words: (i64, i64)) {
+        let _lock = self.logic_stream.lock();
+        self.write_stream(words);
+    }
+
+    pub(crate) fn logic_random(&self, scale: f64) -> f64 {
+        let _lock = self.logic_stream.lock();
+        let (a, b) = self.read_stream();
+        let mut stream = crate::engine::arc_rand::ArcRand::from_state(a as u64, b as u64);
+        let value = stream.next_double() * scale;
+        let (a, b) = stream.state();
+        self.write_stream((a as i64, b as i64));
+        value
     }
 
     pub fn queue_unit_kill(&self, unit_id: i32) {
@@ -304,7 +403,41 @@ impl WorldExtras {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A checkpoint contains tile edits relative to one base. Only catalog
+/// keys and opaque, locally generated archive numbers are accepted on load.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MapBase {
+    Embedded,
+    Msav {
+        length: u64,
+        crc32: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        archive: Option<u64>,
+    },
+}
+
+impl MapBase {
+    pub(crate) fn of(bytes: Option<&[u8]>, archive: Option<u64>) -> Self {
+        match bytes {
+            None => Self::Embedded,
+            Some(bytes) => Self::Msav {
+                length: bytes.len() as u64,
+                crc32: crc32fast::hash(bytes),
+                archive,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub(crate) struct MapStart {
+    pub base: MapBase,
+    pub mode: GameMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum GameMode {
     Survival,
     Sandbox,
@@ -330,7 +463,7 @@ impl GameMode {
 /// meta ("stats" JSON) and shown on the game-over screen.
 #[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
 pub struct GameStats {
-    /// Enemy (red team) units destroyed.
+    /// Units destroyed outside the current default team.
     pub enemy_units_destroyed: u32,
     /// Total waves lasted.
     pub waves_lasted: u32,
@@ -340,7 +473,7 @@ pub struct GameStats {
     pub buildings_deconstructed: u32,
     /// Friendly buildings destroyed.
     pub buildings_destroyed: u32,
-    /// Total units created by any means.
+    /// Production events on the current default team.
     pub units_created: u32,
     /// Record of blocks placed by count (block id -> count).
     pub placed_block_count: Vec<(i16, u32)>,
@@ -354,7 +487,7 @@ impl GameStats {
     /// Bump a block counter, merging by block id (official ObjectIntMap).
     pub fn bump_block(counter: &mut Vec<(i16, u32)>, block: i16) {
         match counter.iter_mut().find(|(id, _)| *id == block) {
-            Some((_, count)) => *count += 1,
+            Some((_, count)) => *count = count.saturating_add(1),
             None => counter.push((block, 1)),
         }
     }
@@ -374,6 +507,7 @@ impl GameStats {
 #[derive(Clone)]
 pub struct GameState {
     pub simulation_version: crate::compat_target::SimulationVersion,
+    pub campaign_archive: Option<crate::engine::campaign_maps::CampaignArchive>,
     pub base_parts: Arc<crate::engine::base_parts::BaseParts>,
     pub is_hosting: Arc<AtomicBool>,
     pub is_paused: Arc<AtomicBool>,
@@ -388,9 +522,17 @@ pub struct GameState {
     pub simulation_time: Arc<super::clock::SimulationClock>,
     pub enemies_count: Arc<AtomicU32>,
     pub game_over: Arc<AtomicBool>,
+    /// A dedicated host owns the choice between reloading and closing.
+    /// Standalone simulations keep immediate winner notifications.
+    pub(crate) round_finished: Option<Arc<tokio::sync::Notify>>,
     pub core_health: Arc<RwLock<f32>>,
     pub mode: Arc<RwLock<GameMode>>,
+    /// Effective rules-derived mode and optional label for both discovery transports.
+    pub(crate) discovery_mode: Arc<RwLock<Option<(GameMode, String)>>>,
+    /// Stable identity for saves and rotations, independent of color tags.
     pub map_name: Arc<RwLock<String>>,
+    /// The editor title in the network map, also advertised over UDP.
+    pub(crate) map_title: Arc<RwLock<Option<String>>>,
     pub players_count: Arc<AtomicU32>,
     pub core_items: Arc<RwLock<Vec<i32>>>,
     /// Per-team core item inventories (official `TeamData.items` — each
@@ -415,6 +557,8 @@ pub struct GameState {
     /// own fixed loop; these counters track the authoritative game loop.
     /// Number of world-loop iterations processed.
     pub world_ticks: Arc<AtomicU64>,
+    /// Completed headless frames in the last sample, capped at the packet limit.
+    pub(crate) server_tps: Arc<AtomicU8>,
     /// Duration of the most recent world-loop iteration, in microseconds.
     pub world_tick_us: Arc<AtomicU64>,
     /// Round 74d develop mode: periodic runtime diagnostics dump.
@@ -435,7 +579,7 @@ pub struct GameState {
     pub world_tick_max_us: Arc<AtomicU64>,
     /// Total outbound frames dropped across connections (slow consumers).
     pub dropped_frames_total: Arc<AtomicU64>,
-    /// Set when `setrule` mutates live Rules; the world loop broadcasts SetRules.
+    /// Pending authoritative SetRules broadcast, e.g. after a sector invasion.
     pub rules_dirty: Arc<AtomicBool>,
     /// Fog/weather/objectives/queued Call packets (audit M11/M13–M19).
     pub extras: Arc<WorldExtras>,
@@ -470,6 +614,7 @@ impl GameState {
     pub fn new() -> Self {
         Self {
             simulation_version: crate::compat_target::SimulationVersion::default(),
+            campaign_archive: None,
             base_parts: Arc::default(),
             is_hosting: Arc::new(AtomicBool::new(false)),
             is_paused: Arc::new(AtomicBool::new(false)),
@@ -480,9 +625,12 @@ impl GameState {
             simulation_time: Arc::default(),
             enemies_count: Arc::new(AtomicU32::new(0)),
             game_over: Arc::new(AtomicBool::new(false)),
+            round_finished: None,
             core_health: Arc::new(RwLock::new(6000.0)),
             mode: Arc::new(RwLock::new(GameMode::Survival)),
+            discovery_mode: Arc::new(RwLock::new(None)),
             map_name: Arc::new(RwLock::new("maze".to_string())),
+            map_title: Default::default(),
             players_count: Arc::new(AtomicU32::new(0)),
             core_items: Arc::new(RwLock::new(Self::initial_core_items())),
             team_items: Arc::new(DashMap::new()),
@@ -490,6 +638,7 @@ impl GameState {
             infinite_resources: Arc::new(AtomicBool::new(false)),
             strict_mode: Arc::new(AtomicBool::new(false)),
             world_ticks: Arc::new(AtomicU64::new(0)),
+            server_tps: Arc::new(AtomicU8::new(0)),
             world_tick_us: Arc::new(AtomicU64::new(0)),
             develop_mode: Arc::new(AtomicBool::new(false)),
             develop_interval_ms: Arc::new(AtomicU64::new(5000)),
@@ -506,7 +655,11 @@ impl GameState {
     pub fn start_hosting(&self, map: String, mode: GameMode) {
         self.extras.floor_overrides.clear();
         self.extras.overlay_overrides.clear();
+        self.extras.terrain_data.clear();
         self.extras.logic_transfer_times.clear();
+        self.extras.logic_controls.clear();
+        self.extras.entry_targets.clear();
+        self.extras.payload_transfers.clear();
         self.extras.builders.clear();
         self.extras.weapons.clear();
         self.extras.pending_regen.lock().clear();
@@ -514,9 +667,11 @@ impl GameState {
         self.extras.projectile_order.lock().clear();
         *self.extras.buildings.lock() = Default::default();
         self.extras.legacy_core_links.write().clear();
+        self.extras.suppressed_core_effects.lock().clear();
         self.extras.rounds.lock().clear();
         self.extras.pending_mined_items.lock().clear();
         *self.map_name.write() = map;
+        *self.map_title.write() = None;
         *self.mode.write() = mode;
         self.game_over.store(false, Ordering::Relaxed);
         *self.core_health.write() = 6000.0;

@@ -1,4 +1,5 @@
 mod area;
+mod bindings;
 mod bullet;
 mod clock;
 mod control;
@@ -7,9 +8,16 @@ mod io;
 mod layers;
 mod markers;
 mod memory;
+mod messages;
 mod processor;
 mod queries;
 mod radars;
+mod roster;
+mod rules;
+mod source;
+mod spawn;
+mod statements;
+mod targets;
 mod terrain_save;
 use super::view::{mathf_range_from_unit, spawn_world_position, SPAWN_POSITION_JITTER};
 use super::*;
@@ -67,8 +75,8 @@ fn logic_test_world(save_name: &str) -> crate::network::world::DynamicWorld {
         building_commands: DashMap::new(),
         unit_orders: DashMap::new(),
         next_player_unit_id: AtomicI32::new(2_500_000),
-        next_enemy_id: AtomicI32::new(3_000_000),
-        unit_group_order: parking_lot::Mutex::new(Vec::new()),
+        next_enemy_id: AtomicI32::new(3_000_000).into(),
+        unit_group_order: Default::default(),
         strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
@@ -95,9 +103,6 @@ fn logic_test_world(save_name: &str) -> crate::network::world::DynamicWorld {
         logic_flags: DashMap::new(),
         logic_executors: DashMap::new(),
         logic_display_commands: DashMap::new(),
-        base_drill_progress: DashMap::new(),
-        base_factory_progress: DashMap::new(),
-        base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new(crate::network::units::WaveRules::default()),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
@@ -314,12 +319,13 @@ fn printchar_appends_floor_char() {
     // budget 1: one statement per tick; 67 = 'C', 65.9 floors to 65 = 'A'.
     let state = run("print \"AB\"\nprintchar 67\nprintchar 65.9", 3, 1);
     assert_eq!(state.text_buffer, "ABCA");
-    // char cast is modulo 2^16 like Java: 65536 -> 0 (NUL), 55296 is a
-    // lone surrogate and is dropped (not representable in UTF-8).
+    // Character conversion wraps at 2^16. Each half of a pair takes one step.
     let state = run("printchar 65536", 1, 1);
     assert_eq!(state.text_buffer, "\0");
     let state = run("printchar 55296", 1, 1);
-    assert_eq!(state.text_buffer, "");
+    assert_eq!(state.text_units(), [55296]);
+    let state = run("printchar 55357\nprintchar 56832", 2, 1);
+    assert_eq!(state.text_buffer, "😀");
 }
 
 #[test]
@@ -382,11 +388,19 @@ fn printchar_stop_packcolor_unpackcolor_compile() {
 }
 
 #[test]
-fn unsupported_statements_compile_to_noop() {
-    // Statements without a supported form compile to NoOp without
-    // killing the program; ubind executes for real (P0-02) and must
-    // not disturb surrounding statements.
-    let state = run("set x 1\nubind @dagger\nset y 2", 1, 8);
+fn unknown_statements_preserve_the_counter_and_diagnose_the_source_line() {
+    let source = "set x 1\n# skip\nunknownOp value\nubind @dagger\nset y 2";
+    let (program, diagnostics) = compile_report(source);
+    let p = program.unwrap();
+    assert_eq!(
+        diagnostics,
+        ["statement 'unknownOp' at line 3 compiled to NoOp"]
+    );
+    assert!(matches!(
+        p.instructions.as_slice(),
+        [Instr::Set(..), Instr::NoOp, Instr::Ubind(0), Instr::Set(..)]
+    ));
+    let state = run(source, 1, 4);
     assert_eq!(var_num(&state, "x"), 1.0);
     assert_eq!(var_num(&state, "y"), 2.0);
 }
@@ -603,18 +617,13 @@ fn fetch_and_format_compile() {
 }
 
 #[test]
-fn format_substitutes_the_last_placeholder_in_the_runtime_buffer() {
-    // JAR 158.1 FormatI.run: the value is substituted into the runtime
-    // textBuffer (LAST `{d}` wins), never into a compile-time template.
-    // Budget 2 = exactly one pass over the two-instruction program
-    // (the executor loops the program every tick like the official).
-    // The LAST `{d}` in the buffer wins: `{1}` here.
+fn format_substitutes_the_first_occurrence_of_the_lowest_digit() {
     let state = run("print \"hp {0} / {1}\"\nformat 100", 1, 2);
-    assert_eq!(state.text_buffer, "hp {0} / 100");
-    // The last `{d}` in the buffer wins; the value formats like Java
-    // (round path for integer values).
+    assert_eq!(state.text_buffer, "hp 100 / {1}");
     let state = run("print \"a {0} b {0}\"\nformat 7", 1, 2);
-    assert_eq!(state.text_buffer, "a {0} b 7");
+    assert_eq!(state.text_buffer, "a 7 b {0}");
+    let state = run("print \"{9} {0} {8} {10}\"\nformat 1\nformat 2", 1, 3);
+    assert_eq!(state.text_buffer, "{9} 1 2 {10}");
     // Non-integer values use Java Double.toString.
     let state = run("print \"v {0}\"\nformat 1.5", 1, 2);
     assert_eq!(state.text_buffer, "v 1.5");
@@ -631,135 +640,21 @@ fn format_substitutes_the_last_placeholder_in_the_runtime_buffer() {
 
 #[test]
 fn fetch_resolves_units_buildings_and_count_in_world() {
-    use crate::network::world::{EnemyUnit, PlayerCombatState, UnitAuthority};
+    use crate::network::{
+        simulation::teams::assignment,
+        units::{respawn, test_session},
+    };
     use std::sync::Arc;
     let world = logic_test_world("fetch-test");
-    // A team-1 enemy unit and a team-1 player, plus one enemy of team 2.
-    world.enemies.insert(
-        3_000_001,
-        EnemyUnit {
-            id: 3_000_001,
-            unit_type: 0,
-            entity_class: 0,
-            team: 1,
-            x: 0.0,
-            y: 0.0,
-            rotation: 0.0,
-            health: 100.0,
-            shield: 0.0,
-            status_effect: -1,
-            status_duration: 0.0,
-            statuses: Vec::new(),
-            velocity_x: 0.0,
-            velocity_y: 0.0,
-            elevation: 0.0,
-            payloads: Vec::new(),
-            flag: 0.0,
-            items: Vec::new(),
-            mine_progress: 0.0,
-            attack_reload: 0.0,
-            secondary_attack_reload: 0.0,
-            tertiary_attack_reload: 0.0,
-            quaternary_attack_reload: 0.0,
-            move_speed: 1.0,
-            attack_damage: 1.0,
-            attack_reload_time: 1.0,
-            attack_range: 1.0,
-            authority: UnitAuthority::DefaultAi,
-            build_plans: Vec::new(),
-            update_building: true,
-            missile_retarget: 0.0,
-            missile_target: None,
-            missile_shooter: None,
-            navanax_emp_reload: [0.0; 2],
-            navanax_emp_side: [false; 2],
-            navanax_lasers: Default::default(),
-            missile_source_position: None,
-            missile_source_generation: None,
-            missile_time: 0.0,
-            status_agg: None,
-            mech_base_rotation: None,
-            tether: None,
-            ability_runtime: None,
-            ability_data: Vec::new(),
-            drown_progress: 0.0,
-            stored_order: None,
-        },
-    );
-    world.enemies.insert(
-        3_000_002,
-        EnemyUnit {
-            id: 3_000_002,
-            unit_type: 0,
-            entity_class: 0,
-            team: 2,
-            x: 0.0,
-            y: 0.0,
-            rotation: 0.0,
-            health: 100.0,
-            shield: 0.0,
-            status_effect: -1,
-            status_duration: 0.0,
-            statuses: Vec::new(),
-            velocity_x: 0.0,
-            velocity_y: 0.0,
-            elevation: 0.0,
-            payloads: Vec::new(),
-            flag: 0.0,
-            items: Vec::new(),
-            mine_progress: 0.0,
-            attack_reload: 0.0,
-            secondary_attack_reload: 0.0,
-            tertiary_attack_reload: 0.0,
-            quaternary_attack_reload: 0.0,
-            move_speed: 1.0,
-            attack_damage: 1.0,
-            attack_reload_time: 1.0,
-            attack_range: 1.0,
-            authority: UnitAuthority::DefaultAi,
-            build_plans: Vec::new(),
-            update_building: true,
-            missile_retarget: 0.0,
-            missile_target: None,
-            missile_shooter: None,
-            navanax_emp_reload: [0.0; 2],
-            navanax_emp_side: [false; 2],
-            navanax_lasers: Default::default(),
-            missile_source_position: None,
-            missile_source_generation: None,
-            missile_time: 0.0,
-            status_agg: None,
-            mech_base_rotation: None,
-            tether: None,
-            ability_runtime: None,
-            ability_data: Vec::new(),
-            drown_progress: 0.0,
-            stored_order: None,
-        },
-    );
-    world.players.insert(
-        2_000_001,
-        PlayerCombatState {
-            core_kind: None,
-            flag: 0.,
-            payloads: Vec::new(),
-            uuid: "p".into(),
-            player_id: 1_000_001,
-            unit_id: 2_000_001,
-            x: 0.0,
-            y: 0.0,
-            health: 150.0,
-            shield: 0.0,
-            status_effect: -1,
-            status_duration: 0.0,
-            statuses: Vec::new(),
-            dead: false,
-            respawn_timer: 0.0,
-            team: 1,
-        },
-    );
-    assert_eq!(world.enemies.len(), 2, "enemies inserted");
-    assert_eq!(world.players.len(), 1, "player inserted");
+    ubind_insert_unit(&world, 3_000_001, 1, 0, 0.);
+    ubind_insert_unit(&world, 3_000_002, 2, 0, 0.);
+    let mut pilot = test_session(1_000_001);
+    pilot.unit_id = 2_000_001;
+    let mut ship = respawn::fresh_profile(&world, 1, pilot.id, pilot.unit_id, pilot.uuid.clone());
+    ship.dead = false;
+    ship.health = 150.;
+    ship.core_kind = Some(35);
+    world.players.insert(pilot.unit_id, ship);
     let world = Arc::new(world);
     let program =
         compile("fetch unit u @sharded 0\nfetch unitCount c @sharded\nfetch player p @sharded 0")
@@ -771,6 +666,16 @@ fn fetch_resolves_units_buildings_and_count_in_world() {
         processor_pos: (1 << 16) | 1,
         out: &crate::network::outbound::NOOP,
     };
+    // A restored profile alone belongs to neither live entity group.
+    state.run_tick(Some(&view), 8);
+    assert_eq!(state.vars[state.program.var_index("c").unwrap()].num(), 1.);
+    assert_eq!(
+        state.vars[state.program.var_index("p").unwrap()].objval,
+        LObject::Null
+    );
+    assignment::confirmed(&world, pilot.id);
+    world.register_unit_group(pilot.unit_id);
+    world.player_sessions.insert(pilot.unit_id, pilot);
     state.run_tick(Some(&view), 8);
     let unit_idx = state.program.var_index("u").unwrap();
     assert_eq!(
@@ -1213,11 +1118,14 @@ fn ubind_insert_unit(
             missile_retarget: 0.0,
             missile_target: None,
             missile_shooter: None,
+            missile_intent: None,
             navanax_emp_reload: [0.0; 2],
             navanax_emp_side: [false; 2],
             navanax_lasers: Default::default(),
             missile_source_position: None,
             missile_source_generation: None,
+            spawned_by_core: false,
+            missile_clock: None,
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
@@ -1225,6 +1133,7 @@ fn ubind_insert_unit(
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         },
     );
@@ -1346,7 +1255,7 @@ fn ubind_without_candidates_binds_null() {
         state.run_tick(Some(&view), 1);
         assert_eq!(state.bound_unit, None, "bind {bind} with no units");
         assert_eq!(unit_var_value(&state), LObject::Null);
-        assert!(!state.vars[state.program.unit_var].isobj);
+        assert!(state.vars[state.program.unit_var].isobj);
     }
 }
 
@@ -1564,10 +1473,7 @@ fn ubind_object_does_not_takeover_ucontrol_still_does() {
 }
 
 #[test]
-fn ubind_rebinds_when_bound_unit_dies() {
-    // Adversarial: the bound unit dies mid-cycle; the dead unit leaves
-    // the candidate list (Java's unit cache only holds live units) and
-    // the cursor stays consistent: cursor 1 over [2,3,4,5] -> unit 3.
+fn ubind_retains_a_downed_body_until_it_leaves_the_group() {
     let (world, pos) = ubind_world(1);
     for i in 1..=5 {
         ubind_insert_unit(&world, 3_000_000 + i, 1, 0, f64::from(i));
@@ -1584,11 +1490,11 @@ fn ubind_rebinds_when_bound_unit_dies() {
     assert_eq!(state.bound_unit, Some(3_000_001));
     world.enemies.get_mut(&3_000_001).unwrap().health = 0.0;
     state.run_tick(Some(&view), 1);
-    assert_eq!(
-        state.bound_unit,
-        Some(3_000_003),
-        "dead unit skipped: cursor 1 over [2,3,4,5]"
-    );
+    assert_eq!(state.bound_unit, Some(3_000_002));
+    ubind_remove_unit(&world, 3_000_001);
+    // The last member moves into the vacated slot. The next index is 2.
+    state.run_tick(Some(&view), 1);
+    assert_eq!(state.bound_unit, Some(3_000_003));
     assert_eq!(unit_var_value(&state), LObject::Unit(3_000_003));
 }
 
@@ -1720,17 +1626,17 @@ fn ubind_cursor_stays_valid_across_len_changes() {
     state.run_tick(Some(&view), 1); // 2 (cursor -> 2)
     ubind_remove_unit(&world, 3_000_001);
     ubind_remove_unit(&world, 3_000_003);
-    // Only unit 2 remains: 2 % 1 = 0 -> unit 2, cursor -> 3.
+    // Only unit 2 remains: 2 % 1 = 0 -> unit 2, cursor -> 1.
     state.run_tick(Some(&view), 1);
     assert_eq!(state.bound_unit, Some(3_000_002));
     ubind_insert_unit(&world, 3_000_004, 1, 0, 4.0);
     ubind_insert_unit(&world, 3_000_005, 1, 0, 5.0);
-    // Candidates [2,4,5]: 3 % 3 = 0 -> unit 2, cursor -> 4; then 4 % 3
-    // = 1 -> unit 4.
-    state.run_tick(Some(&view), 1);
-    assert_eq!(state.bound_unit, Some(3_000_002));
+    // After the shrink the next index is 1 in [2, 4, 5].
+    assert_eq!(state.bind_cursor(0), 1);
     state.run_tick(Some(&view), 1);
     assert_eq!(state.bound_unit, Some(3_000_004));
+    state.run_tick(Some(&view), 1);
+    assert_eq!(state.bound_unit, Some(3_000_005));
 }
 
 #[test]
@@ -1925,8 +1831,8 @@ fn p003_first_ucontrol_move_acquires_logic_authority() {
 
 #[test]
 fn p003_first_takeover_clears_mining_and_build_state() {
-    // (3) official "clear old state": mineTile = null (kind 6 + mine
-    // progress) and clearBuilding() (kind 9) on the FIRST takeover only.
+    // A new LogicAI clears the tile and plan. CheckLogicOrders also
+    // observes the miner's timer before another unit turn can run.
     let (world, pos) = ucontrol_world();
     insert_logic_unit(&world, UNIT, Some((6, 40.0, 48.0)));
     world.enemies.get_mut(&UNIT).unwrap().mine_progress = 42.0;
@@ -1949,7 +1855,7 @@ fn p003_first_takeover_clears_mining_and_build_state() {
     assert_eq!(order.target_kind, 0);
     assert_eq!(order.target_x, None);
     assert_eq!(order.target_y, None);
-    assert_eq!(world.enemies.get(&UNIT).unwrap().mine_progress, 0.0);
+    assert_eq!(world.enemies.get(&UNIT).unwrap().mine_progress, 42.0);
     assert!(world.enemies.get(&UNIT).unwrap().build_plans.is_empty());
 
     // Kind 9 (logic build) is cleared the same way; the already-Logic
@@ -1964,8 +1870,8 @@ fn p003_first_takeover_clears_mining_and_build_state() {
 
 #[test]
 fn p0c2_first_ucontrol_move_clears_mining_and_builder_plans() {
-    // P0-C2: first controller → Logic transition via `ucontrol move`
-    // wipes mining + BuilderComp.plans + the kind-9 logic build order.
+    // The first move clears the mine target, BuilderComp.plans and
+    // the kind-9 logic build order while keeping the physical timer.
     // A later move on the same LogicAI only refreshes the lease and
     // writes the new destination — Java's move case does not call
     // mineTile=null / clearBuilding() (only `ucontrol stop` does).
@@ -1982,7 +1888,7 @@ fn p0c2_first_ucontrol_move_clears_mining_and_builder_plans() {
     );
     {
         let unit = world.enemies.get(&UNIT).unwrap();
-        assert_eq!(unit.mine_progress, 0.0);
+        assert_eq!(unit.mine_progress, 42.0);
         assert!(unit.build_plans.is_empty());
         assert_eq!(unit.flag, 0.0);
     }
@@ -3982,9 +3888,9 @@ fn globalvars_runtime_constants_reflect_world_state() {
 #[test]
 fn globalvars_math_constants_compile_to_values() {
     let state = run("set e @e\nset d @degToRad\nset r @radToDeg", 1, 10);
-    assert!((var_num(&state, "e") - std::f64::consts::E).abs() < 1e-12);
-    assert!((var_num(&state, "d") - std::f64::consts::PI / 180.0).abs() < 1e-15);
-    assert!((var_num(&state, "r") - 180.0 / std::f64::consts::PI).abs() < 1e-12);
+    assert_eq!(var_num(&state, "e"), f64::from(std::f32::consts::E));
+    assert_eq!(var_num(&state, "d"), f64::from(std::f32::consts::PI / 180.));
+    assert_eq!(var_num(&state, "r"), f64::from(180. / std::f32::consts::PI));
 }
 
 /// Audit H16: the previously-missing senseable LAccess fields resolve to
@@ -4250,9 +4156,15 @@ fn logic_item_transfers_match_shared_timers_team_range_and_capacity() {
         (540, 0, -1, -1., false, false),
         (540, 0, 1, -1., false, false),
     ];
-    for block in [345, 346, 339] {
+    let runs = [false, true]
+        .into_iter()
+        .flat_map(|campaign| [345, 346, 339].map(|block| (block, campaign)));
+    for (block, campaign) in runs {
         for id in [0, 20, 21, 22, 35, 38, 44, 47, 50, 54, 58, 60] {
             let (world, processor_pos) = ubind_world(1);
+            if campaign {
+                crate::network::simulation::campaign::test_base(&world, "serpulo-170");
+            }
             let view = WorldView {
                 world: &world,
                 processor_pos,
@@ -4316,6 +4228,7 @@ fn logic_item_transfers_match_shared_timers_team_range_and_capacity() {
                 data.write_bool(enemy).unwrap();
                 data.write_bool(only_core).unwrap();
                 let unit = world.enemies.get(&77).unwrap().clone();
+                crate::network::units::unit_fields::record_item_sensors(&mut data, &world, &unit);
                 for item in 0..=1 {
                     data.write_i(inventory_count(&unit.items, item)).unwrap();
                     let stored = if block == 339 {
@@ -4324,6 +4237,11 @@ fn logic_item_transfers_match_shared_timers_team_range_and_capacity() {
                         inventory_count(&world.tiles.get(&pos).unwrap().inventory, item)
                     };
                     data.write_i(stored).unwrap();
+                    if campaign {
+                        crate::network::simulation::campaign::record_deltas(
+                            &world, &mut data, item,
+                        );
+                    }
                 }
                 if tick == 90 && !enemy && dx < 0. {
                     let capacity = crate::game::unit_types::unit_stats(id)
@@ -4335,7 +4253,7 @@ fn logic_item_transfers_match_shared_timers_team_range_and_capacity() {
             }
         }
     }
-    assert_eq!(cases, 648);
+    assert_eq!(cases, 2 * 648);
     if let Some(dir) = std::env::var_os("OXIDE_LOGIC_FIXTURES") {
         std::fs::write(std::path::PathBuf::from(dir).join("logic-items.bin"), data).unwrap();
     }
@@ -4409,6 +4327,7 @@ end",
 #[path = "property_tests.rs"]
 mod property_tests;
 
+mod efficiency;
 #[path = "sensor_tests.rs"]
 mod sensor_tests;
 
@@ -4488,3 +4407,5 @@ fn objective_flag_instructions_filter_operands_privilege_and_duplicates() {
     assert!(!world.wave_rules.read().objective_flags.contains("gate"));
     assert!(!world.logic_flags.contains_key("gate"));
 }
+
+mod text;

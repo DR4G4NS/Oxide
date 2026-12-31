@@ -1,3 +1,4 @@
+mod leaders;
 use super::{authority_tests::authority_world, *};
 use crate::{
     engine::typeio::TeamBlockPlan,
@@ -5,7 +6,7 @@ use crate::{
         buildings::construction::{add_team_plan, is_construct_block},
         codec::Writes,
         outbound::NOOP,
-        simulation::{simulate_allied_units, simulate_unit_elevation},
+        simulation::{simulate_allied_units, units::pilot_elevation},
         world::DynamicTile,
     },
 };
@@ -49,10 +50,20 @@ pub(super) fn destroyed(world: &DynamicWorld, team: u8, x: i16, y: i16) -> i32 {
 }
 
 fn tick(world: &DynamicWorld, t: i32) {
+    if t == 1 {
+        // Same initial scan phase as CheckBuilderOrders and CheckAssistOrders.
+        world
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .rand
+            .set_seed(1111);
+    }
     *world.game_state.simulation_time.write() = 1000. + t as f32;
     collision::sample_motion(world, 1.);
+    pilot_elevation(world, 1.);
     simulate_allied_units(world, &NOOP, 1.);
-    simulate_unit_elevation(world, 1.);
 }
 
 #[test]
@@ -128,6 +139,7 @@ fn builder_orders_match_credit_flight_resource_stalls_and_completion() {
 fn command_builders_charge_only_their_own_team_and_continue_partial_work() {
     let world = builder_world();
     *world.game_state.mode.write() = crate::state::game_state::GameMode::Pvp;
+    world.wave_rules.write().pvp = true;
     *world.game_state.core_items.write() = vec![116; 22];
     world.game_state.team_items.insert(5, vec![8; 22]);
     let a = destroyed(&world, 1, 70, 57);

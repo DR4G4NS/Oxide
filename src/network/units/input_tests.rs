@@ -1,5 +1,7 @@
 //! Feed the same builder queue and manual trigger through ordinary
 //! authoritative input, construction and weapon paths.
+mod landing;
+mod lift;
 use super::{authority_tests::session, builder_tests::builder_world, wave_tests::place};
 use crate::{
     game::{content::unit_movement, mounts::weapon_mounts, unit_types::RULES_ENV_DEFAULT},
@@ -35,6 +37,12 @@ fn input(tick: i32, block: i16, breaking: bool) -> ClientSnapshot {
     let dead = stage == 21;
     let ignored = stale || absent || mismatch || dead;
     ClientSnapshot {
+        viewport: [
+            450.25 + tick as f32,
+            480.5 - tick as f32,
+            512. + stage as f32,
+            384. - stage as f32,
+        ],
         snapshot_id: if stale {
             tick - 4
         } else if equal {
@@ -102,6 +110,9 @@ fn write_input(data: &mut Vec<u8>, s: &ClientSnapshot) {
     }
     data.write_s(s.selection.block.unwrap_or(-1)).unwrap();
     data.write_i(s.selection.rotation).unwrap();
+    for value in s.viewport {
+        data.write_f(value).unwrap();
+    }
 }
 
 #[test]
@@ -109,9 +120,19 @@ fn building_while_firing_respects_trigger_and_plans_when_motion_is_ignored() {
     let admin = Administration::with_file("target/test-builder-input/admin.json".into());
     let mut data = vec![];
     let mut counts = [0usize; 8];
-    for kind in [35, 36, 37, 5, 6, 7, 8, 21, 22, 23, 24, 58, 59, 60] {
+    for kind in [35, 36, 37, 5, 6, 7, 8, 21, 22, 23, 24, 58, 59, 60, 30] {
         for breaking in [false, true] {
-            let w = Arc::new(builder_world());
+            let mut world = builder_world();
+            // A naval pilot needs room to move on water. The construction
+            // site and the core remain on the adjacent dry ground.
+            if kind == 30 {
+                for y in 53..=59 {
+                    for x in 57..=63 {
+                        world.floors[y * 144 + x] = 22;
+                    }
+                }
+            }
+            let w = Arc::new(world);
             let mut player = session(7);
             let erekir = matches!(kind, 58..=60);
             let core = if erekir { kind - 58 + 342 } else { 339 };
@@ -173,7 +194,7 @@ fn building_while_firing_respects_trigger_and_plans_when_motion_is_ignored() {
                         counts[1] += 1;
                         counts[2] += usize::from(player.last_snapshot == sample.snapshot_id);
                         counts[3] += usize::from(sample.dead || sample.unit_id != UNIT);
-                        apply_controlled_client_snapshot(&mut player, &sample, &w, false, 50);
+                        apply_controlled_client_snapshot(&mut player, &sample, &w, false, 50, None);
                         w.player_sessions.insert(player.unit_id, player.clone());
                         apply_build_plans(
                             &mut player,
@@ -194,6 +215,44 @@ fn building_while_firing_respects_trigger_and_plans_when_motion_is_ignored() {
                 let site = w.tiles.get(&SITE).map(|t| t.clone());
                 let active = site.as_ref().filter(|t| is_construct_block(t.block));
                 data.write_i(player.last_snapshot).unwrap();
+                {
+                    use crate::logic::{LAccess, SensorValue, WorldView};
+                    let view = WorldView {
+                        world: &w,
+                        processor_pos: 0,
+                        out: &NOOP,
+                    };
+                    for item in [
+                        LAccess::CameraX,
+                        LAccess::CameraY,
+                        LAccess::CameraWidth,
+                        LAccess::CameraHeight,
+                        LAccess::SelectedRotation,
+                        LAccess::ShootX,
+                        LAccess::ShootY,
+                        LAccess::Shooting,
+                        LAccess::BuildX,
+                        LAccess::BuildY,
+                        LAccess::Controlled,
+                        LAccess::Boosting,
+                        LAccess::Mining,
+                    ] {
+                        let SensorValue::Num(n) = view.unit_sensor(UNIT, item) else {
+                            panic!("missing camera")
+                        };
+                        data.write_f(n as f32).unwrap();
+                    }
+                    for field in [LAccess::SelectedBlock, LAccess::Building, LAccess::Breaking] {
+                        use crate::logic::LObject;
+                        let key = match view.unit_sensor(UNIT, field) {
+                            SensorValue::Obj(LObject::Block(block)) => i32::from(block),
+                            SensorValue::Obj(LObject::Building(position)) => position,
+                            SensorValue::Obj(LObject::Null) => -1,
+                            value => panic!("unexpected {field:?} {value:?}"),
+                        };
+                        data.write_i(key).unwrap();
+                    }
+                }
                 let u = w.enemies.get(&UNIT).unwrap().clone();
                 let aim = w.weapon_aims.get(&(false, UNIT)).map_or((0., 0.), |c| *c);
                 for f in [
@@ -239,6 +298,33 @@ fn building_while_firing_respects_trigger_and_plans_when_motion_is_ignored() {
                 data.write_s((body.len() - 9) as i16).unwrap();
                 data.extend_from_slice(&body[9..]);
             }
+            // A close cursor exercises the minimum aim distance. The
+            // sequence is current even while the body ID is out of date.
+            for (step, (dx, dy)) in [(1., 1.), (-1., 0.), (0., 0.), (-4., 2.), (0., -0.5)]
+                .into_iter()
+                .enumerate()
+            {
+                use crate::logic::{LAccess, SensorValue, WorldView};
+                let mut sample = input(481 + step as i32, block, breaking);
+                sample.snapshot_id = 481 + step as i32;
+                sample.unit_id = 42;
+                sample.mouse_x = player.x + dx;
+                sample.mouse_y = player.y + dy;
+                write_input(&mut data, &sample);
+                apply_controlled_client_snapshot(&mut player, &sample, &w, false, 50, None);
+                w.player_sessions.insert(player.unit_id, player.clone());
+                let view = WorldView {
+                    world: &w,
+                    processor_pos: 0,
+                    out: &NOOP,
+                };
+                for item in [LAccess::ShootX, LAccess::ShootY] {
+                    let SensorValue::Num(value) = view.unit_sensor(UNIT, item) else {
+                        panic!("missing aim")
+                    };
+                    data.write_f(value as f32).unwrap();
+                }
+            }
             let actual = w.tiles.get(&SITE).map_or(0, |t| t.block);
             counts[7] += usize::from(actual == if breaking { 0 } else { block });
         }
@@ -248,5 +334,5 @@ fn building_while_firing_respects_trigger_and_plans_when_motion_is_ignored() {
     }
     // Ticks, accepted inputs, duplicate IDs, ignored movement, shots,
     // shots during active work, shots with no new packet, completed orders.
-    assert_eq!(counts, [13440, 8288, 252, 672, 472, 88, 102, 28]);
+    assert_eq!(counts, [14400, 8880, 270, 720, 550, 102, 130, 30]);
 }

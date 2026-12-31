@@ -1,7 +1,19 @@
+mod air_transport;
+mod campaign;
+mod carried_activity;
+mod discharge;
+mod disposal;
+mod drop_caps;
 #[path = "fire_tests.rs"]
 mod fire_tests;
+mod map_records;
+mod rays;
+mod reactions;
+mod rebuilt;
 #[path = "spill_tests.rs"]
 mod spill_tests;
+mod tanks;
+mod technology;
 mod unit_entry;
 use super::*;
 
@@ -501,11 +513,25 @@ fn liquid_factory_rates_match_official_per_tick_semantics() {
     );
 }
 
+fn load_compact_map(w: &mut DynamicWorld) {
+    w.base_building_templates = w.base_buildings.iter().map(|b| b.value().clone()).collect();
+    let overlay = crate::network::wire::persistence::tile_tests::base_overlay(
+        7,
+        (w.width, w.height),
+        &[],
+        &[],
+    )
+    .unwrap();
+    crate::network::wire::persistence::apply_loaded_tiles(w, &overlay);
+    for template in &w.base_building_templates {
+        let t = w.tiles.get(&template.position).unwrap();
+        assert_eq!(t.block, template.block);
+        assert_eq!(t.team, template.team);
+    }
+}
+
 #[test]
-fn base_map_drills_feed_the_team_core() {
-    // SOL-001: a prebuilt mechanical drill (325) over copper produces into
-    // the owning team's core (delay = drillTime 600 + hardness 1*50 = 650
-    // ticks per copper).
+fn base_map_drills_keep_their_output_until_a_receiver_accepts_it() {
     let mut world = erekir_test_world();
     // Give the world a real map-sized overlay array (erekir_test_world has
     // none) and a width/height for raw_mine_result indexing.
@@ -532,12 +558,16 @@ fn base_map_drills_feed_the_team_core() {
         },
     );
     let before = crate::network::economy::items_for_team(&world, 1)[0];
-    simulate_base_drills(&world, 650.0);
-    let after = crate::network::economy::items_for_team(&world, 1)[0];
-    assert_eq!(after, before + 1, "one copper mined into the core");
-    simulate_base_drills(&world, 650.0);
-    let after = crate::network::economy::items_for_team(&world, 1)[0];
-    assert_eq!(after, before + 2, "progress persists across ticks");
+    load_compact_map(&mut world);
+    for expected in 1..=2 {
+        for _ in 0..750 {
+            simulate_logistics(&world, 1., &HashMap::new());
+        }
+        let drill = world.tiles.get(&pos).unwrap();
+        assert_eq!((drill.stored_item, drill.stored_amount), (0, expected));
+        drop(drill);
+        assert_eq!(items_for_team(&world, 1)[0], before);
+    }
 }
 
 #[test]
@@ -609,7 +639,13 @@ fn loaded_drill_is_not_simulated_twice_through_base_registry() {
     drill.occupied = vec![pos];
     world.tiles.insert(pos, drill);
     let before = crate::network::economy::items_for_team(&world, 1)[0];
-    assert!(!simulate_base_drills(&world, 650.0));
+    load_compact_map(&mut world);
+    for _ in 0..750 {
+        simulate_logistics(&world, 1., &HashMap::new());
+    }
+    let drill = world.tiles.get(&pos).unwrap();
+    assert_eq!((drill.stored_item, drill.stored_amount), (0, 1));
+    drop(drill);
     assert_eq!(
         crate::network::economy::items_for_team(&world, 1)[0],
         before,
@@ -618,10 +654,8 @@ fn loaded_drill_is_not_simulated_twice_through_base_registry() {
 }
 
 #[test]
-fn base_map_factories_craft_from_the_team_core() {
-    // SOL-001: a prebuilt multi-press (181: 2 coal -> 1 graphite, 90 s)
-    // consumes coal from the team core and delivers graphite to it.
-    let world = erekir_test_world();
+fn base_map_factories_consume_local_coal_and_never_charge_the_team_core() {
+    let mut world = erekir_test_world();
     let pos = (12 << 16) | 12;
     world.base_buildings.insert(
         pos,
@@ -630,32 +664,30 @@ fn base_map_factories_craft_from_the_team_core() {
             block: 181,
             team: 1,
             health: 100.0,
-            occupied: vec![pos],
-            inventory: Vec::new(),
+            occupied: block_footprint(&world, pos, 181).unwrap(),
+            inventory: vec![(5, 4)],
         },
     );
-    // Seed the core: 10 coal (item 5). Scope the guard so simulate_base_
-    // factories (which takes items_for_team_mut) does not deadlock.
-    let graphite_before = {
-        let mut items = crate::network::economy::items_for_team_mut(&world, 1);
-        items[5] = 10;
-        items[3]
-    };
-    simulate_base_factories(&world, 90.0);
-    let items = crate::network::economy::items_for_team(&world, 1);
-    assert_eq!(items[5], 8, "two coal consumed");
-    assert_eq!(items[3], graphite_before + 1, "one graphite crafted");
-    simulate_base_factories(&world, 90.0);
-    let items = crate::network::economy::items_for_team(&world, 1);
-    assert_eq!(items[5], 6, "second craft");
-    assert_eq!(items[3], graphite_before + 2);
+    items_for_team_mut(&world, 1)[5] = 10;
+    let before = items_for_team(&world, 1);
+    load_compact_map(&mut world);
+    for expected in [1, 2, 2, 2] {
+        for _ in 0..100 {
+            simulate_factories(&world, 1., &HashMap::new());
+        }
+        let tile = world.tiles.get(&pos).unwrap();
+        assert_eq!(inventory_count(&tile.inventory, 5), 4 - 2 * expected);
+        assert_eq!(inventory_count(&tile.inventory, 3), expected);
+        drop(tile);
+        assert_eq!(items_for_team(&world, 1), before);
+    }
 }
 
 #[test]
 fn base_map_turrets_fire_at_enemies_in_range() {
     // SOL-001: a prebuilt duo (349) fires its default copper ammo at a
     // dagger in range (reload 20 ticks).
-    let world = erekir_test_world();
+    let mut world = erekir_test_world();
     let pos = (14 << 16) | 14;
     world.base_buildings.insert(
         pos,
@@ -668,6 +700,7 @@ fn base_map_turrets_fire_at_enemies_in_range() {
             inventory: Vec::new(),
         },
     );
+    load_compact_map(&mut world);
     // A dagger 100 px away (duo range 160).
     world.enemies.insert(
         3_000_100,
@@ -705,11 +738,14 @@ fn base_map_turrets_fire_at_enemies_in_range() {
             missile_retarget: 0.0,
             missile_target: None,
             missile_shooter: None,
+            missile_intent: None,
             navanax_emp_reload: [0.0; 2],
             navanax_emp_side: [false; 2],
             navanax_lasers: Default::default(),
             missile_source_position: None,
             missile_source_generation: None,
+            spawned_by_core: false,
+            missile_clock: None,
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
@@ -717,6 +753,7 @@ fn base_map_turrets_fire_at_enemies_in_range() {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         },
     );
@@ -768,10 +805,9 @@ fn loaded_mender_does_not_simulate_compatibility_copy_twice() {
     world.tiles.insert(mender_pos, mender);
     world.tiles.insert(wall_pos, wall);
 
-    let connections = DashMap::new();
     let power = std::collections::HashMap::from([(mender_pos, 1.0)]);
-    simulate_base_menders(&world, 220.0);
-    simulate_menders(&world, &connections, 220.0, &power);
+    crate::network::buildings::construction::replacement::reconcile_map_origins(&world, false);
+    simulate_menders(&world, 220.0, &power);
 
     let dynamic_health = world.tiles.get(&wall_pos).unwrap().health;
     assert!(
@@ -785,7 +821,7 @@ fn loaded_mender_does_not_simulate_compatibility_copy_twice() {
 fn base_map_menders_repair_damaged_buildings() {
     // SOL-001: a prebuilt mender (245) heals a damaged wall (216) of the
     // same team in range (reload 200 ticks, 4% max health).
-    let world = erekir_test_world();
+    let mut world = erekir_test_world();
     let mender_pos = (16 << 16) | 16;
     let wall_pos = (17 << 16) | 16; // 8 px away, within range 60
     world.base_buildings.insert(
@@ -812,8 +848,17 @@ fn base_map_menders_repair_damaged_buildings() {
     );
     let max = crate::game::content::block_health(216);
     assert!(world.base_buildings.get(&wall_pos).unwrap().health < max);
-    simulate_base_menders(&world, 200.0);
-    let healed = world.base_buildings.get(&wall_pos).unwrap().health;
+    load_compact_map(&mut world);
+    let mut power = HashMap::from([(mender_pos, 0.)]);
+    for _ in 0..420 {
+        simulate_menders(&world, 1., &power);
+    }
+    assert_eq!(world.tiles.get(&wall_pos).unwrap().health, 200.);
+    power.insert(mender_pos, 1.);
+    for _ in 0..420 {
+        simulate_menders(&world, 1., &power);
+    }
+    let healed = world.tiles.get(&wall_pos).unwrap().health;
     assert!(healed > 200.0, "wall repaired: {healed}");
     assert!(healed <= max + 0.001, "not over max: {healed} vs {max}");
 }
@@ -1257,11 +1302,14 @@ fn diffuse_fires_fifteen_projectiles_for_one_three_ammo_volley() {
             missile_retarget: 0.0,
             missile_target: None,
             missile_shooter: None,
+            missile_intent: None,
             navanax_emp_reload: [0.0; 2],
             navanax_emp_side: [false; 2],
             navanax_lasers: Default::default(),
             missile_source_position: None,
             missile_source_generation: None,
+            spawned_by_core: false,
+            missile_clock: None,
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
@@ -1269,6 +1317,7 @@ fn diffuse_fires_fifteen_projectiles_for_one_three_ammo_volley() {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         },
     );
@@ -1489,8 +1538,8 @@ pub(super) fn erekir_test_world() -> DynamicWorld {
         building_commands: DashMap::new(),
         unit_orders: DashMap::new(),
         next_player_unit_id: std::sync::atomic::AtomicI32::new(2_500_000),
-        next_enemy_id: std::sync::atomic::AtomicI32::new(3_000_100),
-        unit_group_order: parking_lot::Mutex::new(Vec::new()),
+        next_enemy_id: std::sync::atomic::AtomicI32::new(3_000_100).into(),
+        unit_group_order: Default::default(),
         strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
@@ -1516,9 +1565,6 @@ pub(super) fn erekir_test_world() -> DynamicWorld {
         logic_flags: DashMap::new(),
         logic_executors: DashMap::new(),
         logic_display_commands: DashMap::new(),
-        base_drill_progress: DashMap::new(),
-        base_factory_progress: DashMap::new(),
-        base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
             // Test maps have no cores: set their unit cap explicitly.
@@ -1729,11 +1775,14 @@ fn ground_unit_on_tile(
         missile_retarget: 0.0,
         missile_target: None,
         missile_shooter: None,
+        missile_intent: None,
         navanax_emp_reload: [0.0; 2],
         navanax_emp_side: [false; 2],
         navanax_lasers: Default::default(),
         missile_source_position: None,
         missile_source_generation: None,
+        spawned_by_core: false,
+        missile_clock: None,
         missile_time: 0.0,
         status_agg: None,
         mech_base_rotation: None,
@@ -1741,6 +1790,7 @@ fn ground_unit_on_tile(
         ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
+        restored_activity: None,
         stored_order: None,
     }
 }
@@ -2081,7 +2131,9 @@ fn support_unit_weapons_aim_only_at_real_targets_and_heal_on_impact() {
             wall.occupied = vec![position];
             wall.health = 40.0;
             world.tiles.insert(position, wall);
-            for _ in 0..4 {
+            // With seed 1111 RepairAI scans on ticks 1, 16, ..., 106.
+            // CheckRepairOrders also exercises a first hit at 105 with seed 21.
+            for _ in 0..5 {
                 step();
                 assert!(!firing());
             }
@@ -3291,6 +3343,7 @@ fn refabricator_upgrades_stell_into_locus_with_items_hydrogen() {
     power.insert(refab, 1.0);
     let connections = DashMap::new();
 
+    check_first_upgrade_turn(&world, refab);
     // One tick short: still assembling.
     simulate_reconstructors(&world, &connections, 1_799.0, &power);
     assert!(
@@ -3643,7 +3696,10 @@ fn power_node_range_uses_even_block_centers_and_refill_respects_capacity() {
     let large_tile = erekir_tile(large, 303, 0);
     world.tiles.insert(large, large_tile.clone());
     world.tiles.insert(tangent, erekir_tile(tangent, 306, 0));
-    assert!(nodes::link_valid_for_node(&world, &large_tile, tangent));
+    assert!(!nodes::link_valid_for_node(&world, &large_tile, tangent));
+    let inside = tangent - (1 << 16);
+    world.tiles.insert(inside, erekir_tile(inside, 306, 0));
+    assert!(nodes::link_valid_for_node(&world, &large_tile, inside));
 
     // A node with nine valid links may heal exactly one more, never all
     // candidates that passed validation against the pre-mutation snapshot.
@@ -4531,10 +4587,7 @@ fn conduit_moves_liquid_forward_by_pressure_and_rejects_front_fill() {
     // moves liquid FORWARD only (Conduit.java:144-151) with the pressure
     // flow of BuildingComp.moveLiquid (BuildingComp.java:944-958), and
     // acceptLiquid rejects liquid pushed into the conduit's front
-    // (Conduit.java:129-133). A4 cadence: updateTile runs EVERY step
-    // (`timer(timerFlow, 1)` is an arc Interval in TICKS:
-    // `Time.time - times[id] >= 1`), so a single tick fires one discrete
-    // moveLiquidForward step.
+    // (Conduit.java:129-133). The one-tick flow timer is ready at t=1.
     let world = erekir_test_world();
     let conduit = (10 << 16) | 10; // conduit (286), rotation 0 -> east
     let front_tank = (11 << 16) | 10; // liquid-container (289)
@@ -4588,8 +4641,7 @@ fn conduit_moves_liquid_forward_by_pressure_and_rejects_front_fill() {
 
 #[test]
 fn conduit_leak_policy_matches_regular_plated_and_reinforced_blocks() {
-    // A4: updateTile fires EVERY step (`timer(timerFlow, 1)` is an arc
-    // Interval in TICKS), so each step applies the official
+    // Each full-tick step below applies the official
     // `leakAmount = currentAmount / 1.5` when the front tile is open floor
     // (BuildingComp.moveLiquidForward): contents decay geometrically,
     // x1/3 per step.
@@ -5637,27 +5689,49 @@ fn builder_outside_build_range_does_not_advance() {
 
 #[test]
 fn assist_adds_builder_speed_to_the_same_construct() {
-    let world = erekir_test_world();
-    *world.game_state.core_items.write() = vec![100; 22];
-    let site = (12 << 16) | 12;
-    world.tiles.insert(site, wall_tombstone(site, 216));
-    world.enemies.insert(1, builder_poly(1, site, site, 216));
-    let mut assistant = builder_poly(2, site, site, 216);
-    assistant.build_plans.clear();
-    world.enemies.insert(2, assistant);
-    apply_set_unit_command(&world, &[1], 2);
-    apply_set_unit_command(&world, &[2], 3);
-    *world.game_state.simulation_time.write() = 1000.;
-    update_builders(&world, 22);
-    let before = world.tiles.get(&site).unwrap().production_progress;
-    assert_eq!(world.enemies.get(&2).unwrap().build_plans[0].position, site);
-    update_builders(&world, 1);
-    let increment = world.tiles.get(&site).unwrap().production_progress - before;
-    let credit = increment * crate::game::content::block_build_time(216);
-    assert!(
-        (credit - 4.4).abs() < 0.001,
-        "one tick of rebuild work and ten accumulated assistant ticks, got {credit}"
-    );
+    // CheckWorkCredit samples both controllers from a single random
+    // stream. The last helper joins before its work timer reaches ten.
+    for (seed, copied, total) in [
+        (1111, 22, 4.4),
+        (21, 17, 4.4),
+        (45, 10, 4.4),
+        (3030, 5, 2.8),
+    ] {
+        let world = erekir_test_world();
+        *world.game_state.core_items.write() = vec![100; 22];
+        let site = (12 << 16) | 12;
+        world.tiles.insert(site, wall_tombstone(site, 216));
+        world.enemies.insert(1, builder_poly(1, site, site, 216));
+        let mut assistant = builder_poly(2, site, site, 216);
+        assistant.build_plans.clear();
+        world.enemies.insert(2, assistant);
+        apply_set_unit_command(&world, &[1], 2);
+        apply_set_unit_command(&world, &[2], 3);
+        *world.game_state.simulation_time.write() = 1000.;
+        world.register_unit_group(1);
+        world.register_unit_group(2);
+        world
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .rand
+            .set_seed(seed);
+        for _ in 1..copied {
+            update_builders(&world, 1);
+            assert!(world.enemies.get(&2).unwrap().build_plans.is_empty());
+        }
+        update_builders(&world, 1);
+        let before = world.tiles.get(&site).unwrap().production_progress;
+        assert_eq!(world.enemies.get(&2).unwrap().build_plans[0].position, site);
+        update_builders(&world, 1);
+        let increment = world.tiles.get(&site).unwrap().production_progress - before;
+        let credit = increment * crate::game::content::block_build_time(216);
+        assert!(
+            (credit - total).abs() < 0.001,
+            "seed {seed}, combined work {credit} instead of {total}"
+        );
+    }
 }
 
 #[test]
@@ -5666,20 +5740,12 @@ fn team_build_ai_skips_player_team_units_with_explicit_orders() {
     *world.game_state.core_items.write() = vec![100; 22];
     let site = (10 << 16) | 10;
     world.tiles.insert(site, wall_tombstone(site, 216));
-    // A persisted poly with an explicit order (here repair, command 1):
-    // vanilla CommandAI never falls back to BuilderAI, so the autonomous
-    // team build AI must not start its tombstone before the command path
-    // does (smoke_rebuild_158 join-order regression).
-    let poly = builder_poly(7, site, site, 216);
-    world.enemies.insert(7, poly);
-    world.unit_orders.insert(
-        7,
-        crate::network::world::UnitOrder {
-            unit_id: 7,
-            command: 1,
-            ..Default::default()
-        },
-    );
+    // A repair order cancels the old plan. The team AI must not pick
+    // its tombstone back up until rebuild is explicitly selected.
+    // CheckWorkCredit also tests a plan restored *after* a command.
+    world.enemies.insert(7, builder_poly(7, site, site, 216));
+    assert!(apply_set_unit_command(&world, &[7], 1));
+    assert!(world.enemies.get(&7).unwrap().build_plans.is_empty());
     update_builders(&world, 1);
     assert_eq!(
         world.tiles.get(&site).unwrap().production_progress,
@@ -5697,7 +5763,7 @@ fn team_build_ai_skips_player_team_units_with_explicit_orders() {
 }
 
 #[test]
-fn disconnect_pauses_player_unit_build_queue() {
+fn paused_rebuild_command_reactivates_the_worker_after_one_turn() {
     let world = erekir_test_world();
     *world.game_state.core_items.write() = vec![100; 22];
     let site = (8 << 16) | 8;
@@ -5706,12 +5772,13 @@ fn disconnect_pauses_player_unit_build_queue() {
     apply_set_unit_command(&world, &[7], 2);
     world.enemies.get_mut(&7).unwrap().update_building = false;
     *world.game_state.simulation_time.write() = 1000.;
-    update_builders(&world, 10);
-    assert_eq!(
-        world.tiles.get(&site).unwrap().production_progress,
-        0.0,
-        "updateBuilding false pauses the unit queue"
-    );
+    // BuilderComp skips the first contribution. BuilderAI then enables
+    // the physical worker again, even if the last pilot had paused.
+    update_builders(&world, 1);
+    assert_eq!(world.tiles.get(&site).unwrap().production_progress, 0.);
+    assert!(world.enemies.get(&7).unwrap().update_building);
+    update_builders(&world, 9);
+    assert_eq!(world.tiles.get(&site).unwrap().production_progress, 0.2);
 }
 
 #[test]
@@ -7545,8 +7612,8 @@ fn reconstructor_rejects_move_output_face_and_core_spawned_absorb() {
 }
 
 #[test]
-fn unit_payload_gates_match_initialized_content_and_core_spawned() {
-    use crate::network::economy::{unit_allowed_in_payloads, unit_spawned_by_core};
+fn unit_payload_gates_match_initialized_content_and_core_ship_types() {
+    use crate::network::economy::{is_core_ship_type, unit_allowed_in_payloads};
 
     assert!(unit_allowed_in_payloads(0), "dagger");
     assert!(unit_allowed_in_payloads(38), "stell");
@@ -7557,9 +7624,24 @@ fn unit_payload_gates_match_initialized_content_and_core_spawned() {
             "unit {banned} is not allowedInPayloads"
         );
     }
-    assert!(unit_spawned_by_core(35) && unit_spawned_by_core(36) && unit_spawned_by_core(37));
-    assert!(unit_spawned_by_core(58) && unit_spawned_by_core(59) && unit_spawned_by_core(60));
-    assert!(!unit_spawned_by_core(0));
+    assert!(is_core_ship_type(35) && is_core_ship_type(36) && is_core_ship_type(37));
+    assert!(is_core_ship_type(58) && is_core_ship_type(59) && is_core_ship_type(60));
+    assert!(!is_core_ship_type(0));
+}
+
+// A new payload is discovered after the first consumption check. Count
+// the productive ticks separately in duration and multiplier assertions.
+fn check_first_upgrade_turn(world: &DynamicWorld, pos: i32) {
+    let initial = world.tiles.get(&pos).unwrap().clone();
+    assert!(!initial.modifiers.constructing);
+    let power = HashMap::from([(pos, 1.)]);
+    simulate_reconstructors(world, &crate::network::outbound::NOOP, 1., &power);
+    let t = world.tiles.get(&pos).unwrap();
+    assert!(t.modifiers.constructing);
+    assert_eq!(t.modifiers.base_efficiency, Some(0.));
+    assert_eq!(t.production_progress, initial.production_progress);
+    assert_eq!(t.inventory, initial.inventory);
+    assert_eq!(t.liquid_amount, initial.liquid_amount);
 }
 
 #[test]
@@ -7579,6 +7661,7 @@ fn reconstructor_applies_unit_cost_multiplier_to_items() {
     let connections = DashMap::new();
     let mut power = std::collections::HashMap::new();
     power.insert(pos, 1.0);
+    check_first_upgrade_turn(&world, pos);
     simulate_reconstructors(&world, &connections, 600.0, &power);
     let held = world.tiles.get(&pos).unwrap().clone();
     match held.payload.as_deref() {
@@ -7588,7 +7671,7 @@ fn reconstructor_applies_unit_cost_multiplier_to_items() {
         other => panic!("expected mace payload, got {other:?}"),
     }
     assert_eq!(inventory_count(&held.inventory, 9), 0);
-    assert_eq!(inventory_count(&held.inventory, 4), 0);
+    assert_eq!(inventory_count(&held.inventory, 3), 0);
     drop(held);
 
     world.enemies.clear();
@@ -7599,7 +7682,7 @@ fn reconstructor_applies_unit_cost_multiplier_to_items() {
         dagger,
     )));
     blocked.production_progress = 0.0;
-    blocked.inventory = vec![(9, 19), (4, 20)];
+    blocked.inventory = vec![(9, 19), (3, 20)];
     drop(blocked);
     simulate_reconstructors(&world, &connections, 600.0, &power);
     let blocked = world.tiles.get(&pos).unwrap();
@@ -7610,6 +7693,7 @@ fn reconstructor_applies_unit_cost_multiplier_to_items() {
         other => panic!("expected dagger payload, got {other:?}"),
     }
     assert_eq!(inventory_count(&blocked.inventory, 9), 19);
+    assert_eq!(inventory_count(&blocked.inventory, 3), 20);
 }
 
 #[test]
@@ -7629,6 +7713,7 @@ fn reconstructor_liquid_drain_ignores_unit_build_speed() {
     let connections = DashMap::new();
     let mut power = std::collections::HashMap::new();
     power.insert(pos, 1.0);
+    check_first_upgrade_turn(&world, pos);
     simulate_reconstructors(&world, &connections, 60.0, &power);
     let after = world.tiles.get(&pos).unwrap();
     assert!(
@@ -7669,6 +7754,7 @@ fn reconstructor_progress_applies_unit_build_speed_multiplier() {
     let mut power = std::collections::HashMap::new();
     power.insert(pos, 1.0);
 
+    check_first_upgrade_turn(&world, pos);
     simulate_reconstructors(&world, &connections, 100.0, &power);
     let baseline = world.tiles.get(&pos).unwrap().production_progress;
     assert!(
@@ -7686,6 +7772,7 @@ fn reconstructor_progress_applies_unit_build_speed_multiplier() {
         },
     );
     seed(&world);
+    check_first_upgrade_turn(&world, pos);
     simulate_reconstructors(&world, &connections, 100.0, &power);
     let scaled = world.tiles.get(&pos).unwrap().production_progress;
     assert!(
@@ -7722,6 +7809,9 @@ fn production_accepts_official_graphite_and_metaglass_across_snapshots() {
         }
         assert!(!accept_logistics_item_from(&world, pos, rejected, None, 0));
         let power = HashMap::from([(pos, 1.0)]);
+        if input_type >= 0 {
+            check_first_upgrade_turn(&world, pos);
+        }
         for tick in 1..=ticks {
             simulate_unit_factories(&world, &out, 1.0, &power);
             simulate_reconstructors(&world, &out, 1.0, &power);
@@ -7805,6 +7895,7 @@ fn reconstructor_progress_advances_at_unit_cap() {
     let connections = DashMap::new();
     let mut power = std::collections::HashMap::new();
     power.insert(pos, 1.0);
+    check_first_upgrade_turn(&world, pos);
     simulate_reconstructors(&world, &connections, 400.0, &power);
     let after = world.tiles.get(&pos).unwrap();
     assert!(
@@ -8106,6 +8197,7 @@ fn reconstructor_progress_and_payload_survive_block_snapshot_window() {
     let mut power = HashMap::new();
     power.insert(pos, 1.0);
 
+    check_first_upgrade_turn(&world, pos);
     for _ in 0..400 {
         simulate_reconstructors(&world, &connections, 1.0, &power);
     }
@@ -8647,14 +8739,17 @@ fn inverted_overflow_gate_prefers_sides() {
     );
 }
 
-/// Incinerator.acceptItem (Incinerator.java:66-69): burns any item while
-/// enabled; disposal loops must not jam (M5). A disabled incinerator
-/// rejects.
 #[test]
-fn incinerator_burns_any_item_while_enabled_and_rejects_when_disabled() {
+fn incinerator_burns_any_item_after_warmup_and_rejects_when_disabled() {
     let world = erekir_test_world();
     let pos = (10 << 16) | 10;
     logistics_tile(&world, pos, 198, 0);
+    let power = HashMap::from([(pos, 1.)]);
+    for _ in 0..12 {
+        simulate_liquids(&world, &crate::network::outbound::NOOP, 1., &power);
+    }
+    assert!(!accept_logistics_item_from(&world, pos, 18, None, 0));
+    simulate_liquids(&world, &crate::network::outbound::NOOP, 1., &power);
     assert!(accept_logistics_item_from(
         &world,
         pos,
@@ -8844,14 +8939,19 @@ fn game_over_broadcasts_official_info_message() {
     let world = erekir_test_world();
     let collector = Collector(std::sync::Mutex::new(Vec::new()));
     crate::network::wire::bootstrap::emit_game_over_packet_with_winner(&world, &collector, 2);
+    crate::network::simulation::outcome::announce(&world, &collector, Some("maze"), 720);
     let frames = collector.0.into_inner().unwrap();
-    assert!(frames.len() >= 2, "game over + infoMessage expected");
+    assert_eq!(frames.len(), 2, "game over + infoMessage expected");
+    let status = crate::network::codec::read_packet(&frames[0][2..]).unwrap();
+    assert_eq!(status, [167, 2]);
     // Frame layout: [u16 tcpLen][id][u16 payloadLen][compress][payload];
     // read_packet consumes the first two bytes.
     let last = frames.last().unwrap().clone();
     let packet = crate::network::codec::read_packet(std::io::Cursor::new(&last[2..])).unwrap();
     assert_eq!(packet[0], 59, "infoMessage must follow game over");
     // The survival header text is present in the payload.
+    assert!(packet.ends_with(b"New game begins in 12 seconds."));
+    assert!(String::from_utf8_lossy(&packet).contains("[accent]maze[white]"));
     let text = b"Game over";
     assert!(
         packet.windows(text.len()).any(|window| window == text),
@@ -9258,6 +9358,55 @@ fn assembler_ai_spawns_drones_and_flies_them_to_the_perimeter() {
         calls.iter().any(|frame| frame.get(2).copied() == Some(9)),
         "AssemblerDroneSpawnedCallPacket (id 9) must be queued"
     );
+}
+
+#[test]
+fn wave_factory_only_assigns_its_rally_to_commandable_units() {
+    use crate::network::world::{BuildingCommand, UnitAuthority};
+    for (pvp, rts) in [(false, false), (false, true), (true, false)] {
+        let world = erekir_test_world();
+        {
+            let mut rules = world.wave_rules.write();
+            rules.waves_enabled = true;
+            rules.pvp = pvp;
+            rules.team_rules.entry(2).or_default().rts_ai = rts;
+        }
+        let position = (10 << 16) | 10;
+        let mut factory = erekir_tile(position, 377, 0);
+        factory.team = 2;
+        world.building_commands.insert(
+            position,
+            BuildingCommand {
+                position,
+                target_x: 320.,
+                target_y: 160.,
+            },
+        );
+        spawn_factory_unit(&world, &DashMap::new(), &factory, 0);
+        let (id, authority) = world
+            .enemies
+            .iter()
+            .next()
+            .map(|u| (u.id, u.authority))
+            .unwrap();
+        let target = world
+            .unit_orders
+            .get(&id)
+            .and_then(|o| o.target_x.zip(o.target_y));
+        assert_eq!(
+            target,
+            (pvp || rts).then_some((320., 160.)),
+            "pvp={pvp}, rts={rts}"
+        );
+        assert_eq!(
+            authority,
+            if pvp || rts {
+                UnitAuthority::Command
+            } else {
+                UnitAuthority::DefaultAi
+            }
+        );
+    }
 }
 
 #[test]
@@ -10086,8 +10235,12 @@ fn c04_logic_pathfind_skirts_the_wall() {
         },
     );
     let start = world.enemies.get(&5).unwrap().clone();
-    let path = crate::network::units::ordered_unit_path(&world, &start, 16.0 * 8.0, 10.0 * 8.0);
-    assert!(path.should_move);
+    let goal = (16.0 * 8.0, 10.0 * 8.0);
+    use crate::network::units::unit_orders::flow::request;
+    let pending = request(&world, &start, goal, goal);
+    assert!(!pending.should_move && !pending.unreachable);
+    let path = request(&world, &start, goal, goal);
+    assert!(path.should_move && !path.unreachable);
     assert!(
         (path.dest_x - 12.0 * 8.0).abs() > 4.0 || (path.dest_y - 10.0 * 8.0).abs() > 4.0,
         "pathfind must not step into the wall tile"
@@ -11102,6 +11255,7 @@ fn pathfinder_trace(version: crate::compat_target::SimulationVersion) {
                             start,
                             destination,
                             hit_size,
+                            true,
                         ))
                         .unwrap();
                     }
@@ -11120,7 +11274,7 @@ fn pathfinder_trace(version: crate::compat_target::SimulationVersion) {
 
 #[test]
 fn ordered_navigation_tracks_door_revisions_and_respects_the_shoreline() {
-    use crate::network::units::ordered_unit_path;
+    use crate::network::units::unit_orders::flow::request;
     let mut world = erekir_test_world();
     world.floors.fill(33);
     for x in 4..=20 {
@@ -11134,20 +11288,38 @@ fn ordered_navigation_tracks_door_revisions_and_respects_the_shoreline() {
     let mut tile = erekir_tile(door, 228, 0);
     tile.door_open = false;
     world.tiles.insert(door, tile);
-    assert!(ordered_unit_path(&world, &unit, 120.0, 80.0).unreachable);
+    let goal = (120., 80.);
+    assert!(!request(&world, &unit, goal, goal).should_move);
+    let stop = request(&world, &unit, goal, goal);
+    assert!(stop.should_move && !stop.unreachable);
+    assert_eq!((stop.dest_x, stop.dest_y), (88., 80.));
+    assert_eq!(stop.next, Some((11, 11)));
     world.tiles.get_mut(&door).unwrap().door_open = true;
     crate::network::combat::invalidate_navigation_for_block(&world, 228);
-    let reachable = ordered_unit_path(&world, &unit, 120.0, 80.0);
-    assert!(reachable.should_move);
-    assert_eq!(reachable.dest_y, 80.0);
-    assert!(ordered_unit_path(&world, &unit, 120.0, 104.0).unreachable);
-    assert!(ordered_unit_path(&world, &unit, -8.0, 80.0).unreachable);
+    // Keep the last waypoint until a tile boundary, even after an edit.
+    unit.x = 56.;
+    let reachable = request(&world, &unit, goal, goal);
+    assert!(reachable.should_move && !reachable.unreachable);
+    assert_eq!((reachable.dest_x, reachable.dest_y), goal);
+    let land = (120., 104.);
+    world
+        .game_state
+        .world_ticks
+        .store(40, std::sync::atomic::Ordering::Relaxed);
+    assert!(!request(&world, &unit, land, land).should_move);
+    let shore = request(&world, &unit, land, land);
+    assert!(shore.should_move && !shore.unreachable);
+    assert_eq!((shore.dest_x, shore.dest_y), goal);
+    let outside = (-8., 80.);
+    assert!(request(&world, &unit, outside, outside).unreachable);
 
+    unit.id += 1;
     unit.unit_type = 0;
     unit.y = 32.0;
-    let direct = ordered_unit_path(&world, &unit, 154.0, 33.0);
+    let target = (154., 33.);
+    let direct = request(&world, &unit, target, target);
     assert!(direct.should_move && direct.next.is_none());
-    assert_eq!((direct.dest_x, direct.dest_y), (154.0, 33.0));
+    assert_eq!((direct.dest_x, direct.dest_y), target);
 }
 
 #[test]
@@ -11598,54 +11770,90 @@ fn command_stances_and_miner_targets_follow_live_ore_quadrants() {
 fn miner_ai_keeps_mount_timers_and_excludes_unmineable_or_covered_ore() {
     use crate::network::decoders::{apply_set_unit_command, apply_set_unit_stance};
     use crate::network::simulation::simulate_support_units;
-    let mut world = erekir_test_world();
-    world.overlays[0] = 167;
-    world.overlays[1] = 168;
-    world.overlays[2] = 171;
-    world.overlays[3] = 172;
-    *world.game_state.core_items.write() = vec![1; 22];
-    world.game_state.core_items.write()[0] = 0;
-    *world.game_state.simulation_time.write() = 1000.;
-    let mut unit = ground_unit_on_tile(88, 7, 0, 400.0, 1.0);
-    unit.team = 1;
-    unit.attack_reload = 8.0;
-    unit.tertiary_attack_reload = 3.0;
-    world.enemies.insert(88, unit);
-    assert!(apply_set_unit_command(&world, &[88], 4));
-    assert!(apply_set_unit_stance(&world, &[88], 8, true));
-    assert!(apply_set_unit_stance(&world, &[88], 14, true));
-    assert!(!apply_set_unit_stance(&world, &[88], 15, true));
-    assert!(!apply_set_unit_stance(&world, &[88], 11, true));
-    let out = DashMap::new();
-    assert!(simulate_support_units(&world, &out, 1.0));
-    assert_eq!(
-        world.mono_mining_targets.get(&88).unwrap().mine_tile,
-        Some(0)
-    );
-    world.game_state.core_items.write()[0] = 100;
-    for _ in 0..239 {
-        simulate_support_units(&world, &out, 1.0);
+    let mut selections = Vec::new();
+    // Quasar's delegated MinerAI draws the first interval from its own
+    // reset at t=1000. Subsequent rescans are exactly 240 ticks apart.
+    for (seed, change) in [217, 237, 226, 211, 230, 232, 191, 215]
+        .into_iter()
+        .enumerate()
+    {
+        let mut world = erekir_test_world();
+        world.overlays[0] = 167;
+        world.overlays[1] = 168;
+        world.overlays[2] = 171;
+        world.overlays[3] = 172;
+        *world.game_state.core_items.write() = vec![1; 22];
+        world.game_state.core_items.write()[0] = 0;
+        *world.game_state.simulation_time.write() = 1000.;
+        let mut unit = ground_unit_on_tile(88, 7, 0, 400.0, 1.0);
+        unit.team = 1;
+        unit.attack_reload = 8.0;
+        unit.tertiary_attack_reload = 3.0;
+        world.enemies.insert(88, unit);
+        assert!(apply_set_unit_command(&world, &[88], 4));
+        assert!(apply_set_unit_stance(&world, &[88], 8, true));
+        assert!(apply_set_unit_stance(&world, &[88], 14, true));
+        assert!(!apply_set_unit_stance(&world, &[88], 15, true));
+        assert!(!apply_set_unit_stance(&world, &[88], 11, true));
+        let out = DashMap::new();
+        world
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .rand
+            .set_seed(seed as i64 + 1);
+        for tick in 0..=480 {
+            *world.game_state.simulation_time.write() = 1000. + tick as f32;
+            if tick == 1 {
+                world.game_state.core_items.write()[0] = 100;
+            }
+            if tick == 241 {
+                world.game_state.core_items.write()[0] = 0;
+            }
+            let changed = simulate_support_units(&world, &out, 1.);
+            let target = world.mono_mining_targets.get(&88).unwrap();
+            if tick == 0 {
+                assert!(changed);
+                assert_eq!(target.mine_tile, Some(0));
+            }
+            assert_eq!(
+                target.item,
+                Some(if (change..change + 240).contains(&tick) {
+                    6
+                } else {
+                    0
+                }),
+                "seed={} tick={tick}",
+                seed + 1
+            );
+            selections.push(target.item.unwrap() as u8);
+        }
+        let unit = world.enemies.get(&88).unwrap().clone();
+        assert_eq!((unit.attack_reload, unit.tertiary_attack_reload), (8., 3.));
+        let pos = 2 << 16;
+        let block = DynamicTile {
+            position: pos,
+            block: 216,
+            occupied: vec![pos],
+            team: 1,
+            ..Default::default()
+        };
+        world.tiles.insert(pos, block);
+        crate::network::buildings::placement::after_placement(&world, pos, &[]);
+        assert!(!apply_set_unit_stance(&world, &[88], 14, false));
+        crate::network::buildings::placement::remove_building_from_world(&world, pos).unwrap();
+        assert!(apply_set_unit_stance(&world, &[88], 14, false));
+        assert!(apply_set_unit_command(&world, &[88], 0));
+        assert!(!world.mono_mining_targets.contains_key(&88));
     }
-    assert_eq!(world.mono_mining_targets.get(&88).unwrap().item, Some(0));
-    simulate_support_units(&world, &out, 1.0);
-    assert_eq!(world.mono_mining_targets.get(&88).unwrap().item, Some(6));
-    let unit = world.enemies.get(&88).unwrap().clone();
-    assert_eq!((unit.attack_reload, unit.tertiary_attack_reload), (8., 3.));
-    let pos = 2 << 16;
-    let block = DynamicTile {
-        position: pos,
-        block: 216,
-        occupied: vec![pos],
-        team: 1,
-        ..Default::default()
-    };
-    world.tiles.insert(pos, block);
-    crate::network::buildings::placement::after_placement(&world, pos, &[]);
-    assert!(!apply_set_unit_stance(&world, &[88], 14, false));
-    crate::network::buildings::placement::remove_building_from_world(&world, pos).unwrap();
-    assert!(apply_set_unit_stance(&world, &[88], 14, false));
-    assert!(apply_set_unit_command(&world, &[88], 0));
-    assert!(!world.mono_mining_targets.contains_key(&88));
+    if let Some(dir) = std::env::var_os("OXIDE_BUILDING_FIXTURES") {
+        std::fs::write(
+            std::path::Path::new(&dir).join("miner-scans.bin"),
+            selections,
+        )
+        .unwrap();
+    }
 }
 
 #[test]
@@ -11742,6 +11950,8 @@ mod payload_loaders;
 mod payload_motion;
 mod payload_production;
 mod payload_sources;
+mod shipping;
+mod sources;
 mod stack_lines;
 mod unloader;
 
@@ -11773,6 +11983,7 @@ fn write_production_sensors(w: &DynamicWorld, key: i32, progress: bool, trace: &
 }
 
 mod air_power;
+mod daylight;
 mod drilling;
 mod generators;
 mod reactors;

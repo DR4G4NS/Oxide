@@ -51,10 +51,14 @@ pub fn advance_nuclear_reactor(
 ) -> NuclearReactorStep {
     let dt = delta_ticks.max(0.);
     state.fuel_timer += dt;
-    update_core(state, dt, time_scale.max(0.))
+    update_core(state, dt, time_scale.max(0.)).0
 }
 
-fn update_core(mut state: NuclearReactorState, delta: f32, scale: f32) -> NuclearReactorStep {
+fn update_core(
+    mut state: NuclearReactorState,
+    delta: f32,
+    scale: f32,
+) -> (NuclearReactorStep, f32) {
     let spec = reactor(THORIUM_REACTOR_BLOCK).unwrap();
     let mut fuel_consumed = 0;
     state.fuel = state.fuel.max(0);
@@ -81,15 +85,19 @@ fn update_core(mut state: NuclearReactorState, delta: f32, scale: f32) -> Nuclea
         .max(0.0)
         .min(state.heat.max(0.0) / spec.cooling);
     state.coolant = (state.coolant - coolant_consumed).max(0.0);
-    state.heat = (state.heat - coolant_consumed * spec.cooling).clamp(0.0, 1.0);
+    let temperature = state.heat - coolant_consumed * spec.cooling;
+    state.heat = temperature.clamp(0.0, 1.0);
     let overheated = state.heat >= OVERHEAT_THRESHOLD;
 
-    NuclearReactorStep {
-        state,
-        fuel_consumed,
-        coolant_consumed,
-        overheated,
-    }
+    (
+        NuclearReactorStep {
+            state,
+            fuel_consumed,
+            coolant_consumed,
+            overheated,
+        },
+        temperature,
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -183,7 +191,7 @@ pub(crate) fn advance_module(
         continuous_liquid_efficiency(tile, fluid, rate, dt)
     };
     if block == THORIUM_REACTOR_BLOCK {
-        let result = update_core(
+        let (result, temperature) = update_core(
             NuclearReactorState {
                 fuel,
                 coolant,
@@ -194,6 +202,15 @@ pub(crate) fn advance_module(
             delta,
             scale,
         );
+        // Smoke is sampled after cooling but before clamping the heat
+        // and testing for a meltdown. The blast shares its random stream.
+        if temperature > 0.3 {
+            let smoke = 1. + (temperature - 0.3) / 0.7;
+            let mut events = world.game_state.extras.destruction.lock();
+            if events.rand.chance(f64::from(smoke) / 20. * f64::from(dt)) {
+                events.rand.effect_position();
+            }
+        }
         timer = result.state.fuel_timer;
         consumed = result.fuel_consumed > 0;
         overheated = result.overheated;
@@ -262,6 +279,7 @@ fn ordered(world: &DynamicWorld, id: i16) -> Vec<DynamicTile> {
     let mut nodes: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|t| t.block == id)
         .map(|t| t.clone())
         .collect();

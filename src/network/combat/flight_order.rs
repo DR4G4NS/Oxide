@@ -12,6 +12,7 @@ pub(super) struct Slot {
     pub id: i32,
     pub from: Option<Point>,
     before_removal: Option<i32>,
+    removed: bool,
 }
 
 impl Slot {
@@ -19,6 +20,13 @@ impl Slot {
     /// to the group. Despawn callbacks run after the parent leaves it.
     pub fn removing(&mut self, world: &DynamicWorld) {
         self.before_removal = Some(world.next_projectile_id.load(Ordering::Relaxed));
+    }
+
+    /// During flight only the current slot can be retired. Shield and
+    /// point-defense interceptions happen outside these two passes.
+    pub fn remove(&mut self, world: &DynamicWorld) {
+        world.projectiles.remove(&self.id);
+        self.removed = true;
     }
 }
 
@@ -87,6 +95,7 @@ impl Group {
                     id,
                     from: None,
                     before_removal: None,
+                    removed: false,
                 })
                 .collect(),
             cursor: 0,
@@ -96,11 +105,7 @@ impl Group {
     }
 
     pub fn next(&mut self, world: &DynamicWorld) -> Option<&mut Slot> {
-        if self.cursor > 0
-            && !world
-                .projectiles
-                .contains_key(&self.slots[self.cursor - 1].id)
-        {
+        if self.cursor > 0 && self.slots[self.cursor - 1].removed {
             self.cursor -= 1;
             if let Some(limit) = self.slots[self.cursor].before_removal {
                 self.append(world, limit);
@@ -125,6 +130,7 @@ impl Group {
                     id,
                     from,
                     before_removal: None,
+                    removed: false,
                 });
             }
         }
@@ -139,5 +145,45 @@ impl Group {
     pub fn finish(self, world: &DynamicWorld) {
         *world.game_state.extras.projectile_order.lock() =
             self.slots.into_iter().map(|s| s.id).collect();
+    }
+}
+
+#[test]
+fn removal_swaps_the_last_live_child_before_appending_despawn_shots() {
+    use super::tests::{lightning_test_projectile, test_world};
+    for hit in [false, true] {
+        let (world, _) = test_world();
+        let add = |id| {
+            world
+                .projectiles
+                .insert(id, lightning_test_projectile(id, 6, 0.));
+            world.next_projectile_id.store(id + 1, Ordering::Relaxed);
+        };
+        add(1);
+        add(2);
+        let mut group = Group::begin(&world);
+        let slot = group.next(&world).unwrap();
+        assert_eq!(slot.id, 1);
+        add(3);
+        if hit {
+            slot.removing(&world);
+        }
+        add(4);
+        slot.remove(&world);
+        let mut order = vec![];
+        while let Some(slot) = group.next(&world) {
+            order.push(slot.id);
+        }
+        assert_eq!(order, if hit { [3, 2, 4] } else { [2, 3, 4] });
+        group.collide();
+        while let Some(slot) = group.next(&world) {
+            if slot.id == 2 {
+                slot.remove(&world);
+            }
+        }
+        group.finish(&world);
+        let final_order = world.game_state.extras.projectile_order.lock().clone();
+        assert_eq!(final_order, if hit { [3, 4] } else { [4, 3] });
+        assert_eq!(Group::ordered(&world, final_order.clone()), final_order);
     }
 }

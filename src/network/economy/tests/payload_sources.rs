@@ -124,12 +124,7 @@ fn trace(
         advance(world, &NOOP, dt);
         // Exercise the later world pass as well. It must leave the in-flight
         // payload in the sink until the slide has actually reached the center.
-        crate::network::simulation::remaining::simulate_remaining(
-            world,
-            &NOOP,
-            dt,
-            &Default::default(),
-        );
+        crate::network::simulation::remaining::simulate_remaining(world, &NOOP, dt);
         assert_eq!(world.tiles.get(&AT).unwrap().production_progress, 0.);
         record(out, world, AT, tick);
         if sink {

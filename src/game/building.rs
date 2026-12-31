@@ -2,12 +2,39 @@
 //! subclass revision. A boost belongs to an instance and ends on replacement.
 use serde::{Deserialize, Serialize};
 
+/// Builder reference shared by the player's queue and construction events.
+/// A proxy owned by a building is addressed by tile, even when the player's
+/// avatar still has a valid entity ID.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum BuilderRef {
+    #[default]
+    None,
+    Building(i32),
+    Unit(i32),
+}
+
+impl From<i32> for BuilderRef {
+    fn from(id: i32) -> Self {
+        // Core ships in existing saves can have signed IDs.
+        // Only the explicit no-unit sentinel means there is no builder.
+        if id == -1 {
+            Self::None
+        } else {
+            Self::Unit(id)
+        }
+    }
+}
+
 /// Consumption is sampled after the carrier's power graph has run. These
 /// bytes stay frozen between samples, even if the power module changes.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct CarriedConsumption {
     pub power_ready: bool,
     pub efficiency: [u8; 2],
+    /// A factory on the empty tile can still display its released unit.
+    /// Its payload record mirrors the body with that ID in the unit group.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub released: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
@@ -16,12 +43,36 @@ pub struct BuildingModifiers {
     pub time_scale: f32,
     pub remaining_ticks: f32,
     pub disabled_by: Option<i32>,
+    /// Tile.changeBuild omits this instance from Groups.build even after
+    /// leaving the editor. It can still accept input and join a power graph.
+    pub editor_placed: bool,
+    /// Eligibility sampled by the last updateConsumption. Fresh and native
+    /// buildings start without a sample, even if fuel is already present.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub power_ready: Option<bool>,
+    /// The upgrade predicate sampled by the previous reconstructor turn.
+    /// Native saves restore the payload and recompute this on the next turn.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub constructing: bool,
+    /// Last updateConsumption for buildings without a subclass-specific
+    /// cycle. The power graph can change before the next building turn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_efficiency: Option<f32>,
     pub visible_flags: u64,
     /// A stationary storage block has no update loop. Its base module
     /// retains the last efficiency sampled while inside a transporter.
+    /// Conveyors consume these same base bytes once in their read step.
     pub storage_efficiency: [u8; 2],
     #[serde(skip_serializing_if = "Option::is_none")]
     pub carried: Option<CarriedConsumption>,
+    /// The last player-controlled unit to work on this particular site.
+    /// A helper can finish the site later. The reference ends at reload.
+    #[serde(skip)]
+    pub last_builder: BuilderRef,
+    /// ConstructBuild fixes its work duration at placement. Material
+    /// prices and refunds still follow the current rules.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site_cost_multiplier: Option<f32>,
 }
 
 impl Default for BuildingModifiers {
@@ -30,16 +81,74 @@ impl Default for BuildingModifiers {
             time_scale: 1.0,
             remaining_ticks: 0.0,
             disabled_by: None,
+            editor_placed: false,
+            power_ready: None,
+            constructing: false,
+            base_efficiency: None,
             visible_flags: 0,
             storage_efficiency: [0; 2],
             carried: None,
+            last_builder: BuilderRef::None,
+            site_cost_multiplier: None,
         }
     }
 }
 
+/// The remaining consumers have a specialized update, optional inputs
+/// or a conditional shouldConsume. Those keep their own sample.
+pub(crate) enum BaseDemand {
+    Enabled,
+    Power,
+}
+
+pub(crate) fn base_demand(block: i16) -> Option<BaseDemand> {
+    use BaseDemand::*;
+    Some(match block {
+        // Construction sites, conductors, doors, unpowered transport, cores and utility blocks.
+        5..=20
+        | 206..=208
+        | 239
+        | 257..=261
+        | 266
+        | 267
+        | 270
+        | 272..=278
+        | 282
+        | 286..=291
+        | 296
+        | 298..=301
+        | 305
+        | 317
+        | 318
+        | 339..=344
+        | 398..=401
+        | 412..=419
+        | 421..=425
+        | 431..=433
+        | 437..=439
+        | 443
+        | 446 => Enabled,
+        // A direct, unbuffered power input is the only requirement.
+        255 | 256 | 271 | 279 | 280 | 396 | 402 | 403 | 411 | 420 => Power,
+        _ => return None,
+    })
+}
+
 impl BuildingModifiers {
+    pub(crate) fn read_efficiency(&mut self, block: i16, efficiency: [u8; 2]) {
+        if base_demand(block).is_some() || matches!(block, 377..=383 | 386..=392 | 429) {
+            self.base_efficiency = Some(f32::from(efficiency[0]) / 255.);
+        }
+        if matches!(block, 257 | 258 | 260 | 306 | 307 | 345..=348) {
+            self.storage_efficiency = efficiency;
+        }
+    }
+
     pub fn is_default(&self) -> bool {
-        *self == Self::default()
+        Self {
+            last_builder: BuilderRef::None,
+            ..*self
+        } == Self::default()
     }
 
     pub fn valid(self) -> bool {
@@ -47,6 +156,10 @@ impl BuildingModifiers {
             && self.time_scale >= 0.
             && self.remaining_ticks.is_finite()
             && self.remaining_ticks >= 0.
+            && self
+                .site_cost_multiplier
+                .is_none_or(|v| v.is_finite() && v >= 0.)
+            && self.base_efficiency.is_none_or(|n| (0. ..=1.).contains(&n))
     }
 
     pub fn apply_boost(&mut self, multiplier: f32, duration: f32) {

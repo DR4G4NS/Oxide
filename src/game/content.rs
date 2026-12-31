@@ -14,7 +14,6 @@ pub(crate) struct ColorStats {
 pub(crate) static COLORS: &[ColorStats] = &include!(concat!(env!("OUT_DIR"), "/color_stats.rs"));
 
 static BLOCK_REQUIREMENTS: OnceLock<HashMap<i16, Vec<(usize, i32)>>> = OnceLock::new();
-static BLOCK_SIZES: OnceLock<HashMap<i16, u8>> = OnceLock::new();
 static BLOCK_BUILD_TIMES: OnceLock<HashMap<i16, f32>> = OnceLock::new();
 static BLOCK_BEAM_RANGES: OnceLock<HashMap<i16, i32>> = OnceLock::new();
 static BLOCK_COMBAT: OnceLock<HashMap<i16, (f32, f32)>> = OnceLock::new();
@@ -23,7 +22,8 @@ static BLOCK_PATHING: &[BlockPathing] =
     &include!(concat!(env!("OUT_DIR"), "/block_pathing_stats.rs"));
 static BLOCK_PLACEMENT: &[BlockPlacement] =
     &include!(concat!(env!("OUT_DIR"), "/block_placement_stats.rs"));
-static UNIT_MOVEMENT: OnceLock<HashMap<i16, UnitMovement>> = OnceLock::new();
+static UNIT_MOVEMENT: [UnitMovement; super::unit_types::UNIT_COUNT] =
+    include!(concat!(env!("OUT_DIR"), "/unit_movement_stats.rs"));
 type UnitRequirement = (i16, i32);
 type UnitRecipe = (f32, Vec<UnitRequirement>);
 static UNIT_REQUIREMENTS: OnceLock<HashMap<i16, UnitRecipe>> = OnceLock::new();
@@ -131,6 +131,14 @@ pub struct BlockStats {
     pub unbuffered_consumer: bool,
     /// consumesPower with neither outputsPower nor conductivePower.
     pub power_consumer_only: bool,
+}
+
+impl BlockStats {
+    pub(crate) fn supports_env(&self, env: i32) -> bool {
+        self.env_enabled & env != 0
+            && self.env_disabled & env == 0
+            && self.env_required & env == self.env_required
+    }
 }
 
 static BLOCK_STATS: &[BlockStats] = &include!(concat!(env!("OUT_DIR"), "/block_stats.rs"));
@@ -283,6 +291,7 @@ pub struct BlockPathing {
     pub synthetic: bool,
     pub fills_tile: bool,
     pub force_dark: bool,
+    pub is_static: bool,
 }
 
 pub fn block_pathing(block: i16) -> BlockPathing {
@@ -328,13 +337,25 @@ pub struct BlockPlacement {
     pub can_create_payload: bool,
 }
 
-/// BuildPlan applies the block's rotation policy after wrapping the
-/// signed direction byte. Break plans carry no serialized direction.
+/// The default profile normalizes incoming plan directions before
+/// applying the block's rotation policy.
 pub fn plan_rotation(block: i16, raw: u8) -> u8 {
-    if block_placement(block).rotate {
-        raw % 4
-    } else {
+    plan_rotation_for_version(block, raw, crate::compat_target::SimulationVersion::Current)
+}
+
+/// Both TypeIO plan readers changed after 160.5. That profile preserves
+/// all eight bits for rotating blocks, including in subsequent syncs.
+pub fn plan_rotation_for_version(
+    block: i16,
+    raw: u8,
+    profile: crate::compat_target::SimulationVersion,
+) -> u8 {
+    if !block_placement(block).rotate {
         0
+    } else if profile == crate::compat_target::SimulationVersion::Previous {
+        raw
+    } else {
+        raw % 4
     }
 }
 
@@ -493,36 +514,10 @@ pub fn unit_weapons(unit: i16) -> &'static [UnitWeapon] {
 }
 
 pub fn unit_movement(unit: i16) -> UnitMovement {
-    *UNIT_MOVEMENT
-        .get_or_init(|| {
-            include_str!("unit_movement.tsv")
-                .lines()
-                .filter(|line| !line.starts_with('#') && !line.is_empty())
-                .map(|line| {
-                    let mut fields = line.split('\t');
-                    let id = fields.next().unwrap().parse().unwrap();
-                    let hit_size = fields.next().unwrap().parse().unwrap();
-                    let physics = fields.next().unwrap().parse().unwrap();
-                    let allow_leg_step = fields.next().unwrap().parse().unwrap();
-                    let leg_physics_layer = fields.next().unwrap().parse().unwrap();
-                    let flying = fields.next().unwrap().parse().unwrap();
-                    let naval = fields.next().unwrap().parse().unwrap();
-                    (
-                        id,
-                        UnitMovement {
-                            hit_size,
-                            physics,
-                            allow_leg_step,
-                            leg_physics_layer,
-                            flying,
-                            naval,
-                        },
-                    )
-                })
-                .collect()
-        })
-        .get(&unit)
-        .unwrap_or(&UnitMovement::default())
+    UNIT_MOVEMENT
+        .get(unit as usize)
+        .copied()
+        .unwrap_or_default()
 }
 
 /// Official `Floor.status` / `statusDuration` for environment floors.
@@ -628,19 +623,7 @@ pub fn is_player_buildable(block: i16, sandbox: bool) -> bool {
 }
 
 pub fn block_size(block: i16) -> u8 {
-    *BLOCK_SIZES
-        .get_or_init(|| {
-            include_str!("block_sizes.tsv")
-                .lines()
-                .filter(|line| !line.starts_with('#') && !line.is_empty())
-                .map(|line| {
-                    let (block, size) = line.split_once('\t').unwrap();
-                    (block.parse().unwrap(), size.parse().unwrap())
-                })
-                .collect()
-        })
-        .get(&block)
-        .unwrap_or(&1)
+    BLOCK_STATS.get(block as usize).map_or(1, |b| b.size)
 }
 
 pub fn block_build_time(block: i16) -> f32 {
@@ -732,6 +715,14 @@ pub fn block_armor(block: i16) -> f32 {
 
 /// Floor movement values are initialized by the content loader. Treat
 /// unknown terrain in old saves as neutral ground.
+/// Only these floor properties can change speed or drag relative to air.
+/// Includes the naval and crawler exceptions in unit movement.
+pub(crate) fn modifies_motion(floor: i16) -> bool {
+    BLOCK_STATS.get(floor as usize).is_some_and(|s| {
+        s.floor_speed != 1.0 || s.floor_drag != 1.0 || s.shallow || s.drown_time > 0.0
+    })
+}
+
 pub fn floor_speed_multiplier(floor: i16) -> f32 {
     BLOCK_STATS
         .get(floor as usize)
@@ -833,7 +824,9 @@ pub fn block_navigation(block: i16) -> BlockNavigation {
 }
 
 /// Official `Building.checkSolid()` for doors (`Door`/`AutoDoor`: `!open`)
-/// and `Block.solid` for every other block. Closed doors are path-solid even
+/// and `Block.solid` for fixed blocks. Live construction sites also need
+/// the current and previous block, handled in `DynamicTile::check_solid`.
+/// Closed doors are path-solid even
 /// though `block_navigation.tsv` records `solid=false` (`solidifes=true`).
 pub fn building_check_solid(block: i16, door_open: bool) -> bool {
     match block {
@@ -981,6 +974,37 @@ pub fn block_under_bullets(id: i16) -> bool {
         .and_then(|id| flags.get(id))
         .copied()
         .unwrap_or(false)
+}
+
+#[test]
+fn indexed_movement_and_footprints_match_all_exported_ids() {
+    let rows = include_str!("unit_movement.tsv").lines().skip(1);
+    assert_eq!(rows.clone().count(), UNIT_MOVEMENT.len());
+    for row in rows {
+        let mut f = row.split('\t');
+        let m = unit_movement(f.next().unwrap().parse().unwrap());
+        assert_eq!(m.hit_size, f.next().unwrap().parse::<f32>().unwrap());
+        for value in [
+            m.physics,
+            m.allow_leg_step,
+            m.leg_physics_layer,
+            m.flying,
+            m.naval,
+        ] {
+            assert_eq!(value, f.next().unwrap().parse::<bool>().unwrap());
+        }
+        assert_eq!(f.next(), None);
+    }
+    let sizes = include_str!("block_sizes.tsv").lines().skip(1);
+    assert_eq!(sizes.clone().count(), BLOCK_STATS.len());
+    for row in sizes {
+        let (id, size) = row.split_once('\t').unwrap();
+        assert_eq!(block_size(id.parse().unwrap()), size.parse::<u8>().unwrap());
+    }
+    for invalid in [-1, i16::MAX] {
+        assert_eq!(unit_movement(invalid).hit_size, 0.);
+        assert_eq!(block_size(invalid), 1);
+    }
 }
 
 #[cfg(test)]

@@ -3,15 +3,6 @@
 //! and projectile-hit handling. Economy facade re-exports through
 //! crate::network::economy::*.
 
-use crate::network::buildings::snapshot::dynamic_tile_health;
-use crate::network::buildings::snapshot::*;
-use crate::network::wire::encode::{
-    encode_build_destroyed_frame, encode_build_health_update_frame,
-};
-use crate::network::world::*;
-use dashmap::DashMap;
-use std::sync::atomic::Ordering;
-
 use super::*;
 
 pub(crate) fn lerp_delta(current: f32, target: f32, rate: f32, delta_ticks: f32) -> f32 {
@@ -19,54 +10,122 @@ pub(crate) fn lerp_delta(current: f32, target: f32, rate: f32, delta_ticks: f32)
     current + (target - current) * alpha
 }
 
+pub(crate) fn update_sensor(
+    world: &DynamicWorld,
+    key: i32,
+    generation: u64,
+    delta: f32,
+    power: f32,
+) -> bool {
+    let Some(mut live) = world
+        .tiles
+        .get_mut(&key)
+        .filter(|t| t.generation == generation)
+    else {
+        return false;
+    };
+    let efficiency = if live.enabled {
+        power.clamp(0., 1.)
+    } else {
+        0.
+    };
+    match live.block {
+        244 => shield_wall(&mut live, delta, efficiency),
+        251 => radar(&mut live, delta, efficiency),
+        _ => false,
+    }
+}
+
 /// Radar discovery persists at full progress. Losing power shrinks the
 /// live field of view independently through the smoothed efficiency.
-pub(crate) fn simulate_radars(
+fn radar(tile: &mut DynamicTile, delta_ticks: f32, efficiency: f32) -> bool {
+    use crate::network::buildings::data::BuildingData;
+    let spec = crate::game::fog::block(tile.block);
+    let (previous, mut announced) = match tile.building_data.as_deref() {
+        Some(BuildingData::Radar { power, announced }) => (*power, *announced),
+        _ => (1., 0.),
+    };
+    let smooth = lerp_delta(previous, efficiency, 0.05, delta_ticks);
+    let radius = spec.radius * tile.production_progress * smooth;
+    if (radius - announced).abs() >= 0.5 {
+        announced = radius;
+    }
+    let before = tile.production_progress;
+    let elapsed = delta_ticks * tile.modifiers.time_scale * efficiency;
+    tile.production_progress = (before + elapsed / spec.discovery_time).clamp(0., 1.);
+    if tile.transport_progress != efficiency
+        || previous != smooth
+        || before != tile.production_progress
+        || !matches!(tile.building_data.as_deref(), Some(BuildingData::Radar{announced:old,..}) if *old==announced)
+    {
+        tile.transport_progress = efficiency;
+        tile.building_data = Some(Box::new(BuildingData::Radar {
+            power: smooth,
+            announced,
+        }));
+        true
+    } else {
+        false
+    }
+}
+
+fn shield_wall(wall: &mut DynamicTile, delta: f32, efficiency: f32) -> bool {
+    let stats = crate::game::content::block_stats(244);
+    let scale = wall.modifiers.time_scale;
+    let previous = (
+        wall.shield,
+        wall.production_progress,
+        wall.transport_progress,
+    );
+    wall.transport_progress = efficiency;
+    if wall.production_progress > 0.0 {
+        wall.production_progress -= delta;
+    } else {
+        wall.shield = (wall.shield + stats.regen_speed * (delta * scale * efficiency))
+            .clamp(0.0, stats.shield_health);
+    }
+    previous
+        != (
+            wall.shield,
+            wall.production_progress,
+            wall.transport_progress,
+        )
+}
+
+#[cfg(test)]
+fn update_kind(
     world: &DynamicWorld,
-    delta_ticks: f32,
+    dt: f32,
     power: &std::collections::HashMap<i32, f32>,
+    kind: i16,
 ) -> bool {
-    let keys: Vec<i32> = world
+    let keys: Vec<_> = world
         .tiles
         .iter()
-        .filter(|tile| tile.block == 251)
-        .map(|tile| *tile.key())
+        .filter(|t| !t.modifiers.editor_placed && t.block == kind)
+        .map(|t| (t.position, t.generation))
         .collect();
     let mut changed = false;
-    for key in keys {
-        if let Some(mut tile) = world.tiles.get_mut(&key) {
-            use crate::network::buildings::data::BuildingData;
-            let spec = crate::game::fog::block(tile.block);
-            let efficiency = if tile.enabled {
-                power.get(&key).copied().unwrap_or(0.0).clamp(0.0, 1.0)
-            } else {
-                0.
-            };
-            let (previous, mut announced) = match tile.building_data.as_deref() {
-                Some(BuildingData::Radar { power, announced }) => (*power, *announced),
-                _ => (1., 0.),
-            };
-            let smooth = lerp_delta(previous, efficiency, 0.05, delta_ticks);
-            let radius = spec.radius * tile.production_progress * smooth;
-            if (radius - announced).abs() >= 0.5 {
-                announced = radius;
-            }
-            let before = tile.production_progress;
-            let elapsed = delta_ticks * tile.modifiers.time_scale * efficiency;
-            tile.production_progress = (before + elapsed / spec.discovery_time).clamp(0., 1.);
-            if previous != smooth
-                || before != tile.production_progress
-                || !matches!(tile.building_data.as_deref(), Some(BuildingData::Radar{announced:old,..}) if *old==announced)
-            {
-                tile.building_data = Some(Box::new(BuildingData::Radar {
-                    power: smooth,
-                    announced,
-                }));
-                changed = true;
-            }
-        }
+    for (pos, age) in keys {
+        changed |= update_sensor(world, pos, age, dt, power.get(&pos).copied().unwrap_or(0.));
     }
     changed
+}
+#[cfg(test)]
+pub(crate) fn simulate_radars(
+    world: &DynamicWorld,
+    dt: f32,
+    power: &std::collections::HashMap<i32, f32>,
+) -> bool {
+    update_kind(world, dt, power, 251)
+}
+#[cfg(test)]
+pub(crate) fn simulate_shield_walls(
+    world: &DynamicWorld,
+    dt: f32,
+    power: &std::collections::HashMap<i32, f32>,
+) -> bool {
+    update_kind(world, dt, power, 244)
 }
 
 pub(crate) const SHOCKWAVE_TOWER_BLOCK: i16 = crate::game::building::SHOCKWAVE.block;
@@ -94,73 +153,75 @@ pub(crate) fn simulate_shock_mines(
     out: &dyn crate::network::outbound::FrameEmit,
     delta_ticks: f32,
 ) -> bool {
+    const COOLDOWN: f32 = 80.;
     let keys: Vec<_> = world
         .tiles
         .iter()
+        .filter(|t| !t.modifiers.editor_placed)
         .filter(|tile| tile.block == SHOCK_MINE_BLOCK)
         .map(|tile| *tile.key())
         .collect();
     let mut changed = false;
+    let mut armed = false;
     for key in keys {
-        let Some(snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
+        let Some(mut mine) = world
+            .tiles
+            .get_mut(&key)
+            .filter(|tile| tile.block == SHOCK_MINE_BLOCK)
+        else {
             continue;
         };
-        if snapshot.production_progress > 0.0 {
-            let next = (snapshot.production_progress - delta_ticks).max(0.0);
-            if let Some(mut mine) = world.tiles.get_mut(&key) {
-                mine.production_progress = next;
-            }
+        if mine.production_progress > 0. {
+            mine.production_progress = (mine.production_progress - delta_ticks).max(0.);
             changed = true;
-            if next > 0.0 {
+        }
+        armed |= mine.enabled && mine.production_progress == 0.;
+    }
+    if !armed || *world.game_state.simulation_time.read() < COOLDOWN {
+        return changed;
+    }
+
+    // Unit contacts consume the random stream in unit group order. Two
+    // contacts at the same position in one tick share the mine's timer.
+    for id in world.active_unit_ids() {
+        let Some((tx, ty, unit_team)) = world
+            .enemies
+            .get(&id)
+            .filter(|u| {
+                u.health > 0.
+                    && crate::network::units::unit_is_grounded(u.elevation)
+                    && !crate::game::content::unit_hovering(u.unit_type)
+            })
+            .map(|u| (world_to_tile(u.x), world_to_tile(u.y), u.team))
+        else {
+            continue;
+        };
+        if !(0..world.width).contains(&tx) || !(0..world.height).contains(&ty) {
+            continue;
+        }
+        let key = (tx << 16) | ty;
+        let team = {
+            let Some(mut mine) = world.tiles.get_mut(&key).filter(|tile| {
+                tile.block == SHOCK_MINE_BLOCK
+                    && tile.enabled
+                    && tile.production_progress == 0.
+                    && tile.team != unit_team
+            }) else {
                 continue;
-            }
-        }
-        if !snapshot.enabled || *world.game_state.simulation_time.read() < 80.0 {
-            continue;
-        }
-        let tx = snapshot.position >> 16;
-        let ty = i32::from(snapshot.position as i16);
-        if !world.enemies.iter().any(|enemy| {
-            enemy.team != snapshot.team
-                && enemy.health > 0.0
-                && enemy.elevation < 0.001
-                && !crate::game::content::unit_movement(enemy.unit_type).flying
-                && !crate::game::content::unit_hovering(enemy.unit_type)
-                && crate::network::combat::world_to_tile(enemy.x) == tx
-                && crate::network::combat::world_to_tile(enemy.y) == ty
-        }) {
-            continue;
-        }
+            };
+            mine.production_progress = COOLDOWN;
+            mine.team
+        };
         crate::network::combat::shock_mine_lightning(
             world,
             out,
-            snapshot.team,
-            tx as f32 * 8.0,
-            ty as f32 * 8.0,
+            team,
+            tx as f32 * 8.,
+            ty as f32 * 8.,
         );
-
-        let mut destroyed = false;
-        let mut health_update = None;
-        if let Some(mut mine) = world.tiles.get_mut(&key) {
-            mine.production_progress = 80.0;
-            let current = dynamic_tile_health(&mine);
-            mine.health = (current - 7.0).max(0.0);
-            destroyed = mine.health <= 0.0;
-            if !destroyed {
-                health_update = Some(mine.health);
-            }
-        }
-        if destroyed {
-            world.tiles.remove(&key);
-            world.navigation_revision.fetch_add(1, Ordering::Relaxed);
-            if let Ok(frame) = encode_build_destroyed_frame(key) {
-                out.broadcast(frame);
-            }
-        } else if let Some(health) = health_update {
-            if let Ok(frame) = encode_build_health_update_frame(&[(key, health)]) {
-                out.broadcast(frame);
-            }
-        }
+        // Wear is ordinary building damage, including team health modifiers,
+        // recent damage for repair beams and ghost plans on destruction.
+        apply_enemy_direct_damage(world, out, Some(key), false, 7.);
         changed = true;
     }
     changed
@@ -193,54 +254,6 @@ pub(crate) fn building_heal_suppressed(world: &DynamicWorld, position: i32, bloc
 pub(crate) use crate::network::combat::abilities::suppress as simulate_navanax_suppression;
 
 pub(crate) const FORCE_PROJECTOR_BLOCK: i16 = crate::game::building::FORCE.block;
-
-pub(crate) fn simulate_shield_walls(
-    world: &DynamicWorld,
-    delta: f32,
-    power: &std::collections::HashMap<i32, f32>,
-) -> bool {
-    let keys: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|t| t.block == 244)
-        .map(|t| t.position)
-        .collect();
-    let stats = crate::game::content::block_stats(244);
-    let mut changed = false;
-    for key in keys {
-        let Some(mut wall) = world.tiles.get_mut(&key) else {
-            continue;
-        };
-        let scale = wall.modifiers.time_scale;
-        if wall.block != 244 {
-            continue;
-        }
-        let previous = (
-            wall.shield,
-            wall.production_progress,
-            wall.transport_progress,
-        );
-        let efficiency = if wall.enabled {
-            power.get(&key).copied().unwrap_or(0.0).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        wall.transport_progress = efficiency;
-        if wall.production_progress > 0.0 {
-            wall.production_progress -= delta;
-        } else {
-            wall.shield = (wall.shield + stats.regen_speed * delta * scale * efficiency)
-                .clamp(0.0, stats.shield_health);
-        }
-        changed |= previous
-            != (
-                wall.shield,
-                wall.production_progress,
-                wall.transport_progress,
-            );
-    }
-    changed
-}
 
 pub(crate) fn segment_intersects_circle(
     start_x: f32,
@@ -361,6 +374,7 @@ pub(crate) fn projectile_building_hit(
 pub(crate) struct PowerRole {
     pub(crate) production: f32,
     pub(crate) demand: f32,
+    pub(crate) inputs_ready: bool,
     pub(crate) node_range: f32,
     pub(crate) battery_capacity: f32,
 }

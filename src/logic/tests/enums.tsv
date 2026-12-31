@@ -1,0 +1,27 @@
+# Statement	Token index	Accepted enum values from CheckStatementFields --enums
+control	1	totalItems firstItem totalLiquids totalPower itemCapacity liquidCapacity powerCapacity powerNetStored powerNetCapacity powerNetIn powerNetOut ammo ammoCapacity currentAmmoType memoryCapacity health maxHealth heat shield armor efficiency progress timescale rotation x y velocityX velocityY shootX shootY cameraX cameraY cameraWidth cameraHeight displayWidth displayHeight bufferSize operations size solid dead range shooting boosting mineX mineY mining buildX buildY pingX pingY pingText building breaking speed team type flag flying controlled controller name payloadCount payloadType totalPayload payloadCapacity maxUnits id selectedBlock selectedRotation bulletLifetime bulletTime enabled shoot shootp config color
+cutscene	1	active pan zoom stop shake getHud setHud
+draw	1	clear color col stroke line rect lineRect poly linePoly triangle image print translate scale rotate reset
+fetch	1	unit unitCount player playerCount core coreCount build buildCount
+getblock	1	floor ore block building
+jump	2	equal notEqual lessThan lessThanEq greaterThan greaterThanEq strictEqual always
+lookup	1	item block mech_UNUSED bullet liquid status unit weather effect_UNUSED sector loadout_UNUSED typeid_UNUSED error planet ammo_UNUSED team unitCommand unitStance
+message	1	notify announce toast mission
+op	1	add sub mul div idiv mod emod pow equal notEqual land lessThan lessThanEq greaterThan greaterThanEq strictEqual shl shr ushr or and xor not max min angle angleDiff len noise abs sign log logn log10 floor ceil round sqrt rand sin cos tan asin acos atan
+query	1	circle rect
+query	2	unit building bullet
+radar	1	any enemy ally player attacker flying boss ground
+radar	2	any enemy ally player attacker flying boss ground
+radar	3	any enemy ally player attacker flying boss ground
+radar	4	distance health shield armor maxHealth
+select	2	equal notEqual lessThan lessThanEq greaterThan greaterThanEq strictEqual always
+setblock	1	floor ore block building
+setmarker	1	remove world minimap light autoscale pos endPos drawLayer color radius stroke outline rotation shape arc flushText fontSize textHeight textAlign lineAlign labelFlags texture textureSize posi uvi colori
+setrule	1	currentWaveTime waveTimer waves wave waveSpacing waveSending attackMode enemyCoreBuildRadius dropZoneRadius unitCap mapArea lighting canGameOver ambientLight unitLight solarMultiplier dragMultiplier ban unban pauseDisabled musicVolume buildSpeed unitHealth unitBuildSpeed unitMineSpeed unitCost unitDamage blockHealth blockDamage rtsMinWeight rtsMinSquad
+ucontrol	1	idle stop move approach pathfind autoPathfind boost target targetp itemDrop itemTake payDrop payTake payEnter mine flag build deconstruct getBlock within unbind
+ulocate	1	ore building spawn damaged
+ulocate	2	core storage generator turret factory repair battery reactor extinguisher drill shield launchPad unitCargoUnloadPoint unitAssembler hasFogRadius steamVent blockRepair synced
+uradar	1	any enemy ally player attacker flying boss ground
+uradar	2	any enemy ally player attacker flying boss ground
+uradar	3	any enemy ally player attacker flying boss ground
+uradar	4	distance health shield armor maxHealth

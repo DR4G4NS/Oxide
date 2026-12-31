@@ -46,6 +46,7 @@ import mindustry.net.Packets;
  * vanilla sandbox flags and that place/finish plus begin-break/finish arrive.
  */
 public final class SmokeSandboxBuild1597 {
+    private static final SpawnReference avatar = new SpawnReference();
     private static final int TILE_X = 45;
     private static final int TILE_Y = 100;
     private static final int BLOCK_ID = 216;
@@ -67,7 +68,7 @@ public final class SmokeSandboxBuild1597 {
         Vars.indexer = new BlockIndexer();
         Vars.pathfinder = new Pathfinder();
 
-        Client client = new Client(32768, 32768, new ArcNetProvider.PacketSerializer());
+        Client client = new Client(16384, ArcNetProvider.clientReadBufferSize, new ArcNetProvider.PacketSerializer());
         CountDownLatch spawned = new CountDownLatch(1);
         CountDownLatch place = new CountDownLatch(2);
         CountDownLatch breaking = new CountDownLatch(2);
@@ -112,8 +113,7 @@ public final class SmokeSandboxBuild1597 {
                             rulesOk.set(true);
                             connection.sendTCP(new ConnectConfirmCallPacket());
                         }
-                    } else if (object instanceof PlayerSpawnCallPacket
-                            || object instanceof StateSnapshotCallPacket) {
+                    } else if (avatar.observe(object)) {
                         live.set(connection);
                         spawned.countDown();
                     } else if (object instanceof BeginPlaceCallPacket packet) {
@@ -210,7 +210,7 @@ public final class SmokeSandboxBuild1597 {
             Connection connection, int id, boolean breaking) {
         ClientSnapshotCallPacket snapshot = new ClientSnapshotCallPacket();
         snapshot.snapshotID = id;
-        snapshot.unitID = 2_000_000 + connection.getID();
+        snapshot.unitID = avatar.id();
         snapshot.dead = false;
         snapshot.x = TILE_X * 8f;
         snapshot.y = TILE_Y * 8f;

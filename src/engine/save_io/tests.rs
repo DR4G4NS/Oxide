@@ -157,11 +157,14 @@ fn writes_a_sample_msav_for_official_reader() {
             missile_retarget: 0.0,
             missile_target: None,
             missile_shooter: None,
+            missile_intent: None,
             navanax_emp_reload: [0.0; 2],
             navanax_emp_side: [false; 2],
             navanax_lasers: Default::default(),
             missile_source_position: None,
             missile_source_generation: None,
+            spawned_by_core: false,
+            missile_clock: None,
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
@@ -169,6 +172,7 @@ fn writes_a_sample_msav_for_official_reader() {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         },
         crate::network::world::EnemyUnit {
@@ -205,11 +209,14 @@ fn writes_a_sample_msav_for_official_reader() {
             missile_retarget: 0.0,
             missile_target: None,
             missile_shooter: None,
+            missile_intent: None,
             navanax_emp_reload: [0.0; 2],
             navanax_emp_side: [false; 2],
             navanax_lasers: Default::default(),
             missile_source_position: None,
             missile_source_generation: None,
+            spawned_by_core: false,
+            missile_clock: None,
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
@@ -217,6 +224,7 @@ fn writes_a_sample_msav_for_official_reader() {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         },
     ];
@@ -289,10 +297,9 @@ fn map_region_round_trips_dimensions() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "exports complete Save7 and Save11 samples to target/"]
 fn export_msav_v7_and_v11_for_jar_probe() {
-    // Round-73 M1 probe: export v7 + v11 saves with a building so the
-    // desktop.jar can be asked to load them (run with --ignored).
+    std::fs::create_dir_all("target").unwrap();
     let tile = crate::network::world::DynamicTile {
         logic_control: None,
         position: (10 << 16) | 10,
@@ -325,9 +332,7 @@ fn export_msav_v7_and_v11_for_jar_probe() {
             runtime: None,
         };
         let bytes = write_msav_complete(&meta, version, &world).unwrap();
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("target")
-            .join(format!("msav-probe-v{version}.msav"));
+        let path = Path::new("target").join(format!("msav-probe-v{version}.msav"));
         std::fs::write(&path, bytes).unwrap();
     }
 }
@@ -443,7 +448,7 @@ fn content_region_has_official_type_order() {
         s
     };
     let mapped = read_u8(&mut pos) as usize;
-    assert_eq!(mapped, 4);
+    assert_eq!(mapped, 10);
     let mut seen = Vec::new();
     for _ in 0..mapped {
         let ty = read_u8(&mut pos);
@@ -463,17 +468,31 @@ fn content_region_has_official_type_order() {
     assert_eq!(seen[2].0, 4);
     assert_eq!(seen[2].1, 11);
     assert_eq!(seen[2].2[0], "water");
-    assert_eq!(seen[3].0, 6);
-    // 69 unit ids: the full desktop 158.1 unit registry (jar dump).
-    assert_eq!(seen[3].1, crate::game::unit_types::UNIT_COUNT);
-    assert_eq!(seen[3].2[0], "dagger");
     assert_eq!(
-        seen[3].2.last().map(String::as_str),
+        seen.iter()
+            .map(|(kind, n, _)| (*kind, *n))
+            .collect::<Vec<_>>(),
+        [
+            (0, 22),
+            (1, 447),
+            (4, 11),
+            (5, 23),
+            (6, crate::game::unit_types::UNIT_COUNT),
+            (7, 6),
+            (9, 95),
+            (13, 7),
+            (16, 10),
+            (17, 30)
+        ]
+    );
+    assert_eq!(seen[4].2[0], "dagger");
+    assert_eq!(
+        seen[4].2.last().map(String::as_str),
         Some("turret-unit-build-tower"),
-        "last unit id 68 has its official name"
+        "last unit has its official name"
     );
     assert!(
-        seen[3].2.iter().all(|name| !name.is_empty()),
+        seen[4].2.iter().all(|name| !name.is_empty()),
         "every unit id carries an official name (no empty placeholders)"
     );
     assert_eq!(pos, region.len(), "no trailing bytes");
@@ -601,11 +620,14 @@ fn entities_region_contains_unit_chunks_only() {
         missile_retarget: 0.0,
         missile_target: None,
         missile_shooter: None,
+        missile_intent: None,
         navanax_emp_reload: [0.0; 2],
         navanax_emp_side: [false; 2],
         navanax_lasers: Default::default(),
         missile_source_position: None,
         missile_source_generation: None,
+        spawned_by_core: false,
+        missile_clock: None,
         missile_time: 0.0,
         status_agg: None,
         mech_base_rotation: None,
@@ -613,6 +635,7 @@ fn entities_region_contains_unit_chunks_only() {
         ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
+        restored_activity: None,
         stored_order: None,
     };
     let units = vec![make_unit(7001, 3), make_unit(7002, 4)];
@@ -705,8 +728,14 @@ fn legacy_msav_fixture(version: i32, map: &[u8], entities: &[u8]) -> Vec<u8> {
         ("mapname", "legacy-fixture"),
         ("description", "synthetic legacy save"),
         ("author", "rust-tests"),
-        ("width", "4"),
-        ("height", "4"),
+        (
+            "width",
+            &u16::from_be_bytes(map[..2].try_into().unwrap()).to_string(),
+        ),
+        (
+            "height",
+            &u16::from_be_bytes(map[2..4].try_into().unwrap()).to_string(),
+        ),
         ("build", "126"),
         ("wave", "3"),
     ]);
@@ -867,12 +896,66 @@ fn legacy_v3_save_parses_team_plans() {
 }
 
 #[test]
+fn legacy_queues_larger_than_the_initial_reservation_append_duplicate_positions() {
+    use crate::engine::{msav_roundtrip, world_stream};
+    use crate::network::wire::bootstrap::fresh_world_from_template;
+    let mut entities = vec![];
+    for i in [1i32, 1, 1501] {
+        entities.extend(i.to_be_bytes());
+    }
+    for label in 0i32..1501 {
+        for value in [1i16, 2, 0, 264] {
+            entities.extend(value.to_be_bytes());
+        }
+        entities.extend(label.to_be_bytes());
+    }
+    entities.push(0);
+    // Use an empty 4x4 map. The separate parser example intentionally
+    // puts a five-tile core at the edge and cannot be hosted.
+    let mut map = legacy_map_fixture()[..9].to_vec();
+    map.extend([0, 0, 15]);
+    let bytes = legacy_msav_fixture(3, &map, &entities);
+    let save = SaveIO::read_legacy_save(&bytes[..]).unwrap();
+    assert_eq!(save.team_plans.len(), 1501);
+    assert_eq!(save.team_plans.last().unwrap().config, 1500);
+    // The modern client processes this queue through readTeamBlocks.
+    let network =
+        world_stream::replace_map_from_msav(world_stream::embedded_template(), &bytes).unwrap();
+    let world = fresh_world_from_template(
+        &crate::state::game_state::GameState::new(),
+        network,
+        "legacy".into(),
+        Default::default(),
+    )
+    .unwrap();
+    assert_eq!(world.team_build_plans.read().teams[0].plans.len(), 1);
+    msav_roundtrip::apply_msav_entities(&world, &bytes).unwrap();
+    let native = world.team_build_plans.read();
+    assert_eq!(native.teams[0].plans.len(), 1501);
+    assert_eq!(native.teams[0].plans[1500].config, [1, 0, 0, 5, 220]);
+}
+
+#[test]
 fn legacy_entity_chunks_are_skipped_with_explicit_warnings() {
     let bytes = legacy_msav_fixture(1, &legacy_map_fixture(), &legacy_entities_with_groups());
     let save = SaveIO::read_legacy_save(&bytes[..]).unwrap();
     assert_eq!(save.skipped_entity_chunks, 2);
     assert_eq!(save.warnings.len(), 1);
     assert!(save.warnings[0].contains("unsupported legacy entity data"));
+    assert!(save.warnings[0].contains("skipped"));
+    let mut groups = legacy_entities_with_groups();
+    groups.pop();
+    for version in 1..=3 {
+        let mut tail = if version == 3 {
+            0i32.to_be_bytes().to_vec()
+        } else {
+            Vec::new()
+        };
+        tail.extend(&groups);
+        let truncated = legacy_msav_fixture(version, &legacy_map_fixture(), &tail);
+        let err = SaveIO::read_legacy_save(&truncated[..]).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::UnexpectedEof);
+    }
     // Save2 shares the exact entities layout.
     let bytes2 = legacy_msav_fixture(2, &legacy_map_fixture(), &legacy_entities_with_groups());
     let save2 = SaveIO::read_legacy_save(&bytes2[..]).unwrap();
@@ -880,40 +963,57 @@ fn legacy_entity_chunks_are_skipped_with_explicit_warnings() {
     assert_eq!(save2.warnings.len(), 1);
 }
 
-#[test]
-fn real_canyon_v2_save_parses_through_legacy_reader() {
-    // Differential fixture: canyon.msav is a genuine Save2 save shipped
-    // with the Java sources (250x250, legacy block format, one
-    // core-nucleus building chunk, zero-group entities region).
-    let path = std::path::Path::new("../core/assets/maps/default/canyon.msav");
-    if !path.exists() {
-        return;
+/// A centered Nucleus in a 7x7 Save2. Unlike the separate edge case,
+/// this small map can be hosted and rewritten by the current save writer.
+pub(in crate::engine) fn legacy_nucleus() -> Vec<u8> {
+    let mut map = vec![0, 7, 0, 7, 0, 33, 0, 0, 48, 0, 0, 23];
+    map.extend(341i16.to_be_bytes());
+    let mut body = vec![0, 0x0f, 0xa0, 0x10, 10];
+    for item in [0, 1, 2, 3, 6, 7, 9, 10, 11, 12] {
+        body.push(item);
+        body.extend(2000i32.to_be_bytes());
     }
-    let msav = std::fs::read(path).unwrap();
-    let save = SaveIO::read_legacy_save(&msav[..]).unwrap();
-    assert_eq!(save.version, 2);
-    assert_eq!(save.width, 250);
-    assert_eq!(save.height, 250);
-    assert_eq!(save.tiles.len(), 62500);
-    // The single legacy building chunk (old id 241 = core-nucleus) with
-    // the header verified byte-by-byte against the real save.
-    let chunks: Vec<&Tile> = save.tiles.iter().filter(|t| t.has_entity).collect();
-    assert_eq!(chunks.len(), 1);
-    assert_eq!(chunks[0].block_id, 241);
-    let header = decode_legacy_chunk_header(&chunks[0].entity_data).unwrap();
-    assert_eq!(header.revision, 0);
-    assert_eq!(header.health, 4000.0);
-    assert_eq!(header.team, 1);
-    assert_eq!(header.rotation, 0);
-    // Entities region has zero groups.
-    assert_eq!(save.skipped_entity_chunks, 0);
-    assert!(save.warnings.is_empty());
-    // read_map agrees.
-    let (meta, tiles) = SaveIO::read_map(&msav[..]).unwrap();
-    assert_eq!(meta.width, 250);
-    assert_eq!(meta.height, 250);
-    assert_eq!(tiles.len(), 62500);
-    assert_eq!(tiles.iter().filter(|t| t.has_entity).count(), 1);
+    body.push(1);
+    map.extend((body.len() as u16).to_be_bytes());
+    map.extend(body);
+    map.extend([0, 0, 23]);
+    legacy_msav_fixture(2, &map, &[0])
+}
+
+#[test]
+fn save2_nucleus_header_matches_the_map_reader() {
+    let check = |msav: Vec<u8>, side: u16, block: i16| {
+        let save = SaveIO::read_legacy_save(&msav[..]).unwrap();
+        assert_eq!(save.version, 2);
+        assert_eq!(save.width, side);
+        assert_eq!(save.height, side);
+        assert_eq!(save.tiles.len(), usize::from(side).pow(2));
+        let chunks: Vec<&Tile> = save.tiles.iter().filter(|t| t.has_entity).collect();
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(chunks[0].block_id, block);
+        let header = decode_legacy_chunk_header(&chunks[0].entity_data).unwrap();
+        assert_eq!(header.revision, 0);
+        assert_eq!(header.health, 4000.0);
+        assert_eq!(header.team, 1);
+        assert_eq!(header.rotation, 0);
+        // Entities region has zero groups.
+        assert_eq!(save.skipped_entity_chunks, 0);
+        assert!(save.warnings.is_empty());
+        // read_map agrees.
+        let (meta, tiles) = SaveIO::read_map(&msav[..]).unwrap();
+        assert_eq!(meta.width, side);
+        assert_eq!(meta.height, side);
+        assert_eq!(tiles.len(), usize::from(side).pow(2));
+        assert_eq!(tiles.iter().filter(|t| t.has_entity).count(), 1);
+    };
+    check(legacy_nucleus(), 7, 341);
+    if let Some(root) = std::env::var_os("OXIDE_CANYON_FIXTURES") {
+        check(
+            std::fs::read(Path::new(&root).join("canyon.msav")).unwrap(),
+            250,
+            241,
+        );
+    }
 }
 
 #[test]
@@ -1084,8 +1184,8 @@ fn write_msav_complete_round_trips_through_read_map() {
 }
 
 #[test]
-#[ignore = "exports a v11 MSAV for the desktop.jar reader probe"]
-fn export_v11_msav_for_jar_probe() {
+#[ignore = "exports a v13 MSAV for the JAR reader probe"]
+fn export_v13_msav_for_jar_probe() {
     let map = std::collections::HashMap::from([
         ("mapname".to_string(), "probe".to_string()),
         ("width".to_string(), "2".to_string()),
@@ -1261,11 +1361,14 @@ fn sample_unit(
         missile_retarget: 0.0,
         missile_target: None,
         missile_shooter: None,
+        missile_intent: None,
         navanax_emp_reload: [0.0; 2],
         navanax_emp_side: [false; 2],
         navanax_lasers: Default::default(),
         missile_source_position: None,
         missile_source_generation: None,
+        spawned_by_core: false,
+        missile_clock: None,
         missile_time: 0.0,
         status_agg: None,
         mech_base_rotation: None,
@@ -1273,6 +1376,7 @@ fn sample_unit(
         ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
+        restored_activity: None,
         stored_order: None,
     }
 }
@@ -1482,8 +1586,8 @@ fn save12_and_save13_patch_formats_are_not_interchangeable() {
 }
 
 #[test]
-#[ignore = "run manually to refresh tests/fixtures/official-159.7/official-save12-empty.msav"]
-fn export_official_save12_fixture() {
+#[ignore = "exports a v12 sample with the current content tables to target/msav-probe"]
+fn export_v12_msav_for_jar_probe() {
     let mut map = HashMap::new();
     map.insert("mapname".into(), "official-save12-empty".into());
     map.insert("width".into(), "2".into());
@@ -1505,7 +1609,8 @@ fn export_official_save12_fixture() {
         runtime: None,
     };
     let bytes = write_msav_complete(&map, 12, &world).unwrap();
-    let path = Path::new("tests/fixtures/official-159.7/official-save12-empty.msav");
+    std::fs::create_dir_all("target/msav-probe").unwrap();
+    let path = Path::new("target/msav-probe/probe-v12.msav");
     std::fs::write(path, &bytes).unwrap();
 }
 

@@ -16,13 +16,19 @@ mod layers;
 mod locate;
 mod lookup;
 mod markers;
+mod messages;
 mod ops;
 mod player_properties;
 mod properties;
 mod query;
 mod radar;
+pub(crate) mod roster;
 mod sensing;
 mod view;
+
+pub(crate) use compiler::compile_for;
+#[cfg(test)]
+pub(crate) use compiler::compile_processor;
 
 // Re-export the whole `logic` API under `crate::logic::*` exactly as it was
 // when `logic` was a single file. Several items are only referenced from
@@ -46,7 +52,6 @@ pub use ops::{
     item_id_from_name, item_name_from_id, liquid_name_from_id, try_item_id_from_name,
     unit_name_from_id, Cond, LAccess, LookupKind, Op,
 };
-pub(crate) use ops::{liquid_id_from_name, simplex_raw2d_seeded};
 #[allow(unused_imports)]
 pub use view::{SensorValue, WorldView};
 

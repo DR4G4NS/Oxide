@@ -46,28 +46,79 @@ public final class CheckProcessors {
 
     static void checkSync(Path path) throws Exception {
         try (var data = new DataInputStream(new BufferedInputStream(Files.newInputStream(path)))) {
-            var tile = Vars.world.tile(10,10);
-            tile.setBlock(Blocks.air);
-            tile.setBlock(Blocks.worldProcessor,Team.sharded,0);
-            var build = (LogicBuild)tile.build;
-            build.updateCode(data.readUTF());
-            var expected = new Object[]{1.5, "ácido😀", Items.lead, build};
-            int i = 0;
-            for (String name : new String[]{"amount","title","material","owner"}) {
-                byte[] raw = data.readNBytes(data.readInt());
-                var packet = new mindustry.gen.SyncVariableCallPacket();
-                var input = new DataInputStream(new ByteArrayInputStream(raw));
-                packet.read(Reads.get(input),raw.length);
-                packet.handled();
-                var var = build.executor.optionalVar(name);
-                if (input.read()!=-1 || packet.building!=build || var==null || var.id!=packet.variable)
-                    throw new AssertionError("invalid SyncVariable " + name);
-                packet.handleClient();
-                Object actual = var.isobj ? var.objval : var.numval;
-                if (!Objects.equals(actual,expected[i++])) throw new AssertionError(name+" decoded as "+actual);
+            for(int scenario=0;scenario<2;scenario++){
+                var tile = Vars.world.tile(10,10);
+                tile.setBlock(Blocks.air);
+                tile.setBlock(Blocks.worldProcessor,Team.sharded,0);
+                var build = (LogicBuild)tile.build;
+                build.updateCode(data.readUTF());
+                var expected = new Object[]{1.5, "ácido😀", Items.lead, build};
+                int i = 0;
+                for (String name : new String[]{"amount","title","material","owner"}) {
+                    byte[] raw = data.readNBytes(data.readInt());
+                    var packet = new mindustry.gen.SyncVariableCallPacket();
+                    var input = new DataInputStream(new ByteArrayInputStream(raw));
+                    packet.read(Reads.get(input),raw.length);
+                    packet.handled();
+                    var var = build.executor.optionalVar(name);
+                    if (input.read()!=-1 || packet.building!=build || var==null || var.id!=packet.variable)
+                        throw new AssertionError("invalid SyncVariable " + name);
+                    packet.handleClient();
+                    Object actual = var.isobj ? var.objval : var.numval;
+                    if (!Objects.equals(actual,expected[i++])) throw new AssertionError(name+" decoded as "+actual);
+                }
             }
             if (data.read()!=-1) throw new AssertionError("extra sync variables");
         }
+    }
+
+    static int checkStatuses(Path path)throws Exception{
+        int count=0;
+        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(path)))){
+            while(in.available()>0){
+                var source=in.readUTF();
+                var asm=LAssembler.assemble(source,in.readBoolean());
+                var u=UnitTypes.dagger.create(Team.sharded);
+                if(in.readBoolean())u.apply(StatusEffects.wet,500f);
+                asm.putConst("body",u);
+                var exec=new LExecutor();
+                exec.load(asm);
+                for(int i=0;i<3;i++)exec.runOnce();
+                var time=u.getDuration(StatusEffects.wet);
+                var rust=in.readFloat();
+                if(rust!=time)throw new AssertionError(source+" wet duration "+rust+" vs "+time);
+                count++;
+            }
+        }
+        return count;
+    }
+
+    static int checkSlots(Path path)throws Exception{
+        int count=0, failures=0;
+        var messages=new HashSet<String>();
+        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(path)))){
+            while(in.available()>0){
+                String src=in.readUTF();
+                boolean world=in.readBoolean();
+                Vars.state.rules.allowLogicData=in.readBoolean();
+                var asm=LAssembler.assemble(src,world);
+                var exec=new LExecutor();
+                exec.load(asm);
+                int steps=in.readInt();
+                int n=in.readInt();
+                var pool=new ArrayList<String>();
+                for(int i=0;i<n;i++)pool.add(in.readUTF());
+                var actual=Arrays.stream(exec.vars).map(v->v.name).toList();
+                if(steps!=exec.instructions.length || !pool.equals(actual)){
+                    failures++;
+                    String line=src.split("\n")[1];
+                    if(messages.add(line))System.err.println(line+" world="+world+" Rust="+pool+" JAR="+actual+" steps="+steps+"/"+exec.instructions.length);
+                }
+                count++;
+            }
+        }
+        if(failures!=0)throw new AssertionError("processor slot mismatches "+failures);
+        return count;
     }
 
     public static void main(String[] args) throws Exception {
@@ -90,7 +141,7 @@ public final class CheckProcessors {
                 build.updateCode(program);
                 build.tag = "Áλ";
                 build.iconTag = 0xf07e;
-                if (build.executor.instructions.length != 13) throw new AssertionError("program failed to assemble "+build.code);
+                if (build.executor.instructions.length != 15) throw new AssertionError("program failed to assemble "+build.code);
                 for (int tick=0; tick<480; ++tick) {
                     Time.time = tick;
                     if (id == 434 && tick%100 == 0) build.liquids.set(Liquids.cryofluid,7.02f);
@@ -120,6 +171,9 @@ public final class CheckProcessors {
             if (data.read()!=-1) throw new AssertionError("extra processor data");
         }
         checkSync(Path.of(args[0],"logic-variables.bin"));
-        System.out.println("OK logic processors build="+Version.buildString()+" ticks=1920 reloads=4 sync=4");
+        int slots=checkSlots(Path.of(args[0],"logic-slots-"+Version.buildString()+".bin"));
+        int statuses=checkStatuses(Path.of(args[0],"logic-status-"+Version.buildString()+".bin"));
+        CheckStatementFields.check(Path.of(args[0]));
+        System.out.println("OK logic processors build="+Version.buildString()+" ticks=1920 reloads=4 sync=8 slots="+slots+" statuses="+statuses);
     }
 }

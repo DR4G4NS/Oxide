@@ -1,8 +1,7 @@
 //! Shared post-placement lifecycle.
 //!
-//! Every construction path (players, builder units, logic and future plugins)
-//! must call this service after inserting the tile and before broadcasting or
-//! persisting it. This is the Rust equivalent of `Building.created/placed`.
+//! Constructing a block runs both creation and placement. A direct tile
+//! edit creates a building without running its placement callbacks.
 
 use crate::network::buildings::power;
 use crate::network::world::DynamicWorld;
@@ -18,12 +17,12 @@ pub struct PlacementChanges {
     pub power_node_configs: Vec<(i32, Vec<u8>)>,
 }
 
-pub fn after_placement(
-    world: &DynamicWorld,
-    position: i32,
-    initial_config: &[u8],
-) -> PlacementChanges {
-    let block = world.tiles.get(&position).map(|t| t.block);
+pub(super) fn after_creation(world: &DynamicWorld, position: i32, initial_config: &[u8]) {
+    let editing = world.wave_rules.read_recursive().editor;
+    let block = world.tiles.get_mut(&position).map(|mut t| {
+        t.modifiers.editor_placed = editing;
+        t.block
+    });
     if let Some(block) = block {
         create_controller(world, block);
         if block == super::dummy::BLOCK {
@@ -43,7 +42,32 @@ pub fn after_placement(
             }
         }
     }
-    attach(world, position, initial_config)
+    register(world, position, initial_config);
+    if let Some(block @ (377..=379 | 386..=388)) = block {
+        crate::network::economy::choose_initial_plan(world, position, block);
+    }
+}
+
+/// Rebuild this building's own proximity order. Neighbours keep their
+/// existing port order. The rotated block wakes before its friendly peers.
+pub(crate) fn after_rotation(world: &DynamicWorld, tile: &crate::network::world::DynamicTile) {
+    use super::router::proximity;
+    if proximity::tracks(tile.block) {
+        proximity::initialize(world, tile, None);
+    }
+    let buildings = &world.game_state.extras.buildings;
+    if !buildings.lock().has_idle() {
+        return;
+    }
+    let peers: Vec<_> = proximity::ordered_peers(world, tile, None)
+        .into_iter()
+        .filter_map(|pos| world.tiles.get(&pos).map(|b| (pos, b.generation)))
+        .collect();
+    let mut group = buildings.lock();
+    group.wake(tile.position, tile.generation);
+    for (pos, generation) in peers {
+        group.wake(pos, generation);
+    }
 }
 
 /// A newly constructed weapon or build tower creates a BlockUnit. Its
@@ -59,20 +83,30 @@ pub(crate) fn create_controller(world: &DynamicWorld, block: i16) {
 }
 
 // Team changes and payload drops retain the existing controller.
-fn attach(world: &DynamicWorld, position: i32, initial_config: &[u8]) -> PlacementChanges {
+pub(crate) fn register(world: &DynamicWorld, position: i32, initial_config: &[u8]) {
     super::area::placed(world, position);
-    if let Some((cells, block, generation, team)) = world
-        .tiles
-        .get(&position)
-        .map(|t| (occupied_cells(position, &t), t.block, t.generation, t.team))
+    if let Some((cells, block, generation, team, registered)) =
+        world.tiles.get(&position).map(|t| {
+            (
+                occupied_cells(position, &t),
+                t.block,
+                t.generation,
+                t.team,
+                !t.modifiers.editor_placed,
+            )
+        })
     {
         if block != 0 {
             for &cell in &cells {
                 world.tile_footprint.insert(cell, position);
             }
         }
-        refresh_neighbors(world, position, &cells, false);
-        if crate::game::content::block_stats(block).update {
+        if let Some(sites) = world.strategy.target_sites.write().as_mut() {
+            sites.register(team, position, block);
+        }
+        super::router::proximity::changed(world, position, block, Some(team));
+        refresh_neighbors(world, None, &cells, false);
+        if registered && crate::game::content::block_stats(block).update {
             world
                 .game_state
                 .extras
@@ -86,7 +120,7 @@ fn attach(world: &DynamicWorld, position: i32, initial_config: &[u8]) -> Placeme
         super::activity::neighbors(world, position, block, Some(team));
         // A replacement has a fresh BuildingComp.healSuppressionTime.
         world.heal_suppression.remove(&position);
-        crate::network::units::mining::update_ore_index(world, &cells, block);
+        super::construction::terrain::block_changed(world, &cells, block);
         if matches!(block,377..=383|386..=392) {
             if let Some(Some(command)) =
                 crate::network::decoders::decode_unit_command_config(initial_config)
@@ -157,6 +191,21 @@ fn attach(world: &DynamicWorld, position: i32, initial_config: &[u8]) -> Placeme
             }
         }
     }
+}
+
+pub fn after_placement(
+    world: &DynamicWorld,
+    position: i32,
+    initial_config: &[u8],
+) -> PlacementChanges {
+    after_creation(world, position, initial_config);
+    if world
+        .tiles
+        .get(&position)
+        .is_none_or(|tile| !crate::game::content::block_stats(tile.block).has_power)
+    {
+        return PlacementChanges::default();
+    }
     let before: HashMap<i32, (Vec<i32>, Vec<u8>)> = world
         .tiles
         .iter()
@@ -176,10 +225,6 @@ fn attach(world: &DynamicWorld, position: i32, initial_config: &[u8]) -> Placeme
         && power::valid_configuration(initial_config)
         && power::apply_configuration(world, position, initial_config);
     let auto_linked_power = power::autolink_after_placement(world, position);
-    // Round 74g: instant autolink for machines placed near nodes (the user
-    // expects the link the moment the build completes, not on the next
-    // sweep pass).
-    let nearby_linked = power::relink_nearby_nodes(world, position);
     let mut affected: Vec<i32> = world
         .tiles
         .iter()
@@ -209,7 +254,7 @@ fn attach(world: &DynamicWorld, position: i32, initial_config: &[u8]) -> Placeme
         .collect();
     PlacementChanges {
         configured_power_links,
-        auto_linked_power: auto_linked_power || nearby_linked,
+        auto_linked_power,
         power_node_configs,
     }
 }
@@ -234,7 +279,7 @@ fn footprint(world: &DynamicWorld, origin: i32, block: i16) -> Option<Vec<i32>> 
 }
 
 fn cell_occupied(world: &DynamicWorld, position: i32) -> bool {
-    world.tiles.contains_key(&position)
+    world.tiles.get(&position).is_some_and(|t| t.block != 0)
         || world.tile_footprint.contains_key(&position)
         || world.base_buildings.contains_key(&position)
 }
@@ -255,11 +300,25 @@ fn occupied_cells(origin: i32, tile: &crate::network::world::DynamicTile) -> Vec
     }
 }
 
+/// Door toggles repack the whole footprint together. Outside cells retain
+/// the cost of the former obstacle until those cells are repacked too.
+pub(crate) fn repack_door(world: &DynamicWorld, origin: i32, block: i16, open: bool) {
+    if let Some(cells) = footprint(world, origin, block) {
+        let wall = open && !crate::game::content::block_navigation(block).team_passable;
+        refresh_neighbors(world, None, &cells, wall);
+    }
+}
+
 /// TilePreChange runs while the old solid tile still occupies the map.
 /// Orthogonal neighbors retain the proximity penalty until repacked.
 /// Linked tiles are cleared in column order before the building origin.
 /// On a square footprint all but the last proxy still see a solid neighbor.
-fn refresh_neighbors(world: &DynamicWorld, origin: i32, cells: &[i32], removed_wall: bool) {
+fn refresh_neighbors(
+    world: &DynamicWorld,
+    retiring: Option<i32>,
+    cells: &[i32],
+    removed_wall: bool,
+) {
     let mut remembered = world.strategy.near_solid.write();
     if remembered.is_empty() && !removed_wall {
         return;
@@ -280,7 +339,7 @@ fn refresh_neighbors(world: &DynamicWorld, origin: i32, cells: &[i32], removed_w
     }
     let last = cells.iter().copied().max();
     for &p in cells {
-        if removed_wall && p != origin && Some(p) != last {
+        if removed_wall && retiring.is_some_and(|origin| p != origin) && Some(p) != last {
             continue;
         }
         if let Some(i) = index(p >> 16, i32::from(p as i16)) {
@@ -289,14 +348,20 @@ fn refresh_neighbors(world: &DynamicWorld, origin: i32, cells: &[i32], removed_w
     }
 }
 
-/// P1-D1: shared teardown for every path that retires a live building.
-/// When `remove_tile` is true the origin is erased from `tiles` and its
-/// footprint cells are cleared; when false the tile may be tombstoned in
-/// place (combat destruction).
-/// The map may keep a building only in its prebuilt table. Retire a
-/// block unit here as well, even if another building takes the same cell.
+/// An MSAV initially mirrors each live tile in the legacy registry. Drop
+/// that copy with the building so it cannot receive more hits, operate
+/// without modules or reappear after a payload pickup.
+fn forget_prebuilt(world: &DynamicWorld, origin: i32) -> bool {
+    world.base_buildings.remove(&origin).is_some()
+}
+
+/// Older checkpoints can have just the registry copy of a block unit.
 pub(crate) fn retire_base_building(world: &DynamicWorld, origin: i32) {
-    if world.base_buildings.remove(&origin).is_some() {
+    if forget_prebuilt(world, origin) {
+        crate::network::units::unit_orders::retire_order_target(world, origin);
+        if let Some(sites) = world.strategy.target_sites.write().as_mut() {
+            sites.retire(origin);
+        }
         crate::network::units::respawn::detach(
             world,
             crate::network::world::ControlledUnit::Building(origin),
@@ -304,12 +369,31 @@ pub(crate) fn retire_base_building(world: &DynamicWorld, origin: i32) {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Removal {
+    Demolition,
+    Destruction,
+    Pickup,
+}
+
 fn retire_building(
     world: &DynamicWorld,
     origin: i32,
     tile: &crate::network::world::DynamicTile,
-    remove_tile: bool,
+    reason: Removal,
 ) {
+    crate::network::units::unit_orders::retire_order_target(world, origin);
+    if let Some(sites) = world.strategy.target_sites.write().as_mut() {
+        sites.retire(origin);
+    }
+    let remove_tile = !matches!(reason, Removal::Destruction);
+    if tile.payload.is_some() && !matches!(reason, Removal::Pickup) {
+        super::payload_conveyor::removed(world, tile);
+    }
+    if tile.block == 428 {
+        super::landing::retire(world, tile);
+    }
+    forget_prebuilt(world, origin);
     crate::network::units::respawn::detach(
         world,
         crate::network::world::ControlledUnit::Building(origin),
@@ -320,12 +404,17 @@ fn retire_building(
         .buildings
         .lock()
         .retire(origin, tile.generation);
+    if matches!(tile.block, 437..=439) {
+        world.logic_display_commands.remove(&origin);
+    }
+    super::router::proximity::changed(world, origin, tile.block, None);
     super::activity::neighbors(world, origin, tile.block, None);
+    crate::network::combat::guidance::retire(world, tile, remove_tile);
     world.weapon_aims.remove(&(true, origin));
     let cells = occupied_cells(origin, tile);
-    let wall = crate::game::content::building_check_solid(tile.block, tile.door_open)
-        && !crate::game::content::block_navigation(tile.block).team_passable;
-    refresh_neighbors(world, origin, &cells, wall);
+    let wall =
+        tile.check_solid() && !crate::game::content::block_navigation(tile.block).team_passable;
+    refresh_neighbors(world, Some(origin), &cells, wall);
     power::disconnect_building(world, origin);
     world.building_commands.remove(&origin);
     if let Some((_, state)) = world.logic_executors.remove(&origin) {
@@ -336,9 +425,13 @@ fn retire_building(
             crate::network::world::note_building_generation(live.generation);
         }
         world.tiles.remove(&origin);
-        for cell in &tile.occupied {
-            world.tile_footprint.remove(cell);
-        }
+    }
+    // Destruction leaves the center slot in place until the caller
+    // publishes its deletion. None of the old links remain occupied.
+    for cell in &cells {
+        world
+            .tile_footprint
+            .remove_if(cell, |_, owner| *owner == origin);
     }
     world
         .navigation_revision
@@ -346,8 +439,7 @@ fn retire_building(
     world
         .persistence_dirty
         .store(true, std::sync::atomic::Ordering::Relaxed);
-    crate::network::units::mining::update_ore_index(world, &cells, 0);
-    power::relink_after_insulated_removed(world, origin, tile.block, &cells);
+    super::construction::terrain::block_changed(world, &cells, 0);
 }
 
 /// P1-D1: permanent removal (break, deconstruct, same-tile replacement).
@@ -356,12 +448,20 @@ pub fn remove_building_from_world(
     world: &DynamicWorld,
     position: i32,
 ) -> Option<crate::network::world::DynamicTile> {
+    take_building(world, position, Removal::Demolition)
+}
+
+fn take_building(
+    world: &DynamicWorld,
+    position: i32,
+    reason: Removal,
+) -> Option<crate::network::world::DynamicTile> {
     let origin = building_origin(world, position)?;
     let tile = world.tiles.get(&origin)?.clone();
     if tile.block == 0 {
         return None;
     }
-    retire_building(world, origin, &tile, true);
+    retire_building(world, origin, &tile, reason);
     Some(tile)
 }
 
@@ -377,7 +477,7 @@ pub fn teardown_building_in_place(world: &DynamicWorld, position: i32) -> bool {
     if tile.block == 0 {
         return false;
     }
-    retire_building(world, origin, &tile, false);
+    retire_building(world, origin, &tile, Removal::Destruction);
     true
 }
 
@@ -387,7 +487,23 @@ pub fn detach_building_from_world(
     world: &DynamicWorld,
     position: i32,
 ) -> Option<crate::network::world::DynamicTile> {
-    let mut carried = remove_building_from_world(world, position)?;
+    let mut carried = take_building(world, position, Removal::Pickup)?;
+    // The immutable map survives a pickup. Mask its original cells while
+    // the building is carried, including across a checkpoint in transit.
+    super::construction::replacement::mark_vacant(
+        world,
+        &occupied_cells(carried.position, &carried),
+    );
+    if carried.block == 428 {
+        super::landing::carried::picked(world, &mut carried);
+    }
+    let origin = carried.position;
+    crate::network::combat::relocate_turret(
+        world,
+        &mut carried,
+        origin,
+        crate::network::economy::payload::EMPTY_TILE,
+    );
     carried.power_links.clear();
     let stats = crate::game::content::block_stats(carried.block);
     if stats.unbuffered_consumer {
@@ -410,8 +526,8 @@ pub fn detach_building_from_world(
     Some(carried)
 }
 
-/// P0-09: materialize a carried building at `position`. New power links come
-/// from current neighbors. Previous links stay disconnected.
+/// A dropped payload regains proximity connections. BuildPayload.place
+/// calls dropped(), so it never runs the new-construction laser search.
 pub fn attach_building_to_world(
     world: &DynamicWorld,
     mut tile: crate::network::world::DynamicTile,
@@ -421,8 +537,24 @@ pub fn attach_building_to_world(
     if occupied.iter().any(|cell| cell_occupied(world, *cell)) {
         return None;
     }
+    // A failed drop must leave the old vacancies and the hold untouched.
+    // Commit only after the entire destination has passed the checks.
+    super::construction::replacement::clear_covered(world, &occupied);
+    crate::network::combat::relocate_turret(
+        world,
+        &mut tile,
+        crate::network::economy::payload::EMPTY_TILE,
+        position,
+    );
+    if tile.block == 428 {
+        super::landing::carried::placed(world, &tile, position);
+    }
     tile = tile.into_world_tile();
+    tile.modifiers.editor_placed = world.wave_rules.read_recursive().editor;
     tile.position = position;
+    if super::stack::is_stack(tile.block) {
+        super::stack::dropped(&mut tile);
+    }
     if matches!(tile.block, 193 | 194) {
         crate::network::economy::separation::placed(&mut tile);
     }
@@ -437,14 +569,15 @@ pub fn attach_building_to_world(
     for cell in occupied {
         world.tile_footprint.insert(cell, position);
     }
-    let changes = attach(world, position, &initial_config);
+    register(world, position, &initial_config);
+    power::sync_node_config_with_links(world, position);
     world
         .navigation_revision
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     world
         .persistence_dirty
         .store(true, std::sync::atomic::Ordering::Relaxed);
-    Some(changes)
+    Some(PlacementChanges::default())
 }
 
 /// SetTeams changes all owners before the graph is split. Retain both
@@ -488,9 +621,13 @@ pub(crate) fn neutralize_batch(world: &DynamicWorld, team: u8, batch: &[i32]) {
         }
     }
     for (pos, block) in changed {
+        if let Some(sites) = world.strategy.target_sites.write().as_mut() {
+            sites.register(0, pos, block);
+        }
         crate::network::core_inventory::storage::storage_removed(world, team, block);
         super::activity::neighbors(world, pos, block, Some(team));
         super::activity::neighbors(world, pos, block, Some(0));
+        super::router::proximity::changed(world, pos, block, Some(0));
     }
     world
         .persistence_dirty
@@ -523,7 +660,8 @@ pub fn change_building_team(world: &DynamicWorld, position: i32, team: u8) -> bo
         b.team = team;
     }
     crate::network::core_inventory::storage::change_owner(world, origin, block, current, team);
-    attach(world, origin, &[]);
+    register(world, origin, &[]);
+    power::sync_node_config_with_links(world, origin);
     world
         .persistence_dirty
         .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -533,6 +671,7 @@ pub fn change_building_team(world: &DynamicWorld, position: i32, team: u8) -> bo
 #[cfg(test)]
 mod tests {
     mod avatar;
+    mod storage;
     use super::*;
     use crate::network::economy::payload::{
         apply_request_build_payload, apply_request_drop_payload, apply_request_unit_payload,
@@ -579,8 +718,8 @@ mod tests {
             building_commands: DashMap::new(),
             unit_orders: DashMap::new(),
             next_player_unit_id: AtomicI32::new(2_500_000),
-            next_enemy_id: AtomicI32::new(3_000_000),
-            unit_group_order: parking_lot::Mutex::new(Vec::new()),
+            next_enemy_id: AtomicI32::new(3_000_000).into(),
+            unit_group_order: Default::default(),
             strategy: Default::default(),
             projectiles: DashMap::new(),
             pending_projectiles: Default::default(),
@@ -606,9 +745,6 @@ mod tests {
             logic_flags: DashMap::new(),
             logic_executors: DashMap::new(),
             logic_display_commands: DashMap::new(),
-            base_drill_progress: DashMap::new(),
-            base_factory_progress: DashMap::new(),
-            base_mender_progress: DashMap::new(),
             team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
             wave_rules: parking_lot::RwLock::new(crate::network::units::WaveRules::default()),
             puddles: crate::network::buildings::puddles::PuddleSystem::new(),
@@ -729,11 +865,14 @@ mod tests {
             missile_retarget: 0.0,
             missile_target: None,
             missile_shooter: None,
+            missile_intent: None,
             navanax_emp_reload: [0.0; 2],
             navanax_emp_side: [false; 2],
             navanax_lasers: Default::default(),
             missile_source_position: None,
             missile_source_generation: None,
+            spawned_by_core: false,
+            missile_clock: None,
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
@@ -741,6 +880,7 @@ mod tests {
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            restored_activity: None,
             stored_order: None,
         }
     }
@@ -762,6 +902,7 @@ mod tests {
             name: "payload".into(),
             color: 0,
             last_snapshot: -1,
+            viewport: [0.; 4],
             x: 0.0,
             y: 0.0,
             mouse_x: 0.0,
@@ -1152,7 +1293,7 @@ mod tests {
                             .pop()
                             .unwrap()
                     } else {
-                        logic_unit_drop_payload(&w, 10).unwrap()
+                        logic_unit_drop_payload(&w, 10).unwrap().pop().unwrap()
                     };
                     bytes.write_s(block).unwrap();
                     let dropped = w.enemies.get(&10).unwrap().payloads.is_empty();
@@ -1467,9 +1608,9 @@ mod tests {
     }
 
     #[test]
-    fn power_node_autolink_respects_los_team_capacity_and_restores_after_insulated_removed() {
+    fn power_node_autolink_checks_team_capacity_and_does_not_retry_on_wall_removal() {
         // P1-12: autolink path of PowerNode.getPotentialLinks / getNodeLinks
-        // 158.1 — range, insulated Bresenham, maxNodes, team, restore.
+        // Check radius, the insulated ray, maxNodes and team.
         let world = test_world();
 
         // 1. Valid link in range with clear line of sight.
@@ -1490,7 +1631,7 @@ mod tests {
         detach_building_from_world(&world, node);
 
         // 2. Plastanium wall on the Bresenham ray blocks autolink.
-        // 3. Removing it restores the laser on this same update.
+        // 3. Only a fresh placement runs the search after removal.
         let node = insert_building(&world, 10, 20, 302, 1);
         after_placement(&world, node, &[]);
         let wall = insert_building(&world, 12, 20, 220, 1);
@@ -1501,6 +1642,11 @@ mod tests {
             "insulated wall must block autolink"
         );
         detach_building_from_world(&world, wall);
+        assert!(world.tiles.get(&node).unwrap().power_links.is_empty());
+        assert!(world.tiles.get(&battery).unwrap().power_links.is_empty());
+        detach_building_from_world(&world, battery);
+        let battery = insert_building(&world, 14, 20, 306, 1);
+        after_placement(&world, battery, &[]);
         assert!(
             world
                 .tiles
@@ -1508,7 +1654,7 @@ mod tests {
                 .unwrap()
                 .power_links
                 .contains(&battery),
-            "removing insulated must restore autolink this tick"
+            "placing a machine again must test the unobstructed ray"
         );
         detach_building_from_world(&world, battery);
         detach_building_from_world(&world, node);
@@ -1524,6 +1670,11 @@ mod tests {
             "large insulated footprint must block the ray"
         );
         detach_building_from_world(&world, wall);
+        assert!(world.tiles.get(&node).unwrap().power_links.is_empty());
+        assert!(world.tiles.get(&battery).unwrap().power_links.is_empty());
+        detach_building_from_world(&world, battery);
+        let battery = insert_building(&world, 16, 50, 306, 1);
+        after_placement(&world, battery, &[]);
         assert!(
             world
                 .tiles
@@ -1531,7 +1682,7 @@ mod tests {
                 .unwrap()
                 .power_links
                 .contains(&battery),
-            "removing a large insulated wall restores autolink"
+            "placing a machine again must test the unobstructed ray"
         );
         detach_building_from_world(&world, battery);
         detach_building_from_world(&world, node);
@@ -1648,7 +1799,7 @@ mod tests {
     }
 
     #[test]
-    fn pickup_clears_power_links_and_drop_rebuilds_them() {
+    fn pickup_clears_power_links_and_drop_keeps_them_disconnected() {
         let world = test_world();
         world.enemies.insert(10, mega(10, 40.0, 40.0));
         let node = insert_building(&world, 5, 5, 302, 1);
@@ -1672,7 +1823,13 @@ mod tests {
             .iter()
             .find(|tile| tile.block == 306)
             .map(|tile| tile.position);
-        assert!(dropped.is_some());
+        assert!(world
+            .tiles
+            .get(&dropped.unwrap())
+            .unwrap()
+            .power_links
+            .is_empty());
+        assert!(world.tiles.get(&node).unwrap().power_links.is_empty());
     }
 
     #[test]

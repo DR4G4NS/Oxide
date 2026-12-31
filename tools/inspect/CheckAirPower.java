@@ -129,7 +129,7 @@ public final class CheckAirPower {
         cases++;
     }
 
-    public static void main(String[] args) throws Exception {
+    static void init() throws Exception {
         Version.init();
         CheckPathfinder.init(40,40);
         Core.audio=new arc.mock.MockAudio();
@@ -140,12 +140,19 @@ public final class CheckAirPower {
             Vars.world.tiles.set(x,y,new Tile(x,y,33,0,0));
         CheckPathfinder.pack();
         Vars.emptyTile=new Tile(Short.MAX_VALUE-20,Short.MAX_VALUE-20);
+    }
+
+    public static void main(String[] args) throws Exception {
+        init();
         for(String name:new String[]{"air-power.bin","air-pilots.bin"}) {
             try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],name))))){
                 while(in.available()>0)trace(in);
             }
         }
         if(errors!=0)throw new AssertionError("air power mismatches "+errors);
+        CheckAirRecycling.check(Path.of(args[0]));
+        CheckAirProduction.check(Path.of(args[0]));
+        CheckIdleFlight.check(Path.of(args[0]));
         System.out.println("OK air power build="+Version.buildString()+" layouts="+cases+" states="+levels+" bodies="+bodies+" charged="+charged+" discharged="+discharged);
     }
 }

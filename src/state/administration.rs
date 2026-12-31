@@ -2,19 +2,24 @@
 
 pub(crate) mod display;
 mod history;
+pub(crate) mod hosting;
+use hosting::Hosting;
+pub use hosting::OperatorSettings;
 mod identity;
 use identity::Identities;
 pub(crate) use identity::{ClientKey, ClientLogin};
 mod limits;
 mod names;
+mod overrides;
+mod roster;
 pub(crate) use limits::ChatDecision;
-use limits::{LastMessage, Limits};
+use limits::{AddressWindows, LastMessage, Limits};
 pub(crate) mod votes;
 
 fn default_votekick_enabled() -> bool {
     true
 }
-pub(crate) use history::PlayerRecord;
+pub(crate) use history::{Platform, PlayerRecord};
 
 use dashmap::{DashMap, DashSet};
 use parking_lot::RwLock;
@@ -57,13 +62,14 @@ struct PersistedAdminData {
     #[serde(default = "default_votekick_enabled")]
     votekick_enabled: bool,
     limits: Limits,
+    hosting: Hosting,
     admins: Vec<String>,
     identities: Identities,
-    player_limit: u32,
-    server_name: String,
-    server_description: String,
-    server_build: i32,
-    server_version_type: String,
+    player_limit: Option<u32>,
+    server_name: Option<String>,
+    server_description: Option<String>,
+    server_build: Option<i32>,
+    server_version_type: Option<String>,
     // --- SOL-012 operational model (Java ServerControl parity) ---
     // Field-level #[serde(default)] keeps files written by older builds (which
     // lack these keys) loadable; the struct-level #[serde(default)] would
@@ -77,10 +83,19 @@ struct PersistedAdminData {
     map_index: usize,
     #[serde(default = "default_round_wait_ticks")]
     round_wait_ticks: u32,
+    #[serde(default = "default_snapshot_interval")]
+    snapshot_interval: i32,
     #[serde(default)]
-    rules_overrides: HashMap<String, serde_json::Value>,
+    rules_overrides: BTreeMap<String, serde_json::Value>,
+    // Older files apply partial team edits over the current map.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    replace_team_rules: bool,
     #[serde(default = "default_shuffle_mode")]
     shuffle_mode: String,
+    // Before explicit stop-on-gameover support, "none" selected the next
+    // map in a configured list. Preserve that choice when reading old files.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    stop_after_round: bool,
     /// M4: kick cooldowns persisted as millis-since-epoch deadlines
     /// (official `Administration.kickedIPs` + `PlayerInfo.lastKicked`,
     /// saved via `NetConnection.kick` -> `admins.save()`).
@@ -88,6 +103,17 @@ struct PersistedAdminData {
     kicked_ips: Vec<(String, u64)>,
     #[serde(default)]
     last_kicked: Vec<(String, u64)>,
+}
+
+/// Keep the historical 20 Hz Oxide default when reading earlier saves.
+pub(crate) const fn default_snapshot_interval() -> i32 {
+    50
+}
+
+#[derive(Clone)]
+struct Shuffle {
+    mode: String,
+    stop_after_round: bool,
 }
 
 fn default_shuffle_mode() -> String {
@@ -106,6 +132,13 @@ fn default_round_wait_ticks() -> u32 {
     720
 }
 
+/// Keep the override and its interpretation in the same snapshot.
+#[derive(Clone, Default)]
+pub(crate) struct RuleOverrides {
+    pub(crate) values: BTreeMap<String, serde_json::Value>,
+    pub(crate) replace_teams: bool,
+}
+
 /// Admin policy and blacklist/whitelist manager with JSON persistence.
 ///
 /// Every mutating call snapshots the DashMaps/DashSets *before* writing the
@@ -119,13 +152,16 @@ pub struct Administration {
     pub banned_uuids: Arc<DashSet<String>>,
     /// Preserve literal entries written before the console accepted regexes.
     pub banned_names: Arc<DashSet<String>>,
-    name_patterns: Arc<RwLock<Vec<regex::Regex>>>,
+    name_patterns: Arc<RwLock<Vec<names::NameFilter>>>,
     pub dos_banned_ips: Arc<DashSet<String>>,
     pub subnet_bans: Arc<DashSet<String>>,
     pub whitelist: Arc<DashSet<String>>,
     pub whitelist_enabled: Arc<AtomicBool>,
     votekick_enabled: Arc<AtomicBool>,
     limits: Arc<RwLock<Limits>>,
+    hosting: Arc<RwLock<Hosting>>,
+    operator: tokio::sync::watch::Sender<OperatorSettings>,
+    address_windows: Arc<parking_lot::Mutex<AddressWindows>>,
     flood_ips: Arc<DashSet<String>>,
     last_messages: Arc<RwLock<HashMap<String, LastMessage>>>,
     votes: Arc<parking_lot::Mutex<votes::Votes>>,
@@ -134,6 +170,7 @@ pub struct Administration {
     pub player_limit: Arc<AtomicU32>,
     /// Connected players keyed by uuid (populated by listener.rs).
     pub connected_players: Arc<DashMap<String, ConnectedPlayer>>,
+    roster: Arc<RwLock<Vec<String>>>,
     file: Arc<RwLock<PathBuf>>,
     player_info: Arc<RwLock<BTreeMap<String, PlayerRecord>>>,
     save_lock: Arc<parking_lot::Mutex<()>>,
@@ -160,9 +197,10 @@ pub struct Administration {
     /// default: `Config.roundExtraTime` = 12 s (ServerControl.java:94),
     /// i.e. 720 ticks at 60 tps. Zero is a valid value (no wait).
     round_wait_ticks: Arc<RwLock<u32>>,
+    snapshot_interval: tokio::sync::watch::Sender<i32>,
     /// Global rule overrides applied on world load regardless of map
     /// (official `rules` command backed by `Core.settings` "globalrules").
-    rules_overrides: Arc<RwLock<HashMap<String, serde_json::Value>>>,
+    rules_overrides: Arc<RwLock<RuleOverrides>>,
     /// Per-IP kick cooldowns (official `Administration.kickedIPs`):
     /// reconnects before the stored instant are rejected with recentKick.
     /// M4: per-UUID kick cooldowns (official `PlayerInfo.lastKicked`),
@@ -172,10 +210,9 @@ pub struct Administration {
     /// NetServer limits world refreshes per UUID, including reconnects.
     /// These short, monotonic deadlines are local to this server process.
     last_sync: Arc<RwLock<HashMap<String, std::time::Instant>>>,
-    /// Map shuffle mode (official `shuffle` command: none/all/custom/
-    /// builtin). `all` picks a random next map; custom/builtin are stored
-    /// but behave like none (no custom/builtin pools in this port).
-    shuffle_mode: Arc<RwLock<String>>,
+    /// Installed map pool for shuffle. The legacy sequential list is used
+    /// when shuffle is off.
+    shuffle: Arc<RwLock<Shuffle>>,
     /// Registered action filters (official `Administration.actionFilters`),
     /// run in order by `allow_action`.
     action_filters: Arc<RwLock<Vec<ActionFilter>>>,
@@ -212,6 +249,15 @@ impl Administration {
 
     /// Creates the manager and loads persisted state from `path` when present.
     pub fn with_file(path: PathBuf) -> Self {
+        let admin = Self::unloaded(path, 0, "Mindustry server written in Rust".into());
+        // Preserve the public library's sequential rotation. A new
+        // dedicated server uses the vanilla default before reading disk.
+        admin.shuffle.write().mode = default_shuffle_mode();
+        admin.load();
+        admin
+    }
+
+    pub(crate) fn unloaded(path: PathBuf, max_players: u32, description: String) -> Self {
         let admin = Self {
             banned_ips: Arc::new(DashSet::new()),
             banned_uuids: Arc::new(DashSet::new()),
@@ -223,20 +269,22 @@ impl Administration {
             whitelist_enabled: Arc::new(AtomicBool::new(false)),
             votekick_enabled: Arc::new(AtomicBool::new(true)),
             limits: Arc::default(),
+            hosting: Arc::default(),
+            operator: tokio::sync::watch::channel(OperatorSettings::default()).0,
+            address_windows: Arc::default(),
             flood_ips: Arc::default(),
             last_messages: Arc::default(),
             votes: Arc::default(),
             admins: Arc::new(DashSet::new()),
             identities: Default::default(),
-            player_limit: Arc::new(AtomicU32::new(0)),
+            player_limit: Arc::new(AtomicU32::new(max_players)),
             connected_players: Arc::new(DashMap::new()),
+            roster: Arc::default(),
             file: Arc::new(RwLock::new(path)),
             player_info: Default::default(),
             save_lock: Default::default(),
             server_name: Arc::new(RwLock::new("Oxide".to_string())),
-            server_description: Arc::new(RwLock::new(
-                "Mindustry server written in Rust".to_string(),
-            )),
+            server_description: Arc::new(RwLock::new(description)),
             server_build: Arc::new(RwLock::new(crate::compat_target::CURRENT_PROTOCOL_BUILD)),
             server_version_type: Arc::new(RwLock::new("official".to_string())),
             autosave_interval_secs: Arc::new(RwLock::new(300)),
@@ -244,7 +292,8 @@ impl Administration {
             next_map: Arc::default(),
             map_index: Arc::new(RwLock::new(0)),
             round_wait_ticks: Arc::new(RwLock::new(720)),
-            rules_overrides: Arc::new(RwLock::new(HashMap::new())),
+            snapshot_interval: tokio::sync::watch::Sender::new(default_snapshot_interval()),
+            rules_overrides: Default::default(),
             action_filters: Arc::new(RwLock::new(Vec::new())),
             interact_rates: Arc::new(DashMap::new()),
             kicked_ips: Arc::new(DashMap::new()),
@@ -252,10 +301,14 @@ impl Administration {
             last_sync: Arc::default(),
             pending_kicks: Arc::new(DashMap::new()),
             pending_warnings: Arc::new(DashMap::new()),
-            shuffle_mode: Arc::new(RwLock::new("none".to_string())),
+            // Maps starts with all, but ServerControl installs custom
+            // before processing commands on a fresh dedicated server.
+            shuffle: Arc::new(RwLock::new(Shuffle {
+                mode: "custom".to_string(),
+                stop_after_round: false,
+            })),
         };
         admin.install_default_action_filters();
-        admin.load();
         admin
     }
 
@@ -336,18 +389,6 @@ impl Administration {
 
     // --- connected player registry (orchestrator integration) ---
 
-    pub fn register_connection(&self, player: ConnectedPlayer) {
-        self.connected_players.insert(player.uuid.clone(), player);
-    }
-
-    pub fn unregister_connection(&self, uuid: &str) {
-        self.connected_players.remove(uuid);
-    }
-
-    pub fn clear_connections(&self) {
-        self.connected_players.clear();
-    }
-
     /// Snapshot of all connected players (never holds a DashMap guard across
     /// the caller's use of the returned vector).
     pub fn connected_players_list(&self) -> Vec<ConnectedPlayer> {
@@ -360,14 +401,6 @@ impl Administration {
         players
     }
 
-    pub fn find_connected_by_name(&self, name: &str) -> Option<ConnectedPlayer> {
-        let wanted = display::strip_colors(name).to_lowercase();
-        self.connected_players
-            .iter()
-            .find(|entry| display::strip_colors(&entry.value().name).to_lowercase() == wanted)
-            .map(|entry| entry.value().clone())
-    }
-
     pub fn find_connected_by_uuid(&self, uuid: &str) -> Option<ConnectedPlayer> {
         self.connected_players.get(uuid).map(|entry| entry.clone())
     }
@@ -375,20 +408,45 @@ impl Administration {
     // --- bans ---
 
     pub fn is_banned(&self, ip: &str, uuid: &str) -> bool {
+        self.banned_uuids.contains(uuid) || self.is_address_banned(ip)
+    }
+
+    /// NetServer checks the TCP peer before an incoming ConnectPacket
+    /// has supplied a UUID. An earlier ID ban may apply to this address.
+    pub(crate) fn is_address_banned(&self, ip: &str) -> bool {
         self.banned_ips.contains(ip)
-            || self.banned_uuids.contains(uuid)
             || self.is_dos_blacklisted(ip)
             || self.is_subnet_banned(ip)
+            || (!self.banned_uuids.is_empty()
+                && self
+                    .player_info
+                    .read()
+                    .iter()
+                    .find(|(_, record)| record.ips.iter().any(|addr| addr == ip))
+                    .is_some_and(|(id, _)| self.banned_uuids.contains(id)))
     }
 
     pub fn ban_ip(&self, ip: &str) {
-        self.banned_ips.insert(ip.to_string());
+        if !self.banned_ips.insert(ip.to_string()) {
+            return;
+        }
+        for (id, record) in self.player_info.read().iter() {
+            if record.ips.iter().any(|addr| addr == ip) {
+                self.banned_uuids.insert(id.clone());
+            }
+        }
         self.persist_quiet();
         info!(target: "admin", "Banned IP: {}", ip);
     }
 
     pub fn pardon_ip(&self, ip: &str) -> bool {
-        let removed = self.banned_ips.remove(ip).is_some();
+        let mut removed = self.banned_ips.remove(ip).is_some();
+        for (id, record) in self.player_info.read().iter() {
+            if record.ips.iter().any(|addr| addr == ip) {
+                self.banned_uuids.remove(id);
+                removed = true;
+            }
+        }
         if removed {
             self.persist_quiet();
             info!(target: "admin", "Pardoned IP: {}", ip);
@@ -405,6 +463,11 @@ impl Administration {
     pub fn pardon_uuid(&self, uuid: &str) -> bool {
         let removed = self.banned_uuids.remove(uuid).is_some();
         if removed {
+            if let Some(player) = self.player_record(uuid) {
+                for ip in player.ips {
+                    self.banned_ips.remove(&ip);
+                }
+            }
             self.persist_quiet();
             info!(target: "admin", "Pardoned UUID: {}", uuid);
         }
@@ -425,21 +488,23 @@ impl Administration {
 
     /// Run installed patterns against the original, untrimmed packet name.
     pub fn is_name_banned(&self, name: &str) -> bool {
-        if self
-            .name_patterns
-            .read()
-            .iter()
-            .any(|pattern| pattern.is_match(name))
-        {
-            return true;
+        self.check_name_ban(name).unwrap_or(true)
+    }
+
+    pub(crate) fn check_name_ban(&self, name: &str) -> Result<bool, &'static str> {
+        for pattern in self.name_patterns.read().iter() {
+            if pattern.evaluate(name)? {
+                return Ok(true);
+            }
         }
         if self.banned_names.is_empty() {
-            return false;
+            return Ok(false);
         }
         let normalized = name.trim().to_ascii_lowercase();
-        self.banned_names
+        Ok(self
+            .banned_names
             .iter()
-            .any(|banned| normalized.contains(&banned.to_ascii_lowercase()))
+            .any(|banned| normalized.contains(&banned.to_ascii_lowercase())))
     }
 
     pub fn ban_name(&self, name: &str) -> bool {
@@ -686,8 +751,12 @@ impl Administration {
 
     // --- player limit ---
 
-    pub fn set_player_limit(&self, limit: u32) {
+    pub(crate) fn set_startup_limit(&self, limit: u32) {
         self.player_limit.store(limit, Ordering::Relaxed);
+    }
+
+    pub fn set_player_limit(&self, limit: u32) {
+        self.set_startup_limit(limit);
         self.persist_quiet();
     }
 
@@ -703,6 +772,21 @@ impl Administration {
     }
 
     // --- runtime config overrides (config command / discovery parity) ---
+
+    /// Install the initial listing without writing a partial configuration
+    /// before the map is loaded. Console edits persist immediately.
+    pub(crate) fn set_listing(
+        &self,
+        name: String,
+        description: String,
+        build: i32,
+        version_type: String,
+    ) {
+        *self.server_name.write() = name;
+        *self.server_description.write() = description;
+        *self.server_build.write() = build;
+        *self.server_version_type.write() = version_type;
+    }
 
     pub fn server_name(&self) -> String {
         self.server_name.read().clone()
@@ -797,17 +881,64 @@ impl Administration {
     /// is empty. A stale persisted index (>= list length, e.g. after the map
     /// list shrank) is clamped to 0 first.
     pub fn advance_map(&self) -> Option<String> {
+        self.next_round(crate::state::game_state::GameMode::Editor, "", None)
+    }
+
+    fn shuffle_pool(&self) -> Option<crate::engine::map_catalog::MapFilter> {
+        use crate::engine::map_catalog::MapFilter;
+        match self.shuffle_mode().as_str() {
+            "all" => Some(MapFilter::All),
+            "builtin" => Some(MapFilter::Default),
+            "custom" => Some(MapFilter::Custom),
+            _ => None,
+        }
+    }
+
+    /// Bare host uses ShuffleMode.next directly. It neither consumes an
+    /// override for the next round nor advances a saved rotation index.
+    pub(crate) fn random_host(
+        &self,
+        previous: &str,
+        archive: Option<&crate::engine::campaign_maps::CampaignArchive>,
+    ) -> Option<String> {
+        let pool = self.shuffle_pool()?;
+        crate::engine::map_catalog::MapCatalog::installed(archive).shuffled(
+            pool,
+            &[],
+            crate::state::game_state::GameMode::Survival,
+            previous,
+        )
+    }
+
+    pub(crate) fn automatic_round(
+        &self,
+        mode: crate::state::game_state::GameMode,
+        previous: &str,
+        archive: Option<&crate::engine::campaign_maps::CampaignArchive>,
+    ) -> Option<String> {
+        if self.shuffle.read().stop_after_round {
+            return self.next_map.write().take();
+        }
+        self.next_round(mode, previous, archive)
+    }
+
+    pub(crate) fn next_round(
+        &self,
+        mode: crate::state::game_state::GameMode,
+        previous: &str,
+        archive: Option<&crate::engine::campaign_maps::CampaignArchive>,
+    ) -> Option<String> {
         if let Some(name) = self.next_map.write().take() {
             return Some(name);
         }
-        let maps = self.map_list.read().clone();
+        let maps = self.map_list();
+        if let Some(pool) = self.shuffle_pool() {
+            return crate::engine::map_catalog::MapCatalog::installed(archive)
+                .shuffled(pool, &maps, mode, previous);
+        }
+        // Preserve the sequential Oxide rotation when shuffle is off.
         if maps.is_empty() {
             return None;
-        }
-        // Official shuffle=all picks a random map from the rotation.
-        if self.shuffle_mode.read().eq_ignore_ascii_case("all") {
-            let index = rand::random::<usize>() % maps.len();
-            return Some(maps[index].clone());
         }
         let mut index = *self.map_index.read();
         if index >= maps.len() {
@@ -825,11 +956,14 @@ impl Administration {
     }
 
     /// Official `shuffle [none/all/custom/builtin]`: stores and reports the
-    /// shuffle mode (custom/builtin accepted but behave like none).
+    /// shuffle pool for both manual and game-over rotation.
     pub fn set_shuffle_mode(&self, mode: &str) -> bool {
         let normalized = mode.trim().to_ascii_lowercase();
         if matches!(normalized.as_str(), "none" | "all" | "custom" | "builtin") {
-            *self.shuffle_mode.write() = normalized;
+            *self.shuffle.write() = Shuffle {
+                stop_after_round: normalized == "none",
+                mode: normalized,
+            };
             self.persist_quiet();
             true
         } else {
@@ -838,7 +972,20 @@ impl Administration {
     }
 
     pub fn shuffle_mode(&self) -> String {
-        self.shuffle_mode.read().clone()
+        self.shuffle.read().mode.clone()
+    }
+
+    pub fn snapshot_interval(&self) -> i32 {
+        *self.snapshot_interval.borrow()
+    }
+
+    pub(crate) fn snapshot_changes(&self) -> tokio::sync::watch::Receiver<i32> {
+        self.snapshot_interval.subscribe()
+    }
+
+    pub fn set_snapshot_interval(&self, millis: i32) {
+        self.snapshot_interval.send_replace(millis);
+        self.persist_quiet();
     }
 
     pub fn set_round_wait_ticks(&self, ticks: u32) {
@@ -847,88 +994,34 @@ impl Administration {
         info!(target: "admin", "Round wait set to {} ticks", ticks);
     }
 
-    /// Adds or replaces a global rule override (official `rules add <name>
-    /// <value>`). `value` must already be parsed JSON — the console layer
-    /// reports parse failures before reaching this method (Java prints
-    /// "Error parsing rule JSON" in that case). The live `Rules` struct must
-    /// be rebuilt from `rules_overrides_snapshot()` on world load so the
-    /// override applies "regardless of map" (listener.rs wiring).
-    pub fn apply_rules_override(&self, key: &str, value: serde_json::Value) -> Result<(), String> {
-        let key = key.trim();
-        if key.is_empty() {
-            return Err("rule name must not be empty".to_string());
-        }
-        self.rules_overrides.write().insert(key.to_string(), value);
-        self.persist_quiet();
-        info!(target: "admin", "Rules override set: {}", key);
-        Ok(())
-    }
-
-    /// Remove a single rule without writing an intermediate empty ruleset.
-    pub fn remove_rules_override(&self, key: &str) -> bool {
-        let removed = self.rules_overrides.write().remove(key).is_some();
-        if removed {
-            self.persist_quiet();
-        }
-        removed
-    }
-
-    /// Removes every global rule override.
-    pub fn clear_rules_overrides(&self) {
-        self.rules_overrides.write().clear();
-        self.persist_quiet();
-        info!(target: "admin", "All rules overrides cleared");
-    }
-
-    /// Sorted snapshot of the current rules overrides (never holds the map
-    /// guard across the caller's use).
-    pub fn rules_overrides_snapshot(&self) -> Vec<(String, serde_json::Value)> {
-        let mut values: Vec<_> = self
-            .rules_overrides
-            .read()
-            .iter()
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect();
-        values.sort_by(|left, right| left.0.cmp(&right.0));
-        values
-    }
-
-    // SOL-012 REMAINING (needs listener.rs / console wiring; the state model
-    // above is complete, these hooks are out of scope for this file):
-    // - autosave timer hook: from the game loop call `autosave_due(elapsed)`
-    //   each tick; on true, write the world save and reset the local timer.
-    //   Honor `autosave_interval_secs` (Java: Trigger.update +
-    //   autosaveCount.get(Config.autosaveSpacing * 60), gated by
-    //   Config.autosave on/off — ServerControl.java:227-241).
-    // - map rotation on game-over: in the GameOver path call `advance_map()`
-    //   and schedule the returned map after `round_wait_ticks` (Java:
-    //   gameOverListener -> maps.getNextMap + Config.roundExtraTime,
-    //   ServerControl.java:80-97).
-    // - console commands (ServerControl.java): `nextmap <name>` (set
-    //   map_list/set_map_index or a one-shot override), `shuffle
-    //   <none|all|custom|builtin>` (ShuffleMode), `roundtime <seconds>`,
-    //   `autosave <on|off>` + `autosaveSpacing` config.
-
     // --- persistence ---
 
     /// Loads persisted state from the configured file (if it exists).
     pub fn load(&self) {
+        if let Err(err) = self.try_load() {
+            warn!(
+                "Cannot load admin data {}: {err}",
+                self.file_path().display()
+            );
+        }
+    }
+
+    /// Parse first. Missing files are normal on first boot, but a broken
+    /// file cannot safely be replaced by an empty administration database.
+    pub(crate) fn try_load(&self) -> std::io::Result<()> {
         let path = self.file_path();
         let bytes = match std::fs::read(&path) {
             Ok(bytes) => bytes,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
-            Err(err) => {
-                warn!("Could not read admin data {}: {}", path.display(), err);
-                return;
+            Err(err)
+                if err.kind() == std::io::ErrorKind::NotFound
+                    && std::fs::symlink_metadata(&path).is_err() =>
+            {
+                return Ok(())
             }
+            Err(err) => return Err(err),
         };
-        let data: PersistedAdminData = match serde_json::from_slice(&bytes) {
-            Ok(data) => data,
-            Err(err) => {
-                warn!("Could not parse admin data {}: {}", path.display(), err);
-                return;
-            }
-        };
+        let data: PersistedAdminData = serde_json::from_slice(&bytes)
+            .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
         self.banned_ips.clear();
         for value in data.banned_ips {
             self.banned_ips.insert(value);
@@ -960,6 +1053,8 @@ impl Administration {
         self.votekick_enabled
             .store(data.votekick_enabled, Ordering::Relaxed);
         *self.limits.write() = data.limits;
+        self.operator.send_replace(data.hosting.operator.clone());
+        *self.hosting.write() = data.hosting;
         {
             let mut identities = self.identities.write();
             identities.restore(data.identities);
@@ -968,18 +1063,30 @@ impl Administration {
         for value in data.admins {
             self.admins.insert(value);
         }
-        self.player_limit
-            .store(data.player_limit, Ordering::Relaxed);
-        *self.server_name.write() = data.server_name;
-        *self.server_description.write() = data.server_description;
-        *self.server_build.write() = data.server_build;
-        *self.server_version_type.write() = data.server_version_type;
+        if let Some(limit) = data.player_limit {
+            self.set_startup_limit(limit);
+        }
+        self.set_listing(
+            data.server_name.unwrap_or_else(|| self.server_name()),
+            data.server_description
+                .unwrap_or_else(|| self.server_description()),
+            data.server_build.unwrap_or_else(|| self.server_build()),
+            data.server_version_type
+                .unwrap_or_else(|| self.server_version_type()),
+        );
         *self.autosave_interval_secs.write() = data.autosave_interval_secs;
         *self.map_list.write() = data.map_list;
         *self.map_index.write() = data.map_index;
         *self.round_wait_ticks.write() = data.round_wait_ticks;
-        *self.rules_overrides.write() = data.rules_overrides;
-        *self.shuffle_mode.write() = data.shuffle_mode;
+        self.snapshot_interval.send_replace(data.snapshot_interval);
+        *self.rules_overrides.write() = RuleOverrides {
+            values: data.rules_overrides,
+            replace_teams: data.replace_team_rules,
+        };
+        *self.shuffle.write() = Shuffle {
+            stop_after_round: data.shuffle_mode == "none" && data.stop_after_round,
+            mode: data.shuffle_mode,
+        };
         // M4: restore kick cooldowns (persisted as millis-since-epoch
         // deadlines; remaining wall time is reconstructed).
         self.kicked_ips.clear();
@@ -1007,14 +1114,20 @@ impl Administration {
             }
         }
         info!(target: "admin", "Loaded admin data from {}", path.display());
+        Ok(())
     }
 
     /// Atomically writes the current administration state (snapshot first).
     pub fn persist(&self) -> std::io::Result<()> {
-        // Connections and operator commands share one temporary file. Lock
+        // Connections and operator commands share a single database. Lock
         // before the snapshot so an older join cannot overwrite a newer one.
         let _save = self.save_lock.lock();
-        // Snapshot every DashSet before serializing (anti-deadlock rule).
+        self.persist_with_rules(self.stored_rules())
+    }
+
+    /// The caller holds save_lock. Snapshot every DashSet before serializing.
+    fn persist_with_rules(&self, rules: RuleOverrides) -> std::io::Result<()> {
+        let shuffle = self.shuffle.read().clone();
         let data = PersistedAdminData {
             banned_ips: self.banned_ips_list(),
             banned_uuids: self.banned_uuids_list(),
@@ -1027,19 +1140,23 @@ impl Administration {
             whitelist_enabled: self.is_whitelist_enabled(),
             votekick_enabled: self.votekick_enabled(),
             limits: self.limits(),
+            hosting: self.hosting(),
             admins: self.admins_list(),
             identities: self.identities.read().clone(),
-            player_limit: self.get_player_limit(),
-            server_name: self.server_name(),
-            server_description: self.server_description(),
-            server_build: self.server_build(),
-            server_version_type: self.server_version_type(),
+            player_limit: Some(self.get_player_limit()),
+            server_name: Some(self.server_name()),
+            server_description: Some(self.server_description()),
+            server_build: Some(self.server_build()),
+            server_version_type: Some(self.server_version_type()),
             autosave_interval_secs: self.autosave_interval_secs(),
             map_list: self.map_list(),
             map_index: self.map_index(),
             round_wait_ticks: self.round_wait_ticks(),
-            rules_overrides: self.rules_overrides.read().clone(),
-            shuffle_mode: self.shuffle_mode(),
+            snapshot_interval: self.snapshot_interval(),
+            rules_overrides: rules.values,
+            replace_team_rules: rules.replace_teams,
+            shuffle_mode: shuffle.mode,
+            stop_after_round: shuffle.stop_after_round,
             kicked_ips: {
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -1088,19 +1205,23 @@ impl Administration {
         {
             std::fs::create_dir_all(parent)?;
         }
-        let temporary = path.with_extension("tmp");
+        use std::io::Write;
+        let temporary = path.with_extension(format!("tmp-{:016x}", rand::random::<u64>()));
+        let mut options = std::fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
         {
-            use std::io::Write;
-            let mut options = std::fs::OpenOptions::new();
-            options.create(true).truncate(true).write(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600);
-            }
-            options.open(&temporary)?.write_all(&bytes)?;
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
         }
-        std::fs::rename(temporary, path)
+        let mut file = options.open(&temporary)?;
+        let written = file.write_all(&bytes);
+        drop(file);
+        let committed = written.and_then(|()| std::fs::rename(&temporary, path));
+        if committed.is_err() {
+            let _ = std::fs::remove_file(&temporary);
+        }
+        committed
     }
 
     /// `persist()` that logs failures instead of propagating them; used by the
@@ -1174,6 +1295,8 @@ pub struct PlayerAction {
     pub unit_id: Option<i32>,
     /// Item id for withdraw/deposit actions.
     pub item: Option<i16>,
+    /// Requested stack before capacity and stock limits.
+    pub item_amount: i32,
     /// Packed positions for removePlanned actions.
     pub plans: Vec<i32>,
     /// Unit ids for commandUnits actions.
@@ -1193,6 +1316,7 @@ impl PlayerAction {
             block: None,
             unit_id: None,
             item: None,
+            item_amount: 0,
             plans: Vec::new(),
             unit_ids: Vec::new(),
             building_positions: Vec::new(),
@@ -1269,6 +1393,42 @@ mod tests {
         ));
         let _ = std::fs::remove_file(&path);
         path
+    }
+
+    #[test]
+    fn admin_reads_are_transactional_and_writes_do_not_reuse_another_slot() {
+        let path = temp_file("recovery");
+        let old_temp = path.with_extension("tmp");
+        let legacy = br#"{"admins":["legacy"],"whitelist_enabled":true}"#;
+        std::fs::write(&path, legacy).unwrap();
+        std::fs::write(&old_temp, "unrelated").unwrap();
+        let admin = Administration::with_file(path.clone());
+        assert!(admin.is_admin("legacy") && admin.is_whitelist_enabled());
+        std::fs::write(&path, &legacy[..legacy.len() - 1]).unwrap();
+        assert_eq!(
+            admin.try_load().unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
+        );
+        assert!(admin.is_admin("legacy") && admin.is_whitelist_enabled());
+        assert_eq!(std::fs::read(&path).unwrap(), &legacy[..legacy.len() - 1]);
+        std::fs::write(&path, legacy).unwrap();
+        admin.persist().unwrap();
+        assert_eq!(std::fs::read_to_string(&old_temp).unwrap(), "unrelated");
+        let reload = Administration::with_file(path.clone());
+        assert!(reload.is_admin("legacy") && reload.is_whitelist_enabled());
+        std::fs::remove_file(old_temp).unwrap();
+        std::fs::remove_file(&path).unwrap();
+
+        // A temporary file must not survive a failed final rename.
+        std::fs::create_dir(&path).unwrap();
+        let prefix = path.file_stem().unwrap().to_string_lossy();
+        assert!(reload.persist().is_err());
+        let names = std::fs::read_dir(path.parent().unwrap()).unwrap();
+        assert!(!names.flatten().any(|entry| entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(&format!("{prefix}.tmp-"))));
+        std::fs::remove_dir(path).unwrap();
     }
 
     #[test]
@@ -1408,6 +1568,7 @@ mod tests {
         {
             let admin = Administration::with_file(path.clone());
             admin.set_server_name("Test Arena");
+            admin.set_snapshot_interval(200);
             admin.set_server_description("desc with spaces");
             admin.set_server_build(159);
             admin.set_server_version_type("custom");
@@ -1418,6 +1579,7 @@ mod tests {
         }
         let reloaded = Administration::with_file(path.clone());
         assert_eq!(reloaded.server_name(), "Test Arena");
+        assert_eq!(reloaded.snapshot_interval(), 200);
         assert_eq!(reloaded.server_description(), "desc with spaces");
         assert_eq!(reloaded.server_build(), 159);
         assert_eq!(reloaded.server_version_type(), "custom");
@@ -1463,6 +1625,40 @@ mod tests {
         assert_eq!(admin.map_index(), 1);
         assert_eq!(admin.advance_map().as_deref(), Some("archipelago"));
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn shuffled_rounds_respect_the_mode_and_never_advance_the_saved_cursor() {
+        use crate::state::game_state::GameMode;
+        let path = temp_file("shuffle");
+        let admin = Administration::with_file(path.clone());
+        admin.set_map_list(vec!["maze".into(), "frontier".into()]);
+        admin.set_map_index(1);
+        assert!(admin.set_shuffle_mode("BUILTIN"));
+        assert!(!admin.set_shuffle_mode("unknown"));
+        let admin = Administration::with_file(path.clone());
+        admin.queue_map("maze".into());
+        assert_eq!(
+            admin.next_round(GameMode::Pvp, "maze", None).as_deref(),
+            Some("maze")
+        );
+        assert_eq!(admin.next_round(GameMode::Pvp, "maze", None), None);
+        assert_eq!(
+            admin
+                .next_round(GameMode::Survival, "maze", None)
+                .as_deref(),
+            Some("frontier")
+        );
+        assert_eq!(admin.map_index(), 1);
+        assert!(admin.set_shuffle_mode("none"));
+        assert_eq!(
+            admin
+                .next_round(GameMode::Survival, "maze", None)
+                .as_deref(),
+            Some("frontier")
+        );
+        assert_eq!(admin.map_index(), 0);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

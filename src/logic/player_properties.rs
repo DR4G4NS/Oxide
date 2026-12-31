@@ -1,15 +1,69 @@
 //! Privileged property writes share one set of limits for autonomous units,
 //! possessed units and the separate core ship. Publish only the changed field
 //! to the pilot so a concurrent input or inventory transfer is preserved.
-use super::{LAccess, LVar, SetPropKey, WorldView};
+use super::{LAccess, LObject, LVar, SetPropKey, WorldView};
 use crate::network::{
-    combat::{avatar, damage_player},
-    units::{controller::controlling_session_for_unit, unit_fields::unit_stack},
+    combat::{avatar, damage_player, kill_enemy},
+    units::{controller::controlling_session_for_unit, unit_fields::stack_record},
     world::{ControlledUnit, EnemyUnit, UnitAuthority},
 };
 use std::sync::atomic::Ordering;
 
 impl WorldView<'_> {
+    /// Official ApplyEffectI: apply or unapply a status object on a unit object.
+    /// Duration is seconds (`* 60` ticks). Unknown effects no-op.
+    pub fn apply_effect(&self, clear: bool, status: i16, unit: &LVar, duration_seconds: f64) {
+        let LObject::Unit(id) = unit.objval else {
+            return;
+        };
+        if status <= 0 {
+            return;
+        }
+        let apply_to = |target: &mut dyn crate::network::units::StatusContainer| {
+            if clear {
+                let (effect_field, duration_field, statuses) = target.status_fields();
+                if statuses.is_empty() && *effect_field != status {
+                    return;
+                }
+                statuses.retain(|entry| entry.effect != status);
+                let (legacy, time) = crate::game::status::sync_legacy_view(statuses);
+                *effect_field = legacy;
+                *duration_field = time;
+            } else {
+                crate::network::units::apply_status_in_world(
+                    target,
+                    self.world,
+                    status,
+                    (duration_seconds as f32) * 60.0,
+                );
+            }
+        };
+        if let Some(mut enemy) = self.world.enemies.get_mut(&id) {
+            enemy.status_agg.get_or_insert_default();
+            apply_to(&mut *enemy);
+            let dead = enemy.health <= 0.;
+            drop(enemy);
+            if dead {
+                kill_enemy(self.world, self.out, id);
+            }
+        } else if !self.world.edit_falling_unit(id, self.out, false, |body| {
+            body.status_agg.get_or_insert_default();
+            apply_to(body);
+            true
+        }) {
+            let Some(mut player) = self.world.players.get_mut(&id).filter(|p| !p.dead) else {
+                return;
+            };
+            apply_to(&mut *player);
+            let dead = player.health <= 0.;
+            drop(player);
+            if dead {
+                damage_player(self.world, self.out, id, 0., -1, 0.);
+            }
+        }
+        self.world.persistence_dirty.store(true, Ordering::Relaxed);
+    }
+
     pub(super) fn set_unit_prop(&self, id: i32, key: &SetPropKey, value: &LVar) {
         if matches!(key, SetPropKey::Access(LAccess::PayloadType)) && value.isobj {
             crate::network::economy::payload::set_cargo(self.world, id, &value.objval);
@@ -25,7 +79,9 @@ impl WorldView<'_> {
                 matches!(live.authority, UnitAuthority::Player { .. }).then(|| live.clone());
             drop(live);
             if dead {
-                self.world.game_state.extras.queue_unit_kill(id);
+                // A later instruction in the same program can write to
+                // the dead body, but cannot undo the first lethal hit.
+                kill_enemy(self.world, self.out, id);
             } else if let Some(body) = controlled {
                 if let Some(pilot) = controlling_session_for_unit(self.world, id) {
                     self.publish_property(pilot.unit_id, &body, key, false);
@@ -38,10 +94,25 @@ impl WorldView<'_> {
             if self.write_property(&mut body, key, value) {
                 self.publish_property(id, &body, key, true);
             }
+        } else if self.world.edit_falling_unit(
+            id,
+            self.out,
+            matches!(key, SetPropKey::Access(LAccess::Health)),
+            |unit| self.write_property(unit, key, value),
+        ) {
+            self.world.persistence_dirty.store(true, Ordering::Relaxed);
         }
     }
 
     fn write_property(&self, unit: &mut EnemyUnit, key: &SetPropKey, value: &LVar) -> bool {
+        // Before a body's first turn the status multipliers are still
+        // neutral. Later writes preserve the previous pass's cached values.
+        if matches!(
+            key,
+            SetPropKey::Status(_) | SetPropKey::Access(LAccess::Armor | LAccess::Speed)
+        ) {
+            unit.status_agg.get_or_insert_default();
+        }
         match key {
             SetPropKey::Access(LAccess::Health) => {
                 let max = crate::game::unit_types::unit_stats(unit.unit_type)
@@ -103,10 +174,7 @@ impl WorldView<'_> {
                 let capacity = crate::game::unit_types::unit_stats(unit.unit_type)
                     .map_or(0, |spec| spec.item_capacity);
                 let amount = (value.num() as i32).clamp(0, capacity);
-                unit.items.clear();
-                if amount > 0 {
-                    unit.items.push((*item, amount));
-                }
+                unit.set_stack(*item, amount);
             }
             _ => return false,
         }
@@ -138,7 +206,7 @@ impl WorldView<'_> {
                 SetPropKey::Access(LAccess::VelocityY) => session.velocity_y = body.velocity_y,
                 SetPropKey::Access(LAccess::Rotation) => session.rotation = body.rotation,
                 SetPropKey::Item(_) => {
-                    let (item, count) = unit_stack(body).unwrap_or((-1, 0));
+                    let (item, count) = stack_record(body);
                     session.carried_item = item;
                     session.carried_amount = count;
                 }

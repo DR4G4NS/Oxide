@@ -98,6 +98,61 @@ fn live_floor_overrides_and_covered_tiles_affect_speed_drag_and_status_together(
 }
 
 #[test]
+fn movement_uses_only_exposed_modifiers_in_both_map_indexes() {
+    use crate::game::content::{floor_drag_multiplier, BLOCK_COUNT};
+    use crate::network::{combat::effective_unit_speed_on_floor, world::BaseBuildingState};
+    let mut world = authority_world();
+    let pos = (16 << 16) | 16;
+    let base = BaseBuildingState {
+        position: pos,
+        block: 239,
+        team: 1,
+        health: 100.,
+        occupied: vec![pos],
+        inventory: vec![],
+    };
+    world.base_buildings.insert(pos, base.clone());
+    for indexed in [false, true] {
+        if indexed {
+            world.strategy.base_origins = Some(crate::network::combat::enemy::base_origins(
+                std::slice::from_ref(&base),
+            ));
+        }
+        for covered in [true, false] {
+            if covered {
+                world.tiles.remove(&pos);
+            } else {
+                world.tiles.insert(
+                    pos,
+                    DynamicTile {
+                        position: pos,
+                        ..Default::default()
+                    },
+                );
+            }
+            for floor in 0..BLOCK_COUNT as i16 {
+                world.game_state.extras.floor_overrides.insert(pos, floor);
+                let expected = if covered { 0 } else { floor };
+                assert_eq!(floor_id_under_unit(&world, 128., 128.), expected);
+                let resolved = terrain::movement_floor(&world, 128., 128.);
+                assert_eq!(
+                    floor_drag_multiplier(resolved),
+                    floor_drag_multiplier(expected)
+                );
+                for kind in 0..UNIT_COUNT as i16 {
+                    let u = unit(kind);
+                    assert_eq!(
+                        effective_unit_speed_on_floor(&u, Some(resolved)),
+                        effective_unit_speed_on_floor(&u, Some(expected)),
+                        "unit {kind}, floor {floor}, covered {covered}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn shoreline_contacts_include_treads_legs_and_large_mechs() {
     use crate::network::{combat::simulate_drowning, outbound::NOOP};
     let mut world = authority_world();
@@ -609,6 +664,7 @@ fn run_flow(logic: bool) {
             let mut done = false;
             let duration = if logic { 540 } else { 840 };
             data.write_i(duration).unwrap();
+            crate::network::buildings::construction::index_world(&mut world);
             for tick in 1..=duration {
                 world
                     .game_state
@@ -622,7 +678,8 @@ fn run_flow(logic: bool) {
                         &crate::network::outbound::NOOP,
                         &u,
                         1.,
-                        Some(1000. + tick as f32)
+                        Some(1000. + tick as f32),
+                        &mut terrain::LandingPass::default()
                     ));
                 } else if !apply_ordered_unit_movement(&world, &u, 1.) {
                     unit_orders::waypoint::idle(&world, &mut u, 1.);
@@ -751,7 +808,8 @@ fn logic_auto_path_uses_core_fields_and_wave_exclusion_radius() {
                     &crate::network::outbound::NOOP,
                     &u,
                     1.,
-                    Some(1000. + tick as f32)
+                    Some(1000. + tick as f32),
+                    &mut terrain::LandingPass::default()
                 ));
                 if s.can_boost {
                     crate::network::simulation::simulate_unit_elevation(&world, 1.);
@@ -858,10 +916,12 @@ fn heavy_walkers_hit_grounded_enemies_and_break_scenery_on_foot_contact() {
     let mut data = Vec::new();
     let mut contacts = 0;
     let mut broken = 0;
+    let mut unloading = (0, 0);
     for kind in [13, 14, 47, 48] {
-        for scenario in 0..if kind == 47 { 3 } else { 2 } {
+        for scenario in 0..if kind == 47 { 4 } else { 3 } {
+            let unloaded = scenario == if kind == 47 { 3 } else { 2 };
             let disarmed = scenario == 1;
-            let charged = scenario == 2;
+            let charged = !unloaded && scenario == 2;
             let mut world = authority_world();
             world.width = 64;
             world.height = 64;
@@ -884,9 +944,15 @@ fn heavy_walkers_hit_grounded_enemies_and_break_scenery_on_foot_contact() {
             world.tile_footprint.insert(pos, pos);
             let source = spawn_unit_world(&world, kind, 1, 184., 184., 0.).unwrap();
             // CheckFootfalls seeds the generator at add(), after construction.
-            let mut phase = crate::engine::arc_rand::ArcRand::new(i64::from(source));
+            world
+                .game_state
+                .extras
+                .destruction
+                .lock()
+                .rand
+                .set_seed(i64::from(source));
             let walker = world.enemies.get(&source).unwrap().clone();
-            terrain::initial_stride(&world, &walker, phase.next_float() * 100.);
+            initial_legs(&world, &walker, unloaded);
             if disarmed {
                 world
                     .enemies
@@ -898,6 +964,7 @@ fn heavy_walkers_hit_grounded_enemies_and_break_scenery_on_foot_contact() {
             data.write_i(source).unwrap();
             data.write_bool(disarmed).unwrap();
             data.write_bool(charged).unwrap();
+            data.write_bool(unloaded).unwrap();
             if kind == 47 && !charged {
                 world.enemies.get_mut(&source).unwrap().ability_data = vec![-10_000.];
             }
@@ -964,7 +1031,11 @@ fn heavy_walkers_hit_grounded_enemies_and_break_scenery_on_foot_contact() {
                     if target.health != previous[i] {
                         assert!(!disarmed && target.team != 1 && target.elevation == 0.);
                         previous[i] = target.health;
-                        contacts += 1;
+                        if unloaded {
+                            unloading.0 += 1;
+                        } else {
+                            contacts += 1;
+                        }
                     }
                     for value in [
                         target.x,
@@ -994,11 +1065,69 @@ fn heavy_walkers_hit_grounded_enemies_and_break_scenery_on_foot_contact() {
                     assert!(tombstones.is_empty());
                 }
                 if tick == 599 {
-                    broken += tombstones.len();
+                    if unloaded {
+                        unloading.1 += tombstones.len();
+                    } else {
+                        broken += tombstones.len();
+                    }
                 }
             }
         }
     }
     assert_eq!((contacts, broken), (138, 398));
+    assert_eq!(unloading, (120, 321));
     save("footfalls.bin", data);
 }
+
+#[test]
+fn impossible_tiles_kill_grounded_units_or_force_a_boost() {
+    use crate::network::{outbound::NOOP, simulation::simulate_waves_and_enemies};
+    let mut data = Vec::new();
+    let mut totals = [0; 3];
+    for team in [1, 2] {
+        for kind in [
+            0, 5, 6, 7, 9, 15, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 38, 45, 49, 56, 57,
+        ] {
+            if team == 2 && !matches!(kind, 0 | 5 | 6 | 7 | 30) {
+                continue;
+            }
+            for (floor, block) in [(33, 0), (22, 0), (33, 218), (32, 0), (22, 218)] {
+                if team == 2 && block == 0 {
+                    continue;
+                }
+                let mut w = authority_world();
+                w.wave_rules.write().waves_enabled = true;
+                w.floors.fill(floor);
+                *w.game_state.wave_time.write() = 9999.;
+                if block != 0 {
+                    super::wave_tests::place(&w, (16 << 16) | 16, block, 1);
+                }
+                let id = spawn_unit_world(&w, kind, team, 128., 128., 0.).unwrap();
+                if team == 1 {
+                    w.enemies.get_mut(&id).unwrap().authority =
+                        UnitAuthority::Player { player_id: 7 };
+                }
+                data.write_b(team).unwrap();
+                assert!(simulate_waves_and_enemies(&w, &NOOP, 1.).0);
+                let height = w.enemies.get(&id).map_or(-1., |u| u.elevation);
+                data.write_s(kind).unwrap();
+                data.write_s(floor).unwrap();
+                data.write_s(block).unwrap();
+                data.write_f(height).unwrap();
+                totals[if height < 0. {
+                    0
+                } else if height > 0. {
+                    1
+                } else {
+                    2
+                }] += 1;
+            }
+        }
+    }
+    save("unit-terrain.bin", data);
+    assert_eq!(totals, [57, 20, 38]);
+}
+
+mod bounds;
+mod redirect;
+mod sites;

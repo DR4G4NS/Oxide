@@ -1,8 +1,6 @@
 //! Interceptions are part of the owner's ability update. This lets one
 //! shield reflect a shot into another before the bullet group advances.
-use super::{
-    nearby, unit_hit_size, unit_stats, within, ControlledUnit, DynamicWorld, EnemyUnit, FrameEmit,
-};
+use super::{nearby, unit_stats, within, DynamicWorld, EnemyUnit, FrameEmit};
 use crate::{
     game::{
         abilities::BarrierStats,
@@ -198,7 +196,7 @@ impl Shield {
 }
 
 impl Shield {
-    fn push(&self, world: &DynamicWorld, u: &mut EnemyUnit, dt: f32) -> bool {
+    fn push(&self, world: &DynamicWorld, u: &mut EnemyUnit) -> bool {
         let dx = u.x - self.origin.0;
         let dy = u.y - self.origin.1;
         let distance = (dx * dx + dy * dy).sqrt();
@@ -213,60 +211,14 @@ impl Shield {
         let extent = depth + 0.01;
         let ratio = (extent * extent / (dx * dx + dy * dy)).sqrt();
         (u.x, u.y) = collision::slide(world, u, dx * ratio, dy * ratio);
-        if 0.3 * dt * dt < 1. {
-            world.game_state.extras.destruction.lock().rand.next_float();
-        }
+        // Arc's frame-scaled chance advances the shared generator even
+        // if a long frame makes the particle certain.
+        world.game_state.extras.destruction.lock().rand.next_float();
         true
     }
 
-    fn repel(&mut self, world: &DynamicWorld, out: &dyn FrameEmit, dt: f32) {
-        let mut teams = std::collections::BTreeMap::<u8, Vec<_>>::new();
-        for id in world.active_unit_ids() {
-            if let Some(u) = world
-                .enemies
-                .get(&id)
-                .filter(|u| u.team != self.team && u.health > 0.)
-            {
-                teams.entry(u.team).or_default().push(nearby::Entry {
-                    x: u.x,
-                    y: u.y,
-                    size: unit_hit_size(u.unit_type),
-                    value: (id, false),
-                });
-            }
-        }
-        let mut players: Vec<_> = world
-            .players
-            .iter()
-            .filter(|u| !u.dead && u.team != self.team && u.health > 0.)
-            .map(|u| {
-                (
-                    u.unit_id,
-                    u.x,
-                    u.y,
-                    u.team,
-                    crate::network::combat::avatar::core_ship_type(world, &u),
-                )
-            })
-            .collect();
-        players.sort_by_key(|p| p.0);
-        for (id, x, y, team, kind) in players {
-            if world
-                .player_sessions
-                .get(&id)
-                .is_some_and(|s| s.controlled_unit != ControlledUnit::Core)
-            {
-                continue;
-            }
-            let size = unit_hit_size(kind);
-            teams.entry(team).or_default().push(nearby::Entry {
-                x,
-                y,
-                size,
-                value: (id, true),
-            });
-        }
-        for units in teams.into_values() {
+    fn repel(&mut self, world: &DynamicWorld, out: &dyn FrameEmit) {
+        for units in contacts::opponents(world, self.team) {
             for e in nearby::order(world, units) {
                 if self.hp <= 0. {
                     return;
@@ -280,24 +232,11 @@ impl Shield {
                         continue;
                     };
                     if !unit_stats(u.unit_type).is_some_and(|s| s.targetable)
-                        || !self.push(world, &mut u, dt)
+                        || !self.push(world, &mut u)
                     {
                         continue;
                     }
-                    if let Some(mut session) = world
-                        .player_sessions
-                        .get_mut(&id)
-                        .filter(|s| s.controlled_unit == ControlledUnit::Core)
-                    {
-                        session.x = u.x;
-                        session.y = u.y;
-                        session.velocity_x = u.velocity_x;
-                        session.velocity_y = u.velocity_y;
-                    }
-                    if let Some(mut p) = world.players.get_mut(&id) {
-                        p.x = u.x;
-                        p.y = u.y;
-                    }
+                    crate::network::combat::avatar::move_body(world, &u);
                     continue;
                 }
                 let Some(mut u) = world.enemies.get_mut(&id) else {
@@ -316,7 +255,7 @@ impl Shield {
                             hp * self.stats.missile_damage * fire_damage_rule(world, team, false);
                     }
                 } else {
-                    self.push(world, &mut u, dt);
+                    self.push(world, &mut u);
                 }
             }
         }
@@ -353,7 +292,7 @@ pub(super) fn update(
         return;
     }
     let initial = shield.hp;
-    scan(world, out, &mut shield, shots, dt);
+    scan(world, out, &mut shield, shots);
     if initial != shield.hp {
         if let Some(mut u) = world.enemies.get_mut(&id).filter(|u| u.unit_type == s.unit) {
             if s.sides > 0 {
@@ -370,7 +309,6 @@ fn scan(
     out: &dyn FrameEmit,
     shield: &mut Shield,
     shots: &[nearby::Entry<i32>],
-    dt: f32,
 ) {
     let s = shield.stats;
     let shots = if world.projectiles.is_empty() {
@@ -388,7 +326,7 @@ fn scan(
         }
     }
     if s.sides == 0 && shield.hp > 0. {
-        shield.repel(world, out, dt);
+        shield.repel(world, out);
     }
 }
 
@@ -399,13 +337,14 @@ pub(in crate::network::combat) fn falling(
     w: &mut crate::state::destruction::Wreck,
     dt: f32,
 ) {
-    let Some(stats) = crate::game::abilities::barrier(w.unit.kind).filter(|s| s.sides > 0) else {
+    let Some(stats) = crate::game::abilities::barrier(w.unit.unit_type).filter(|s| s.sides > 0)
+    else {
         return;
     };
     let mut body = EnemyUnit {
         id: w.unit.id,
         team: w.unit.team,
-        unit_type: w.unit.kind,
+        unit_type: w.unit.unit_type,
         x: w.unit.x,
         y: w.unit.y,
         shield: w.shield,
@@ -424,7 +363,7 @@ pub(in crate::network::combat) fn falling(
         world.game_state.simulation_version == crate::compat_target::SimulationVersion::Previous,
     );
     if field.hp > 0. && !world.projectiles.is_empty() {
-        scan(world, out, &mut field, &contacts::order(world), dt);
+        scan(world, out, &mut field, &contacts::order(world));
     }
     w.shield = field.hp;
     if let Some(state) = body.ability_runtime {

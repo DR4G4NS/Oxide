@@ -29,6 +29,20 @@ public final class CheckMarch {
         if(failures.add(layout+" "+key) && failures.size()<=80)
             System.err.println("layout="+layout+" tick="+tick+" "+key+" Rust="+rust+" JAR="+jar);
     }
+    static void numberBullets(){
+        // Random weave is seeded by bullet ID. Both worlds number
+        // projectiles in insertion order, independently of pooled
+        // visual effects and unrelated entities created in this JVM.
+        Groups.bullet=new mindustry.entities.EntityGroup<Bullet>(Bullet.class,true,false,
+            (value,index)->((Bullet)value).setIndex__bullet(index)){
+            int next=4_000_000;
+            @Override public int addIndex(Bullet b){
+                b.id=next++;
+                return super.addIndex(b);
+            }
+        };
+        Groups.bullet.resize(-250,-250,1400,1400);
+    }
     static void run(DataInputStream in)throws Exception{
         boolean variable=layout>=20;
         boolean battery=layout>=16 && layout<20;
@@ -43,20 +57,7 @@ public final class CheckMarch {
         // Interval across resets, so layouts must start with a fresh
         // pool as well. Keep regular pooling within each layout.
         arc.util.pooling.Pools.set(Bullet.class,null);
-        if(escort){
-            // Random weave is seeded by bullet ID. Both worlds number
-            // projectiles in insertion order, independently of pooled
-            // visual effects and unrelated entities created in this JVM.
-            Groups.bullet=new mindustry.entities.EntityGroup<Bullet>(Bullet.class,true,false,
-                (value,index)->((Bullet)value).setIndex__bullet(index)){
-                int next=4_000_000;
-                @Override public int addIndex(Bullet b){
-                    b.id=next++;
-                    return super.addIndex(b);
-                }
-            };
-            Groups.bullet.resize(-250,-250,1400,1400);
-        }
+        if(escort)numberBullets();
         Vars.world.setGenerating(true);
         Time.clear();
         // Each layout is a new Rust world. Reset the static branch

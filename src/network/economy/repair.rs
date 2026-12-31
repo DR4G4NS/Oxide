@@ -17,14 +17,15 @@ const ASSEMBLER_AREA_SIZE: f32 = 13.0;
 const ASSEMBLER_AI_MOVE_RANGE: f32 = 1.0;
 const ASSEMBLER_AI_LOOK_RANGE: f32 = 5.0;
 
-fn efficiency_at(power: &HashMap<i32, f32>, position: i32) -> f32 {
-    power.get(&position).copied().unwrap_or(0.0).clamp(0.0, 1.0)
-}
-
 // The unit group integrates last tick's velocity and follows the previous
 // slot. The building then discards dead units, assigns slots and measures
 // the positioned fraction, including any replacement drones.
-fn fly_assembler_drone(world: &DynamicWorld, out: &dyn FrameEmit, id: i32, dt: f32) -> bool {
+pub(crate) fn fly_assembler_drone(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    id: i32,
+    dt: f32,
+) -> bool {
     let Some(mut u) = world.enemies.get(&id).map(|u| u.clone()) else {
         return false;
     };
@@ -114,6 +115,7 @@ pub(crate) fn assembler_positioned_drone_fraction(
 /// Spawns up to `dronesCreated` (4) drones on the official 240-tick construct
 /// timer and flies each to its perimeter slot (`targetPos` / `targetAngle`).
 /// The factory sibling queries the positioned fraction for production.
+#[cfg(test)]
 pub(crate) fn simulate_assembler_drones(
     world: &DynamicWorld,
     out: &dyn FrameEmit,
@@ -128,20 +130,38 @@ pub(crate) fn simulate_assembler_drones(
         .collect();
     let mut changed = false;
     assemblers.sort_unstable_by_key(|t| (t.generation, t.position));
-    let mut live_positions = std::collections::HashSet::new();
     for assembler in assemblers {
-        live_positions.insert(assembler.position);
-        changed |= tick_assembler_drones(world, out, &assembler, delta_ticks, power);
+        for id in world.assembler_drone_ids(assembler.position) {
+            if tether::claim(world, &assembler, id, ASSEMBLY_DRONE) {
+                changed |= fly_assembler_drone(world, out, id, delta_ticks);
+            }
+        }
+        changed |= assign_drones(
+            world,
+            &assembler,
+            delta_ticks,
+            power.get(&assembler.position).copied().unwrap_or(0.),
+        );
     }
-    let stale_keys: Vec<i32> = world
+    changed | prune_assemblers(world)
+}
+
+fn prune_assemblers(world: &DynamicWorld) -> bool {
+    let keys: Vec<_> = world
         .game_state
         .extras
         .assembler_drones
         .lock()
         .keys()
         .copied()
-        .filter(|position| !live_positions.contains(position))
         .collect();
+    let stale_keys = keys.into_iter().filter(|pos| {
+        !world
+            .tiles
+            .get(pos)
+            .is_some_and(|b| ASSEMBLER_BLOCKS.contains(&b.block))
+    });
+    let mut changed = false;
     for position in stale_keys {
         let ids = world
             .game_state
@@ -159,12 +179,13 @@ pub(crate) fn simulate_assembler_drones(
     changed
 }
 
-fn tick_assembler_drones(
+// Motion belongs to the unit turn. A newly assembled drone gets
+// its slot immediately and starts steering on the next unit pass.
+pub(crate) fn assign_drones(
     world: &DynamicWorld,
-    out: &dyn FrameEmit,
     assembler: &DynamicTile,
     delta_ticks: f32,
-    power: &HashMap<i32, f32>,
+    power: f32,
 ) -> bool {
     if assembler.team == 0 {
         let ids = {
@@ -190,11 +211,10 @@ fn tick_assembler_drones(
             changed = true;
             return false;
         }
-        changed |= fly_assembler_drone(world, out, id, delta_ticks);
         true
     });
-    let efficiency = if assembler.enabled {
-        efficiency_at(power, assembler.position)
+    let efficiency = if assembler.enabled && !assembler.modifiers.editor_placed {
+        power.clamp(0., 1.)
     } else {
         0.
     };
@@ -242,22 +262,28 @@ fn tick_assembler_drones(
     changed
 }
 
+#[cfg(test)]
 pub(crate) fn simulate_repair_and_cargo(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
-    delta_ticks: f32,
+    dt: f32,
     power: &HashMap<i32, f32>,
 ) -> bool {
-    let mut changed = false;
-    changed |= super::stations::advance(world, delta_ticks, power);
-    changed |= crate::network::buildings::build_tower::advance(world, out, delta_ticks, power);
-    changed |= crate::network::units::tether::prune(world, out);
-    changed |= crate::network::buildings::dummy::advance(world, out, delta_ticks);
-    changed |= crate::network::units::cargo::advance(world, out, delta_ticks);
-    changed |= super::loader::advance(world, out, delta_ticks, power);
-    changed |= super::loader::unload_points(world, delta_ticks);
-    changed |= simulate_assembler_drones(world, out, delta_ticks, power);
-    changed
+    super::stations::advance(world, dt, power)
+        | crate::network::units::cargo::advance(world, out, dt)
+        | crate::network::buildings::build_tower::advance(world, out, dt, power)
+        | prune_tethers(world, out)
+        | crate::network::buildings::dummy::advance(world, out, dt)
+        | super::loader::advance(world, out, dt, power)
+        | super::loader::unload_points(world, dt)
+        | simulate_assembler_drones(world, out, dt, power)
+}
+
+pub(crate) fn prune_tethers(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+) -> bool {
+    crate::network::units::tether::prune(world, out) | prune_assemblers(world)
 }
 
 #[cfg(test)]

@@ -17,12 +17,12 @@ use crate::network::economy::spec::storage_capacity;
 use crate::network::units::controller::{controlling_session_for_unit, valid_item_stack};
 use crate::network::wire::persistence::outbound_typeio_object;
 use crate::network::wire::transfer::enemy_weapon_mount_count;
-use crate::network::wire::transfer::nearest_opposing_unit;
 
 use std::io::{Error, ErrorKind};
 use std::sync::atomic::Ordering;
 
-use crate::state::game_state::{GameMode, GameState};
+use crate::state::game_state::GameState;
+use crate::state::strategy::sync::Member;
 
 pub(crate) fn encode_block_snapshots(
     world: &DynamicWorld,
@@ -59,7 +59,21 @@ pub(crate) fn encode_block_snapshots_with_threshold(
         })
         .map(|tile| tile.value().clone())
         .collect();
-    tiles.sort_unstable_by_key(|tile| tile.position);
+    // Team stats iterate team IDs. Within a team the synced flag list
+    // follows registration, including transfers. A native load builds
+    // that list in map scan order (y, then x).
+    {
+        let sites = world.strategy.target_sites.read();
+        tiles.sort_by_cached_key(|tile| {
+            let index = sites.as_ref().and_then(|s| s.registration(tile.position));
+            (
+                tile.team,
+                index.unwrap_or(u64::MAX),
+                tile.generation,
+                tile.position.rotate_left(16) as u32,
+            )
+        });
+    }
 
     // Snapshot DashMap values before entering Rayon. Codecs that need live
     // topology/targets remain sequential; all other codecs receive only an
@@ -181,24 +195,17 @@ pub(crate) fn encode_block_snapshot_entry(
 pub(crate) fn batch_block_snapshot_entries(entries: &[Vec<u8>]) -> std::io::Result<Vec<Vec<u8>>> {
     let mut batches: Vec<Vec<u8>> = Vec::new();
     let mut current_count = 0usize;
-    let mut current_bytes = 0usize;
-    let mut current_data: Vec<u8> = Vec::new();
-    // Official NetServer.writeBlockSnapshots cuts a batch once its size
-    // exceeds maxSnapshotSize (800 B); the client reads block snapshots
-    // sequentially, so an over-large batch (memory banks, processors,
-    // payloads) would also exceed the 32 KiB ArcNet frame limit and be
-    // silently dropped. Batch by bytes, not by a fixed tile count.
-    const MAX_BATCH_BYTES: usize = 800;
+    let mut current_data = Vec::new();
     for entry in entries {
-        if current_count > 0 && current_bytes + entry.len() > MAX_BATCH_BYTES {
+        current_data.extend_from_slice(entry);
+        current_count += 1;
+        // NetServer tests the size after a whole writeSync. A packet at
+        // exactly 800 bytes still includes the following center.
+        if current_data.len() > super::outbound::MAX_SNAPSHOT_SIZE {
             batches.push(finish_block_snapshot_batch(current_count, &current_data)?);
             current_count = 0;
             current_data.clear();
-            current_bytes = 0;
         }
-        current_bytes += entry.len();
-        current_data.extend_from_slice(entry);
-        current_count += 1;
     }
     if current_count > 0 {
         batches.push(finish_block_snapshot_batch(current_count, &current_data)?);
@@ -296,7 +303,7 @@ pub(crate) fn encode_construct_block_snapshot_with_previous(
     data.write_s(target_block)?;
     let requirements = crate::game::content::block_requirements(target_block);
     if requirements.is_empty() {
-        data.write_b(255)?; // -1: null accumulator
+        data.write_b(0)?; // setConstruct initializes an empty array
     } else {
         data.write_b(u8::try_from(requirements.len()).unwrap_or(u8::MAX))?;
         let left = (1.0 - progress.clamp(0.0, 1.0)).max(0.0);
@@ -352,10 +359,11 @@ pub(crate) fn encode_state_snapshot_for(
     payload.write_i(state.enemies_count.load(Ordering::Relaxed) as i32)?;
     payload.write_bool(state.is_paused.load(Ordering::Relaxed))?;
     payload.write_bool(state.game_over.load(Ordering::Relaxed))?;
-    payload.write_i(0)?;
-    payload.write_b(60)?;
-    payload.write_l(0)?;
-    payload.write_l(0)?;
+    payload.write_i(state.extras.campaign.lock().seconds)?;
+    payload.write_b(state.server_tps.load(Ordering::Relaxed))?;
+    let (seed0, seed1) = state.extras.rand_seeds();
+    payload.write_l(seed0)?;
+    payload.write_l(seed1)?;
     // coreData mirrors `StateSnapshotCallPacket` (158.1): b teamCount, then
     // per team `b team` + an ItemModule (official `NetServer.writeStateSnapshot`:
     // `dataStream.writeByte(activeTeams); for(TeamData data : teams.present)
@@ -364,7 +372,8 @@ pub(crate) fn encode_state_snapshot_for(
     // `GameState.core_items`, PvP teams their `team_items` entry.
     let active_teams = state_snapshot_teams(state, world);
     let mut core_data = Vec::with_capacity(4 + active_teams.len() * 8);
-    core_data.write_b(u8::try_from(active_teams.len()).map_err(Error::other)?)?;
+    // DataOutputStream.writeByte keeps the low byte even for 256 cores.
+    core_data.write_b(active_teams.len() as u8)?;
     for team in active_teams {
         core_data.write_b(team)?;
         let team_items = crate::network::economy::inventory::items_for_owner(state, team);
@@ -384,39 +393,39 @@ pub(crate) fn encode_state_snapshot_for(
     Ok(payload)
 }
 
-/// Teams reported in the StateSnapshot coreData: team 1 (the map core) plus,
-/// in PvP, every team that currently has a connected player (the official
-/// `NetServer` writes `state.teams.getActive()` for all core-bearing teams).
+/// StateSnapshot visits Teams.present in team ID order, checking each
+/// team's current core list. This includes cores owned by derelict.
 pub(crate) fn state_snapshot_teams(state: &GameState, world: Option<&DynamicWorld>) -> Vec<u8> {
     let Some(world) = world else {
         return vec![1];
     };
     let registered = crate::network::world::registered_core_teams(world);
-    // Legacy/custom worlds without an MSAV core have no Teams.active entry;
-    // preserve the port's compatibility snapshot using connected teams.
-    if registered.is_empty() {
+    // Old single-core checkpoints lack a registry but have a live
+    // health mirror. A coreless MSAV can retain a loadout at zero
+    // health. Neither the loadout nor connected players imply a core.
+    let legacy = !world.strategy.map_has_cores && *state.core_health.read() > 0.;
+    if registered.is_empty() && legacy {
         let mut teams = vec![1u8];
-        if *state.mode.read() == GameMode::Pvp {
+        if world.wave_rules.read().pvp {
             teams.extend(world.players.iter().map(|entry| entry.value().team));
         }
         teams.sort_unstable();
         teams.dedup();
         return teams;
     }
+    let present = *world.strategy.present_teams.read();
     let mut teams: Vec<u8> = registered
         .into_iter()
         .filter(|team| {
-            *team != 0
+            present.is_none_or(|mask| mask[usize::from(*team)])
                 && crate::network::world::team_core_snapshot(world, *team)
                     .iter()
                     .any(|core| core.health > 0.0)
         })
         .collect();
-    if *state.mode.read() != GameMode::Pvp && teams.is_empty() {
+    if present.is_none() && legacy && !world.wave_rules.read().pvp && teams.is_empty() {
         teams.push(1);
     }
-    teams.sort_unstable();
-    teams.dedup();
     teams
 }
 
@@ -513,7 +522,7 @@ pub(crate) fn write_player_body(
     entities.write_typeio_string(Some(&player.name))?;
     entities.write_s(player.selection.block.unwrap_or(-1))?;
     entities.write_i(player.selection.rotation)?;
-    entities.write_bool(player.shooting && health > 0.0)?;
+    entities.write_bool(player.shooting)?;
     entities.write_b(team)?; // player team
     entities.write_bool(player.selection.typing)?;
     match player.controlled_unit {
@@ -546,6 +555,21 @@ pub(super) fn player_for_view(
     world: Option<&DynamicWorld>,
     viewer: &mut super::visibility::View,
 ) -> std::io::Result<Vec<u8>> {
+    let mut batch = super::snapshots::Entities::single_player();
+    append_player(player, combat, world, viewer, &mut batch)?;
+    Ok(batch
+        .finish()?
+        .pop()
+        .expect("player sync always writes a player"))
+}
+
+pub(super) fn append_player(
+    player: &SessionPlayer,
+    combat: Option<&PlayerCombatState>,
+    world: Option<&DynamicWorld>,
+    viewer: &mut super::visibility::View,
+    batch: &mut super::snapshots::Entities,
+) -> std::io::Result<()> {
     use crate::network::codec::{write_tcp_packet, Writes};
     use crate::network::decoders::BuildPlan;
 
@@ -589,9 +613,12 @@ pub(super) fn player_for_view(
         },
         |state| state.health,
     );
-    let mut entities = Vec::new();
+    let entities = &mut batch.data;
 
     // UnitEntityLegacyAlpha/Beta/Gamma share UnitEntity.writeSync (ASTRA C07).
+    let waiting =
+        world.is_some_and(|w| crate::network::units::interpolation::awaiting_input(w, player));
+    let shooting = !waiting && player.shooting && health > 0.;
     let send_avatar = core_controlled
         && combat.is_none_or(|s| !s.dead)
         && !viewer.hide_avatar(
@@ -600,15 +627,19 @@ pub(super) fn player_for_view(
             team,
             core_content_id,
             (world_x, world_y),
-            player.shooting && health > 0.0,
+            shooting,
         );
     if send_avatar {
         entities.write_i(player.unit_id)?;
         entities.write_b(core_class_id)?;
         entities.write_b(0)?; // abilities
-        let aim = player
-            .weapon_aim
-            .unwrap_or((player.mouse_x, player.mouse_y));
+        let aim = if waiting {
+            (0., 0.)
+        } else {
+            player
+                .weapon_aim
+                .unwrap_or((player.mouse_x, player.mouse_y))
+        };
         entities.write_f(aim.0)?;
         entities.write_f(aim.1)?;
         entities.write_b(0)?; // player controller
@@ -616,25 +647,25 @@ pub(super) fn player_for_view(
         entities.write_f(1.0)?; // elevation
         entities.write_l(combat.map_or(0, |c| c.flag.to_bits() as i64))?;
         entities.write_f(health)?;
-        entities.write_bool(player.shooting && health > 0.0)?;
+        entities.write_bool(shooting)?;
         entities.write_i(player.mining_position.unwrap_or(-1))?;
         write_unit_mounts(
-            &mut entities,
+            entities,
             world,
             player.unit_id,
             core_content_id,
             aim,
-            player.shooting && health > 0.0,
+            shooting,
         )?;
         if core_class_id == PAYLOAD_UNIT_CLASS_ID {
             // PayloadUnit.writeSync carries complete building bodies after the mounts.
             let hold = combat.map_or(&[][..], |state| state.payloads.as_slice());
             entities.write_i(hold.len() as i32)?;
             for carried in hold {
-                write_carried_payload(&mut entities, carried)?;
+                write_carried_payload(entities, carried)?;
             }
         }
-        write_unit_plans_queue(&mut entities, &player_builder_plans(player, world), true)?;
+        write_unit_plans_queue(entities, &player_builder_plans(player, world), true)?;
         entities.write_f(player.rotation)?;
         entities.write_f(shield)?;
         entities.write_bool(true)?; // spawned by core
@@ -644,7 +675,7 @@ pub(super) fn player_for_view(
         entities.write_i(carried_amount)?;
         if let Some(state) = combat {
             crate::network::units::unit_fields::write_statuses(
-                &mut entities,
+                entities,
                 &state.statuses,
                 state.status_effect,
                 state.status_duration,
@@ -661,25 +692,21 @@ pub(super) fn player_for_view(
         entities.write_f(world_y)?;
     }
 
+    if send_avatar {
+        batch.complete(Member::Unit(player.unit_id));
+    }
+    let entities = &mut batch.data;
     // Player / Syncc.writeSync.
     entities.write_i(player.id)?;
     entities.write_b(PLAYER_CLASS_ID)?;
-    write_player_body(
-        &mut entities,
-        player,
-        team,
-        health,
-        (world_x, world_y),
-        false,
-    )?;
+    let view_position = world
+        .filter(|_| combat.is_some_and(|c| !c.dead))
+        .and_then(|world| crate::network::units::interpolation::observed(world, player))
+        .unwrap_or((world_x, world_y));
+    write_player_body(entities, player, team, health, view_position, false)?;
 
-    let data_len = i16::try_from(entities.len())
-        .map_err(|_| Error::new(ErrorKind::InvalidData, "entity snapshot is too large"))?;
-    let mut payload = Vec::with_capacity(entities.len() + 4);
-    payload.write_s(if send_avatar { 2 } else { 1 })?;
-    payload.write_s(data_len)?; // TypeIO.writeBytes
-    payload.extend_from_slice(&entities);
-    Ok(payload)
+    batch.complete(Member::Player(player.id));
+    Ok(())
 }
 
 /// Official NetServer.maxSnapshotSize: entity sync data is flushed into
@@ -690,31 +717,26 @@ pub(super) fn player_for_view(
 pub(crate) const ENEMY_SNAPSHOT_BATCH_BYTES: usize =
     crate::network::wire::outbound::MAX_SNAPSHOT_SIZE;
 
-/// Encodes all enemy units as one or more `entitySnapshot` payloads, flushing
-/// a new packet every `ENEMY_SNAPSHOT_BATCH_BYTES` like the official
-/// `NetServer.writeEntitySnapshotsAll`. Returns an empty vec when no enemies
-/// exist.
+/// Test the non-player records in isolation. Live snapshots always go
+/// through the per-viewer visibility and sync order in the scheduler.
+#[cfg(test)]
 pub(crate) fn encode_enemy_entity_snapshots(world: &DynamicWorld) -> std::io::Result<Vec<Vec<u8>>> {
-    encode_enemy_entity_snapshots_visible_to(world, None)
-}
-
-/// Like [`encode_enemy_entity_snapshots`], but when Rules.fog is on, units
-/// the viewer team has not revealed are omitted (audit M11).
-pub(crate) fn encode_enemy_entity_snapshots_visible_to(
-    world: &DynamicWorld,
-    viewer_team: Option<u8>,
-) -> std::io::Result<Vec<Vec<u8>>> {
-    units_for_view(world, &mut super::visibility::View::new(world, viewer_team))
+    units_for_view(
+        world,
+        &mut super::visibility::View::new(world, None),
+        super::snapshots::Entities::default(),
+    )
 }
 
 pub(super) fn units_for_view(
     world: &DynamicWorld,
     viewer: &mut super::visibility::View,
+    mut batch: super::snapshots::Entities,
 ) -> std::io::Result<Vec<Vec<u8>>> {
     use crate::network::codec::{write_tcp_packet, Writes};
     use crate::network::decoders::BuildPlan;
 
-    let enemies: Vec<_> = world.enemies.iter().map(|entry| entry.clone()).collect();
+    let enemies = world.synced_units();
     // Authoritative puddles (round 73 A2): the official server syncs them in
     // the same entity snapshot stream (classId 13, `Puddle.writeSync` = f
     // amount, s liquid.id, TypeIO.writeTile (i packed pos), f x, f y). Sorted
@@ -735,156 +757,62 @@ pub(super) fn units_for_view(
     let fires = world.puddles.fire_snapshot();
     let weather = world.game_state.extras.weather.read().entries.clone();
     if enemies.is_empty() && puddles.is_empty() && fires.is_empty() && weather.is_empty() {
-        return Ok(Vec::new());
+        return batch.finish();
     }
-    let (core_x, core_y) = core_world(world);
-    let mut payloads = Vec::new();
-    let mut entities = Vec::with_capacity(96);
-    let mut batch_count = 0usize;
+    // Resolve the controlling session only once per batch. Core avatars
+    // and turret proxies are written by the player encoder.
+    let owners: std::collections::HashMap<_, _> = world
+        .player_sessions
+        .iter()
+        .filter_map(|player| {
+            player
+                .controlled_unit
+                .standard_id()
+                .map(|id| (id, player.clone()))
+        })
+        .collect();
     for enemy in enemies {
-        let controlling_player = controlling_session_for_unit(world, enemy.id);
-        if viewer.hide_unit(world, &enemy, controlling_player.as_ref()) {
+        let controlling_player = owners.get(&enemy.id);
+        if viewer.hide_unit(world, &enemy, controlling_player) {
             continue;
         }
-        let mining_position = crate::network::units::mining::active_mine_tile(
-            world,
-            &enemy,
-            controlling_player.as_ref(),
-        );
-        let (aim_x, aim_y) = if let Some(player) = controlling_player.as_ref() {
-            player
-                .weapon_aim
-                .unwrap_or((player.mouse_x, player.mouse_y))
-        } else if let Some(aim) = world
-            .game_state
-            .extras
-            .logic_controls
-            .get(&enemy.id)
-            .and_then(|c| c.aim)
-        {
-            world
-                .weapon_aims
-                .get(&(false, enemy.id))
-                .map_or((aim.x, aim.y), |aim| *aim)
-        } else if let Some(position) = mining_position {
-            (
-                (position >> 16) as i16 as f32 * 8.0,
-                position as i16 as f32 * 8.0,
-            )
-        } else if enemy.unit_type == MONO.unit_type {
-            // Traveling/depositing mono: MineWeapon.update's non-mining
-            // branch points the mount forward along the unit's rotation.
-            let rotation = (enemy.rotation - 90.0).to_radians();
-            (
-                enemy.x + rotation.cos() * 20.0,
-                enemy.y + rotation.sin() * 20.0,
-            )
-        } else if enemy.team == world.wave_rules.read().wave_team {
-            (core_x, core_y)
-        } else {
-            nearest_opposing_unit(world, enemy.team, enemy.x, enemy.y)
-                .map(|(_, x, y)| (x, y))
-                .unwrap_or((enemy.x, enemy.y))
-        };
-        entities.write_i(enemy.id)?;
-        entities.write_b(enemy.entity_class)?;
+        let mining_position =
+            crate::network::units::mining::active_mine_tile(world, &enemy, controlling_player);
+        batch.data.write_i(enemy.id)?;
+        batch.data.write_b(enemy.entity_class)?;
         let assist_plan = assist_visual_plan(world, &enemy);
-        write_unit_sync(
-            &mut entities,
+        write_unit_record(
+            &mut batch.data,
             Some(world),
             &enemy,
-            aim_x,
-            aim_y,
+            controlling_player,
+            (0., 0.),
             mining_position,
             assist_plan.as_ref(),
         )?;
-        batch_count += 1;
-        if entities.len() > ENEMY_SNAPSHOT_BATCH_BYTES {
-            let data_len = i16::try_from(entities.len())
-                .map_err(|_| Error::new(ErrorKind::InvalidData, "enemy snapshot is too large"))?;
-            let amount = i16::try_from(batch_count)
-                .map_err(|_| Error::new(ErrorKind::InvalidData, "too many enemy entities"))?;
-            let mut payload = Vec::with_capacity(entities.len() + 4);
-            payload.write_s(amount)?;
-            payload.write_s(data_len)?;
-            payload.extend_from_slice(&entities);
-            payloads.push(payload);
-            entities.clear();
-            batch_count = 0;
-        }
+        batch.complete(Member::Unit(enemy.id));
     }
-    // Puddles ride the same batched stream after the units (official
-    // Groups.sync iteration; entity order is irrelevant to the client).
+    // The periodic batch will interleave these with units in group order.
     for (position, puddle) in &puddles {
         let (x, y) = puddle.center;
-        entities.write_i(puddle.entity_id)?;
-        entities.write_b(PUDDLE_ENTITY_CLASS_ID)?;
-        write_puddle_sync(&mut entities, puddle, *position, x, y)?;
-        batch_count += 1;
-        if entities.len() > ENEMY_SNAPSHOT_BATCH_BYTES {
-            let data_len = i16::try_from(entities.len())
-                .map_err(|_| Error::new(ErrorKind::InvalidData, "enemy snapshot is too large"))?;
-            let amount = i16::try_from(batch_count)
-                .map_err(|_| Error::new(ErrorKind::InvalidData, "too many enemy entities"))?;
-            let mut payload = Vec::with_capacity(entities.len() + 4);
-            payload.write_s(amount)?;
-            payload.write_s(data_len)?;
-            payload.extend_from_slice(&entities);
-            payloads.push(payload);
-            entities.clear();
-            batch_count = 0;
-        }
+        batch.data.write_i(puddle.entity_id)?;
+        batch.data.write_b(PUDDLE_ENTITY_CLASS_ID)?;
+        write_puddle_sync(&mut batch.data, puddle, *position, x, y)?;
+        batch.complete(Member::Puddle(puddle.entity_id));
     }
     for (position, fire) in &fires {
-        entities.write_i(fire.entity_id)?;
-        entities.write_b(FIRE_ENTITY_CLASS_ID)?;
-        write_fire_sync(&mut entities, *position, fire)?;
-        batch_count += 1;
-        if entities.len() > ENEMY_SNAPSHOT_BATCH_BYTES {
-            let data_len = i16::try_from(entities.len())
-                .map_err(|_| Error::new(ErrorKind::InvalidData, "enemy snapshot is too large"))?;
-            let amount = i16::try_from(batch_count)
-                .map_err(|_| Error::new(ErrorKind::InvalidData, "too many enemy entities"))?;
-            let mut payload = Vec::with_capacity(entities.len() + 4);
-            payload.write_s(amount)?;
-            payload.write_s(data_len)?;
-            payload.extend_from_slice(&entities);
-            payloads.push(payload);
-            entities.clear();
-            batch_count = 0;
-        }
+        batch.data.write_i(fire.entity_id)?;
+        batch.data.write_b(FIRE_ENTITY_CLASS_ID)?;
+        write_fire_sync(&mut batch.data, *position, fire)?;
+        batch.complete(Member::Fire(fire.entity_id));
     }
     for entry in &weather {
-        entities.write_i(entry.entity_id)?;
-        entities.write_b(super::weather::CLASS_ID)?;
-        super::weather::write_sync(&mut entities, entry)?;
-        batch_count += 1;
-        if entities.len() > ENEMY_SNAPSHOT_BATCH_BYTES {
-            let data_len = i16::try_from(entities.len())
-                .map_err(|_| Error::new(ErrorKind::InvalidData, "enemy snapshot is too large"))?;
-            let amount = i16::try_from(batch_count)
-                .map_err(|_| Error::new(ErrorKind::InvalidData, "too many enemy entities"))?;
-            let mut payload = Vec::with_capacity(entities.len() + 4);
-            payload.write_s(amount)?;
-            payload.write_s(data_len)?;
-            payload.extend_from_slice(&entities);
-            payloads.push(payload);
-            entities.clear();
-            batch_count = 0;
-        }
+        batch.data.write_i(entry.entity_id)?;
+        batch.data.write_b(super::weather::CLASS_ID)?;
+        super::weather::write_sync(&mut batch.data, entry)?;
+        batch.complete(Member::Weather(entry.entity_id));
     }
-    if batch_count > 0 {
-        let data_len = i16::try_from(entities.len())
-            .map_err(|_| Error::new(ErrorKind::InvalidData, "enemy snapshot is too large"))?;
-        let amount = i16::try_from(batch_count)
-            .map_err(|_| Error::new(ErrorKind::InvalidData, "too many enemy entities"))?;
-        let mut payload = Vec::with_capacity(entities.len() + 4);
-        payload.write_s(amount)?;
-        payload.write_s(data_len)?;
-        payload.extend_from_slice(&entities);
-        payloads.push(payload);
-    }
-    Ok(payloads)
+    batch.finish()
 }
 
 /// `mindustry.gen.Puddle.classId()` in desktop.jar 158.1 (EntityMapping
@@ -937,26 +865,19 @@ pub(crate) fn encode_spawn_effect(unit: &EnemyUnit) -> std::io::Result<Vec<u8>> 
     frame_generated_packet(SPAWN_EFFECT_PACKET_ID, &payload, false)
 }
 
-pub(crate) fn encode_unit_spawn_payload(
+pub(crate) fn encode_unit_spawn_frame(
     world: &DynamicWorld,
     unit: &EnemyUnit,
 ) -> std::io::Result<Vec<u8>> {
-    use crate::network::codec::{write_tcp_packet, Writes};
-    use crate::network::decoders::BuildPlan;
+    use crate::network::codec::Writes;
 
-    let (core_x, core_y) = core_world_for_team(world, world.wave_rules.read().default_team);
-    let (aim_x, aim_y) = if unit.team == world.wave_rules.read().wave_team {
-        (core_x, core_y)
-    } else {
-        nearest_opposing_unit(world, unit.team, unit.x, unit.y)
-            .map(|(_, x, y)| (x, y))
-            .unwrap_or((unit.x, unit.y))
-    };
     let mut payload = Vec::with_capacity(100);
     payload.write_i(unit.id)?;
     payload.write_b(unit.entity_class)?;
-    write_unit_sync(&mut payload, Some(world), unit, aim_x, aim_y, None, None)?;
-    Ok(payload)
+    let (x, y) = crate::network::combat::aim::focus(world, unit.id, None);
+    let mine = crate::network::units::mining::active_mine_tile(world, unit, None);
+    write_unit_sync(&mut payload, Some(world), unit, x, y, mine, None)?;
+    frame_generated_packet(UNIT_SPAWN_PACKET_ID, &payload, false)
 }
 
 pub(crate) fn write_unit_plans_queue(
@@ -1003,6 +924,28 @@ pub(crate) fn frame_generated_packet(
         crate::network::codec::should_lz4_compress(packet_id, payload.len()),
     )?;
     Ok(frame)
+}
+
+/// Calls whose server-to-client layout adds only the authenticated
+/// player before the validated parameters.
+pub(crate) fn player_call(kind: u8, player: i32, fields: &[u8]) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(4 + fields.len());
+    bytes.write_i(player)?;
+    bytes.extend_from_slice(fields);
+    frame_generated_packet(kind, &bytes, false)
+}
+
+pub(crate) fn request_item_call(
+    player: i32,
+    origin: i32,
+    item: i16,
+    amount: i32,
+) -> std::io::Result<Vec<u8>> {
+    let mut fields = Vec::with_capacity(10);
+    fields.write_i(origin)?;
+    fields.write_s(item)?;
+    fields.write_i(amount)?;
+    player_call(REQUEST_ITEM_PACKET_ID, player, &fields)
 }
 
 // ---------------------------------------------------------------------------
@@ -1101,9 +1044,8 @@ pub(crate) fn encode_set_rules_frame(rules_json: &str) -> std::io::Result<Vec<u8
 }
 
 /// Encodes the reliable/unreliable `DebugStatusClient` calls sent in response
-/// to `RequestDebugStatus`. `DebugStatusClientCallPacket.write` always emits
-/// three ints: flags, the last client snapshot acknowledged by the server, and
-/// `snapshotsSent` (which defaults to zero in NetServer's request path).
+/// to `RequestDebugStatus`. Both supported profiles send connection flags
+/// and the last client snapshot acknowledged by the server.
 pub(crate) fn encode_debug_status_client(
     packet_id: u8,
     flags: i32,
@@ -1121,29 +1063,10 @@ pub(crate) fn encode_debug_status_client(
             "invalid debug status packet id",
         ));
     }
-    let mut payload = Vec::with_capacity(12);
+    let mut payload = Vec::with_capacity(8);
     payload.write_i(flags)?;
     payload.write_i(last_client_snapshot)?;
-    payload.write_i(0)?; // snapshotsSent: NetServer does not populate it.
     frame_generated_packet(packet_id, &payload, false)
-}
-
-/// Queue a building health sample. Later samples for the same tile replace
-/// earlier ones so N hits inside `HEALTH_SYNC_INTERVAL` become one RPC.
-pub(crate) fn coalesce_build_health(
-    pending: &mut std::collections::HashMap<i32, f32>,
-    position: i32,
-    health: f32,
-) {
-    pending.insert(position, health);
-}
-
-pub(crate) fn take_coalesced_build_health(
-    pending: &mut std::collections::HashMap<i32, f32>,
-) -> Vec<(i32, f32)> {
-    let mut updates: Vec<_> = pending.drain().collect();
-    updates.sort_unstable_by_key(|(position, _)| *position);
-    updates
 }
 
 pub(crate) fn encode_build_health_update_frame(updates: &[(i32, f32)]) -> std::io::Result<Vec<u8>> {
@@ -1175,27 +1098,54 @@ pub(crate) fn encode_build_destroyed_frame(position: i32) -> std::io::Result<Vec
 
 pub(crate) fn encode_player_disconnect_frames(
     player: &SessionPlayer,
-) -> std::io::Result<[Vec<u8>; 2]> {
-    use crate::network::codec::{write_tcp_packet, Writes};
-    use crate::network::decoders::BuildPlan;
-
-    let mut disconnect = Vec::with_capacity(4);
-    disconnect.write_i(player.id)?;
-    let disconnect = frame_generated_packet(PLAYER_DISCONNECT_PACKET_ID, &disconnect, false)?;
-
-    let mut despawn = Vec::with_capacity(5);
-    despawn.write_b(2)?; // TypeIO standard unit reference
-    despawn.write_i(player.unit_id)?;
-    let despawn = frame_generated_packet(UNIT_DESPAWN_PACKET_ID, &despawn, false)?;
-    Ok([disconnect, despawn])
+    world: &DynamicWorld,
+) -> std::io::Result<Vec<Vec<u8>>> {
+    let mut frames = vec![frame_generated_packet(
+        PLAYER_DISCONNECT_PACKET_ID,
+        &player.id.to_be_bytes(),
+        false,
+    )?];
+    // NetServer.onDisconnect only despawns the live, core-spawned unit.
+    // Possession already retired that unit. The reserved ID can outlive it.
+    if player.controlled_unit == ControlledUnit::Core
+        && world
+            .players
+            .get(&player.unit_id)
+            .is_some_and(|state| state.player_id == player.id && !state.dead && state.health > 0.)
+    {
+        frames.push(super::unit_control::encode_unit_despawn_frame(
+            player,
+            ControlledUnit::Core,
+        )?);
+    }
+    Ok(frames)
 }
 
-/// Official `TypeIO.getMaxPlans`: cap 20, stop early when config bytes > 500.
+/// TypeIO.getMaxPlans counts byte-array payloads and Java string length.
+/// Include the plan that crosses 500, with at most twenty plans total.
 pub(crate) fn max_synced_plans(plans: &[crate::network::world::UnitBuildPlan]) -> usize {
     let mut used = plans.len().min(20);
     let mut total = 0usize;
     for (index, plan) in plans.iter().take(used).enumerate() {
-        total += plan.config.len();
+        total += match plan.config.as_slice() {
+            [4, rest @ ..] => {
+                use crate::network::codec::Reads;
+                std::io::Cursor::new(rest)
+                    .read_typeio_string()
+                    .ok()
+                    .flatten()
+                    .map_or(0, |s| s.encode_utf16().count())
+            }
+            [14, a, b, c, d, bytes @ ..] => {
+                let len = u32::from_be_bytes([*a, *b, *c, *d]) as usize;
+                if len <= bytes.len() && len <= 40_000 {
+                    len
+                } else {
+                    0
+                }
+            }
+            _ => 0,
+        };
         if total > 500 {
             used = index + 1;
             break;
@@ -1214,11 +1164,21 @@ pub(crate) fn write_unit_mounts(
     aim: (f32, f32),
     attacking: bool,
 ) -> std::io::Result<()> {
-    let count = enemy_weapon_mount_count(kind);
-    output.write_b(count)?;
     let state = world
         .and_then(|w| w.game_state.extras.weapons.get(&id))
         .filter(|s| s.kind == kind);
+    write_mount_commands(output, kind, state.as_deref(), aim, attacking)
+}
+
+pub(crate) fn write_mount_commands(
+    output: &mut Vec<u8>,
+    kind: i16,
+    state: Option<&crate::state::weapons::Armament>,
+    aim: (f32, f32),
+    attacking: bool,
+) -> std::io::Result<()> {
+    let count = enemy_weapon_mount_count(kind);
+    output.write_b(count)?;
     for i in 0..count {
         let (flags, point) = state
             .as_ref()
@@ -1245,38 +1205,31 @@ pub(crate) fn write_unit_sync(
     mining_position: Option<i32>,
     build_plan: Option<&BuildPlan>,
 ) -> std::io::Result<()> {
-    use crate::network::codec::{write_tcp_packet, Writes};
-    use crate::network::decoders::BuildPlan;
+    let controller = world.and_then(|w| controlling_session_for_unit(w, unit.id));
+    write_unit_record(
+        output,
+        world,
+        unit,
+        controller.as_ref(),
+        (aim_x, aim_y),
+        mining_position,
+        build_plan,
+    )
+}
 
-    // Replication must not pick a new target independently of the
-    // controller. A repair bolt can remain aimed at a just-healed wall.
-    let command_state = world
-        .filter(|world| {
-            controlling_session_for_unit(world, unit.id).is_none()
-                && !crate::network::units::unit_bound_to_logic(world, unit.id)
-                && crate::network::units::unit_uses_command_ai(Some(world), unit)
-        })
-        .and_then(|world| {
-            let firing = world
-                .game_state
-                .extras
-                .weapons
-                .get(&unit.id)
-                .filter(|w| w.kind == unit.unit_type)
-                .map(|w| w.mounts.iter().any(|m| m.command.shoot))?;
-            let point = world
-                .weapon_aims
-                .get(&(false, unit.id))
-                .map_or((0., 0.), |p| *p);
-            Some((point, firing))
-        });
-    let (aim_x, aim_y) = command_state.map_or((aim_x, aim_y), |s| s.0);
-    let timed_kill_lifetime = if unit.entity_class == 39 {
-        // Network and save codecs carry lifetime and elapsed time.
-        crate::game::unit_types::unit_missile_lifetime(unit.unit_type).unwrap_or(102.0)
-    } else {
-        0.0
-    };
+fn write_unit_record(
+    output: &mut Vec<u8>,
+    world: Option<&DynamicWorld>,
+    unit: &EnemyUnit,
+    controller: Option<&SessionPlayer>,
+    offline_aim: (f32, f32),
+    mining_position: Option<i32>,
+    build_plan: Option<&BuildPlan>,
+) -> std::io::Result<()> {
+    let (aim_x, aim_y) = world.map_or(offline_aim, |w| {
+        crate::network::combat::aim::focus(w, unit.id, controller)
+    });
+    let clock = (unit.entity_class == 39).then(|| unit.timed_kill());
     crate::network::units::unit_fields::write_abilities(output, unit)?;
     output.write_f(aim_x)?;
     output.write_f(aim_y)?;
@@ -1286,36 +1239,47 @@ pub(crate) fn write_unit_sync(
     if matches!(unit.entity_class, 4 | 17 | 19 | 32) {
         output.write_f(unit.mech_base_rotation.unwrap_or(unit.rotation))?; // mech base rotation
     }
-    write_unit_controller_sync(output, world, unit)?;
-    output.write_f(if unit.entity_class == 3 {
-        1.0
-    } else {
-        unit.elevation.clamp(0.0, 1.0)
-    })?;
+    crate::network::units::controller::write_controller_for(
+        output,
+        world,
+        unit,
+        controller.map(|p| p.id),
+    )?;
+    // Native saves can contain a live aircraft at a fractional altitude.
+    output.write_f(unit.elevation.clamp(0.0, 1.0))?;
     output.write_d(unit.flag)?; // flag
     output.write_f(unit.health)?;
     let attacking = world
-        .map(|world| {
-            let controller = controlling_session_for_unit(world, unit.id);
-            super::visibility::firing(world, unit, controller.as_ref())
-        })
+        .map(|world| super::visibility::firing(world, unit, controller))
         .unwrap_or_else(|| {
+            if let Some(activity) = &unit.restored_activity {
+                return activity.shooting;
+            }
             unit.attack_damage > 0.0
                 && (unit.x - aim_x).hypot(unit.y - aim_y) > 0.001
                 && (unit.x - aim_x).hypot(unit.y - aim_y) <= unit.attack_range
         });
     output.write_bool(attacking)?;
-    if unit.entity_class == 39 {
-        output.write_f(timed_kill_lifetime)?; // TimedKillUnit.lifetime
+    if let Some(clock) = clock {
+        output.write_f(clock.lifetime)?;
     }
-    output.write_i(mining_position.unwrap_or(-1))?;
+    let mine = if world.is_none() {
+        mining_position.or_else(|| {
+            unit.restored_activity
+                .as_ref()
+                .and_then(|activity| activity.mine)
+        })
+    } else {
+        mining_position
+    };
+    output.write_i(mine.unwrap_or(-1))?;
     write_unit_mounts(
         output,
         world,
         unit.id,
         unit.unit_type,
         (aim_x, aim_y),
-        attacking,
+        attacking && (controller.is_some() || unit.restored_activity.is_none()),
     )?;
     if matches!(unit.entity_class, 5 | 23 | 26 | 36) {
         output.write_i(i32::try_from(unit.payloads.len()).unwrap_or(i32::MAX))?;
@@ -1339,7 +1303,7 @@ pub(crate) fn write_unit_sync(
     write_unit_plans_queue(output, &plans, true)?;
     output.write_f(unit.rotation)?;
     output.write_f(unit.shield)?;
-    output.write_bool(false)?; // spawned by core
+    output.write_bool(unit.spawned_by_core)?;
     let (carried_item, carried_amount) = crate::network::units::unit_fields::stack_record(unit);
     output.write_s(carried_item)?;
     output.write_i(carried_amount)?;
@@ -1350,11 +1314,8 @@ pub(crate) fn write_unit_sync(
         unit.status_duration,
     )?;
     output.write_b(unit.team)?;
-    if unit.entity_class == 39 {
-        output.write_f(crate::network::units::controller::missile_age(
-            unit,
-            timed_kill_lifetime,
-        ))?;
+    if let Some(clock) = clock {
+        output.write_f(clock.age)?;
     }
     output.write_s(unit.unit_type)?;
     // BuilderComp syncs the update toggle even when the queue is empty.

@@ -48,10 +48,12 @@ public final class CheckCrafters {
             heater=(HeatProducerBuild)source.build;
         }
         var b=place(block);
+        var production = new TraceProduction();
         failed=false;
         for(int t=1;t<=720;t++){
             label=block+" case="+cases+" tick="+t;
             Time.delta=in.readFloat();
+            TraceTargets.advance(t);
             Time.time+=Time.delta;
             Time.setInternalTime(Time.time);
             float power=in.readFloat(),ambient=in.readFloat();
@@ -86,6 +88,7 @@ public final class CheckCrafters {
             float inputHeat=in.readFloat();
             if(heater!=null)heater.heat=inputHeat;
             b.update();
+            TraceTargets.sample(in,b,label);
             for(var sensor:new LAccess[]{LAccess.efficiency,LAccess.totalLiquids,LAccess.progress}){
                 float expected=in.readFloat(),actual=(float)b.sense(sensor);
                 if(expected!=actual)difference("logic "+sensor+" Rust="+expected+" JAR="+actual);
@@ -112,6 +115,7 @@ public final class CheckCrafters {
                 if(body.available()!=0)throw new AssertionError(label+" trailing data");
                 snapshots++;
             }
+            production.compare(in, label);
             ticks++;
         }
         if(heater!=null)Vars.world.tile(14,16).setAir();
@@ -125,6 +129,8 @@ public final class CheckCrafters {
             while(in.available()>0)test(in);
         }
         if(errors!=0)throw new AssertionError("craft mismatches in "+errors+" cases");
+        TraceProduction.report();
+        TraceTargets.report(54000,51312);
         System.out.printf("OK crafters build=%s cases=%d ticks=%d snapshots=%d reloads=%d%n",Version.buildString(),cases,ticks,snapshots,reloads);
     }
 }

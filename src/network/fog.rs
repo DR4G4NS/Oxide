@@ -13,8 +13,8 @@ use crate::{
 };
 use std::collections::HashSet;
 
-pub(crate) fn applies(world: &DynamicWorld, r: &WaveRules, team: u8) -> bool {
-    r.fog && !r.team_is_ai(team, *world.game_state.mode.read(), r.pvp)
+pub(crate) fn applies(r: &WaveRules, team: u8) -> bool {
+    r.fog && !r.is_ai_team(team)
 }
 
 fn range_change(t: &DynamicTile, cheat: bool) -> f32 {
@@ -146,8 +146,7 @@ fn sources(world: &DynamicWorld, r: &WaveRules) -> Sources {
             }
         }
     }
-    let mode = *world.game_state.mode.read();
-    result.retain(|team, _| humans.contains(team) || !r.team_is_ai(*team, mode, r.pvp));
+    result.retain(|team, _| humans.contains(team) || !r.is_ai_team(*team));
     result
 }
 
@@ -189,4 +188,29 @@ pub(crate) fn visible(world: &DynamicWorld, team: u8, u: &EnemyUnit) -> bool {
         u.y,
         crate::game::content::unit_movement(u.unit_type).hit_size,
     )
+}
+
+/// An explored building can be targeted outside current vision. Large
+/// footprints are discovered from the center or any of the four corners.
+pub(crate) fn discovered(world: &DynamicWorld, team: u8, pos: i32, size: u8) -> bool {
+    let rules = world.wave_rules.read();
+    if rules.limit_map_area
+        && crate::network::buildings::construction::sites::dark(world, &rules, pos)
+    {
+        return false;
+    }
+    if !rules.static_fog || !applies(&rules, team) {
+        return true;
+    }
+    drop(rules);
+    let fog = world.strategy.fog.read();
+    let (x, y) = (pos >> 16, i32::from(pos as i16));
+    let half = i32::from(size) / 2;
+    fog.discovered(team, x, y)
+        || size > 2
+            && [-half, half].into_iter().any(|dx| {
+                [-half, half]
+                    .into_iter()
+                    .any(|dy| fog.discovered(team, x + dx, y + dy))
+            })
 }

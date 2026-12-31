@@ -8,6 +8,7 @@ rule classes were exercised.
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import shutil
 import sys
 import tempfile
@@ -108,6 +109,36 @@ def run_rust_must_fail() -> set[str]:
             ok(f"{name} -> {sorted(got)}")
             exercised.update(c for c in expected if c in got)
     return exercised
+
+
+def run_shared_method_fixture() -> None:
+    """A harmless implementation cannot shadow a delivery method of the same name."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "src" / "network"
+        for name in ("economy", "wire", "listener"):
+            (root / name).mkdir(parents=True)
+        (root / "economy" / "call.rs").write_text(
+            "pub fn tick(x: &Worker) { x.publish_update(); }\n", encoding="utf-8"
+        )
+        (root / "listener" / "mod.rs").write_text(
+            "pub fn enqueue_outbound_routed() {}\n", encoding="utf-8"
+        )
+        # Reverse which module owns the forbidden edge, then remove it.
+        # Each scan must have its own index and retain all candidates.
+        for owner in ("first", "last", None):
+            for name in ("first", "last"):
+                body = "crate::network::listener::enqueue_outbound_routed();" if name == owner else ""
+                (root / "wire" / f"{name}.rs").write_text(
+                    f"impl Writer {{ pub fn publish_update(&self) {{ {body} }} }}\n",
+                    encoding="utf-8",
+                )
+            diagnostics, _ = scan_root(tmp)
+            targets = [d.target for d in diagnostics if d.code == "ARCH004"]
+            expected = [f"crate::network::wire::{owner}::publish_update"] if owner else []
+            if targets != expected or (owner is None and diagnostics):
+                fail(f"shared method in {owner}: expected {expected}, got {diagnostics}")
+                return
+        ok("shared method names preserve both lookup orders and clear between scans")
 
 
 def run_rust_must_pass() -> None:
@@ -322,6 +353,7 @@ def main() -> int:
     exercised: set[str] = set()
     print("\n-- rust must-fail --")
     exercised |= run_rust_must_fail()
+    run_shared_method_fixture()
     print("\n-- rust must-pass --")
     run_rust_must_pass()
     print("\n-- size registry --")

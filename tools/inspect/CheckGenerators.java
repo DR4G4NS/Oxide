@@ -39,10 +39,13 @@ public final class CheckGenerators {
             Vars.world.tiles.set(x,y,new Tile(x,y,in.readShort(),0,0));
         }
         var b=place(block);
+        var production = new TraceProduction();
         failed=false;
+        arc.math.Mathf.rand.setSeed(in.readLong());
         for(int t=1;t<=960;t++){
             label=block+" case="+cases+" tick="+t;
             Time.delta=in.readFloat();
+            TraceTargets.advance(t);
             Time.time+=Time.delta;
             Time.setInternalTime(Time.time);
             b.enabled=in.readBoolean();
@@ -70,10 +73,13 @@ public final class CheckGenerators {
                 same(liquid+" admission",in.readFloat(),accepted);
                 if(accepted>0)b.handleLiquid(b,liquid,accepted);
             }
-            arc.math.Mathf.rand.setSeed(in.readLong());
             b.update();
+            long a0=in.readLong(),a1=in.readLong();
+            if(a0!=arc.math.Mathf.rand.getState(0) || a1!=arc.math.Mathf.rand.getState(1))
+                difference("random stream after update");
             same("power",in.readFloat(),b.getPowerProduction());
             same("warmup",in.readFloat(),b.warmup());
+            TraceTargets.sample(in,b,label);
             same("efficiency",in.readFloat(),(float)b.sense(LAccess.efficiency));
             same("liquids",in.readFloat(),(float)b.sense(LAccess.totalLiquids));
             var rust=in.readNBytes(in.readUnsignedShort());
@@ -92,6 +98,7 @@ public final class CheckGenerators {
                 if(body.available()!=0)throw new AssertionError(label+" trailing data");
                 snapshots++;
             }
+            production.compare(in, label);
             ticks++;
         }
         Vars.world.tile(16,16).setAir();
@@ -104,6 +111,8 @@ public final class CheckGenerators {
             while(in.available()>0)test(in);
         }
         if(errors!=0)throw new AssertionError("generator mismatches in "+errors+" cases");
+        TraceProduction.report();
+        TraceTargets.report(46080,37722);
         System.out.printf("OK generators build=%s cases=%d ticks=%d snapshots=%d reloads=%d%n",Version.buildString(),cases,ticks,snapshots,reloads);
     }
 }

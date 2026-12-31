@@ -6,6 +6,7 @@ mod blast;
 mod defeat;
 pub(super) use blast::explosion_structures;
 pub(crate) use blast::{crush, footfall};
+pub(crate) use defeat::retire_team;
 mod hazards;
 pub(super) mod wrecks;
 
@@ -115,28 +116,23 @@ fn building_explosion(tile: &DynamicTile) -> CargoExplosion {
     }
 }
 
-/// True while a falling unit still owns its slot in Groups.unit.
-pub(super) fn unit_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUnit) -> bool {
-    fall(world, out, unit, false)
+/// Cap and environment removals invoke destroy() directly. An aircraft
+/// still applies impact damage, without entering the falling group.
+pub(super) fn forced(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUnit) {
+    let impact = unit_movement(unit.unit_type).flying
+        && unit_stats(unit.unit_type).is_some_and(|s| s.create_wreck);
+    destroy(world, out, remains(unit, unit.spawned_by_core), impact);
+    if !impact {
+        if let Ok(frame) =
+            frame_generated_packet(UNIT_DESTROY_PACKET_ID, &unit.id.to_be_bytes(), false)
+        {
+            out.broadcast(frame);
+        }
+    }
 }
 
-pub(super) fn avatar_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUnit) {
-    fall(world, out, unit, true);
-}
-
-/// Core aircraft still fall and destroy their cargo, but cause neither
-/// inventory explosions nor impact damage of their own.
-fn fall(
-    world: &DynamicWorld,
-    out: &dyn FrameEmit,
-    unit: &EnemyUnit,
-    spawned_by_core: bool,
-) -> bool {
-    let Some(stats) = unit_stats(unit.unit_type) else {
-        return false;
-    };
-    let movement = unit_movement(unit.unit_type);
-    let remains = Remains {
+fn remains(unit: &EnemyUnit, spawned_by_core: bool) -> Remains {
+    Remains {
         id: unit.id,
         kind: unit.unit_type,
         team: unit.team,
@@ -158,32 +154,88 @@ fn fall(
                 CarriedPayload::Build(build) => Some(building_explosion(&build.tile)),
             })
             .collect(),
+    }
+}
+
+/// True while a falling unit still owns its slot in Groups.unit.
+pub(super) fn unit_death(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    unit: &EnemyUnit,
+    during_status: bool,
+) -> bool {
+    // In a status turn the lethal effect has already run. Later effects
+    // can restore health while leaving the transient death flag set.
+    let health = if during_status {
+        unit.health
+    } else {
+        unit.health.min(0.)
     };
+    fall(world, out, unit, unit.spawned_by_core, health)
+}
+
+pub(super) fn avatar_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUnit) {
+    if !fall(world, out, unit, true, unit.health) {
+        world.release_unit_slot(unit.id);
+    }
+}
+
+fn new_fall(
+    world: &DynamicWorld,
+    unit: &EnemyUnit,
+    spawned_by_core: bool,
+    stats: &crate::game::unit_types::UnitStats,
+) -> Wreck {
+    let mut body = Box::new(unit.clone());
+    body.spawned_by_core = spawned_by_core;
+    if matches!(
+        body.authority,
+        crate::network::world::UnitAuthority::Player { .. }
+    ) {
+        // Player.clearUnit relinquishes control even though the body
+        // remains in Groups.unit and Groups.sync for its fall.
+        body.authority = crate::network::units::default_unit_authority(world, &body);
+    }
+    Wreck {
+        controller_active: false,
+        orphan: false,
+        field_active: unit.ability_runtime.as_deref().is_some_and(|a| a.active),
+        field_scale: unit
+            .ability_runtime
+            .as_deref()
+            .map_or(0., |a| a.radius_scale),
+        tether: (unit.unit_type == 62)
+            .then(|| crate::network::units::tether::falling_home(world, &mut body)),
+        unit: body,
+        previous: (unit.x, unit.y),
+        health: unit.health,
+        shield: unit.shield,
+        armor: super::damage::unit_effective_armor(unit),
+        health_multiplier: crate::network::units::StatusContainer::status_aggregate(unit).health,
+        hittable: stats.hittable || (stats.vulnerable_with_payloads && !unit.payloads.is_empty()),
+        elevation: unit.elevation,
+        vx: unit.velocity_x,
+        vy: unit.velocity_y,
+        drag: stats.drag * terrain_drag(world, unit),
+    }
+}
+
+/// Core aircraft still fall and destroy their cargo, but cause neither
+/// inventory explosions nor impact damage of their own.
+fn fall(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    unit: &EnemyUnit,
+    spawned_by_core: bool,
+    health: f32,
+) -> bool {
+    let Some(stats) = unit_stats(unit.unit_type) else {
+        return false;
+    };
+    let movement = unit_movement(unit.unit_type);
     if movement.flying && stats.create_wreck {
-        let wreck = Wreck {
-            field_active: unit.ability_runtime.as_deref().is_some_and(|a| a.active),
-            field_scale: unit
-                .ability_runtime
-                .as_deref()
-                .map_or(0., |a| a.radius_scale),
-            tether: (unit.unit_type == 62).then(|| {
-                let pos = crate::network::units::tether::position(Some(world), unit);
-                (pos, world.tiles.get(&pos).map_or(0, |t| t.generation))
-            }),
-            unit: remains,
-            previous: (unit.x, unit.y),
-            health: unit.health.min(0.),
-            shield: unit.shield,
-            armor: super::damage::unit_effective_armor(unit),
-            health_multiplier: crate::network::units::StatusContainer::status_aggregate(unit)
-                .health,
-            hittable: stats.hittable
-                || (stats.vulnerable_with_payloads && !unit.payloads.is_empty()),
-            elevation: unit.elevation,
-            vx: unit.velocity_x,
-            vy: unit.velocity_y,
-            drag: stats.drag * terrain_drag(world, unit),
-        };
+        let mut wreck = new_fall(world, unit, spawned_by_core, stats);
+        wreck.health = health;
         world
             .game_state
             .extras
@@ -193,7 +245,7 @@ fn fall(
             .push(wreck);
         true
     } else {
-        destroy(world, out, remains, false);
+        destroy(world, out, remains(unit, spawned_by_core), false);
         false
     }
 }
@@ -201,6 +253,19 @@ fn fall(
 /// Carried and placed buildings go through the same onDestroyed effects.
 /// Deconstruction and schematic replacement do not trigger these events.
 pub(super) fn building_death(world: &DynamicWorld, tile: &DynamicTile) {
+    use crate::network::buildings::payload::{cargo_center, processing_payload};
+    // A line destroys its input before its own storage. An item already
+    // being dismantled has left the input, and UnitPayload has no blast.
+    if let Some(CarriedPayload::Build(b)) = tile.payload.as_deref() {
+        if !processing_payload(tile) {
+            destroy_machine(world, &b.tile, cargo_center(tile));
+        }
+    }
+    let center = crate::network::economy::building_center(tile.position, tile.block);
+    destroy_machine(world, tile, center);
+}
+
+fn destroy_machine(world: &DynamicWorld, tile: &DynamicTile, (x, y): (f32, f32)) {
     if let Some(spec) = crate::game::reactor::reactor(tile.block) {
         let s = crate::network::economy::generators::Run::load(tile);
         let active = match tile.block {
@@ -215,7 +280,6 @@ pub(super) fn building_death(world: &DynamicWorld, tile: &DynamicTile) {
             _ => s.warmup >= spec.min_warmup,
         };
         if active && world.wave_rules.read().reactor_explosions {
-            let (x, y) = crate::network::economy::building_center(tile.position, tile.block);
             world
                 .game_state
                 .extras
@@ -233,7 +297,6 @@ pub(super) fn building_death(world: &DynamicWorld, tile: &DynamicTile) {
     if tile.block == 0 || !world.wave_rules.read().damage_explosions {
         return;
     }
-    let (x, y) = crate::network::economy::building_center(tile.position, tile.block);
     let cargo = building_explosion(tile);
     schedule_building(&mut world.game_state.extras.destruction.lock(), x, y, cargo);
 }
@@ -259,10 +322,17 @@ fn schedule_building(queue: &mut Destruction, x: f32, y: f32, cargo: CargoExplos
 fn destroy(world: &DynamicWorld, out: &dyn FrameEmit, unit: Remains, crashed: bool) {
     let (x, y) = (unit.x, unit.y);
     let multiplier = crash_multiplier(world, unit.team);
-    let (allow, payloads) = {
+    let (allow, payloads, default) = {
         let rules = world.wave_rules.read();
-        (rules.damage_explosions, rules.unit_payload_explode)
+        (
+            rules.damage_explosions,
+            rules.unit_payload_explode,
+            rules.default_team,
+        )
     };
+    // UnitDestroyEvent runs at impact. Merely killing an aircraft or
+    // losing a tether during its fall is not a destruction event.
+    crate::network::simulation::statistics::killed(world, unit.team == default, unit.kind);
     if crashed {
         if let Ok(frame) =
             frame_generated_packet(UNIT_DESTROY_PACKET_ID, &unit.id.to_be_bytes(), false)
@@ -304,7 +374,7 @@ fn destroy(world: &DynamicWorld, out: &dyn FrameEmit, unit: Remains, crashed: bo
     }
 }
 
-fn schedule(queue: &mut Destruction, x: f32, y: f32, source: Explosion) {
+pub(super) fn schedule(queue: &mut Destruction, x: f32, y: f32, source: Explosion) {
     let Explosion {
         ignore,
         radius,
@@ -351,9 +421,9 @@ fn schedule(queue: &mut Destruction, x: f32, y: f32, source: Explosion) {
     }
 }
 
-/// Resolve delayed effects, start bullet physics, then update dying
-/// aircraft. Only the first of those steps can add a contact this tick.
-pub(crate) fn advance_destruction(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
+/// Resolve delayed effects before capturing the frame's bullet contacts.
+/// Aircraft descend later, interleaved with live unit controllers.
+pub(crate) fn begin_unit_frame(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
     if !delta.is_finite() || delta <= 0.0 {
         return false;
     }
@@ -364,7 +434,17 @@ pub(crate) fn advance_destruction(world: &DynamicWorld, out: &dyn FrameEmit, del
     // Time.run can create lightning. Capture those segments in the physics
     // tree before even a falling force-field carrier gets its unit turn.
     super::contacts::begin(world);
-    wrecks::advance(world, out, delta) || changed
+    changed
+}
+
+/// Standalone combat fixtures have no controller pass.
+#[cfg(test)]
+pub(crate) fn advance_destruction(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
+    if !delta.is_finite() || delta <= 0. {
+        return false;
+    }
+    let changed = begin_unit_frame(world, out, delta);
+    wrecks::update_unit_group(world, out, delta, |_| {}) || changed
 }
 
 fn resolve(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
@@ -372,6 +452,8 @@ fn resolve(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
     {
         let mut state = world.game_state.extras.destruction.lock();
         state.landed.clear();
+        state.final_positions.swap(0, 1);
+        state.final_positions[0].clear();
         if state.effects.is_empty() {
             return false;
         }
@@ -392,6 +474,11 @@ fn resolve(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
     let changed = !ready.is_empty();
     for TimedEffect { x, y, action, .. } in ready {
         match action {
+            DeathEffect::PublishCore {
+                position,
+                block,
+                owner,
+            } => super::cores::publish(world, out, position, block, owner),
             DeathEffect::RetireBuilding {
                 position,
                 generation,
@@ -513,7 +600,7 @@ fn reactor_blast(world: &DynamicWorld, out: &dyn FrameEmit, x: f32, y: f32, id: 
                         world,
                         out,
                         (tx << 16) | ty,
-                        -1,
+                        None,
                     );
                 }
             }

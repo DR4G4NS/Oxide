@@ -36,10 +36,8 @@ fn place(w: &DynamicWorld, key: i32, block: i16, team: u8, generation: u64) {
     t.health = block_health(block);
     t.occupied = block_footprint(w, key, block).unwrap();
     t.generation = generation;
-    for cell in &t.occupied {
-        w.tile_footprint.insert(*cell, key);
-    }
     w.tiles.insert(key, t);
+    crate::network::buildings::placement::after_placement(w, key, &[]);
 }
 
 fn sensors(key: i32, w: &DynamicWorld, data: &mut Vec<u8>) {
@@ -114,6 +112,21 @@ fn overlapping_projectors_batch_repairs_and_sample_consumers_before_the_scan() {
             data.write_i(key).unwrap();
             data.write_s(block).unwrap();
             data.write_b(team).unwrap();
+        }
+        // Keep detached and published worlds in the same comparison. The
+        // desktop and server JARs report the order of every initial scan.
+        if n % 2 == 0 {
+            crate::network::combat::initialize_targets(&w);
+        }
+        let mut targets = Targets::default();
+        for &key in towers {
+            let mut found = targets.within(&w, 1, building_world_center(key, SPEC.block));
+            found.retain(|&(_, block)| !block_placement(block).privileged);
+            assert!(found.iter().any(|&(pos, _)| pos == key));
+            data.write_b(found.len() as u8).unwrap();
+            for (pos, _) in found {
+                data.write_i(pos).unwrap();
+            }
         }
         for tick in 1..=1440usize {
             let dt = if n % 2 == 0 {
@@ -213,7 +226,13 @@ fn overlapping_projectors_batch_repairs_and_sample_consumers_before_the_scan() {
                 data.write_f(hp).unwrap();
                 before.push(t.health);
             }
-            assert!(advance(&w, &NOOP, dt, &power));
+            if matches!(
+                tick,
+                3 | 43 | 132 | 295 | 410 | 482 | 594 | 719 | 721 | 859 | 1188 | 1364
+            ) {
+                crate::network::combat::checkpoint::replay::interrupt(&w);
+            }
+            assert!(advance(&w, dt, &power));
             counts[0] += 1;
             for (i, &(key, block, team)) in TARGETS.iter().enumerate() {
                 let health = w.tiles.get(&key).unwrap().health;
@@ -325,13 +344,13 @@ fn regeneration_updates_distinct_core_health_and_legacy_origins_once() {
     }
     place(&w, mirror, 216, 1, 3);
     w.tiles.get_mut(&mirror).unwrap().health = 10.;
-    advance(&w, &NOOP, 1., &power);
+    advance(&w, 1., &power);
     assert_eq!(*w.game_state.core_health.read(), 40.);
     assert_eq!(
         stored_liquid_amount(&w.tiles.get(&key).unwrap(), SPEC.liquid),
         1.
     );
-    advance(&w, &NOOP, 1., &power);
+    advance(&w, 1., &power);
     let expected = 40. + SPEC.percent * maximum / 100.;
     assert_eq!(*w.game_state.core_health.read(), expected);
     for c in team_core_snapshot(&w, 1) {
@@ -362,7 +381,7 @@ fn late_repair_follows_the_cell_across_suppression_and_replacement_until_map_res
     let power = HashMap::from([(late, 1.)]);
     assert_eq!(accept_liquid(&w, late, SPEC.liquid, 3.), 3.);
     for _ in 0..2 {
-        advance(&w, &NOOP, 1., &power);
+        advance(&w, 1., &power);
     }
     let amount = SPEC.percent * block_health(216) / 100.;
     assert_eq!(w.tiles.get(&target).unwrap().health, 10.);
@@ -375,10 +394,10 @@ fn late_repair_follows_the_cell_across_suppression_and_replacement_until_map_res
     }
     place(&w, target, 217, 2, 4);
     w.tiles.get_mut(&target).unwrap().health = 5.;
-    advance(&w, &NOOP, 1., &power);
+    advance(&w, 1., &power);
     assert_eq!(w.tiles.get(&target).unwrap().health, 5.);
     w.heal_suppression.remove(&late);
-    advance(&w, &NOOP, 1., &power);
+    advance(&w, 1., &power);
     assert_eq!(w.tiles.get(&target).unwrap().health, 5. + amount);
     assert!(w.game_state.extras.pending_regen.lock().is_empty());
     w.game_state
@@ -390,3 +409,5 @@ fn late_repair_follows_the_cell_across_suppression_and_replacement_until_map_res
         .start_hosting("next".into(), crate::state::game_state::GameMode::Sandbox);
     assert!(w.game_state.extras.pending_regen.lock().is_empty());
 }
+
+mod restart;

@@ -119,6 +119,17 @@ fn target_dummy_tracks_tethered_unit_hits_boosts_and_resets() {
                 w.unregister_unit_group(last);
             }
             assert!(!tether::prune(&w, &sink));
+            data.write_f(dt).unwrap();
+            data.write_bool(removed).unwrap();
+            blob(&mut data, &change);
+            let existing = w.enemies.get(&last).map(|u| u.clone());
+            if let Some(u) = existing {
+                dummy::motion(&w, &sink, u, dt);
+                let moved = w.enemies.get(&last).unwrap();
+                for value in [moved.x, moved.y, moved.velocity_x, moved.velocity_y] {
+                    data.write_f(value).unwrap();
+                }
+            }
             assert!(dummy::advance(&w, &sink, dt));
             let t = w.tiles.get(&POS).unwrap().clone();
             let id = Dummy::get(&t).id;
@@ -146,9 +157,6 @@ fn target_dummy_tracks_tethered_unit_hits_boosts_and_resets() {
                 assert_eq!(damage_building(&w, POS, damage), Some((false, t.health)));
                 hits += 1;
             }
-            data.write_f(dt).unwrap();
-            data.write_bool(removed).unwrap();
-            blob(&mut data, &change);
             for f in [x, y, damage] {
                 data.write_f(f).unwrap();
             }

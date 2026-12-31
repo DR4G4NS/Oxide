@@ -1,3 +1,4 @@
+mod copies;
 use super::*;
 use crate::{
     game::content::{block_stats, valid_content_id},
@@ -186,6 +187,7 @@ fn logic_control_settings_are_typed_and_readable_after_execution() {
     colors(&view, &mut data);
     doors(&view, &mut data);
     commands(&view, &mut data);
+    copies::append(&view, &mut data);
     if let Some(dir) = std::env::var_os("OXIDE_BUILDING_FIXTURES") {
         std::fs::write(std::path::Path::new(&dir).join("logic-settings.bin"), data).unwrap();
     }
@@ -277,7 +279,7 @@ fn commands(view: &WorldView, out: &mut Vec<u8>) {
             let mut tail = vec![];
             unit_block::write_tail(&mut tail, &t, Some(view.world)).unwrap();
             let mut restored = building(id);
-            unit_block::read_tail(&mut restored, &tail).unwrap();
+            unit_block::read_tail(&mut restored, &tail, &Default::default()).unwrap();
             assert_eq!(configured_unit_command(&restored), command);
             out.write_i(tail.len() as i32).unwrap();
             out.extend_from_slice(&tail);

@@ -6,13 +6,11 @@ use crate::game::content::block_stats;
 use crate::game::unit_types::unit_stats;
 use crate::network::buildings::snapshot::is_core_block;
 use crate::network::combat::{
-    damage::{apply_incoming_unit_damage_in_world, damage_core_at},
+    damage::apply_incoming_unit_damage_in_world,
     enemy::{damage_building, navigation_index, world_to_tile},
     kill_enemy,
 };
-use crate::network::wire::encode::{
-    encode_build_destroyed_frame, encode_build_health_update_frame,
-};
+use crate::network::wire::encode::encode_build_destroyed_frame;
 use crate::network::world::possessed_unit_id;
 use std::collections::{BTreeMap, HashMap};
 
@@ -327,24 +325,26 @@ pub(crate) fn crush(
             team: s.team,
             health: s.health,
         },
+        Some(team),
         damage,
     );
     true
 }
 
-fn damage_structure(world: &DynamicWorld, out: &dyn FrameEmit, tile: Obstacle, damage: f32) {
+fn damage_structure(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    tile: Obstacle,
+    source: Option<u8>,
+    damage: f32,
+) {
     if damage <= 0.0 {
         return;
     }
     if is_core_block(tile.block) {
-        damage_core_at(world, out, tile.team, tile.pos, damage);
-    } else if let Some((destroyed, health)) = damage_building(world, tile.pos, damage) {
-        let frame = if destroyed {
-            encode_build_destroyed_frame(tile.pos)
-        } else {
-            encode_build_health_update_frame(&[(tile.pos, health)])
-        };
-        if let Ok(frame) = frame {
+        crate::network::combat::cores::strike(world, out, tile.team, tile.pos, source, damage);
+    } else if let Some((true, _)) = damage_building(world, tile.pos, damage) {
+        if let Ok(frame) = encode_build_destroyed_frame(tile.pos) {
             out.broadcast(frame);
         }
     }
@@ -371,14 +371,20 @@ fn structures(world: &DynamicWorld, out: &dyn FrameEmit, hit: Impact) -> bool {
         positions.sort_unstable_by_key(|&(key, _)| key);
         for (_, tile) in positions {
             changed = true;
-            damage_structure(world, out, tile, hit.damage);
+            damage_structure(world, out, tile, hit.ignore, hit.damage);
         }
         return changed;
     }
     if let Some(&center) = cells.get(&(0, 0)) {
         let size = f32::from(block_stats(center.block).size);
         if size > 1.0 && center.health > hit.damage {
-            damage_structure(world, out, center, hit.damage * size.min(radius * 0.4));
+            damage_structure(
+                world,
+                out,
+                center,
+                hit.ignore,
+                hit.damage * size.min(radius * 0.4),
+            );
             return true;
         }
     }
@@ -406,7 +412,7 @@ fn structures(world: &DynamicWorld, out: &dyn FrameEmit, hit: Impact) -> bool {
         }
     }
     for (tile, amount) in hits.into_values() {
-        damage_structure(world, out, tile, amount);
+        damage_structure(world, out, tile, hit.ignore, amount);
         changed |= amount > 0.0;
     }
     changed

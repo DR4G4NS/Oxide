@@ -11,7 +11,7 @@ use crate::network::wire::auth::player_team;
 
 use std::sync::Arc;
 
-use crate::network::buildings::construction::base_block;
+use crate::network::buildings::construction::{base_block, project_at};
 use crate::network::simulation::power::simulate_reactors_with_network;
 use crate::network::wire::raw_mine_result;
 use dashmap::DashMap;
@@ -102,20 +102,6 @@ pub(crate) fn can_receive(
     offer(world, position, item, source, depth, false)
 }
 
-fn offer_core(world: &DynamicWorld, team: u8, item: i16, send: bool) -> bool {
-    if send {
-        return crate::network::core_inventory::deposit_core_items(world, team, item, 1) == 1;
-    }
-    let cap = crate::network::core_inventory::core_item_capacity(world, team);
-    cap > 0
-        && (world.wave_rules.read().core_incinerates
-            || items_for_team(world, team)
-                .get(item as usize)
-                .copied()
-                .unwrap_or(0)
-                < cap)
-}
-
 fn offer(
     world: &DynamicWorld,
     position: i32,
@@ -128,12 +114,19 @@ fn offer(
     if depth >= 8 || !(0..22).contains(&item) {
         return false;
     }
-    if matches!(base_block(world, position), 339..=344) {
-        let team = crate::network::world::core_team_at_position(world, position).unwrap_or(1);
-        return offer_core(world, team, item, send);
-    }
+    use crate::network::core_inventory::delivery;
     let Some(mut t) = dynamic_at(world, position) else {
-        return false;
+        // A legacy unmodified core can exist only in the base map.
+        let block = base_block(world, position);
+        if !crate::game::content::is_core(block) {
+            return false;
+        }
+        let pos = crate::network::buildings::construction::base_origin(world, position);
+        if world.tiles.contains_key(&pos) {
+            return false;
+        }
+        let team = crate::network::world::core_team_at_position(world, pos).unwrap_or(1);
+        return delivery::offer(world, team, (pos, block), false, item, send);
     };
     if t.block == 409
         || t.block == 408
@@ -144,10 +137,16 @@ fn offer(
         return false;
     }
     let key = t.position;
-    if matches!(t.block, 339..=344) || storage_linked_to_core(world, &t) {
-        return offer_core(world, t.team, item, send);
+    if crate::game::content::is_core(t.block) {
+        return delivery::offer(world, t.team, (key, t.block), false, item, send);
     }
-    if matches!(t.block, 198 | 413) {
+    if let Some(core) = storage_core(world, &t) {
+        return delivery::offer(world, t.team, core, true, item, send);
+    }
+    if matches!(t.block, 198 | 209) {
+        return super::disposal::offer_item(world, &t, send);
+    }
+    if t.block == 413 {
         return t.enabled;
     }
     if matches!(t.block, 259 | 279)
@@ -156,7 +155,9 @@ fn offer(
         return false;
     }
     if router::instant(t.block) {
-        return source.is_some_and(|from| router::route(world, &t, from, item, depth + 1, send));
+        return source.is_some_and(|from| {
+            router::Selector::read(&t).route(world, from, item, depth + 1, send)
+        });
     }
     if is_plain_conveyor(t.block) {
         return super::transport::offer_plain_conveyor(world, t, item, source, send);
@@ -238,27 +239,38 @@ pub(crate) fn storage_capacity(block: i16) -> Option<i32> {
 }
 
 pub(crate) fn storage_linked_to_core(world: &DynamicWorld, storage: &DynamicTile) -> bool {
+    storage_core(world, storage).is_some()
+}
+
+fn storage_core(world: &DynamicWorld, storage: &DynamicTile) -> Option<(i32, i16)> {
     if !crate::game::content::block_stats(storage.block).core_merge {
-        return false;
+        return None;
     }
     let cores = crate::network::world::team_core_snapshot(world, storage.team);
     if !cores.is_empty() {
-        return cores.iter().any(|core| {
-            core.health > 0.0
-                && crate::network::core_inventory::touches_core(&storage.occupied, core)
-        });
+        return cores
+            .into_iter()
+            .find(|core| {
+                core.health > 0.
+                    && crate::network::core_inventory::touches_core(&storage.occupied, core)
+            })
+            .map(|c| (c.position, c.block));
     }
-    // Some legacy maps provide the core only through base terrain.
-    storage.team == 1
-        && world.cores.is_empty()
-        && storage.occupied.iter().any(|occupied| {
-            (0..4).any(|rotation| {
-                matches!(
-                    base_block(world, offset_position(*occupied, rotation)),
-                    339..=344
+    if storage.team != 1 || !world.cores.is_empty() {
+        return None;
+    }
+    storage.occupied.iter().find_map(|pos| {
+        (0..4).find_map(|rotation| {
+            let cell = offset_position(*pos, rotation);
+            let block = base_block(world, cell);
+            crate::game::content::is_core(block).then(|| {
+                (
+                    crate::network::buildings::construction::base_origin(world, cell),
+                    block,
                 )
             })
         })
+    })
 }
 
 pub(crate) fn simulate_unloaders(world: &DynamicWorld, delta_ticks: f32) -> bool {
@@ -272,13 +284,15 @@ pub(crate) fn simulate_unloaders(world: &DynamicWorld, delta_ticks: f32) -> bool
 
 pub(crate) fn valid_mass_driver_link(world: &DynamicWorld, driver: &DynamicTile) -> Option<i32> {
     let target = configured_link(driver, world.width, world.height)?;
-    let other = dynamic_at(world, target)?;
+    let (position, block, team) = project_at(world, target, |other| {
+        (other.position, other.block, other.team)
+    })?;
     let range = crate::game::building::driver(driver.block)?.range;
-    (other.position != driver.position
-        && other.block == driver.block
-        && other.team == driver.team
-        && crate::network::buildings::driver::distance(driver.position, other.position) <= range)
-        .then_some(other.position)
+    (position != driver.position
+        && block == driver.block
+        && team == driver.team
+        && crate::network::buildings::driver::distance(driver.position, position) <= range)
+        .then_some(position)
 }
 
 pub(crate) fn move_toward_angle(current: f32, target: f32, maximum: f32) -> f32 {
@@ -394,10 +408,12 @@ pub(crate) fn valid_bridge_link(
     if crate::network::buildings::bridge::distance(tile.position, target)? > range {
         return None;
     }
-    let other = dynamic_at(world, target)?;
-    (other.block == tile.block
-        && other.team == tile.team
-        && configured_link(&other, world.width, world.height) != Some(tile.position))
+    let (width, height) = (world.width, world.height);
+    project_at(world, target, |other| {
+        other.block == tile.block
+            && other.team == tile.team
+            && configured_link(other, width, height) != Some(tile.position)
+    })?
     .then_some(target)
 }
 

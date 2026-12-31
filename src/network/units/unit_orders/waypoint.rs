@@ -1,6 +1,5 @@
 //! Command positions use the ordinary controller motion phase, including
 //! on the tick that dequeues a waypoint. Velocity survives command changes.
-use super::advance_unit_order;
 use crate::{
     game::{angle_distance, arc_angle, content::unit_movement, unit_types::unit_stats},
     network::{
@@ -60,17 +59,6 @@ pub(crate) fn at_goal(u: &EnemyUnit, goal: (f32, f32), exact: bool) -> bool {
     distance2 < radius * radius && angle_distance(arc_angle(dx, dy), u.rotation) > 60.
 }
 
-/// Cargo pickup takes place between velocity integration and the visual
-/// update. A looping carrier may remain at a waypoint for multiple ticks.
-pub(crate) fn cargo(world: &DynamicWorld, mut u: EnemyUnit, order: &UnitOrder, dt: f32) -> bool {
-    steering::visuals(world, &mut u, None, dt);
-    if let Some(goal) = order.target_x.zip(order.target_y) {
-        return steer(world, u, order, goal, true, dt);
-    }
-    commit(world, &u);
-    true
-}
-
 pub(crate) fn route(
     world: &DynamicWorld,
     u: &EnemyUnit,
@@ -111,56 +99,26 @@ pub(crate) fn route(
     (dest, moving, arrive, unreachable)
 }
 
-fn steer(
-    world: &DynamicWorld,
-    mut u: EnemyUnit,
-    order: &UnitOrder,
-    goal: (f32, f32),
-    can_move: bool,
-    dt: f32,
-) -> bool {
-    let shared = goal;
-    let goal = if order.command == 5 {
-        goal
-    } else {
-        crate::network::units::formation::destination(world, u.id, goal)
-    };
-    let mut moving = can_move
-        && (order.command != 9
-            || (goal.0 - u.x) * (goal.0 - u.x) + (goal.1 - u.y) * (goal.1 - u.y) >= 100.);
-    if order.command == 5 && (goal.0 - u.x) * (goal.0 - u.x) + (goal.1 - u.y) * (goal.1 - u.y) < 16.
-    {
-        moving = false;
-    }
-    let (dest, moving, mut arrive, _) = route(world, &u, order, goal, shared, moving);
-    if order.command == 9 {
-        arrive = true;
-    }
-    if moving {
-        steering::toward(
-            world,
-            &mut u,
-            dest,
-            steering::Approach {
-                arrive,
-                ..Default::default()
-            },
-            dt,
-        );
-    }
-    if let Some(stats) = unit_stats(u.unit_type) {
-        if u.elevation >= 0.09 && moving && (!stats.circle_target || stats.omni_movement) {
-            let angle = arc_angle(goal.0 - u.x, goal.1 - u.y);
-            steering::look(&mut u, angle, dt);
-        } else if (stats.omni_movement || stats.mech)
-            && u.velocity_x * u.velocity_x + u.velocity_y * u.velocity_y >= 0.01
-        {
-            let angle = arc_angle(u.velocity_x, u.velocity_y);
-            steering::look(&mut u, angle, dt);
-        }
-    }
-    commit(world, &u);
-    at_goal(&u, goal, order.command == 7 && order.queue.is_empty())
+fn near_center(u: &EnemyUnit, position: i32, block: i16) -> bool {
+    let (x, y) = crate::network::buildings::construction::building_world_center(position, block);
+    let radius = f32::from(crate::game::content::block_size(block)) * 4. * 0.9;
+    crate::game::within(u.x, u.y, x, y, radius)
+}
+
+/// A move command can point inside a building without targeting that
+/// building for attack. Check the original position, before adding any
+/// formation offset. The unit coasts here even if the waypoint is farther
+/// away than the completion threshold.
+pub(crate) fn over_building(world: &DynamicWorld, u: &EnemyUnit, (x, y): (f32, f32)) -> bool {
+    let cell = (world_to_tile(x) << 16) | (world_to_tile(y) & 0xffff);
+    crate::network::buildings::construction::project_at(world, cell, |t| (t.position, t.block))
+        .or_else(|| {
+            crate::network::combat::enemy::base_building_at(world, cell)
+                .map(|b| (b.position, b.block))
+        })
+        .is_some_and(|(pos, block)| {
+            crate::game::content::block_stats(block).has_building && near_center(u, pos, block)
+        })
 }
 
 fn building(
@@ -222,16 +180,32 @@ pub(crate) fn edge(
     nearest
 }
 
-pub(super) fn enter(
+/// Integrate once for every command, including transport. Returning true
+/// means the hull has entered the building and has no more updates.
+pub(crate) fn prepare(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
-    snapshot: &EnemyUnit,
-    order: &UnitOrder,
+    u: &mut EnemyUnit,
+    order: &mut UnitOrder,
     dt: f32,
-) {
-    let mut u = snapshot.clone();
-    let drag = terrain_drag(world, &u);
-    integrate_world_velocity(world, out, &mut u, dt, drag);
+) -> bool {
+    let drag = terrain_drag(world, u);
+    integrate_world_velocity(world, out, u, dt, drag);
+    match order.command {
+        5 if enter(world, out, u, order) => return true,
+        6..=9 => crate::network::simulation::payloads::handle_payload(world, out, u, order, dt),
+        _ => {}
+    }
+    steering::visuals(world, u, None, dt);
+    false
+}
+
+fn enter(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    u: &EnemyUnit,
+    order: &UnitOrder,
+) -> bool {
     // At a named destination the controller uses the building selected
     // by the preceding update. Without a destination, buildOn is immediate.
     let targets = &world.game_state.extras.entry_targets;
@@ -246,19 +220,20 @@ pub(super) fn enter(
         targets.remove(&u.id);
         order.target_x.is_none()
     };
-    if ready && crate::network::economy::admit_commanded_unit(world, out, order, u.clone()) {
-        return;
-    }
-    steering::visuals(world, &mut u, None, dt);
-    let Some(mut point) = order.target_x.zip(order.target_y) else {
-        commit(world, &u);
-        return;
-    };
+    ready && crate::network::economy::admit_commanded_unit(world, out, order, u.clone())
+}
+
+/// Approach a solid receiver from the nearest usable edge. Keep the
+/// controller waiting at a full destination until it can admit the hull.
+pub(crate) fn receiver(
+    world: &DynamicWorld,
+    u: &EnemyUnit,
+    order: &UnitOrder,
+    mut point: (f32, f32),
+) -> ((f32, f32), bool, bool) {
+    let t = building(world, point);
     let centered = t.as_ref().is_some_and(|b| {
-        let (x, y) =
-            crate::network::buildings::construction::building_world_center(b.position, b.block);
-        let radius = f32::from(crate::game::content::block_size(b.block)) * 4. * 0.9;
-        (u.x - x) * (u.x - x) + (u.y - y) * (u.y - y) < radius * radius
+        near_center(u, b.position, b.block)
             && unit_stats(u.unit_type).is_none_or(|s| !s.circle_target)
     });
     let accepts = t
@@ -269,14 +244,11 @@ pub(super) fn enter(
             && unit_is_grounded(u.elevation)
             && order.stances & (1 << 4) == 0
             && unit_stats(u.unit_type).is_some_and(|s| s.control_path_type != 2)
-            && crate::game::content::building_check_solid(t.block, t.door_open)
+            && t.check_solid()
     }) {
-        if let Some(p) = edge(world, &u, t.position, t.block) {
+        if let Some(p) = edge(world, u, t.position, t.block) {
             point = p;
         }
     }
-    let id = u.id;
-    if steer(world, u, order, point, !centered, dt) && !(order.queue.is_empty() && accepts) {
-        advance_unit_order(world, id);
-    }
+    (point, centered, accepts)
 }

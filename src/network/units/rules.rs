@@ -1,8 +1,11 @@
 //! Wave spawn tables and map Rules parsing (SpawnGroup/WaveRules/TeamRule).
 //! Units facade re-exports through crate::network::units::*.
 
+mod metadata;
 pub(crate) mod objectives;
+pub(crate) mod procedural;
 mod spawns;
+mod teams;
 use crate::network::combat::enemy::spawn_wave;
 use crate::network::world::*;
 use serde_json;
@@ -108,6 +111,7 @@ pub(crate) struct MapSpawnGroup {
 /// infiniteResources, canGameOver, instantBuild, and the wave/team contract).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct WaveRules {
+    pub(crate) details: metadata::Details,
     pub(crate) spawn_groups: Vec<MapSpawnGroup>,
     /// An empty global override removes waves. Empty map tags select stock waves.
     pub(crate) empty_spawn_override: bool,
@@ -187,10 +191,7 @@ pub(crate) struct WaveRules {
     /// Rules.teams (Rules.java:411 `TeamRules`): per-team rules keyed by
     /// team id. The official map JSON writes them as `teams:{1:{...},2:{...}}`.
     pub(crate) team_rules: std::collections::HashMap<u8, TeamRule>,
-    /// Rules.fog (Rules.java): fog of war. The world stream already carries
-    /// the map's original value; the authority parses it so overrides and
-    /// strict-mode gates can act on it (single-player campaign fields like
-    /// weather/capture/objectives are out of scope for the vanilla server).
+    /// Rules.fog controls visibility to teams on both multiplayer and sector maps.
     pub(crate) fog: bool,
     /// Rules.loadout (Rules.java): starting inventory as `(item, amount)`
     /// pairs parsed from the map's ItemStack array.
@@ -284,6 +285,7 @@ pub(crate) struct WaveRules {
 impl Default for WaveRules {
     fn default() -> Self {
         WaveRules {
+            details: metadata::Details::default(),
             spawn_groups: Vec::new(),
             empty_spawn_override: false,
             wave_spacing: DEFAULT_WAVE_SPACING,
@@ -436,6 +438,39 @@ fn parse_attributes(
 }
 
 impl WaveRules {
+    /// The planet computes weather from the final map after editor filters.
+    /// Loaded saves keep their saved schedules and remaining time instead.
+    pub(crate) fn preset_weather(
+        &self,
+        map: &crate::engine::world_stream::NetworkMap,
+        seed: i64,
+    ) -> Vec<crate::game::weather::Schedule> {
+        let width = i32::from(map.width);
+        let (left, bottom, w, h) = if self.limit_map_area {
+            (
+                self.limit_x,
+                self.limit_y,
+                self.limit_width,
+                self.limit_height,
+            )
+        } else {
+            (0, 0, width, i32::from(map.height))
+        };
+        let terrain = map.floors.iter().enumerate().filter_map(|(i, &floor)| {
+            let (x, y) = (i as i32 % width, i as i32 / width);
+            if self.border_darkness
+                && (x <= left
+                    || y <= bottom
+                    || x >= left.saturating_add(w).saturating_sub(1)
+                    || y >= bottom.saturating_add(h).saturating_sub(1))
+            {
+                return None;
+            }
+            Some((floor, map.overlays[i], map.blocks[i]))
+        });
+        crate::game::weather::climate(terrain, &mut crate::engine::arc_rand::ArcRand::new(seed))
+    }
+
     pub(crate) fn attribute(&self, name: &str) -> f32 {
         self.attributes.get(name).copied().unwrap_or_default()
     }
@@ -482,24 +517,10 @@ impl WaveRules {
     }
 
     /// Official `Team.activateUnitFactories()` (Team.java:127).
-    pub(crate) fn activate_unit_factories(&self, team: u8, tick: f32) -> bool {
-        tick >= self.unit_activation_delay_for(team)
-    }
-
-    /// Official `Team.isAI()` (Team.java:112) for controller/AI gating.
-    pub(crate) fn team_is_ai(
-        &self,
-        team: u8,
-        mode: crate::state::game_state::GameMode,
-        pvp: bool,
-    ) -> bool {
-        if pvp {
-            return false;
-        }
-        (self.waves_enabled
-            || self.attack_mode
-            || mode == crate::state::game_state::GameMode::Attack)
-            && team != self.default_team
+    /// Use the elapsed round tick, including time beyond the per-frame
+    /// simulation limit. The delay itself is a sum of two floats.
+    pub(crate) fn activate_unit_factories(&self, team: u8, tick: f64) -> bool {
+        tick >= f64::from(self.unit_activation_delay_for(team))
     }
 
     /// Official BaseBuilderAI gate (Logic.java:555): `buildAi && !pvp`.
@@ -537,7 +558,9 @@ impl WaveRules {
 
     /// Team.isAI depends on live Rules, including a change to PvP.
     pub(crate) fn is_ai_team(&self, team: u8) -> bool {
-        (self.waves_enabled || self.attack_mode) && team != self.default_team && !self.pvp
+        (self.waves_enabled || self.attack_mode || self.details.sector.is_some())
+            && team != self.default_team
+            && !self.pvp
     }
 }
 
@@ -565,8 +588,8 @@ pub(crate) fn status_effect_id_by_name(name: &str) -> i16 {
         .unwrap_or(-1)
 }
 
-/// Official `Rules.TeamRule` (Rules.java:343) subset that affects server
-/// authority: per-team multipliers, build gates and core protection.
+/// The 24 fields in the official TeamRule, including AI, production,
+/// combat multipliers, placement checks and core protection.
 /// Fields absent from the map JSON keep their official defaults.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TeamRule {
@@ -593,8 +616,7 @@ pub(crate) struct TeamRule {
     /// Official `TeamRule.rtsMinWeight` — RtsAI attack weight threshold.
     pub(crate) rts_min_weight: f32,
     /// Official `TeamRule.unitFactoryActivationDelay` (Rules.java:374).
-    /// P1-E1: **PARITY** — `simulate_unit_factories` /
-    /// `simulate_reconstructors` gate via `activate_unit_factories`.
+    /// Unit production samples this gate before each building consumes power.
     pub(crate) unit_factory_activation_delay: f32,
     pub(crate) unit_build_speed_multiplier: f32,
     pub(crate) unit_damage_multiplier: f32,
@@ -610,32 +632,7 @@ pub(crate) struct TeamRule {
 
 impl Default for TeamRule {
     fn default() -> Self {
-        TeamRule {
-            protect_cores: true,
-            check_placement: true,
-            cheat: false,
-            fill_items: false,
-            infinite_resources: false,
-            prebuild_ai: false,
-            build_ai: false,
-            build_ai_tier: 1.0,
-            ai_core_spawn: true,
-            rts_ai: false,
-            rts_min_squad: 4,
-            rts_max_squad: 50,
-            rts_min_weight: 1.2,
-            unit_factory_activation_delay: 0.0,
-            unit_build_speed_multiplier: 1.0,
-            unit_damage_multiplier: 1.0,
-            unit_mine_speed_multiplier: 1.0,
-            unit_cost_multiplier: 1.0,
-            unit_health_multiplier: 1.0,
-            block_health_multiplier: 1.0,
-            block_damage_multiplier: 1.0,
-            build_speed_multiplier: 1.0,
-            extra_core_build_radius: 0.0,
-            unit_crash_damage_multiplier: 1.0,
-        }
+        DEFAULT_TEAM_RULE
     }
 }
 
@@ -718,6 +715,47 @@ fn ambient_color(value: &serde_json::Value) -> Option<[f32; 4]> {
 }
 
 impl WaveRules {
+    /// The configured host preset is used for rotation. NetworkIO advertises
+    /// the mode derived from the *effective* rules, including live edits.
+    pub(crate) fn effective_mode(&self) -> crate::state::game_state::GameMode {
+        use crate::state::game_state::GameMode;
+        if self.pvp {
+            GameMode::Pvp
+        } else if self.editor {
+            GameMode::Editor
+        } else if self.attack_mode {
+            GameMode::Attack
+        } else if self.infinite_resources {
+            GameMode::Sandbox
+        } else {
+            GameMode::Survival
+        }
+    }
+
+    pub(crate) fn publish_settings(&self, state: &crate::state::game_state::GameState) {
+        use std::sync::atomic::Ordering;
+        state
+            .infinite_resources
+            .store(self.infinite_resources, Ordering::Relaxed);
+        state
+            .pvp_auto_pause
+            .store(self.details.pvp_auto_pause, Ordering::Relaxed);
+        *state.discovery_mode.write() = Some((
+            self.effective_mode(),
+            self.details.mode_name.clone().unwrap_or_default(),
+        ));
+    }
+
+    /// Apply only during Map.applyRules, before saved and operator settings.
+    pub(crate) fn apply_map_planet(&mut self) {
+        const SCORCHING: i32 = 1 << 4;
+        if self.planet == "serpulo" && self.env & SCORCHING != 0 {
+            self.planet = "erekir".into();
+        } else if self.planet.is_empty() {
+            self.planet = "serpulo".into();
+        }
+    }
+
     /// The runtime and persisted operator paths share one typed assignment.
     /// Validation completes before replacing even an array or nested team map.
     pub(crate) fn set_global_rule(
@@ -739,7 +777,7 @@ impl WaveRules {
                 .and_then(|n| u8::try_from(n).ok())
                 .ok_or("expected a team ID")
         };
-        let names = || value.as_array().ok_or("expected an array of content names");
+        let names = || content_names(value).ok_or("expected an array of content names");
         match key {
             "waveSpacing" => {
                 self.wave_spacing = number()
@@ -919,33 +957,9 @@ impl WaveRules {
                     })
                     .collect::<Result<_, &'static str>>()?
             }
-            "teams" => {
-                let mut updated = self.team_rules.clone();
-                for (id, fields) in value.as_object().ok_or("expected team rules")? {
-                    let id = id.parse::<u8>().map_err(|_| "invalid team ID")?;
-                    let mut merged = serde_json::Map::new();
-                    overlay_team_rule(&mut merged, self.team_rule(id));
-                    for (field, input) in fields.as_object().ok_or("invalid team rule")? {
-                        let Some(current) = merged.get_mut(field) else {
-                            return Err("unknown team rule");
-                        };
-                        let valid = if current.is_boolean() {
-                            input.is_boolean()
-                        } else if current.is_i64() {
-                            input.as_i64().is_some_and(|n| i32::try_from(n).is_ok())
-                        } else {
-                            input.as_f64().is_some_and(|n| (n as f32).is_finite())
-                        };
-                        if !valid {
-                            return Err("invalid team rule value");
-                        }
-                        *current = input.clone();
-                    }
-                    updated.insert(id, TeamRule::from_json(&serde_json::Value::Object(merged)));
-                }
-                self.team_rules = updated;
-            }
-            _ => return Err("unsupported rule"),
+            "teams" => self.assign_teams(value, false)?,
+            "planet" => self.planet = metadata::planet(value)?,
+            _ => self.details.set(key, value)?,
         }
         if matches!(key, "initialWaveSpacing" | "waveSpacing") {
             self.initial_wave_spacing = if self.initial_wave_spacing_setting > 0.0 {
@@ -1030,7 +1044,7 @@ pub(crate) fn parse_spawn_group(value: &serde_json::Value) -> SpawnGroupParse {
             .unwrap_or(default)
     };
     let end = integer("end", i32::MAX as i64);
-    let unit_amount = integer("unitAmount", integer("amount", 1)).max(0) as u32;
+    let unit_amount = integer("amount", integer("unitAmount", 1)).max(0) as u32;
     SpawnGroupParse::Supported(MapSpawnGroup {
         unit_type,
         // Generated campaign groups can start before wave zero. The
@@ -1127,16 +1141,25 @@ fn parse_item_stack(stack: &serde_json::Value) -> Option<(i16, i32)> {
 
 /// Projects live `WaveRules` onto the map's original Rules JSON.
 ///
-/// Uninterpreted keys (`class` hints, unknown TeamRule fields,
-/// tags) stay on the original object. Every field the authority interprets
+/// Uninterpreted keys (class hints, unknown TeamRule fields)
+/// stay on the original object. Every field the authority interprets
 /// is written from `rules` so join, SetRules and MSAV export share one
 /// document. Nested `teams` objects are merged field-by-field: a partial
 /// TeamRule never replaces the whole team object (ASTRA R01).
 pub(crate) fn serialize_live_rules_json(map_rules: &str, rules: &WaveRules) -> String {
-    let mut root = match serde_json::from_str::<serde_json::Value>(&arc_json_to_strict(map_rules)) {
-        Ok(serde_json::Value::Object(map)) => map,
+    let mut root = match MapRuleSource::parse(map_rules).0 {
+        Some(serde_json::Value::Object(map)) => map,
         _ => serde_json::Map::new(),
     };
+    rules.details.write(&mut root);
+    root.insert(
+        "planet".into(),
+        if rules.planet.is_empty() {
+            serde_json::Value::Null
+        } else {
+            serde_json::json!(rules.planet)
+        },
+    );
     insert_f32(&mut root, "waveSpacing", rules.wave_spacing);
     insert_f32(
         &mut root,
@@ -1427,6 +1450,22 @@ fn overlay_team_rules(root: &mut serde_json::Map<String, serde_json::Value>, rul
         Some(serde_json::Value::Object(map)) => map,
         _ => serde_json::Map::new(),
     };
+    // Keep extensions on surviving team objects. A full assignment can
+    // remove a team, in which case the original map must not recreate it.
+    teams.retain(|name, _| {
+        name.parse::<u8>()
+            .ok()
+            .is_none_or(|id| rules.team_rules.contains_key(&id))
+    });
+    // Vanilla writes only fields that differ from a new TeamRule. Expanding
+    // 24 fields per entry overflows the world stream's UTF field on big teams.
+    static DEFAULTS: std::sync::OnceLock<serde_json::Map<String, serde_json::Value>> =
+        std::sync::OnceLock::new();
+    let defaults = DEFAULTS.get_or_init(|| {
+        let mut row = serde_json::Map::new();
+        overlay_team_rule(&mut row, &DEFAULT_TEAM_RULE);
+        row
+    });
     let mut ids: Vec<u8> = rules.team_rules.keys().copied().collect();
     ids.sort_unstable();
     for id in ids {
@@ -1439,15 +1478,11 @@ fn overlay_team_rules(root: &mut serde_json::Map<String, serde_json::Value>, rul
             _ => serde_json::Map::new(),
         };
         overlay_team_rule(&mut team, rule);
-        if team.is_empty() {
-            continue;
-        }
+        team.retain(|field, value| defaults.get(field) != Some(&*value));
+        // Explicit rows stay present when a processor restores defaults.
+        // For team zero the empty row enables both placement checks.
         teams.insert(key, serde_json::Value::Object(team));
     }
-    teams.retain(|_, value| match value {
-        serde_json::Value::Object(map) => !map.is_empty(),
-        _ => true,
-    });
     if !teams.is_empty() {
         root.insert("teams".into(), serde_json::Value::Object(teams));
     }
@@ -1630,110 +1665,7 @@ fn scalar_value_after(json: &str, from: usize) -> Option<std::ops::Range<usize>>
     (start < i).then_some(start..i)
 }
 
-/// Converts arc's JSON output (unquoted keys and bare string values, e.g. the
-/// `rules` tag of an official MSAV: `{alwaysPlayMusic:true,spawns:[{type:dagger,effect:sapped}]}`)
-/// into strict JSON that serde_json can parse. Object keys are always quoted
-/// (arc also writes numeric team keys like `teams:{0:{...}}`), numeric
-/// values/literals stay bare, and already-quoted strings pass through. Strict
-/// JSON input also works.
-pub(crate) fn arc_json_to_strict(input: &str) -> String {
-    let mut output = String::with_capacity(input.len() + 32);
-    let bytes = input.as_bytes();
-    let mut i = 0;
-    // `stack` tracks containers: true = object (`,` implies the next token is
-    // a key), false = array. `expecting_key` mirrors the top of the stack.
-    let mut stack: Vec<bool> = Vec::new();
-    let mut expecting_key = false;
-    while i < bytes.len() {
-        let c = bytes[i] as char;
-        match c {
-            '"' => {
-                let start = i;
-                i += 1;
-                while i < bytes.len() {
-                    if bytes[i] == b'\\' {
-                        i = (i + 2).min(bytes.len());
-                        continue;
-                    }
-                    i += 1;
-                    if bytes[i - 1] == b'"' {
-                        break;
-                    }
-                }
-                output.push_str(&input[start..i]);
-                expecting_key = false;
-            }
-            ' ' | '\t' | '\n' | '\r' => {
-                output.push(c);
-                i += 1;
-            }
-            '{' => {
-                stack.push(true);
-                expecting_key = true;
-                output.push(c);
-                i += 1;
-            }
-            '[' => {
-                stack.push(false);
-                expecting_key = false;
-                output.push(c);
-                i += 1;
-            }
-            '}' | ']' => {
-                stack.pop();
-                expecting_key = false;
-                output.push(c);
-                i += 1;
-            }
-            ':' => {
-                expecting_key = false;
-                output.push(c);
-                i += 1;
-            }
-            ',' => {
-                expecting_key = stack.last() == Some(&true);
-                output.push(c);
-                i += 1;
-            }
-            _ => {
-                // Arc's minimal format permits spaces, colons and even
-                // internal quotes in values. The writer escapes backslashes
-                // and line breaks before deciding whether it needs quotes.
-                let start = i;
-                while i < bytes.len()
-                    && !matches!(bytes[i], b'}' | b']' | b',' | b'\n' | b'\r')
-                    && !(expecting_key && bytes[i] == b':')
-                {
-                    i += 1;
-                }
-                let token = input[start..i].trim_end();
-                // Only emit valid JSON numbers verbatim. Hex colors such as
-                // 00000000 and the Arc float Infinity must stay strings.
-                let literal = matches!(token, "true" | "false" | "null")
-                    || (matches!(bytes[start], b'-' | b'0'..=b'9')
-                        && serde_json::from_str::<serde_json::Number>(token).is_ok());
-                if expecting_key || !literal {
-                    output.push('"');
-                    let mut chars = token.chars();
-                    while let Some(ch) = chars.next() {
-                        if ch == '"' {
-                            output.push('\\');
-                        }
-                        output.push(ch);
-                        if ch == '\\' {
-                            output.extend(chars.next());
-                        }
-                    }
-                    output.push('"');
-                } else {
-                    output.push_str(token);
-                }
-                expecting_key = false;
-            }
-        }
-    }
-    output
-}
+pub(crate) use crate::engine::arc_json::arc_json_to_strict;
 
 /// Extracts the wave/timing/team subset of `Rules` from the rules JSON of the
 /// loaded map (the `rules` tag of the MSAV meta, spliced into the network
@@ -1743,42 +1675,62 @@ pub(crate) fn parse_wave_rules(rules_json: &str) -> WaveRules {
     parse_wave_rules_report(rules_json).0
 }
 
+fn content_names(value: &serde_json::Value) -> Option<&Vec<serde_json::Value>> {
+    // Arc writes ObjectSet<T> as {values:[...]}. Older host commands
+    // and maps use a bare array, which the vanilla reader also accepts.
+    value.get("values").unwrap_or(value).as_array()
+}
+
 /// P0-7: parses the map's `Rules` JSON and returns the effective rules plus
 /// every spawn group the server cannot simulate (unknown unit types, missing
 /// specs). The non-strict path keeps the historical behavior (skip the group,
 /// log a warning); strict callers reject the map with the full diagnostic
 /// list instead of silently losing waves.
 pub(crate) fn parse_wave_rules_report(rules_json: &str) -> (WaveRules, Vec<String>) {
-    parse_wave_rules_with_defaults(rules_json, &WaveRules::default())
+    parse_wave_rules_with_defaults(MapRuleSource::parse(rules_json), &WaveRules::default())
+}
+
+/// SaveVersion installs the map's own editor flag when registering
+/// buildings. A later Gamemode overlay can change the effective flag,
+/// but cannot retroactively add a building to the update group.
+pub(crate) struct MapRuleSource(Option<serde_json::Value>);
+
+impl MapRuleSource {
+    pub(crate) fn parse(raw: &str) -> Self {
+        Self(
+            serde_json::from_str(raw)
+                .or_else(|_| serde_json::from_str(&arc_json_to_strict(raw)))
+                .ok(),
+        )
+    }
+
+    pub(crate) fn loaded_in_editor(&self) -> bool {
+        self.0
+            .as_ref()
+            .and_then(|root| root.get("editor"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or_default()
+    }
 }
 
 /// Map.applyRules starts with the selected Gamemode and overlays fields
 /// explicitly present in the map, including explicit false and zero values.
 pub(crate) fn parse_wave_rules_with_defaults(
-    rules_json: &str,
+    source: MapRuleSource,
     defaults: &WaveRules,
 ) -> (WaveRules, Vec<String>) {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(&arc_json_to_strict(rules_json))
-    else {
+    let Some(value) = source.0 else {
         return (
             defaults.clone(),
             vec!["rules JSON does not parse".to_string()],
         );
     };
-    let spacing = |key: &str, default: f32| -> f32 {
-        value
-            .get(key)
-            .and_then(serde_json::Value::as_f64)
-            .filter(|spacing| spacing.is_finite() && *spacing > 0.0)
-            .map(|spacing| spacing as f32)
-            .unwrap_or(default)
-    };
     let mult = |key: &str, default: f32| -> f32 {
         value
             .get(key)
             .and_then(serde_json::Value::as_f64)
-            .filter(|v| v.is_finite())
             .map(|v| v as f32)
+            .filter(|v| v.is_finite())
             .unwrap_or(default)
     };
     let team = |key: &str, default: u8| -> u8 {
@@ -1811,12 +1763,13 @@ pub(crate) fn parse_wave_rules_with_defaults(
         .unwrap_or_default();
     (
         WaveRules {
+            details: metadata::Details::parse(&value, &defaults.details),
             spawn_groups,
             empty_spawn_override: value
                 .get("spawns")
                 .and_then(serde_json::Value::as_array)
                 .is_some_and(Vec::is_empty),
-            wave_spacing: spacing("waveSpacing", defaults.wave_spacing),
+            wave_spacing: mult("waveSpacing", defaults.wave_spacing),
             // Logic.play() (Rules.java:151-153, Logic.java:268-273): the value
             // used for the first countdown is
             // `(initialWaveSpacing <= 0 ? waveSpacing * 2 : initialWaveSpacing)`
@@ -1825,8 +1778,8 @@ pub(crate) fn parse_wave_rules_with_defaults(
             // consumer uses the same first-wave delay as the official server.
             initial_wave_spacing_setting: mult("initialWaveSpacing", 0.0),
             initial_wave_spacing: {
-                let base = spacing("waveSpacing", defaults.wave_spacing);
-                let raw = spacing("initialWaveSpacing", base * 2.0);
+                let base = mult("waveSpacing", defaults.wave_spacing);
+                let raw = mult("initialWaveSpacing", 0.0);
                 if raw <= 0.0 {
                     base * 2.0
                 } else {
@@ -1868,7 +1821,7 @@ pub(crate) fn parse_wave_rules_with_defaults(
             possession_allowed: flag("possessionAllowed", true),
             banned_blocks: value
                 .get("bannedBlocks")
-                .and_then(serde_json::Value::as_array)
+                .and_then(content_names)
                 .map(|bans| {
                     bans.iter()
                         .filter_map(|ban| {
@@ -1880,7 +1833,7 @@ pub(crate) fn parse_wave_rules_with_defaults(
                 .unwrap_or_default(),
             revealed_blocks: value
                 .get("revealedBlocks")
-                .and_then(serde_json::Value::as_array)
+                .and_then(content_names)
                 .map(|bans| {
                     bans.iter()
                         .filter_map(|ban| {
@@ -1894,7 +1847,7 @@ pub(crate) fn parse_wave_rules_with_defaults(
             block_whitelist: flag("blockWhitelist", false),
             banned_units: value
                 .get("bannedUnits")
-                .and_then(serde_json::Value::as_array)
+                .and_then(content_names)
                 .map(|bans| {
                     bans.iter()
                         .filter_map(|ban| ban.as_str().and_then(parse_unit_type))
@@ -1902,18 +1855,8 @@ pub(crate) fn parse_wave_rules_with_defaults(
                 })
                 .unwrap_or_default(),
             unit_whitelist: flag("unitWhitelist", false),
-            enemy_core_build_radius: value
-                .get("enemyCoreBuildRadius")
-                .and_then(serde_json::Value::as_f64)
-                .filter(|value| value.is_finite() && *value >= 0.0)
-                .map(|value| value as f32)
-                .unwrap_or(defaults.enemy_core_build_radius),
-            drop_zone_radius: value
-                .get("dropZoneRadius")
-                .and_then(serde_json::Value::as_f64)
-                .filter(|value| value.is_finite() && *value >= 0.0)
-                .map(|value| value as f32)
-                .unwrap_or(300.0),
+            enemy_core_build_radius: mult("enemyCoreBuildRadius", defaults.enemy_core_build_radius),
+            drop_zone_radius: mult("dropZoneRadius", defaults.drop_zone_radius),
             // Rules.teams: `teams:{1:{buildSpeedMultiplier:2.0},2:{...}}`.
             // Unknown team keys are skipped (they cannot gate anything the
             // server simulates without a registered team).
@@ -1931,9 +1874,9 @@ pub(crate) fn parse_wave_rules_with_defaults(
                         .iter()
                         .filter_map(|(team_id, rule)| {
                             let id = team_id.parse::<u8>().ok()?;
-                            if rule.as_object().is_some_and(serde_json::Map::is_empty) {
-                                return None;
-                            }
+                            // TeamRules.read creates an ordinary TeamRule for
+                            // explicit {}. An absent derelict team instead
+                            // receives two different lazy placement defaults.
                             Some((id, TeamRule::from_json(rule)))
                         })
                         .collect()
@@ -1943,8 +1886,7 @@ pub(crate) fn parse_wave_rules_with_defaults(
                 .get("unitCap")
                 .and_then(serde_json::Value::as_i64)
                 .and_then(|cap| i32::try_from(cap).ok())
-                .unwrap_or(0)
-                .max(0),
+                .unwrap_or(0),
             disable_unit_cap: flag("disableUnitCap", false),
             unit_factory_activation_delay: mult("unitFactoryActivationDelay", 0.0),
             editor: flag("editor", defaults.editor),
@@ -1957,9 +1899,9 @@ pub(crate) fn parse_wave_rules_with_defaults(
                 .and_then(|v| parse_attributes(v).ok())
                 .unwrap_or_default(),
             planet: match value.get("planet") {
-                Some(serde_json::Value::Null) => "sun".into(),
-                Some(serde_json::Value::String(planet)) => planet.clone(),
-                _ => defaults.planet.clone(),
+                Some(serde_json::Value::Null) => String::new(),
+                Some(v) => metadata::planet(v).unwrap_or_else(|_| "serpulo".into()),
+                None => defaults.planet.clone(),
             },
             env: value
                 .get("env")

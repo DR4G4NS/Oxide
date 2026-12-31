@@ -73,10 +73,10 @@ public final class SmokeMultiplayer158 {
         });
     }
 
-    private static ClientSnapshotCallPacket snapshot(Connection connection, int id, float x) {
+    private static ClientSnapshotCallPacket snapshot(int unit, int id, float x) {
         ClientSnapshotCallPacket packet = new ClientSnapshotCallPacket();
         packet.snapshotID = id;
-        packet.unitID = 2_000_000 + connection.getID();
+        packet.unitID = unit;
         packet.x = x;
         packet.y = 800f;
         packet.pointerX = x + 40f;
@@ -104,7 +104,7 @@ public final class SmokeMultiplayer158 {
         final AtomicInteger streamId = new AtomicInteger(-1);
         final AtomicInteger streamTotal = new AtomicInteger(-1);
         final AtomicBoolean confirmed = new AtomicBoolean();
-        volatile int connectionId;
+        final SpawnReference avatar = new SpawnReference();
 
         Peer(String name, String uuid, float x) {
             this.name = name;
@@ -113,20 +113,22 @@ public final class SmokeMultiplayer158 {
             client.addListener(new NetListener() {
                 @Override
                 public void connected(Connection connection) {
-                    connectionId = connection.getID();
                     Packets.ConnectPacket packet = new Packets.ConnectPacket();
                     packet.versionType = "official";
                     packet.mods = new Seq<>();
                     packet.name = name;
                     packet.locale = "en";
                     packet.uuid = uuid;
-                    packet.usid = "";
+                    packet.usid = "multi-device-" + name;
                     packet.color = 0xffa665ff;
                     connection.sendTCP(packet);
                 }
 
                 @Override
                 public synchronized void received(Connection connection, Object object) {
+                    if (avatar.observe(object)) {
+                        connection.sendTCP(snapshot(avatar.id(), 1, x));
+                    }
                     if (object instanceof Packets.StreamBegin begin) {
                         streamId.set(begin.id);
                         streamTotal.set(begin.total);
@@ -137,7 +139,6 @@ public final class SmokeMultiplayer158 {
                         if (world.size() == streamTotal.get()
                                 && confirmed.compareAndSet(false, true)) {
                             connection.sendTCP(new ConnectConfirmCallPacket());
-                            connection.sendTCP(snapshot(connection, 1, x));
                         }
                     } else if (object instanceof PlayerSpawnCallPacket) {
                         joined.countDown();
@@ -165,7 +166,7 @@ public final class SmokeMultiplayer158 {
         }
 
         int unitId() {
-            return 2_000_000 + connectionId;
+            return avatar.id();
         }
     }
 
@@ -199,6 +200,9 @@ public final class SmokeMultiplayer158 {
                     || !beta.joined.await(10, TimeUnit.SECONDS)) {
                 throw new AssertionError("both clients did not complete post-join traffic");
             }
+            alpha.avatar.await();
+            beta.avatar.await();
+            if (alpha.unitId() == beta.unitId()) throw new AssertionError("shared avatar");
             if (!awaitUnits(alpha, alpha.unitId(), beta.unitId())
                     || !awaitUnits(beta, alpha.unitId(), beta.unitId())) {
                 throw new AssertionError(

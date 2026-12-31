@@ -1,14 +1,10 @@
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MapFilter {
-    Custom,
-    Default,
-    All,
-}
+pub use crate::engine::map_catalog::MapFilter;
 
 #[derive(Debug, PartialEq)]
 pub enum ServerCommand {
     Help,
     Status,
+    HostRandom,
     Host {
         map: String,
         mode: String,
@@ -79,13 +75,16 @@ pub enum ServerCommand {
         key: Option<String>,
         value: Option<String>,
     },
+    /// The original two-argument Oxide command patches individual fields.
+    PatchTeams(String),
     /// `nextmap` — immediately rotates to the next map in the rotation.
     NextMap,
+    Campaign(crate::state::CampaignCommand),
     /// Choose the next round without interrupting the active match.
     QueueMap(String),
     /// `saves` — lists the save slots found next to the active save file.
     Saves,
-    /// `loadautosave` — loads the autosave1 slot.
+    /// `loadautosave` selects a native save or the legacy autosave1 slot.
     LoadAutosave,
     /// `reloadmaps` — rescans the maps directory and refreshes the rotation.
     ReloadMaps,
@@ -171,6 +170,14 @@ pub enum BanListAction {
     Remove(String),
 }
 
+/// Leave spaces inside rule values intact, including nested strings.
+fn rule_tail(mut line: &str, prefix: &[&str]) -> String {
+    for token in prefix {
+        line = line[token.len()..].trim_start();
+    }
+    line.to_owned()
+}
+
 fn parse_u32(text: &str) -> Option<u32> {
     text.parse::<u32>().ok()
 }
@@ -217,6 +224,7 @@ const COMMANDS: &[&str] = &[
     "whitelist",
     "shuffle",
     "nextmap",
+    "campaign",
     "kick",
     "ban",
     "bans",
@@ -297,10 +305,56 @@ impl ServerCommand {
         match cmd.as_str() {
             "help" | "?" => Some(ServerCommand::Help),
             "status" => Some(ServerCommand::Status),
+            "campaign" => {
+                use crate::state::CampaignCommand::*;
+                Some(Self::Campaign(match args {
+                    [] | ["status"] => Status,
+                    ["play", sector, source @ ..] => Play {
+                        sector: (*sector).to_owned(),
+                        map: (!source.is_empty()).then(|| source.join(" ")),
+                    },
+                    ["launch", sector, options @ ..] => {
+                        let mut selection = crate::state::LaunchSelection::default();
+                        for (i, token) in options.iter().enumerate() {
+                            if *token == "--schematic" {
+                                if selection.core.is_some() || i + 1 == options.len() {
+                                    return None;
+                                }
+                                selection.schematic = Some(options[i + 1..].join(" "));
+                                break;
+                            }
+                            let (name, value) = token.split_once('=')?;
+                            if name == "core" {
+                                if value.is_empty()
+                                    || selection.core.replace(value.to_owned()).is_some()
+                                {
+                                    return None;
+                                }
+                            } else {
+                                let count = value.parse::<i32>().ok().filter(|n| *n >= 0)?;
+                                selection.items.push((name.to_owned(), count));
+                            }
+                        }
+                        Launch {
+                            sector: (*sector).to_owned(),
+                            selection,
+                        }
+                    }
+                    ["rules", key, value] => Rule {
+                        key: (*key).into(),
+                        value: (*value).into(),
+                    },
+                    ["research", name] => Research((*name).to_owned()),
+                    ["export", name] => Export((*name).to_owned()),
+                    ["pads", "legacy"] => Pads { legacy: true },
+                    ["pads", "modern"] => Pads { legacy: false },
+                    _ => return None,
+                }))
+            }
             "host" => {
                 use crate::state::game_state::GameMode;
                 let (map, mode) = match args {
-                    [] => ("maze".to_owned(), "survival".to_owned()),
+                    [] => return Some(ServerCommand::HostRandom),
                     [map @ .., mode] if !map.is_empty() && GameMode::from_name(mode).is_some() => {
                         (map.join(" "), (*mode).to_owned())
                     }
@@ -397,7 +451,8 @@ impl ServerCommand {
                 [text] if text.eq_ignore_ascii_case("off") => {
                     Some(ServerCommand::PlayerLimit { limit: Some(0) })
                 }
-                [text] => parse_u32(text)
+                [text] => crate::engine::arc_number::nonnegative(text)
+                    .filter(|&limit| limit != 0)
                     .map(|limit| ServerCommand::PlayerLimit { limit: Some(limit) })
                     .or_else(|| Some(ServerCommand::Unknown(trimmed.to_string()))),
                 _ => Some(ServerCommand::Unknown(trimmed.to_string())),
@@ -449,10 +504,15 @@ impl ServerCommand {
                     key: Some((*key).to_string()),
                     value: None,
                 }),
-                [key, value @ ..] => Some(ServerCommand::Config {
-                    key: Some((*key).to_string()),
-                    value: Some(value.join(" ")),
-                }),
+                [key, ..] => {
+                    // Arc treats the value as a single variadic parameter.
+                    // Preserve spaces within announcements and startup lists.
+                    let tail = trimmed[parts[0].len()..].trim_start();
+                    Some(ServerCommand::Config {
+                        key: Some((*key).to_string()),
+                        value: Some(tail[key.len()..].trim_start().to_owned()),
+                    })
+                }
             },
             // `team <name...> <team>`: the team is the last argument, so names
             // with spaces work (runtime resolves names/uuid case-insensitively).
@@ -548,12 +608,13 @@ impl ServerCommand {
                 }),
                 ["add", key, value @ ..] if !value.is_empty() => Some(ServerCommand::Rules {
                     key: Some((*key).to_string()),
-                    value: Some(value.join(" ")),
+                    value: Some(rule_tail(trimmed, &parts[..3])),
                 }),
                 ["add", ..] => None,
-                [key, value @ ..] => Some(ServerCommand::Rules {
+                ["teams", ..] => Some(Self::PatchTeams(rule_tail(trimmed, &parts[..2]))),
+                [key, ..] => Some(ServerCommand::Rules {
                     key: Some((*key).to_string()),
-                    value: Some(value.join(" ")),
+                    value: Some(rule_tail(trimmed, &parts[..2])),
                 }),
             },
             "nextmap" if args.is_empty() => Some(Self::NextMap),
@@ -593,6 +654,77 @@ mod tests {
     use super::*;
 
     #[test]
+    fn campaign_operator_requests_keep_paths_and_reject_incomplete_commands() {
+        use crate::state::CampaignCommand::*;
+        for (input, action) in [
+            ("campaign", Status),
+            ("campaign status", Status),
+            ("campaign pads legacy", Pads { legacy: true }),
+            ("campaign pads modern", Pads { legacy: false }),
+            (
+                "campaign rules difficulty hard",
+                Rule {
+                    key: "difficulty".into(),
+                    value: "hard".into(),
+                },
+            ),
+            (
+                "campaign launch frozenForest lead=15 --schematic Starter Base.msch",
+                Launch {
+                    sector: "frozenForest".to_owned(),
+                    selection: crate::state::LaunchSelection {
+                        core: None,
+                        items: vec![("lead".into(), 15)],
+                        schematic: Some("Starter Base.msch".into()),
+                    },
+                },
+            ),
+            (
+                "campaign play groundZero",
+                Play {
+                    sector: "groundZero".into(),
+                    map: None,
+                },
+            ),
+            (
+                "campaign play erekir-10 My Maps/onset.msav",
+                Play {
+                    sector: "erekir-10".into(),
+                    map: Some("My Maps/onset.msav".into()),
+                },
+            ),
+            (
+                "campaign research duct-router",
+                Research("duct-router".into()),
+            ),
+            (
+                "campaign export frozenForest",
+                Export("frozenForest".into()),
+            ),
+        ] {
+            assert_eq!(
+                ServerCommand::parse(input),
+                Some(ServerCommand::Campaign(action))
+            );
+        }
+        for input in [
+            "campaign play",
+            "campaign status all",
+            "campaign export",
+            "campaign rules difficulty",
+            "campaign rules fog true false",
+            "campaign launch",
+            "campaign launch onset lead=-1",
+            "campaign launch frozenForest --schematic",
+            "campaign launch frozenForest core=shard --schematic starter.msch",
+            "campaign research x y",
+            "campaign cheat",
+        ] {
+            assert_eq!(ServerCommand::parse(input), None);
+        }
+    }
+
+    #[test]
     fn map_filters_and_named_rounds_preserve_multiword_names() {
         for (line, filter) in [
             ("maps", MapFilter::Custom),
@@ -616,6 +748,32 @@ mod tests {
                 mode: "attack".into(),
             })
         );
+    }
+
+    #[test]
+    fn rule_assignment_keeps_spaces_and_distinguishes_team_patches() {
+        let raw = r#"{1:{cheat:true}}"#;
+        assert_eq!(
+            ServerCommand::parse(&format!("rules teams {raw}")),
+            Some(ServerCommand::PatchTeams(raw.into()))
+        );
+        for (input, key, value) in [
+            ("rules add teams {1:{cheat:true}}", "teams", raw),
+            (
+                r#"rules    add   tags   {"a b":"one  two"}"#,
+                "tags",
+                r#"{"a b":"one  two"}"#,
+            ),
+            ("rules   mission   Aim  here", "mission", "Aim  here"),
+        ] {
+            assert_eq!(
+                ServerCommand::parse(input),
+                Some(ServerCommand::Rules {
+                    key: Some(key.into()),
+                    value: Some(value.into())
+                })
+            );
+        }
     }
 
     #[test]

@@ -46,7 +46,11 @@ public final class CheckWeather {
             mismatch((save?"save":"sync")+" field byte "+offset+" Rust="+Arrays.toString(bytes)+" JAR="+Arrays.toString(expected));
         }
         var stream=new DataInputStream(new ByteArrayInputStream(bytes));
+        // The extra decoder is outside Logic.update. Its constructor
+        // picks a wind direction before read() replaces the vector.
+        long a=Mathf.rand.getState(0),b=Mathf.rand.getState(1);
         var copy=new Reader();
+        Mathf.rand.setState(a,b);
         if(save)copy.read(Reads.get(stream));else copy.readSync(Reads.get(stream));
         if(stream.available()!=0||!Arrays.equals(bytes,write(copy,save)))mismatch("readback");
     }
@@ -97,10 +101,13 @@ public final class CheckWeather {
                     check("intensity",Mathf.clamp(packet.intensity),current.intensity);
                 }
             }
+            long s0=in.readLong(),s1=in.readLong();
+            if(s0!=Mathf.rand.getState(0) || s1!=Mathf.rand.getState(1))mismatch("shared stream before units");
             Vars.state.envAttrs.clear();
             Vars.state.envAttrs.add(Vars.state.rules.attributes);
             Groups.weather.each(w->Vars.state.envAttrs.add(w.weather.attrs,w.opacity));
             for(var attr:attributes)check("attribute "+attr,in.readFloat(),Vars.state.envAttrs.get(attr));
+            check("schedules",in.readUnsignedByte(),Vars.state.rules.weather.size);
             if(mode!=2&&mode!=3)check("cooldown",in.readFloat(),Vars.state.rules.weather.first().cooldown);
             if(type.isActive())type.instance().update();
             boolean present=in.readBoolean();

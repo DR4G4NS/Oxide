@@ -62,7 +62,7 @@ fn materialize(world: &DynamicWorld, site: &Site) {
     install_construct(world, site, site.block, 1.);
     if let Some(mut t) = world.tiles.get_mut(&site.position) {
         t.health *= (hp / max).clamp(0., 1.);
-        t.building_data = Some(Box::new(BuildingData::Deconstruction));
+        t.building_data = Some(Box::new(BuildingData::PausedDeconstruction));
     }
 }
 
@@ -80,6 +80,7 @@ pub(super) fn player_step(
     p: &PendingBreak,
     rules: &WaveRules,
     amount: f32,
+    pilot: Option<BuilderRef>,
 ) -> Option<f32> {
     if !active(world, p) {
         if effective_block(world, p.position) != p.block {
@@ -88,10 +89,13 @@ pub(super) fn player_step(
         let site = site_for_break(world, p.team, p.position, p.block, p.occupied.clone());
         materialize(world, &site);
     }
-    let (before, mut rows) = world
-        .tiles
-        .get(&p.position)
-        .map(|t| (t.production_progress, t.payload_accum.clone()))?;
+    let (before, mut rows) = {
+        let t = world.tiles.get(&p.position)?;
+        if t.site_has_no_ledger() {
+            return Some(t.production_progress);
+        }
+        resources::balances(&t, true)
+    };
     let next = (before - amount).clamp(0., 1.);
     credit(
         world,
@@ -104,7 +108,10 @@ pub(super) fn player_step(
     );
     let mut t = world.tiles.get_mut(&p.position)?;
     t.production_progress = next;
-    t.payload_accum = rows;
+    resources::store(&mut t, rows, true);
+    if let Some(by) = pilot {
+        t.modifiers.last_builder = by;
+    }
     world.persistence_dirty.store(true, Ordering::Relaxed);
     Some(next)
 }
@@ -136,8 +143,21 @@ pub(super) fn credit(
         let Some(stock) = inventory.get_mut(item) else {
             continue;
         };
+        let unlocked = crate::network::simulation::campaign::refund(world, item);
+        if !unlocked || capacity == 0 {
+            if row[0] >= 1. && amount > 0. {
+                row[0] -= row[0].floor();
+            }
+            if done && !free {
+                row[2] = (base as f32 * cost * factor).round();
+            }
+            continue;
+        }
         if row[0] >= 1. && amount > 0. {
-            let n = (row[0] as i32).min(capacity.saturating_sub(*stock).max(0));
+            // A core can exceed its limit after losing linked storage.
+            // The first whole-item refund also corrects that excess, so
+            // the receipt and the outstanding balance can both be negative.
+            let n = (row[0] as i32).min(capacity.saturating_sub(*stock));
             if !free {
                 *stock += n;
             }
@@ -165,7 +185,7 @@ fn finish(
         world,
         out,
         Removal {
-            unit: u.id,
+            unit: work::credited(world, pos, u.id),
             team: u.team,
             block,
             position: pos,
@@ -192,25 +212,28 @@ pub(super) fn advance(
         .as_ref()
         .filter(|t| is_construct_block(t.block) && t.team == u.team)
     {
+        if t.site_has_no_ledger() {
+            return Progress::Blocked;
+        }
         if let Ok(block) = i16::try_from(t.stored_amount) {
             work::claim_idle(world, u.team, pos, block);
         }
     }
-    if matches!(u.id, BuilderRef::Building(_))
-        && existing
-            .as_ref()
-            .is_some_and(|v| v.team == u.team && is_construct_block(v.block))
+    if existing
+        .as_ref()
+        .is_some_and(|v| v.team == u.team && is_construct_block(v.block))
     {
-        let turn = work::Turn::Tower(u, speed);
+        let turn = work::Turn::Helper(u, speed);
         let pending = world.pending_breaks.get(&pos).map(|v| v.clone());
         let build = world.pending_builds.get(&pos).map(|v| v.clone());
         let rules = world.wave_rules.read().clone();
         let helped = if let Some(op) = pending.filter(|v| v.team == u.team && active(world, v)) {
             Some(advance_break(world, out, op, &rules, turn))
         } else {
-            build
-                .filter(|b| b.activity == BuildActivity::Deconstruct && b.team == u.team)
-                .map(|b| advance_site(world, out, b, &rules, turn, 0.))
+            build.filter(|b| b.team == u.team).map(|mut b| {
+                b.activity = BuildActivity::Deconstruct;
+                advance_site(world, out, b, &rules, turn, 0.)
+            })
         };
         if let Some(changed) = helped {
             return if changed {
@@ -237,7 +260,7 @@ pub(super) fn advance(
         }
         site.block
     };
-    let Some((before, mut rows, reverse)) = world
+    let Some(((before, mut rows), multiplier)) = world
         .tiles
         .get(&pos)
         .filter(|t| {
@@ -245,25 +268,15 @@ pub(super) fn advance(
         })
         .map(|t| {
             (
-                t.production_progress,
-                t.payload_accum.clone(),
-                matches!(
-                    t.building_data.as_deref(),
-                    Some(BuildingData::Deconstruction)
-                ),
+                resources::balances(&t, true),
+                t.modifiers.site_cost_multiplier,
             )
         })
     else {
         return Progress::Invalid;
     };
-    if !reverse {
-        for row in rows.as_chunks_mut::<3>().0 {
-            row[0] = 0.;
-            row[1] = 0.;
-        }
-    }
     let rules = world.wave_rules.read().clone();
-    let cost = block_build_time(block) * rules.build_cost_multiplier;
+    let cost = block_build_time(block) * multiplier.unwrap_or(rules.build_cost_multiplier);
     let amount = if cost <= 0. {
         1.
     } else {
@@ -286,10 +299,7 @@ pub(super) fn advance(
         return Progress::Invalid;
     };
     site.production_progress = next;
-    site.payload_accum = rows;
-    if !reverse {
-        site.building_data = Some(Box::new(BuildingData::Deconstruction));
-    }
+    resources::store(&mut site, rows, true);
     world.persistence_dirty.store(true, Ordering::Relaxed);
     if !done {
         return Progress::Building;
