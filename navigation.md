@@ -268,7 +268,12 @@ the contact inputs. On replay both editions must match those inputs.
 The [Rust trace](src/logic/tests/terrain_save/flights.rs) observes all
 128 original units before tick one and after every step through 420.
 It also follows the nine Oct deployed by two processors in sector 111
-from tick two. Each of 57,659 samples per JAR checks the unit ID,
+from tick two. Sector 254 starts with no units. For this map, the probe
+reserves the same ID range as Oxide before the first deployment and
+sets each layer's random seed. It follows the five Mono and one Flare
+spawned within one world unit of the origin from tick one. The other
+aircraft participate in combat outside this group.
+Each of 60,179 samples per JAR checks the unit ID,
 type, position, velocity, rotation, mining timer and tile, cargo and
 controller building. The JAR selects its own roster. Other deployments
 are still checked by the ordinary turn comparison.
@@ -280,7 +285,7 @@ are still checked by the ordinary turn comparison.
   for profile in 160.9 160.5; do
     args=(--shard maps --server-jar ".cache/mindustry/server-$profile.jar")
     if [[ $profile == 160.5 ]]; then args+=(--previous); fi
-    for sector in 13 16 20 111 246; do
+    for sector in 13 16 20 111 246 254; do
       dir="target/opening-$profile-$sector"
       export OXIDE_ACTIVE_CHECKPOINTS="maps/serpulo/hidden/$sector.msav"
       OXIDE_PRODUCTION_REPORT="$dir/first" bash tools/compat_jar_gate.sh "${args[@]}"
@@ -292,8 +297,8 @@ are still checked by the ordinary turn comparison.
 )
 ```
 
-The `flightSamples` totals by sector are 10,104, 1,684, 4,210, 22,295
-and 19,366. The synchronized runs establish behaviour under matching
+The `flightSamples` totals by sector are 10,104, 1,684, 4,210, 22,295,
+19,366 and 2,520. The synchronized runs establish behaviour under matching
 inputs. Independent native loads can still give mines and factories
 different downstream consumers. See [building identity](gaps.md#building-identity-across-processes).
 
@@ -561,16 +566,20 @@ console waves and checks the actual ground, air and naval populations
 on Maze, Domain and Archipelago. The client also pairs environmental
 deaths with removals on Domain.
 
-The same probe compares 53,714 body positions over 500 ticks. The
+The same probe compares 81,362 body positions over 2,180 ticks. The
 [Rust trace](src/network/units/physics_tests.rs) restores the contact
-frame from JSON seven times in each of five layouts, including insertions,
-changes of elevation and removals.
+frame from JSON seven times per layout, covering insertions, changes
+of elevation and removals. Four of the nine layouts follow 420 ticks
+with descending entity IDs. These include the opening pattern on sector
+254, where two ground units disappear before the first collision pass.
+Each layer swaps out its own dead bodies. Two layouts also restart
+before the first pass and immediately after another pair of removals.
 [Startup tests](src/network/combat/checkpoint/replay/contacts.rs) interrupt
 a pair of Quads after one has been killed and stack two Daggers twice.
 They compare the first 20 ticks on both profiles, keep the next random
 draw across an empty interval between waves, check a fresh native frame,
 read JSON without the optional field and reject 14 malformed records.
-Run `cargo test --locked --lib physics_frames_match checkpoint::replay::contacts -- --test-threads=1`.
+Run `cargo test --locked --lib physics_frames_match dropping_a_live_unit_keeps checkpoint::replay::contacts -- --test-threads=1`.
 
 Run `cargo test --locked --lib interpolation -- --test-threads=1` and
 `OXIDE_SMOKE_SCENARIO=mining bash tools/smoke/smoke_join_1597.sh 6597`.

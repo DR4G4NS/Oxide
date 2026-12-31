@@ -18,13 +18,17 @@ public final class CheckPhysics {
     static int ticks,bodies;
 
     static void seed()throws Exception{
+        seed(7100L);
+    }
+
+    static void seed(long first)throws Exception{
         var field=PhysicsProcess.class.getDeclaredField("physics");
         field.setAccessible(true);
         Object[] layers=(Object[])field.get(Vars.unitPhysics);
         for(int i=0;i<layers.length;i++){
             var stream=layers[i].getClass().getDeclaredField("rand");
             stream.setAccessible(true);
-            ((Rand)stream.get(layers[i])).setSeed(7100+i);
+            ((Rand)stream.get(layers[i])).setSeed(first+i);
         }
     }
 
@@ -49,7 +53,9 @@ public final class CheckPhysics {
             u.set(in.readFloat(),in.readFloat());
             units[i]=u;
         }
-        for(int tick=0;tick<100;tick++){
+        int duration=in.readInt();
+        if(duration!=100 && duration!=420)throw new AssertionError("duration="+duration);
+        for(int tick=0;tick<duration;tick++){
             // 160.5 inserts newly added bodies directly into the live layer.
             // Let its worker finish before mutating the roster, or the same
             // input races with a previous frame. 160.9 queues adds itself.
@@ -65,6 +71,11 @@ public final class CheckPhysics {
                     u.x+=in.readFloat();
                     u.y+=in.readFloat();
                 }
+            }
+            for(int left=in.readInt();left>0;left--){
+                Unit u=units[in.readInt()];
+                if(!u.isAdded())throw new AssertionError("absent before removal");
+                u.remove();
             }
             Vars.unitPhysics.begin();
             int live=0;

@@ -272,7 +272,7 @@ fn discharge(world: &DynamicWorld, mut unit: EnemyUnit) -> Option<Vec<u8>> {
         .unwrap_or_else(|| fresh_command_order(unit.id, default_unit_command(unit.unit_type)));
     order.unit_id = unit.id;
     world.unit_orders.insert(unit.id, order);
-    world.register_unit_group(unit.id);
+    world.register_body(&unit);
     world.publish_passenger(unit.clone());
     encode_unit_spawn_frame(world, &unit).ok()
 }

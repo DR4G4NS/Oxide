@@ -927,6 +927,12 @@ pub(crate) fn drop_passenger(
     if live {
         world.unit_group_order.lock().rekey(previous, unit.id);
         world.strategy.synced.rekey_unit(previous, unit.id);
+        world
+            .game_state
+            .extras
+            .physics
+            .lock()
+            .rekey(previous, unit.id);
         if let UnitAuthority::Player { player_id } = unit.authority {
             for mut s in world.player_sessions.iter_mut() {
                 if s.id == player_id && s.controlled_unit == ControlledUnit::Standard(previous) {
@@ -949,7 +955,7 @@ pub(crate) fn drop_passenger(
     unit.unpack_activity(world);
     crate::network::combat::guidance::released(world, previous, &unit);
     crate::network::units::initial_legs(world, &unit, true);
-    world.register_unit_group(unit.id);
+    world.register_body(&unit);
     if restore_order {
         world.unit_orders.insert(unit.id, order);
     }

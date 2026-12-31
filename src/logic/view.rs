@@ -843,7 +843,7 @@ impl<'a> WorldView<'a> {
         if effect {
             crate::network::combat::enemy::spawn_effect(self.world, self.out, &mut unit);
         }
-        self.world.register_unit_group(id);
+        self.world.register_body(&unit);
         self.world.enemies.insert(id, unit);
         Some(id)
     }

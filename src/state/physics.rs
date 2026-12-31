@@ -25,7 +25,29 @@ impl Default for Layer {
 pub(crate) struct Physics {
     pub layers: [Layer; 4],
     pub members: Vec<(i32, usize)>,
+    /// Bodies added since the last contact pass, before group removals.
+    pub arrivals: Vec<(i32, usize)>,
     pub pending: Vec<(i32, f32, f32)>,
+}
+
+impl Physics {
+    /// Dropping a still active payload changes its ID, preserving the body.
+    pub(crate) fn rekey(&mut self, old: i32, new: i32) {
+        let rename = |id: &mut i32| {
+            if *id == old {
+                *id = new;
+            }
+        };
+        for (id, _) in self.arrivals.iter_mut().chain(&mut self.members) {
+            rename(id);
+        }
+        for layer in &mut self.layers {
+            layer.ids.iter_mut().for_each(rename);
+        }
+        for (id, ..) in &mut self.pending {
+            rename(id);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

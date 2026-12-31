@@ -264,7 +264,7 @@ fn spawn_at(world: &DynamicWorld, out: &dyn FrameEmit, group: &WaveSpawn, at: Po
                 .map(CarriedPayload::Unit)
                 .collect();
         }
-        world.register_unit_group(unit.id);
+        world.register_body(&unit);
         world.enemies.insert(unit.id, unit);
     }
 }

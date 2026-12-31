@@ -1108,6 +1108,8 @@ def test_active_catalog() -> None:
                        OXIDE_OBSERVED_IDENTITIES="identities",
                        OXIDE_ACTIVE_CHECKPOINTS="maps/serpulo/hidden/111.msav")
         check("opening flight counts include new Oct from tick two", probes.expected_flights(flights) == 22295)
+        stacked = dict(flights, OXIDE_ACTIVE_CHECKPOINTS="maps/serpulo/hidden/254.msav")
+        check("sector 254 observes six spawns from tick one", probes.expected_flights(stacked) == 2520)
         for key in flights.keys() - {"OXIDE_COMPARE_FLIGHTS"}:
             with contextlib.redirect_stderr(io.StringIO()):
                 try:

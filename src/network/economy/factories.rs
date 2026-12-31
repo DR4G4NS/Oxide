@@ -636,7 +636,7 @@ fn insert_released_unit(
             .unit_orders
             .insert(unit.id, factory_spawn_order(world, factory, &unit));
     }
-    world.register_unit_group(unit.id);
+    world.register_body(&unit);
     world.publish_passenger(unit.clone());
     // dashmap-guard: allow DM900 reason="encode_unit_spawn_frame reads rules and payload fields only; it does not access building_commands"
     if let Ok(frame) = encode_unit_spawn_frame(world, &unit) {

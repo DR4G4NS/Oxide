@@ -39,7 +39,7 @@ impl Frame {
         let live = roster(bodies);
         // Saved bodies are already in group order. Work on a copy so
         // saving never changes the next physics tick of a running game.
-        let known: HashSet<_> = frame.members.iter().map(|p| p.0).collect();
+        let known = super::flush(&mut frame);
         let arrivals = bodies
             .iter()
             .map(|u| u.id)
@@ -99,6 +99,7 @@ impl Frame {
         Physics {
             layers,
             members: self.members,
+            arrivals: vec![],
             pending: self.pending,
         }
     }

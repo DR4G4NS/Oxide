@@ -12,7 +12,7 @@ use crate::{
     game::{arc_cos, arc_sin, content::unit_movement},
     network::{
         combat::unit_combat::{collision_layer_at, unit_collision_layer},
-        world::{ControlledUnit, DynamicWorld},
+        world::{ControlledUnit, DynamicWorld, EnemyUnit},
     },
     state::physics::{Layer, Physics},
 };
@@ -26,6 +26,44 @@ struct Contact {
 }
 
 type Body = Entry<Contact>;
+
+impl DynamicWorld {
+    pub(crate) fn register_body(&self, u: &EnemyUnit) {
+        self.register_contact(u.id, u.unit_type, unit_collision_layer(u) as usize);
+    }
+
+    pub(crate) fn register_core_ship(&self, id: i32, kind: i16) {
+        self.register_contact(id, kind, if unit_movement(kind).flying { 2 } else { 0 });
+    }
+
+    fn register_contact(&self, id: i32, kind: i16, layer: usize) {
+        if self.try_register_unit(id) {
+            let movement = unit_movement(kind);
+            if movement.physics && movement.hit_size > 0. {
+                self.game_state
+                    .extras
+                    .physics
+                    .lock()
+                    .arrivals
+                    .push((id, layer));
+            }
+        }
+    }
+}
+
+// A kill can move the last ship to a ground unit's slot in Groups.unit.
+// Physics applies that removal only to the original body's layer. Flush
+// even short-lived units before the swaps to preserve both orders.
+fn flush(frame: &mut Physics) -> HashSet<i32> {
+    let mut known: HashSet<_> = frame.members.iter().map(|p| p.0).collect();
+    for (id, layer) in frame.arrivals.drain(..) {
+        if known.insert(id) {
+            frame.layers[layer].ids.push(id);
+            frame.members.push((id, layer));
+        }
+    }
+    known
+}
 
 fn roster(world: &DynamicWorld) -> HashMap<i32, Body> {
     let mut units = HashMap::with_capacity(world.enemies.len() + world.players.len());
@@ -108,14 +146,13 @@ fn remove(group: &mut Vec<i32>, id: i32) {
 /// Each layer keeps its own insertion order. A change of elevation
 /// swaps out a member from the old layer and appends it to the new one.
 fn synchronize(world: &DynamicWorld, frame: &mut Physics, live: &HashMap<i32, Body>) {
-    let known = frame.members.iter().map(|p| p.0).collect::<HashSet<_>>();
+    let known = flush(frame);
     let mut arrivals: Vec<_> = live
         .keys()
         .copied()
         .filter(|id| !known.contains(id))
         .collect();
-    // Newly observed aircraft, pilots and autonomous units share one
-    // insertion order. The order of kills can be the reverse of this.
+    // Legacy saves without a contact frame only carry unit group order.
     if arrivals.len() > 1 {
         let order = world.unit_group_order.lock();
         arrivals.sort_unstable_by_key(|&id| (order.slot(id).unwrap_or(usize::MAX), id));

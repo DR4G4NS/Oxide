@@ -1094,12 +1094,18 @@ impl DynamicWorld {
     /// Append `id` to `Groups.unit` order. No-op if already present (Java
     /// `Unit.add` returns early when `added` is set).
     pub fn register_unit_group(&self, id: i32) {
+        self.try_register_unit(id);
+    }
+
+    pub(crate) fn try_register_unit(&self, id: i32) -> bool {
         let mut order = self.unit_group_order.lock();
-        if order.add(id) {
-            self.strategy
-                .synced
-                .add(crate::state::strategy::sync::Member::Unit(id));
+        if !order.add(id) {
+            return false;
         }
+        self.strategy
+            .synced
+            .add(crate::state::strategy::sync::Member::Unit(id));
+        true
     }
 
     pub(crate) fn next_entity_id(&self) -> i32 {

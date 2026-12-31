@@ -128,7 +128,7 @@ pub(crate) fn spawn_enemy_units(
         let spread = (index % 3) as f32 * 6.;
         let unit = new_body(world, spec, 2, (base_x + spread, base_y), -90., false);
         additions.added(world, out, unit.id);
-        world.register_unit_group(unit.id);
+        world.register_body(&unit);
         world.enemies.insert(unit.id, unit);
         spawned += 1;
     }
@@ -149,8 +149,8 @@ pub(crate) fn spawn_unit_world(
     let spec = enemy_spec(unit_type)?;
     let unit = new_body(world, spec, team, (x, y), rotation, false);
     let id = unit.id;
+    world.register_body(&unit);
     world.enemies.insert(id, unit);
-    world.register_unit_group(id);
     refresh_hostiles(world);
     world.persistence_dirty.store(true, Ordering::Relaxed);
     Some(id)

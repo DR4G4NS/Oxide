@@ -144,8 +144,12 @@ retain their inventory and payloads. An ordered snapshot combines them
 with the active group before native serialization and entity sync.
 [Circle contacts](src/network/units/physics.rs) retain each aircraft's
 place in the layer through death. A pending displacement from its last
-live frame applies to the falling body before the next sample. New bodies
-enter in group order even when the two kills arrive in reverse order.
+live frame applies to the falling body before the next sample. Each spawn
+queues its ID and collision layer as it joins the unit group. Physics
+adds all queued bodies before retiring stale ones. Removing a ground
+unit can move an aircraft in the unit group while keeping the aircraft
+in its original air slot. A live passenger keeps its slot and pending
+displacement when it receives a new ID.
 [JSON checkpoints](src/network/units/physics/checkpoint.rs) keep the
 pending displacements, per-layer order, random streams and motion samples
 of saved bodies. Capture retires stale IDs on a copy. Load checks that

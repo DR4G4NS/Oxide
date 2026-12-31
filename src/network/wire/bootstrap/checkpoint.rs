@@ -159,11 +159,11 @@ fn restore(
             Ordering::Relaxed,
         );
         let enemy_id = enemy.id;
+        world.register_body(&enemy);
         world.enemies.insert(enemy_id, enemy);
         if stale_player {
             crate::network::units::reset_unit_authority(world, enemy_id);
         }
-        world.register_unit_group(enemy_id);
     }
     world
         .game_state

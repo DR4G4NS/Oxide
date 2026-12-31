@@ -136,7 +136,7 @@ public final class CheckCatalogTurns {
                 var grid = Files.exists(identity) && "1".equals(System.getenv("OXIDE_MATCH_PROJECTORS"))
                     && paths.get(i).equals("maps/serpulo/hidden/76.msav") ? grid(root, i) : null;
                 var flights = "1".equals(System.getenv("OXIDE_COMPARE_FLIGHTS"))
-                    ? new CheckMapFlights(root.resolve(i + ".flights"), paths.get(i)) : null;
+                    ? new CheckMapFlights(root.resolve(i + ".flights"), paths.get(i), (i + 1L) * 5) : null;
                 Vars.state.set(GameState.State.playing);
                 Mathf.rand.setSeed((i + 1L) * 5);
                 for (int step = 1; step <= 420; step++) {

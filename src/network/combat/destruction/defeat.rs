@@ -199,7 +199,7 @@ fn convert(
                 crate::network::economy::payload::launch_unit_payload(world, &mut u);
                 super::super::guidance::released(world, u.id, &u);
                 super::super::guidance::removed(world, &u);
-                world.register_unit_group(u.id);
+                world.register_body(&u);
                 if let Ok(frame) = crate::network::wire::encode::encode_unit_spawn_frame(world, &u)
                 {
                     out.broadcast(frame);

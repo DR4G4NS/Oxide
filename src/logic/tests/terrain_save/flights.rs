@@ -6,6 +6,7 @@ use crate::network::{codec::Writes, units::mining::active_mine_tile, world::Unit
 pub(super) struct Flights {
     ids: Vec<i32>,
     octs: bool,
+    stacked: bool,
     pub bytes: Vec<u8>,
 }
 
@@ -19,6 +20,7 @@ impl Flights {
         let mut result = Self {
             ids,
             octs: name == "maps/serpulo/hidden/111.msav",
+            stacked: name == "maps/serpulo/hidden/254.msav",
             bytes: Vec::new(),
         };
         result.observe(world, 0);
@@ -26,6 +28,18 @@ impl Flights {
     }
 
     pub(super) fn observe(&mut self, world: &DynamicWorld, step: i32) {
+        if self.stacked && step == 1 {
+            // Select by spawn position. The group has already swapped out
+            // the two Daggers that died outside this cluster.
+            self.ids.extend(
+                world
+                    .enemies
+                    .iter()
+                    .filter_map(|u| (u.x.abs() < 1. && u.y.abs() < 1.).then_some(u.id)),
+            );
+            assert_eq!(self.ids.len(), 6);
+            self.ids.sort_unstable();
+        }
         if self.octs && step == 2 {
             // Two processors have now deployed the nine Oct. Retain these
             // exact IDs even if another unit with the same type appears.

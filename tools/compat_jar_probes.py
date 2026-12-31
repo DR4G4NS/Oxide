@@ -98,6 +98,7 @@ def expected_flights(env: dict[str, str]) -> int | None:
     counts = {f"maps/serpulo/hidden/{sector}.msav": size * 421
               for sector, size in initial.items()}
     counts["maps/serpulo/hidden/111.msav"] += 9 * 419
+    counts["maps/serpulo/hidden/254.msav"] = 6 * 420
     selected = env.get("OXIDE_ACTIVE_CHECKPOINTS")
     if selected not in counts:
         fail("flight comparison requires one of " + ", ".join(counts))
@@ -1475,7 +1476,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "physics_frames_match_sorted_contacts_layer_changes_and_removal",
             "overlapping_remote_ships_keep_contact_offsets_on_players_only",
-        ], "CheckPhysics", f"OK physics build={target.build} ticks=500 bodies=53714 remote=54528 displaced=54376")
+        ], "CheckPhysics", f"OK physics build={target.build} ticks=2180 bodies=81362 remote=54528 displaced=54376")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "formations_match_collision_layers_compression_and_obstacle_rays",
             "formed_squad_resumes_each_member_across_queued_waypoints",

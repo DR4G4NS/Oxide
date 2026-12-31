@@ -79,8 +79,8 @@ pub(crate) fn release(world: &DynamicWorld, player: &mut SessionPlayer) {
     if let Some(mut unit) = old {
         unit.authority = super::default_unit_authority(world, &unit);
         let id = unit.id;
+        world.register_body(&unit);
         world.enemies.insert(id, unit);
-        world.register_unit_group(id);
     }
 }
 
@@ -214,7 +214,10 @@ pub(crate) fn confirm_join(world: &DynamicWorld, player: &SessionPlayer) {
         );
     } else if state.player_id == player.id && !state.dead {
         if player.controlled_unit == ControlledUnit::Core {
-            world.register_unit_group(player.unit_id);
+            world.register_core_ship(
+                player.unit_id,
+                crate::network::combat::avatar::core_ship_type(world, &state),
+            );
         }
         super::interpolation::reset(world, player, std::time::Instant::now());
     }
@@ -339,7 +342,7 @@ fn install(
     if !state.dead {
         world.release_unit_slot(previous);
     }
-    world.register_unit_group(id);
+    world.register_core_ship(id, kind);
     state.unit_id = id;
     state.x = x;
     state.y = y;

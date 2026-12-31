@@ -481,8 +481,8 @@ fn restore_unit(
     if snapshot.tag == 0 {
         unit.authority = crate::network::units::default_unit_authority(world, &unit);
     }
+    world.register_body(&unit);
     world.enemies.insert(id, unit);
-    world.register_unit_group(id);
     apply_controller_snapshot(world, id, snapshot);
     check_next_id(world, id);
     Ok(())
