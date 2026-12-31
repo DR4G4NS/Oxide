@@ -849,6 +849,13 @@ interval and can still be restored with `load autosave1`. Managed campaign
 games and installations without native autosaves use this slot for
 `loadautosave` as it retains the sector ledger.
 
+The [resume clients](tools/smoke/smoke_resume.py) decode the initial
+world and seven native restores without reconnecting. Each client sends
+a numbered ping after `ConnectConfirm` on the same connection. The
+console waits for both replies before loading another slot. This lets
+the server finish admission even when the clients read at different
+speeds. A JSON restore then requires a disconnect and a fresh join.
+
 [CheckPresence](tools/inspect/CheckPresence.java) compares the recipients,
 order and serialized calls in 32 combinations of first confirmation,
 repeated confirmations, pre-join exits, connection notices and private

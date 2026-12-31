@@ -221,9 +221,12 @@ public final class SmokeJoin1597 {
         int[] opening;
         double tick;
         float timer;
+        String pending;
+        static final long confirmation = 100_000_000L;
 
-        void loaded(){
+        void loaded(Connection connection){
             try{
+                if (pending != null) throw new AssertionError("new stream before confirmation at " + stage);
                 int[] stock=null;
                 int capacity=0;
                 for(var tile:Vars.world.tiles){
@@ -254,14 +257,32 @@ public final class SmokeJoin1597 {
                 }else if(!java.util.Arrays.equals(opening,stock)){
                     throw new AssertionError("loadout changed "+java.util.Arrays.toString(stock));
                 }
-                System.out.println("RESUME_MATCH "+stage+" "+Version.buildString()+" wave="+Vars.state.wave+" copper="+stock[0]);
-                if(++stage==8)nativeDone.countDown();
-                if(stage==9)done.countDown();
+                // Reading the world does not mean the server has processed
+                // ConnectConfirm. Fence it on the same TCP stream before
+                // allowing the console to replace this world again.
+                pending = "RESUME_MATCH " + stage + " " + Version.buildString()
+                    + " wave=" + Vars.state.wave + " copper=" + stock[0];
+                var ping = new PingCallPacket();
+                ping.time = confirmation + stage;
+                connection.sendTCP(ping);
             }catch(Throwable error){
                 failure=error;
                 nativeDone.countDown();
                 done.countDown();
             }
+        }
+
+        void confirmed(long time) {
+            if (time != confirmation + stage || pending == null) {
+                failure = new AssertionError("unexpected resume reply " + time + " at " + stage);
+                nativeDone.countDown();
+                done.countDown();
+                return;
+            }
+            System.out.println(pending);
+            pending = null;
+            if (++stage == 8) nativeDone.countDown();
+            if (stage == 9) done.countDown();
         }
     }
 
@@ -2399,7 +2420,7 @@ public final class SmokeJoin1597 {
                         if (fog != null) { fog.initial(); return; }
                         if(campaign!=null){campaign.loaded();return;}
                         if(resume!=null){
-                            resume.loaded();
+                            resume.loaded(connection);
                             return;
                         }
                         if ((possession != null || contest != null || orders != null || pilot != null || operator != null) && mindustry.gen.Groups.player.getByID(Vars.player.id) == null) {
@@ -2550,6 +2571,10 @@ public final class SmokeJoin1597 {
                     operator.trace(traceInfo, oldClient ? "CAcGBQQDAgE=" : "AQIDBAUGBwg=");
                 } else if (object instanceof PingResponseCallPacket reply) {
                     reply.handled();
+                    if (resume != null) {
+                        resume.confirmed(reply.time);
+                        return;
+                    }
                     if (loading && reply.time == 444_555_666L) loaded.countDown();
                     interactionResponses.countDown();
                 } else if(mining!=null && object instanceof mindustry.gen.TransferItemToCallPacket item){
