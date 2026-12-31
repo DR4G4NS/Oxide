@@ -18,6 +18,10 @@ pub(crate) fn play(w: &DynamicWorld) {
     let mut state = w.game_state.extras.weather.write();
     *state = WeatherState::default();
     let mut events = w.game_state.extras.destruction.lock();
+    #[cfg(test)]
+    {
+        events.weather_start = Some(events.rand.state());
+    }
     let random = &mut events.rand;
     let mut order: Vec<_> = (0..rules.weather.len()).collect();
     for i in (0..order.len()).rev() {

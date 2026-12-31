@@ -3640,9 +3640,12 @@ resulting join stream and initial MSAV with `World.loadSector`. The default
 sample uses 12, 32, 68 and 93. [CheckNumbered](tools/inspect/CheckNumbered.java)
 checks all 731,148 cells and 234 structures, including order-sensitive
 power links, disabled derelicts, item stacks, health, 382 spawn groups and
-14 weather entries across the two readers. The host uses the same initial
-random words for the play event. A separate check reads wave settings from
-the file before restoring the external SectorInfo data. Sector 12 requires
+14 weather entries across the two readers. The test records the two words of
+the shared simulation generator before the play event. The JAR uses
+those inputs and must match both final words as well as the scheduled
+delays. Processors use a different generator. The test also reads wave
+settings from the file before restoring the external SectorInfo data.
+Sector 12 requires
 a paid launch from an adjacent base upgraded to a Foundation. Retrying
 the launch must leave the original balance intact.
 

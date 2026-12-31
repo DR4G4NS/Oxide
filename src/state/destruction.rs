@@ -229,6 +229,9 @@ pub(crate) struct Destruction {
     pub lost_cores: Vec<CoreLoss>,
     pub core_hits: std::collections::BTreeMap<i32, CoreAttacker>,
     pub rand: ArcRand,
+    /// Input to PlayEvent for the independent sector replay. Never persisted.
+    #[cfg(test)]
+    pub weather_start: Option<(u64, u64)>,
     // Visible construction shares the generator even on a headless
     // server. The audio throttle uses elapsed real time across pauses.
     last_placement: Option<std::time::Instant>,
@@ -290,6 +293,8 @@ impl Default for Destruction {
             lost_cores: Vec::new(),
             core_hits: Default::default(),
             rand: ArcRand::new(rand::random()),
+            #[cfg(test)]
+            weather_start: None,
             last_placement: None,
             next_lightning: 0,
         }

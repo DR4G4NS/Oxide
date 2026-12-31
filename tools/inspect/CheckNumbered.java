@@ -64,9 +64,15 @@ public final class CheckNumbered {
             Vars.world.resize(8,8).fill();
             CheckCatalog.name=part.toString();
             Vars.world.loadSector(part);
-            // Match the initial stream used when the host starts a fresh sector.
-            arc.math.Mathf.rand.setState(0x9E3779B97F4A7C15L,0xA0761D6478BD642FL);
-            arc.Events.fire(new mindustry.game.EventType.PlayEvent());
+            // Fresh sectors draw from the simulation stream, independently
+            // of the processor seed. Replay from the observed input only.
+            try(var input=new DataInputStream(Files.newInputStream(root.resolve(i+".weather")))){
+                var random=arc.math.Mathf.rand;
+                random.setState(input.readLong(),input.readLong());
+                arc.Events.fire(new mindustry.game.EventType.PlayEvent());
+                if(random.getState(0)!=input.readLong() || random.getState(1)!=input.readLong() || input.read()!=-1)
+                    throw new AssertionError("weather random state for sector "+i);
+            }
             var generated=new CheckCatalog.MapState(13);
             // SaveVersion persists SectorInfo separately. On a campaign restore
             // Logic uses it for the clock, so verify the archive itself first.

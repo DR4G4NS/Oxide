@@ -206,6 +206,25 @@ fn numbered_campaign_world_uses_the_normal_archive_and_join_paths() {
         assert!(r.waves_enabled && !r.attack_mode);
         assert!(r.win_wave >= 15 && !r.spawn_groups.is_empty());
         drop(r);
+        // Match only the input to PlayEvent. Check that the independent
+        // reader also consumes exactly the same number of random draws.
+        let start = w
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .weather_start
+            .unwrap();
+        let end = w.game_state.extras.weather.read().random;
+        let words = [start.0, start.1, end.0, end.1];
+        fs::write(
+            root.join(format!("{id}.weather")),
+            words
+                .into_iter()
+                .flat_map(u64::to_be_bytes)
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
         let projection = project_world(&w).unwrap();
         let join = world_stream::personalize_current_with_state_mode(
             &projection.template,
