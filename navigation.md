@@ -3063,6 +3063,12 @@ The `survival-cycle` scenario starts with no units and finite factory inputs,
 uses solar power, observes more than 360 reconstructor progress ticks, requires
 an upgraded Mace in entity snapshots, and keeps a factory deselected for more
 than one 6-second snapshot interval. Its marker is `SMOKE_OK survival-production`.
+To sample the short arrival window, the client also advances a separate
+official reconstructor for 18 updates, writing and reading every sync body.
+With a Dagger 12 world units to the left, the first update moves the payload
+with zero efficiency, the second draws power and the eighteenth starts work.
+Only the first incoming snapshot can have zero efficiency in the live test,
+while the payload is still moving inward and progress is zero.
 The join test calls `NetworkIO.loadWorld`, checks that the entire decompressed
 stream was consumed and reconnects. To check a particular map, run
 
