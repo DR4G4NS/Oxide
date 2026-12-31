@@ -350,6 +350,7 @@ fn save_running_map(
         world.enemies.len(),
         avatars.len()
     );
+    let mut grid = identities::grid(world, name);
     let mut flights = flights::Flights::start(world, name);
     let mut power = None;
     let mut turns = Vec::new();
@@ -362,6 +363,9 @@ fn save_running_map(
         );
         let dt = world.game_state.simulation_time.advance(1.);
         power = frame::update(world, &outgoing, dt).power;
+        if let Some(data) = &mut grid {
+            identities::sample_grid(world, data);
+        }
         if let Some(trace) = &mut flights {
             trace.observe(world, step + 1);
         }
@@ -406,6 +410,9 @@ fn save_running_map(
         turns.write_s(kind).unwrap();
     }
     write("turns", turns);
+    if let Some(data) = grid {
+        write("grid", data);
+    }
     if let Some(flights) = flights {
         write("flights", flights.bytes);
     }

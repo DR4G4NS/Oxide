@@ -23,6 +23,7 @@ pub(crate) use diodes::Diodes;
 pub(super) mod carried;
 mod graph;
 mod inputs;
+pub(crate) mod native;
 use batteries::Bank;
 pub(super) use inputs::ready as inputs_ready;
 
@@ -422,7 +423,12 @@ pub(crate) fn power_role_vertices(world: &DynamicWorld) -> Vec<(DynamicTile, Pow
         .iter()
         .filter_map(|tile| power_role(tile.block).map(|role| (tile.clone(), role)))
         .collect();
-    vertices.sort_unstable_by_key(|(t, _)| (t.generation, t.position));
+    let meter = world.game_state.extras.power_meter.read();
+    if meter.ranks.is_empty() {
+        vertices.sort_unstable_by_key(|(t, _)| (t.generation, t.position));
+    } else {
+        vertices.sort_by_cached_key(|(t, _)| meter.key(t.position, t.generation));
+    }
     vertices
 }
 
@@ -570,8 +576,8 @@ fn calculate(world: &DynamicWorld, delta_ticks: Option<f32>, sample: Sample) -> 
             }
             continue;
         }
-        // Vertices follow placement order. The graph walk may visit a
-        // consumer via several links, which must not reorder float sums.
+        // Restore the order of float sums after walking the graph. Native
+        // members come first, followed by later placements in creation order.
         component.sort_unstable();
         let produced_energy: f32 = component
             .iter()

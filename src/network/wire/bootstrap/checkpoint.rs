@@ -112,6 +112,11 @@ fn restore(
     apply_wave_rules_overrides(world, admin);
     crate::network::buildings::construction::initialize_proximity(world);
     if has_checkpoint {
+        crate::network::economy::grid_order::resume(world, &loaded.terrain.power_order);
+    } else {
+        crate::network::economy::grid_order::initialize(world);
+    }
+    if has_checkpoint {
         if !loaded.terrain.site_order.is_empty() {
             if let Some(sites) = world.strategy.target_sites.write().as_mut() {
                 if sites.resume(&loaded.terrain.site_order).is_none() {

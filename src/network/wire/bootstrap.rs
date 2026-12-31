@@ -347,6 +347,7 @@ pub(crate) fn prepare_round(
         Generation::Raw,
     )?;
     crate::network::buildings::construction::initialize_proximity(&world);
+    crate::network::economy::grid_order::initialize(&world);
     Ok(world)
 }
 
@@ -1028,6 +1029,7 @@ fn switch_match(
         apply_wave_rules_overrides(&world, admin);
     }
     crate::network::buildings::construction::initialize_proximity(&world);
+    crate::network::economy::grid_order::initialize(&world);
     let rules = world.wave_rules.read().clone();
     let teams = assignment::reload(&old_world, &world, &rules, &sessions);
     let restreamed = sessions.len();

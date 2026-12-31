@@ -80,6 +80,13 @@ pub(crate) fn restarted(w: &DynamicWorld, name: &str, source: &[u8]) -> DynamicW
         );
     }
     assert_eq!(w.tiles.len(), boot.tiles.len(), "tiles on {name}");
+    let grid = |world: &DynamicWorld| {
+        crate::network::economy::power_role_vertices(world)
+            .into_iter()
+            .map(|(tile, _)| tile.position)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(grid(w), grid(&boot), "power grid order on {name}");
     boot
 }
 

@@ -968,6 +968,12 @@ pub(super) fn materialize_checkpoint(
             "invalid thermal contacts",
         ));
     }
+    if !crate::network::economy::grid_order::valid(&terrain.power_order, &tiles) {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "invalid power member order",
+        ));
+    }
     if terrain
         .building_order
         .as_ref()
@@ -1630,6 +1636,7 @@ pub fn snapshot_persisted_world(
     let mut terrain = TerrainEdits::capture(state);
     if let Some(w) = cores.live_world() {
         terrain.heat = w.strategy.heat.lock().save(&snapshot);
+        terrain.power_order = crate::network::economy::grid_order::capture(w, &snapshot);
         terrain.building_order =
             crate::network::buildings::activity::checkpoint::capture(state, &snapshot);
         if let Some(sites) = w.strategy.target_sites.read().as_ref() {

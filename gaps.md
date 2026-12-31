@@ -109,6 +109,14 @@ The JVM's entity counter can carry over from a previous map. Oxide also
 reserves ranges for network players, so new IDs can differ even when
 all saved IDs and their order agree.
 
+Power graphs can also accumulate charge or demand in a different order
+after independent loads. The [grid replay](tools/inspect/CheckCatalogTurns.java)
+checks initial merges and 420 ticks in sector 76 with matched inputs.
+[Oxide](src/network/economy/power/native.rs) retains the initial member
+ranks and appends new placements. Rewiring a running network can change
+the JVM's summation order after a split or another merge. Matching graph
+membership alone does not verify floating-point sums after such edits.
+
 The same ordering can select a different root for tileable displays
 when both arms of an L are present before linking and there is no
 lower-left panel. This affects the drawing counter after a split.

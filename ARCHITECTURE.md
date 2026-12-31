@@ -388,8 +388,16 @@ terrain revision, so the graph checks every one of these fields before
 reusing membership. Demand, production and battery levels are sampled
 separately. A diode validates the current set of vertices against the
 meter and copies only batteries on a match. Each transfer still reads
-current charge in placement order. No topology cache is written to
-either save format.
+current charge in grid order. Neither save format stores the topology cache.
+
+[Native loads](src/network/economy/power/native.rs) visit buildings by
+the first occupied cell. Smaller networks append to larger ones, with the
+neighbour first on a tie. An extractor can join on a neighbouring
+building's proximity update. The resulting ranks order the floating-point
+sums of demand, production and batteries. The optional JSON field
+`terrain.power_order` retains the surviving initial members by origin.
+A replacement has a fresh generation and joins the later placements.
+Earlier checkpoints without the field keep their previous placement order.
 
 A connected builder spends its [plan queue](src/network/buildings/construction/queue.rs)
 in the turn of the controlled unit. The physical unit order decides which

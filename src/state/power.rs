@@ -34,8 +34,23 @@ pub(crate) struct Topology {
 
 #[derive(Debug, Default)]
 pub(crate) struct Meter {
+    /// Initial graph order. Replacements have new generations and join at the end.
+    pub ranks: HashMap<Instance, usize>,
     pub topology: Option<std::sync::Arc<Topology>>,
     pub values: HashMap<Instance, Reading>,
     /// Signed charge moved by diodes, counted in the following graph update.
     pub transfers: HashMap<Instance, f32>,
+}
+
+impl Meter {
+    pub(crate) fn key(&self, position: i32, generation: u64) -> (usize, u64, i32) {
+        (
+            self.ranks
+                .get(&(position, generation))
+                .copied()
+                .unwrap_or(usize::MAX),
+            generation,
+            position,
+        )
+    }
 }

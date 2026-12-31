@@ -88,7 +88,7 @@ COMMON_EXPORTS = {
     "CheckForce": ("force.bin",),
     "CheckGeneratorTurns": ("generator-turns.bin",),
     "CheckGenerators": ("generators.bin",),
-    "CheckGrid": ("diodes.bin", "grid.bin"),
+    "CheckGrid": ("diodes.bin", "grid.bin", "grid-order.bin"),
     "CheckHeatTurns": ("heat-turns.bin", "heat-turrets.bin"),
     "CheckJoinPolicy": ("admission.bin", "case-pairs.bin", "login-names.bin"),
     "CheckLandingQueue": ("landing-queue.bin",),

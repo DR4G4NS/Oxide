@@ -31,5 +31,47 @@ pub(super) fn restore(w: &DynamicWorld, index: usize, name: &str, dir: &Path) ->
                 .unwrap_or_else(|| panic!("{name} missing neighbour at {}", peer.position))
         });
     }
+    crate::network::economy::grid_order::initialize_with(w, |peer| ids[&peer.position]);
     bytes
+}
+
+/// Sector 76 contains a large, initially charged bank. Its consumers
+/// include a centrifuge near a multi-press with a fractional time scale.
+const GRID_SAMPLE: i32 = (158 << 16) | 171;
+
+pub(super) fn grid(w: &DynamicWorld, name: &str) -> Option<Vec<u8>> {
+    use crate::network::{
+        codec::Writes,
+        economy::{power_graph_components, power_role_vertices},
+    };
+    if name != "maps/serpulo/hidden/76.msav"
+        || std::env::var_os("OXIDE_OBSERVED_IDENTITIES").is_none()
+        || std::env::var("OXIDE_MATCH_PROJECTORS").as_deref() != Ok("1")
+    {
+        return None;
+    }
+    let vertices = power_role_vertices(w);
+    let groups = power_graph_components(w, &vertices);
+    let origin = vertices
+        .iter()
+        .position(|(t, _)| t.position == GRID_SAMPLE)
+        .unwrap();
+    let id = groups[origin];
+    let mut data = Vec::new();
+    for ((tile, _), &group) in vertices.iter().zip(&groups) {
+        if group == id {
+            data.write_i(tile.position).unwrap();
+        }
+    }
+    assert_eq!(data.len(), 1156 * 4);
+    Some(data)
+}
+
+pub(super) fn sample_grid(w: &DynamicWorld, data: &mut Vec<u8>) {
+    use crate::network::codec::Writes;
+    let generation = w.tiles.get(&GRID_SAMPLE).unwrap().generation;
+    let reading = w.game_state.extras.power_meter.read().values[&(GRID_SAMPLE, generation)];
+    for value in [reading.output, reading.stored, reading.status] {
+        data.write_f(value).unwrap();
+    }
 }

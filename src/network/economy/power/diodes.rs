@@ -17,19 +17,17 @@ impl Banks {
     /// Check the complete set again, including additions, but only copy
     /// battery tiles. Any topology edit falls back to a new graph walk.
     fn from_grid(world: &DynamicWorld, revision: u64) -> Option<Self> {
-        let layout = world
-            .game_state
-            .extras
-            .power_meter
-            .read()
-            .topology
-            .clone()?;
-        if !layout
-            .sites
-            .is_sorted_by_key(|s| (s.generation, s.position))
-        {
-            return None;
-        }
+        let layout = {
+            let meter = world.game_state.extras.power_meter.read();
+            let layout = meter.topology.clone()?;
+            if !layout
+                .sites
+                .is_sorted_by_key(|s| meter.key(s.position, s.generation))
+            {
+                return None;
+            }
+            layout
+        };
         let mut ports: HashMap<_, _> = layout
             .sites
             .iter()
@@ -59,7 +57,7 @@ impl Banks {
                 *ports.get_mut(&layout.sites[member].position)? = group;
             }
         }
-        // Sum in the grid's placement order, independent of map iteration.
+        // Sum in the grid's member order, independent of map iteration.
         batteries.sort_unstable_by_key(|entry| entry.0);
         let mut groups = vec![Vec::new(); layout.components.len()];
         for (_, tile, role) in batteries {

@@ -154,6 +154,48 @@ public final class CheckGrid {
         }
     }
 
+    static int members, balances;
+
+    static void mergedGrid(DataInputStream in) throws Exception {
+        Groups.clear();
+        Vars.world.setGenerating(true);
+        Vars.world.resize(40, 40).fill();
+        int count = in.readInt();
+        for (int i = 0; i < count; i++) {
+            var tile = Vars.world.tile(in.readInt());
+            tile.setBlock(Vars.content.block(in.readShort()), Team.sharded, 0);
+            tile.build.enabled = in.readBoolean();
+            int links = in.readInt();
+            for (int j = 0; j < links; j++) tile.build.power.links.add(in.readInt());
+        }
+        for (var tile : Vars.world.tiles) if (tile.build != null) tile.build.updateProximity();
+        Vars.world.setGenerating(false);
+        int start = in.readInt();
+        var graph = Vars.world.build(start).power.graph;
+        if (graph.all.size != 24 || graph.batteries.size != 16)
+            throw new AssertionError("incomplete native graph " + graph.all.size);
+        for (int i = 0; i < graph.all.size; i++) {
+            int expected = i == 0 ? start : in.readInt();
+            int observed = graph.all.get(i).pos();
+            if (expected != observed)
+                throw new AssertionError("member " + members + " Rust=" + expected + " JAR=" + observed);
+            members++;
+        }
+        var cells = new Building[16];
+        for (int i = 0; i < cells.length; i++) cells[i] = Vars.world.build(in.readInt());
+        for (int step = 1; step <= 480; step++) {
+            for (var cell : cells) {
+                cell.power.status = in.readFloat();
+                cell.enabled = in.readBoolean();
+            }
+            float stored = in.readFloat(), capacity = in.readFloat();
+            if (stored != graph.getBatteryStored() || capacity != graph.getTotalBatteryCapacity())
+                throw new AssertionError("balance " + balances + " Rust=" + stored + " JAR=" + graph.getBatteryStored());
+            balances++;
+            if (step % 120 == 0) body(in, cells[0]);
+        }
+    }
+
     public static void main(String[] args)throws Exception{
         Version.init();
         mindustry.graphics.CacheLayer.init();
@@ -166,8 +208,12 @@ public final class CheckGrid {
             for(int i=0;i<12;i++)diodes(in,i);
             if(in.read()!=-1)throw new AssertionError("trailing diode data");
         }
+        try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0], "grid-order.bin"))))) {
+            for (int i = 0; i < 12; i++) mergedGrid(in);
+            if (in.read() != -1) throw new AssertionError("trailing grid order data");
+        }
         if(CheckForce.errors!=0)throw new AssertionError("grid mismatches "+CheckForce.errors);
-        System.out.printf("OK grid build=%s cases=%d ticks=%d active=%d partial=%d unpowered=%d snapshots=%d diodeTicks=%d changes=%d sensors=%d%n",
-            Version.buildString(),cases,ticks,active,partial,unpowered,snapshots,diodeTicks,changes,sensors);
+        System.out.printf("OK grid build=%s cases=%d ticks=%d active=%d partial=%d unpowered=%d snapshots=%d diodeTicks=%d changes=%d sensors=%d members=%d balances=%d%n",
+            Version.buildString(),cases,ticks,active,partial,unpowered,snapshots,diodeTicks,changes,sensors,members,balances);
     }
 }

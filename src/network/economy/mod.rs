@@ -144,7 +144,6 @@ pub(crate) use support::{
 };
 
 mod power;
-pub(crate) use power::Diodes;
 pub(crate) use power::{
     active_cycle_item, advance_grid, beam_east_target, beam_node_spec, beam_nodes_connected,
     beam_target, calculate_power_network, compute_power_efficiency, continuous_liquid_efficiency,
@@ -157,6 +156,7 @@ pub(crate) use power::{
 pub(crate) use power::{
     apply_power_diode_transfers, refresh_beam_power_links, update_power_network,
 };
+pub(crate) use power::{native as grid_order, Diodes};
 
 pub(crate) mod heat;
 #[cfg(test)]

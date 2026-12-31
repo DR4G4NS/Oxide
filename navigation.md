@@ -254,6 +254,14 @@ byte for byte. A different draw fails this diagnostic. Check
 `verifiedIdentities` against the selected map count. Neither the tables
 nor the comparison flags affect the server executable.
 
+For a grid replay set `OXIDE_ACTIVE_CHECKPOINTS=maps/serpulo/hidden/76.msav`
+in both runs above. With the identities and projector charges matched,
+[CheckCatalogTurns](tools/inspect/CheckCatalogTurns.java) compares the
+1,156 ordered members of the network feeding the centrifuge at (158, 171).
+It reads demand, stored charge and the power fraction at that consumer
+on every update, with exact float comparisons. Look for `gridSteps=420`
+in each replay. This check also runs in the corresponding all-map replay.
+
 To compare [opening flights](tools/inspect/CheckMapFlights.java) on
 stock sectors, start a fresh JVM for each map. The first pass records
 the contact inputs. On replay both editions must match those inputs.
@@ -1581,8 +1589,10 @@ clears the mixer's legacy output slot.
 
 Run `cargo test --locked --lib power_trace:: -- --test-threads=1` to
 exercise these fixtures, shared batteries and diode transfers. The
-[JAR grid test](tools/inspect/CheckGrid.java) compares 11,520 ticks and
-480 snapshots of mixed supply, plus 5,760 ticks of chained diodes.
+[JAR grid test](tools/inspect/CheckGrid.java) compares 11,520 mixed-supply ticks and
+5,760 ticks of chained diodes. It also compares the initial membership
+order of 12 [merged networks](src/network/economy/tests/power_trace/order.rs)
+and 5,760 battery balances. The three groups include 528 snapshots.
 [CheckUtilities](tools/inspect/CheckUtilities.java) compares a processor's
 view of two battery levels, door state and solidity across another 5,760
 ticks. Diodes and blast doors act at their own places in the building

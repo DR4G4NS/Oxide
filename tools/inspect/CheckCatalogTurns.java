@@ -82,6 +82,27 @@ public final class CheckCatalogTurns {
         return count;
     }
 
+    static DataInputStream grid(Path root, int i) throws IOException {
+        var stream = new DataInputStream(new ByteArrayInputStream(Files.readAllBytes(root.resolve(i + ".grid"))));
+        var members = Vars.world.build(158,171).power.graph.all;
+        if (members.size != 1156) throw new AssertionError("grid size " + members.size);
+        for (int j = 0; j < members.size; j++) {
+            int rust = stream.readInt(), jar = members.get(j).pos();
+            if (rust != jar) throw new AssertionError("grid member " + j + " Rust=" + rust + " JAR=" + jar);
+        }
+        return stream;
+    }
+
+    static void gridStep(DataInputStream in, int step) throws IOException {
+        var module = Vars.world.build(158,171).power;
+        var graph = module.graph;
+        float demand = in.readFloat(), bank = in.readFloat(), status = in.readFloat();
+        if (demand != graph.getLastScaledPowerOut() * 60f || bank != graph.getLastPowerStored() || status != module.status) {
+            throw new AssertionError("grid step " + step + " Rust=" + demand + "/" + bank + "/" + status
+                + " JAR=" + (graph.getLastScaledPowerOut() * 60f) + "/" + graph.getLastPowerStored() + "/" + module.status);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Version.init();
         var root = Path.of(args[0]);
@@ -93,7 +114,7 @@ public final class CheckCatalogTurns {
         var production = args.length > 1 ? new TraceCatalogProduction() : null;
         var spawns = new ArrayList<Short>();
         Events.on(UnitSpawnEvent.class, event -> spawns.add(event.unit.type.id));
-        int checked = 0, deployed = 0, ships = 0, projectors = 0, verified = 0, flightSamples = 0;
+        int checked = 0, deployed = 0, ships = 0, projectors = 0, verified = 0, flightSamples = 0, gridSteps = 0;
         for (int i = 0; i < paths.size(); i++) {
             if (!selection.equals("all") && !selection.equals(paths.get(i))) continue;
             try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(root.resolve(i + ".turns"))))) {
@@ -112,6 +133,8 @@ public final class CheckCatalogTurns {
                 }
                 if ("1".equals(System.getenv("OXIDE_MATCH_PROJECTORS")))
                     projectors += TraceCatalogProduction.matchCharges(root.resolve(i + ".charges"), (i + 1L) * 5);
+                var grid = Files.exists(identity) && "1".equals(System.getenv("OXIDE_MATCH_PROJECTORS"))
+                    && paths.get(i).equals("maps/serpulo/hidden/76.msav") ? grid(root, i) : null;
                 var flights = "1".equals(System.getenv("OXIDE_COMPARE_FLIGHTS"))
                     ? new CheckMapFlights(root.resolve(i + ".flights"), paths.get(i)) : null;
                 Vars.state.set(GameState.State.playing);
@@ -122,9 +145,14 @@ public final class CheckCatalogTurns {
                     Vars.logic.update();
                     Vars.asyncCore.end();
                     compare(in, spawns, step);
+                    if (grid != null) {
+                        gridStep(grid, step);
+                        gridSteps++;
+                    }
                     if (flights != null) flights.observe(step);
                     deployed += spawns.size();
                 }
+                if (grid != null && grid.read() != -1) throw new AssertionError("extra power samples");
                 if (flights != null) flightSamples += flights.finish();
                 ships += compareShips(in);
                 if (production != null) production.observe(i);
@@ -137,6 +165,6 @@ public final class CheckCatalogTurns {
         if (production != null) production.write(Path.of(args[1]), root, paths);
         System.out.println("OK catalog turns build=" + Version.buildString() + " maps=" + checked
             + " ticks=" + (checked * 420) + " deployments=" + deployed + " coreShips=" + ships
-            + " matchedProjectors=" + projectors + " verifiedIdentities=" + verified + " flightSamples=" + flightSamples);
+            + " matchedProjectors=" + projectors + " verifiedIdentities=" + verified + " flightSamples=" + flightSamples + " gridSteps=" + gridSteps);
     }
 }
