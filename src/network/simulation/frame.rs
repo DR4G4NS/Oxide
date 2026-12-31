@@ -23,6 +23,7 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> S
         let r = world.wave_rules.read();
         (r.editor, !r.editor && r.can_game_over)
     };
+    world.game_state.extras.power_meter.write().delta = Some(delta);
     let mut dirty = world.persistence_dirty.swap(false, Ordering::Relaxed);
     crate::network::economy::regen::begin(world);
     crate::logic::roster::begin(world);

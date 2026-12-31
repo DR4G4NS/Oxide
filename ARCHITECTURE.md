@@ -399,8 +399,14 @@ the first occupied cell. Smaller networks append to larger ones, with the
 neighbour first on a tie. An extractor can join on a neighbouring
 building's proximity update. The resulting ranks order the floating-point
 sums of demand, production and batteries. The optional JSON field
-`terrain.power_order` retains the surviving initial members by origin.
-A replacement has a fresh generation and joins the later placements.
+`terrain.power_order` retains the surviving members by origin after
+loading and [rewiring](src/network/economy/power/rewire.rs). Each rank
+belongs to one generation. On a cable addition an equal partner joins
+the configuring node's graph. On removal, a breadth-first traversal
+starts at that node, then at the other endpoint if still unvisited.
+Each new graph updates its batteries immediately, including when a
+second path still joins both ends. Replacing an array of links runs
+the removals and additions in order.
 Earlier checkpoints without the field keep their previous placement order.
 
 A connected builder spends its [plan queue](src/network/buildings/construction/queue.rs)

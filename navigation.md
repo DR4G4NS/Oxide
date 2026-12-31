@@ -1601,7 +1601,12 @@ exercise these fixtures, shared batteries and diode transfers. The
 [JAR grid test](tools/inspect/CheckGrid.java) compares 11,520 mixed-supply ticks and
 5,760 ticks of chained diodes. It also compares the initial membership
 order of 12 [merged networks](src/network/economy/tests/power_trace/order.rs)
-and 5,760 battery balances. The three groups include 528 snapshots.
+and 5,760 battery balances. Eight [rings](src/network/economy/tests/power_trace/links.rs)
+exercise 360 integer requests and 128 replacements of link arrays.
+The JAR checks membership and charge immediately after an edit,
+including cuts with an alternate path. It then runs the graphs with
+different deltas. These 3,840 ticks cover 50,688 battery readings and
+6,528 ordered members. The four groups include 560 snapshots.
 [CheckUtilities](tools/inspect/CheckUtilities.java) compares a processor's
 view of two battery levels, door state and solidity across another 5,760
 ticks. Diodes and blast doors act at their own places in the building

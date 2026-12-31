@@ -196,6 +196,91 @@ public final class CheckGrid {
         }
     }
 
+    private static int links, graphSteps, arrays;
+
+    private static void replaceLinks(DataInputStream input)throws Exception{
+        var node = Vars.world.build(input.readInt());
+        int count = input.readInt();
+        if (node.power.links.size != count) throw new AssertionError("original link count");
+        var points = new arc.math.geom.Point2[count];
+        for (int i = 0; i < count; i++) {
+            int p = input.readInt();
+            if (node.power.links.get(i) != p) throw new AssertionError("original link at " + i);
+            var target = Vars.world.tile(p);
+            points[count - 1 - i] = new arc.math.geom.Point2(target.x - node.tileX(), target.y - node.tileY());
+        }
+        node.configured(null, points);
+        arrays++;
+    }
+
+    private static void toggle(DataInputStream input) throws Exception {
+        Vars.world.build(input.readInt()).configured(null, Integer.valueOf(input.readInt()));
+        links++;
+    }
+
+    private static void levels(DataInputStream input, Building[] banks, String phase) throws IOException {
+        for (var b : banks) {
+            float rust = input.readFloat();
+            if (rust != b.power.status)
+                throw new AssertionError(phase + " tick=" + graphSteps + " at " + b.pos()
+                    + " rust=" + rust + " jar=" + b.power.status);
+        }
+    }
+
+    private static void checkGraphs(DataInputStream in) throws IOException {
+        var seen = new java.util.HashSet<Integer>();
+        for (int groups = in.readInt(); groups > 0; groups--) {
+            int count = in.readInt(), first = in.readInt();
+            var order = Vars.world.build(first).power.graph.all;
+            if (count != order.size) throw new AssertionError("graph size " + count + " vs " + order.size);
+            for (int j = 0; j < count; j++) {
+                int expected = j == 0 ? first : in.readInt();
+                if (!seen.add(expected) || order.get(j).pos() != expected)
+                    throw new AssertionError("rewire tick=" + graphSteps + " slot=" + j
+                        + " rust=" + expected + " jar=" + order.get(j).pos());
+            }
+        }
+        if (seen.size() != 17) throw new AssertionError("incomplete reflow");
+    }
+
+    private static void liveLinks(DataInputStream input) throws Exception {
+        Groups.clear();
+        Vars.world.setGenerating(true);
+        Vars.world.resize(40, 40).fill();
+        var nodes = new Building[4];
+        var banks = new Building[12];
+        for (int i = 0; i < 17; i++) {
+            var tile = Vars.world.tile(input.readInt());
+            tile.setBlock(Vars.content.block(input.readShort()), Team.sharded, 0);
+            if (i == 16) continue;
+            if (i % 4 == 0) nodes[i / 4] = tile.build;
+            else banks[i / 4 * 3 + i % 4 - 1] = tile.build;
+        }
+        for (var tile : Vars.world.tiles) if (tile.build != null) tile.build.updateProximity();
+        Vars.world.setGenerating(false);
+        Time.delta = 1f;
+        for (int i = 0; i < 13; i++) toggle(input);
+        for (int step = 0; step < 480; step++) {
+            for (var b : banks) b.power.status = input.readFloat();
+            if (step % 15 == 0) {
+                toggle(input);
+                levels(input, banks, "link change");
+                checkGraphs(input);
+            }
+            if (step % 30 == 14) {
+                replaceLinks(input);
+                levels(input, banks, "replaced links");
+                checkGraphs(input);
+            }
+            Time.delta = input.readFloat();
+            var graphs = new java.util.HashSet<PowerGraph>();
+            for (var b : nodes) if (graphs.add(b.power.graph)) b.power.graph.update();
+            levels(input, banks, "after graph update");
+            if (step % 120 == 119) body(input, banks[0]);
+            graphSteps++;
+        }
+    }
+
     public static void main(String[] args)throws Exception{
         Version.init();
         mindustry.graphics.CacheLayer.init();
@@ -212,8 +297,12 @@ public final class CheckGrid {
             for (int i = 0; i < 12; i++) mergedGrid(in);
             if (in.read() != -1) throw new AssertionError("trailing grid order data");
         }
+        try(var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"grid-links.bin"))))) {
+            for (int i = 0; i < 8; i++) liveLinks(in);
+            if (in.read() != -1) throw new AssertionError("trailing grid links");
+        }
         if(CheckForce.errors!=0)throw new AssertionError("grid mismatches "+CheckForce.errors);
-        System.out.printf("OK grid build=%s cases=%d ticks=%d active=%d partial=%d unpowered=%d snapshots=%d diodeTicks=%d changes=%d sensors=%d members=%d balances=%d%n",
-            Version.buildString(),cases,ticks,active,partial,unpowered,snapshots,diodeTicks,changes,sensors,members,balances);
+        System.out.printf("OK grid build=%s cases=%d ticks=%d active=%d partial=%d unpowered=%d snapshots=%d diodeTicks=%d changes=%d sensors=%d members=%d balances=%d links=%d graphSteps=%d arrays=%d%n",
+            Version.buildString(),cases,ticks,active,partial,unpowered,snapshots,diodeTicks,changes,sensors,members,balances,links,graphSteps,arrays);
     }
 }

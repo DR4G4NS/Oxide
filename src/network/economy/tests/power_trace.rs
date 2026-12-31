@@ -331,4 +331,5 @@ fn all_power_modules_measure_consumer_admission_and_partial_supply() {
 mod turns;
 
 mod consumers;
+mod links;
 mod order;

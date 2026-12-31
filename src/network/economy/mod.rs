@@ -156,7 +156,7 @@ pub(crate) use power::{
 pub(crate) use power::{
     apply_power_diode_transfers, refresh_beam_power_links, update_power_network,
 };
-pub(crate) use power::{native as grid_order, Diodes};
+pub(crate) use power::{native as grid_order, rewire, Diodes};
 
 pub(crate) mod heat;
 #[cfg(test)]

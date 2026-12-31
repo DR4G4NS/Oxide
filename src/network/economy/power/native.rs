@@ -129,11 +129,12 @@ pub(crate) fn initialize_with(w: &DynamicWorld, identity: impl Fn(BuildingIdenti
 }
 
 fn install(w: &DynamicWorld, order: impl Iterator<Item = BuildingIdentity>) {
-    let ranks = order
+    let ranks: HashMap<_, _> = order
         .enumerate()
-        .map(|(rank, id)| ((id.position, id.generation), rank))
+        .map(|(rank, id)| (id.position, (id.generation, rank)))
         .collect();
     let mut meter = w.game_state.extras.power_meter.write();
+    meter.next_rank = ranks.len();
     meter.ranks = ranks;
     meter.topology = None;
 }
@@ -143,7 +144,10 @@ pub(crate) fn capture(w: &DynamicWorld, tiles: &[DynamicTile]) -> Vec<i32> {
     let mut live = tiles
         .iter()
         .filter_map(|t| {
-            let rank = *meter.ranks.get(&(t.position, t.generation))?;
+            let &(generation, rank) = meter.ranks.get(&t.position)?;
+            if generation != t.generation {
+                return None;
+            }
             power_role(t.block).map(|_| (rank, t.position))
         })
         .collect::<Vec<_>>();

@@ -112,10 +112,12 @@ all saved IDs and their order agree.
 Power graphs can also accumulate charge or demand in a different order
 after independent loads. The [grid replay](tools/inspect/CheckCatalogTurns.java)
 checks initial merges and 420 ticks in sector 76 with matched inputs.
-[Oxide](src/network/economy/power/native.rs) retains the initial member
-ranks and appends new placements. Rewiring a running network can change
-the JVM's summation order after a split or another merge. Matching graph
-membership alone does not verify floating-point sums after such edits.
+[Live cable edits](src/network/economy/power/rewire.rs) preserve the
+ordered merges and splits compared on eight rings. Direct contacts
+during a split can still depend on the order of nearby buildings.
+Automatic links, building removals and team changes can also change
+the summation order. Matching graph membership alone does not verify
+floating-point sums after such edits.
 
 The same ordering can select a different root for tileable displays
 when both arms of an L are present before linking and there is no

@@ -5,7 +5,7 @@
 //! create them. Keeping this lifecycle out of packet handling lets player,
 //! logic-unit and future plugin placement paths share the same invariant.
 
-use crate::network::economy::{power_graph_components, power_role, power_role_vertices};
+use crate::network::economy::{power_graph_components, power_role, power_role_vertices, rewire};
 use crate::network::world::{DynamicTile, DynamicWorld};
 
 pub fn node_spec(block: i16) -> Option<(f32, usize)> {
@@ -237,9 +237,7 @@ fn toggle_link(
     let other = tile_at(world, requested);
     if links.contains(&requested) {
         links.retain(|position| *position != requested);
-        if let Some(other) = other.filter(|t| power_role(t.block).is_some()) {
-            reverse_ops.push(ReverseLinkOp::Remove(other.position));
-        }
+        reverse_ops.push(ReverseLinkOp::Remove(requested));
     } else if let Some(other) = other {
         if links.len() < node_spec(tile.block).map_or(0, |(_, maximum)| maximum)
             && eligible_peer(tile, &other)
@@ -309,28 +307,33 @@ pub fn apply_configuration(world: &DynamicWorld, position: i32, config: &[u8]) -
         return false;
     };
     let changed = plan.links != tile.power_links || !plan.reverse_ops.is_empty();
-    if let Some(mut live) = world.tiles.get_mut(&tile.position) {
-        live.power_links = plan.links;
-    } else {
-        return false;
-    }
+    // A point array runs the individual removals and additions in
+    // order. A battery can change after each removal, even if the
+    // request restores exactly the original set of links.
     for operation in plan.reverse_ops {
-        let target = match operation {
-            ReverseLinkOp::Remove(target) | ReverseLinkOp::Add(target) => target,
+        let (target, add) = match operation {
+            ReverseLinkOp::Remove(q) => (q, false),
+            ReverseLinkOp::Add(q) => (q, true),
         };
-        let Some(mut other) = world.tiles.get_mut(&target) else {
-            continue;
-        };
-        match operation {
-            ReverseLinkOp::Remove(_) => other.power_links.retain(|link| *link != tile.position),
-            ReverseLinkOp::Add(_) => {
-                if !other.power_links.contains(&tile.position) {
-                    other.power_links.push(tile.position);
+        if add {
+            rewire::joining(world, tile.position, target);
+        }
+        for (from, to) in [(tile.position, target), (target, tile.position)] {
+            if let Some(mut entry) = world.tiles.get_mut(&from) {
+                if add {
+                    if !entry.power_links.contains(&to) {
+                        entry.power_links.push(to);
+                    }
+                } else {
+                    entry.power_links.retain(|p| *p != to);
+                }
+                if from == target && is_power_node(entry.block) {
+                    entry.config = node_config(&entry);
                 }
             }
         }
-        if is_power_node(other.block) {
-            other.config = node_config(&other);
+        if !add {
+            rewire::cut(world, tile.position, target);
         }
     }
     // An integer toggle or a rejected/duplicate target cannot be replayed

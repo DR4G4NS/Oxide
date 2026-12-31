@@ -525,7 +525,7 @@ pub(crate) struct TerrainEdits {
     /// Active slot order, sleeping IDs and the previous idle time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub building_order: Option<crate::state::physics::BuildingOrder>,
-    /// Surviving members of the initial power graph, in summation order.
+    /// Surviving power graph members in summation order, including cable edits.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub power_order: Vec<i32>,
     /// Ordered heat contacts and shared snapshots of upstream conductors.

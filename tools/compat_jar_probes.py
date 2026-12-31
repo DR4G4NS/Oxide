@@ -1258,8 +1258,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "solar_and_projector_demand_share_partially_charged_banks_across_ticks",
             "chained_diodes_follow_placement_order_and_keep_disabled_buffers_isolated",
             "native_grid_merges_keep_battery_sums_in_member_order",
+            "live_cable_changes_keep_the_first_graph_and_reflow_both_sides",
         ], "CheckGrid", f"OK grid build={target.build} cases=12 ticks=11520 active=8628 "
-            "partial=2116 unpowered=2852 snapshots=528 diodeTicks=5760 changes=14227 sensors=403200 members=288 balances=5760")
+            "partial=2116 unpowered=2852 snapshots=560 diodeTicks=5760 changes=14227 sensors=403200 members=288 balances=5760 links=360 graphSteps=3840 arrays=128")
         fixture_probe(jar_path, tmp_path, "OXIDE_REGEN_FIXTURES", [
             "overlapping_projectors_batch_repairs_and_sample_consumers_before_the_scan",
         ], "CheckRegen", f"OK regen build={target.build} cases=12 ticks=17280 "

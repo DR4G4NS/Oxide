@@ -24,6 +24,7 @@ pub(super) mod carried;
 mod graph;
 mod inputs;
 pub(crate) mod native;
+pub(crate) mod rewire;
 use batteries::Bank;
 pub(super) use inputs::ready as inputs_ready;
 
@@ -538,14 +539,38 @@ fn calculate(world: &DynamicWorld, delta_ticks: Option<f32>, sample: Sample) -> 
             sample_role(world, &tile, role_delta, base, sample).map(|role| (tile, role))
         })
         .collect();
+    settle(world, &vertices, delta_ticks, false)
+}
+
+fn settle(
+    world: &DynamicWorld,
+    vertices: &[(DynamicTile, PowerRole)],
+    delta_ticks: Option<f32>,
+    reflow: bool,
+) -> HashMap<i32, f32> {
+    let role_delta = delta_ticks.unwrap_or(1.0).max(0.000_001);
     let mut efficiency = HashMap::with_capacity(vertices.len());
     let mut measured = delta_ticks.map(|_| HashMap::with_capacity(vertices.len()));
-    let transferred = if measured.is_some() {
-        std::mem::take(&mut world.game_state.extras.power_meter.write().transfers)
+    let mut transferred = HashMap::new();
+    if measured.is_some() {
+        let mut meter = world.game_state.extras.power_meter.write();
+        if reflow {
+            // A newly created graph starts without the previous graph's
+            // pending diode transfer. Unrelated networks keep their deltas.
+            for (t, _) in vertices {
+                meter.transfers.remove(&(t.position, t.generation));
+            }
+        } else {
+            meter.delta = delta_ticks;
+            transferred = std::mem::take(&mut meter.transfers);
+        }
+    }
+    let groups = if reflow {
+        vec![(0..vertices.len()).collect()]
     } else {
-        HashMap::new()
+        graph::components(world, vertices)
     };
-    for mut component in graph::components(world, &vertices) {
+    for mut component in groups {
         let start = component[0];
         let delta = delta_ticks.unwrap_or(1.);
         if world
@@ -576,8 +601,7 @@ fn calculate(world: &DynamicWorld, delta_ticks: Option<f32>, sample: Sample) -> 
             }
             continue;
         }
-        // Restore the order of float sums after walking the graph. Native
-        // members come first, followed by later placements in creation order.
+        // Restore the graph order for float sums after walking the edges.
         component.sort_unstable();
         let produced_energy: f32 = component
             .iter()
@@ -628,7 +652,12 @@ fn calculate(world: &DynamicWorld, delta_ticks: Option<f32>, sample: Sample) -> 
         }
     }
     if let Some(values) = measured {
-        world.game_state.extras.power_meter.write().values = values;
+        let mut meter = world.game_state.extras.power_meter.write();
+        if reflow {
+            meter.values.extend(values);
+        } else {
+            meter.values = values;
+        }
     }
     efficiency
 }

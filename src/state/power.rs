@@ -34,8 +34,11 @@ pub(crate) struct Topology {
 
 #[derive(Debug, Default)]
 pub(crate) struct Meter {
-    /// Initial graph order. Replacements have new generations and join at the end.
-    pub ranks: HashMap<Instance, usize>,
+    /// Ranks belong to a particular generation at a given position.
+    pub ranks: HashMap<i32, (u64, usize)>,
+    pub next_rank: usize,
+    /// A cable cut settles its new components before the next regular update.
+    pub delta: Option<f32>,
     pub topology: Option<std::sync::Arc<Topology>>,
     pub values: HashMap<Instance, Reading>,
     /// Signed charge moved by diodes, counted in the following graph update.
@@ -46,8 +49,9 @@ impl Meter {
     pub(crate) fn key(&self, position: i32, generation: u64) -> (usize, u64, i32) {
         (
             self.ranks
-                .get(&(position, generation))
-                .copied()
+                .get(&position)
+                .filter(|(current, _)| *current == generation)
+                .map(|pair| pair.1)
                 .unwrap_or(usize::MAX),
             generation,
             position,
