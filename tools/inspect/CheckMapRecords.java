@@ -10,6 +10,7 @@ import mindustry.core.Version;
 import mindustry.game.Team;
 import mindustry.gen.Building;
 import mindustry.world.Tile;
+import mindustry.world.blocks.defense.MendProjector.MendBuild;
 
 /** Run a native, uninterrupted scene while Rust imports the old map-only
  * records and resumes the resulting JSON twice. No adjacency to a core. */
@@ -38,7 +39,7 @@ public final class CheckMapRecords {
         var wall=place(10,29,216);
         wall.health=120;
         Mathf.rand.setSeed(1111);
-        var mender=place(7,29,245);
+        var mender=(MendBuild)place(7,29,245);
         Vars.state.teams.updateTeamStats();
         if (drill.senseObject(mindustry.logic.LAccess.firstItem) != Items.copper)
             throw new AssertionError("missing copper under the drill");
@@ -50,6 +51,9 @@ public final class CheckMapRecords {
         Time.delta=1;
         try (var in=new DataInputStream(new BufferedInputStream(
                 Files.newInputStream(Path.of(args[0],"compact-map.bin"))))) {
+            float charge=in.readFloat();
+            if (Float.compare(charge,mender.charge)!=0)
+                throw new AssertionError("initial charge Rust="+charge+" JAR="+mender.charge);
             for (int tick=1;tick<=1500;tick++) {
                 Time.update();
                 Vars.state.updateId++;

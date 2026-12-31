@@ -6,6 +6,7 @@ use crate::{
     network::{
         buildings::{
             construction::{block_footprint, effective_block},
+            projector::Projector,
             snapshot::encode_dynamic_tile_sync,
         },
         codec::{read_tcp_packet, Writes},
@@ -78,12 +79,19 @@ fn map_damage_local_production_and_power_survive_promotion_and_two_reloads() {
     let w = original();
     let bounds = (w.width, w.height);
     let old = base_overlay(7, bounds, &[(WALL, 120.)], &[]).unwrap();
-    persistence::apply_loaded_tiles(&w, &old);
     w.game_state.extras.destruction.lock().rand.set_seed(1111);
+    persistence::apply_loaded_tiles(&w, &old);
+    let charge = || {
+        Projector::of(&w.tiles.get(&MENDER).unwrap())
+            .charge
+            .unwrap()
+    };
+    assert_eq!(charge(), 110.655525);
     w.game_state.core_items.write().fill(0);
     w.game_state.core_items.write()[5] = 10;
     let before = items_for_team(&w, 1);
     let mut fixture = vec![];
+    fixture.write_f(charge()).unwrap();
     let mut packets = 0;
     for step in 1..=1500 {
         *w.game_state.simulation_time.write() = step as f32;
@@ -96,8 +104,10 @@ fn map_damage_local_production_and_power_survive_promotion_and_two_reloads() {
         simulate_logistics(&w, 1., &power);
         simulate_factories(&w, 1., &power);
         simulate_menders(&w, 1., &power);
-        if step == 420 {
+        if step <= 520 {
             assert_eq!(w.tiles.get(&WALL).unwrap().health, 120.);
+        } else if step == 521 {
+            assert_eq!(w.tiles.get(&WALL).unwrap().health, 132.8);
         }
         assert_eq!(items_for_team(&w, 1), before);
         for (pos, _) in MAP {
@@ -113,10 +123,12 @@ fn map_damage_local_production_and_power_survive_promotion_and_two_reloads() {
             }
         }
         if matches!(step, 501 | 1023) {
+            let before_reload = charge();
             let path = checkpoint(&w);
             let loaded = persistence::load_tiles(&path, Some(bounds)).unwrap();
             fs::remove_file(path).unwrap();
             persistence::apply_loaded_tiles(&w, &loaded);
+            assert_eq!(charge(), before_reload);
         }
     }
     assert_eq!(packets, 16);

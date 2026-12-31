@@ -369,7 +369,9 @@ second save. Run
 [CheckMapRecords](tools/inspect/CheckMapRecords.java) runs a drill, a
 graphite press, a mender and a damaged wall for 1,500 ticks. Oxide loads
 compact map data, then resumes two complete checkpoints at ticks 501 and
-1,023. The JAR runs without restarts. Compare 6,000 building records,
+1,023. Both hosts use seed 1111 at construction. Compare the initial
+mender charge before the drill uses the shared random stream and the
+first repair at tick 521. The JAR runs without restarts. Compare 6,000 building records,
 power cuts, output stacks and the unchanged inventory of a distant core.
 The Rust test checks 16 `BlockSnapshot` payloads at 360-tick intervals.
 Run `cargo test --locked --lib map_records:: -- --test-threads=1`.

@@ -132,6 +132,9 @@ fn materialize(world: &DynamicWorld, pos: i32, block: i16, owner: u8, rotation: 
                 t.inventory = b.inventory;
             }
         }
+        // Compact origins lack the projector clock. Draw it at creation,
+        // before an active drill can consume the same random stream.
+        crate::network::buildings::projector::initialize(&mut t, &world.game_state);
         world.tiles.insert(pos, t);
         for cell in cells {
             world.tile_footprint.insert(cell, pos);
