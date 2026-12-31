@@ -27,7 +27,7 @@ import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 public final class CheckDeployment {
     static int cases, units, errors, spills;
     static String error;
-    record Start(short kind, int team, float x, float y, float angle) {}
+    record Start(short kind, int team, float x, float y, float angle, float scan) {}
     static final Map<Integer, List<Start>> attacks = new TreeMap<>();
 
     static void savedAttacks(Path dir) throws Exception {
@@ -38,10 +38,15 @@ public final class CheckDeployment {
         Vars.customMapDirectory = new arc.files.Fi(dir.toFile());
         Vars.maps = new mindustry.maps.Maps();
         Vars.waves = new Waves();
+        var timer = AIController.class.getDeclaredField("timer");
+        timer.setAccessible(true);
         for (var test : attacks.entrySet()) {
             int mode = test.getKey();
+            Time.setInternalTime(0);
             CheckWorldSave.load(dir.resolve("attack-" + mode + ".msav"));
             CheckCampaign.stopPathfinder();
+            if (Vars.state.tick != 240.25 || Time.time != 0f)
+                throw new AssertionError("MSAV attack clocks " + Vars.state.tick + "/" + Time.time);
             if (Vars.spawner.countSpawns() != 2 || Vars.state.wave != 18 || Vars.state.rules.unitCap != 5000
                 || Team.sharded.cores().size != 1 || Team.crux.cores().size != 1
                 || !Vars.state.rules.attackMode || Vars.state.rules.wavesSpawnAtCores != (mode != 4))
@@ -71,6 +76,8 @@ public final class CheckDeployment {
                 check("x", point.x(), u.x);
                 check("y", point.y(), u.y);
                 check("angle", point.angle(), u.rotation);
+                if (point.scan() != -1)
+                    check("scan", point.scan(), ((Interval)timer.get(u.controller())).getTimes()[0]);
                 if (error != null) throw new AssertionError("MSAV " + mode + " unit " + i + " " + error);
             }
         }
@@ -93,8 +100,11 @@ public final class CheckDeployment {
     static void setup(int mode, int wave) {
         Groups.clear();
         Time.clear();
-        Time.time = 240.25f;
+        // The three attack fixtures start in a new process after loading
+        // an MSAV. Other scenarios advance both clocks together.
+        Time.setInternalTime(mode >= 2 && mode <= 4 ? 0 : 240.25);
         Vars.state = new GameState();
+        Vars.state.tick = 240.25;
         Vars.indexer = new BlockIndexer();
         var rules = Vars.state.rules;
         rules.waves = mode != 7;
@@ -191,8 +201,6 @@ public final class CheckDeployment {
         for(int i=0;i<n;i++) {
             error=null;
             Unit u=Groups.unit.index(i);
-            if (mode >= 2 && mode <= 4) attacks.computeIfAbsent(mode, unused -> new ArrayList<>())
-                .add(new Start(u.type.id, u.team.id, u.x, u.y, u.rotation));
             var p=packet(data);
             check("type",p.u.id,u.type.id);
             check("x",p.x,u.x);
@@ -215,6 +223,8 @@ public final class CheckDeployment {
                 check(e.name,data.readFloat(),u.getDuration(e));
             }
             float scan=data.readFloat(),stride=data.readFloat();
+            if (mode >= 2 && mode <= 4) attacks.computeIfAbsent(mode, unused -> new ArrayList<>())
+                .add(new Start(u.type.id, u.team.id, u.x, u.y, u.rotation, scan));
             if(scan!=-1)check("scan",scan,((Interval)timer.get(u.controller())).getTimes()[0]);
             if(stride!=-1)check("stride",stride,((Legsc)u).totalLength());
             if(error!=null){

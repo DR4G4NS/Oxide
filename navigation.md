@@ -3356,7 +3356,9 @@ also sends 640 SetRules packets across five difficulties, both planets,
 attack and survival, fog, hidden spawns, random wave AI, RTS AI and pause
 control. [CheckDeployment](tools/inspect/CheckDeployment.java) compares
 32 waves and 3,076 bodies. Three attack maps go through the native
-save loader in both servers. The JAR repeats the wave after loading,
+save loader in both servers. The saved round resumes at tick 240.25.
+The fresh process starts its interval timers at zero. The JAR checks
+both clocks and repeats the controller scan comparisons after loading,
 including a blocked route, an explicit core rally and a map with
 `wavesSpawnAtCores` disabled. The [restart test](src/network/units/deployment_tests/hosting.rs)
 checks that a JSON checkpoint can replace or clear the rally.
