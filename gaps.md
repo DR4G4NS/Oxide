@@ -25,10 +25,39 @@ The per-building and survivor reports are diagnostic. Start with the
 in a separate directory with matching identities and projector charges.
 Use the desktop and server JAR of each profile.
 
+The 114-map replay stopped at Caldera, Serpulo 116 or Serpulo 92
+in different processes using the same JDK. The initial building hashes
+changed. The Caldera case also occurs without the grid comparison.
+Keep the identity comparison enabled. A rejected input does not
+establish a production difference. For an isolated comparison,
+set `OXIDE_ACTIVE_CHECKPOINTS` to the same map path on both passes
+and use fresh report directories. A match in isolation leaves the
+effect of loading other maps first unverified.
+
 Pair the production rows by map and tile. Check progress above the
 0.002-tick tolerance, payloads, item counts, liquid amounts and time
 scales separately. A successful deployment comparison can still leave
 different stock in a factory or a different number of survivors.
+Recheck the naval factory at (171, 191) on sector 76 and the air factory
+at (245, 310) on sector 200 after loading other maps in the same process.
+Separate 420-tick runs on 76, 200 and 254 agreed across all four JARs
+on the 38 production sites and survivor counts. Those runs still showed
+different unit states.
+
+To reproduce the sector 254 case, select
+`OXIDE_ACTIVE_CHECKPOINTS=maps/serpulo/hidden/254.msav` on both passes.
+At tick 420 compare the two team 2 Novas with `GroundAI` in
+`positions.tsv`. Both official builds placed one at (1381.05, 1278.43).
+The nearest Oxide Nova was at (1326.60, 1102.12), about 185 world units
+away. Mono, Dagger and Flare positions also differed. Compare the two
+team 2 Flares with `FlyingAI` separately from those under processor
+control. These observations describe the saved frame on `9029a08`.
+Trace the preceding attacks to locate the first difference.
+
+| Profile | Field at tick 420 | Both official JARs | Oxide |
+|---|---|---:|---:|
+| 160.9 | Lowest shield | 4.17 | 35 |
+| 160.5 | Lowest health | 70 | 10.85 |
 
 [CheckMapFlights](tools/inspect/CheckMapFlights.java) follows all six
 aircraft that spawn together at the origin on sector 254 for 420 ticks.
